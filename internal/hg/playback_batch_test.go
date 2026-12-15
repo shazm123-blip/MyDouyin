@@ -94,6 +94,53 @@ func TestPlaybackBatchFromDirectory(t *testing.T) {
 	}
 }
 
+func TestPlaybackBatchUsesV5BeforeDeviceReset(t *testing.T) {
+	const series = "7100000000000044"
+	ids := make([]string, 5)
+	var list []map[string]any
+	rows := map[string]any{}
+	for i := range ids {
+		ids[i] = fmt.Sprintf("71000000000010%02d", i+15)
+		list = append(list, map[string]any{"vid": ids[i], "vid_index": i + 15, "content_type": 1004})
+		rows[ids[i]] = map[string]any{"video_model": simpleVideoModelJSON(t, "https://cdn.example/"+ids[i])}
+	}
+	var registrations, player, v5 atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "device_register"):
+			registrations.Add(1)
+			fmt.Fprint(w, `{"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`)
+		case strings.Contains(r.URL.Path, "video_detail"):
+			fmt.Fprintf(w, `{"code":0,"data":{"video_data":{"series_id_str":"%s","series_title":"漫剧","video_list":%s}}}`, series, mustJSON(t, list))
+		case r.URL.Path == defaultV5PlayerPath:
+			player.Add(1)
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == defaultV5Path:
+			v5.Add(1)
+			fmt.Fprintf(w, `{"data":{"1004":%s}}`, mustJSON(t, rows))
+		case r.URL.Path == defaultVideoTabPath || r.URL.Path == defaultLegacyPath:
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := newHermeticPlaybackClient(t, Config{Direct: true, PlaybackConfigURL: "-"}, srv.URL)
+	eps, err := c.ListEpisodes(t.Context(), series)
+	if err != nil || len(eps) != len(ids) {
+		t.Fatalf("directory: %d %v", len(eps), err)
+	}
+	for _, id := range ids {
+		pb, err := c.ResolvePlayback(t.Context(), id)
+		if err != nil || len(pb.Streams) != 1 || pb.Streams[0].URL != "https://cdn.example/"+id {
+			t.Fatalf("playback %s, registrations=%d: %v", id, registrations.Load(), err)
+		}
+	}
+	if registrations.Load() != 1 || player.Load() != 1 || v5.Load() != 1 {
+		t.Fatalf("registrations=%d player=%d v5=%d, want one each", registrations.Load(), player.Load(), v5.Load())
+	}
+}
+
 func TestPlaybackBatchRejectsUnsafeNeighbours(t *testing.T) {
 	cfg := DefaultPlaybackConfig()
 	model := simpleVideoModelJSON(t, "https://cdn.example/test")

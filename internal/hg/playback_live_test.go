@@ -5,8 +5,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/beilunyang/openhongguo/adapters/filestore"
 )
 
 type livePlaybackTransport struct {
@@ -28,11 +31,24 @@ func TestLiveHongguoPlayback(t *testing.T) {
 	if os.Getenv("HG_LIVE_PLAYBACK") != "1" {
 		t.Skip("set HG_LIVE_PLAYBACK=1 for live playback verification")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	// Allow three two-minute intervals plus time for API and media requests.
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	c, err := New(Config{ProfileDir: t.TempDir(), Direct: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A new device can mask a failure on the next episode. Test a copy only.
+	var originalDevice string
+	if path := os.Getenv("HG_LIVE_PROFILE"); path != "" {
+		profile, err := filestore.New(path).Load(ctx)
+		if err != nil || profile == nil || profile.DeviceID == "" || profile.InstallID == "" {
+			t.Fatal("invalid HG_LIVE_PROFILE")
+		}
+		if err := c.profiles.Save(ctx, profile); err != nil {
+			t.Fatal(err)
+		}
+		originalDevice = profile.DeviceID
 	}
 	tr := &livePlaybackTransport{RoundTripper: c.fallbackClient.Transport, t: t}
 	c.fallbackClient.Transport = tr
@@ -53,6 +69,13 @@ func TestLiveHongguoPlayback(t *testing.T) {
 		}
 	}
 	eps, err := c.ListEpisodes(ctx, id)
+	if first := os.Getenv("HG_LIVE_EPISODE"); err == nil && first != "" {
+		start := slices.IndexFunc(eps, func(ep Episode) bool { return ep.ID == first })
+		if start < 0 {
+			t.Fatal("HG_LIVE_EPISODE not found in series")
+		}
+		eps = eps[start:]
+	}
 	if err != nil || len(eps) < 10 {
 		t.Fatalf("series=%s episodes=%d err=%v", id, len(eps), err)
 	}
@@ -82,18 +105,21 @@ func TestLiveHongguoPlayback(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		if originalDevice != "" && next.DeviceID != originalDevice {
+			t.Fatalf("episode %d required a different device", ep.Index)
+		}
 		if next.DeviceID != dev.DeviceID {
 			changes++
 			dev = next
 		}
 		if err != nil || pb.EpisodeID != ep.ID || !HasDecodableStream(pb) {
-			t.Errorf("episode %d failed: %T", i+1, err)
+			t.Errorf("episode %d failed: %T", ep.Index, err)
 			continue
 		}
 		if os.Getenv("HG_LIVE_MEDIA") == "1" {
 			_, urls := SelectStream(pb, "", false)
 			if len(urls) == 0 {
-				t.Fatalf("episode %d has no playable URL", i+1)
+				t.Fatalf("episode %d has no playable URL", ep.Index)
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, urls[0], nil)
 			if err != nil {
@@ -102,18 +128,18 @@ func TestLiveHongguoPlayback(t *testing.T) {
 			req.Header.Set("Range", "bytes=0-1023")
 			resp, err := c.MediaClient().Do(req)
 			if err != nil {
-				t.Errorf("episode %d media request failed: %T", i+1, err)
+				t.Errorf("episode %d media request failed: %T", ep.Index, err)
 				continue
 			}
 			n, err := io.CopyN(io.Discard, resp.Body, 1024)
 			resp.Body.Close()
 			if err != nil || (resp.StatusCode != 200 && resp.StatusCode != 206) {
-				t.Errorf("episode %d media HTTP %d bytes=%d", i+1, resp.StatusCode, n)
+				t.Errorf("episode %d media HTTP %d bytes=%d", ep.Index, resp.StatusCode, n)
 				continue
 			}
 		}
 		success++
-		t.Logf("episode %d ok streams=%d", i+1, len(pb.Streams))
+		t.Logf("episode %d ok streams=%d", ep.Index, len(pb.Streams))
 	}
 	t.Logf("success=%d/10 requests=%d device changes=%d", success, tr.calls, changes)
 }

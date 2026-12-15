@@ -81,16 +81,16 @@ func TestResolvePlaybackFallsBackToVideoTabOnEmpty200(t *testing.T) {
 		case strings.Contains(r.URL.Path, "device_register"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"device_id":7100000000000001,"install_id":7200000000000001,"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`))
-		case r.URL.Path == defaultV5PlayerPath:
+		case r.URL.Path == defaultV5PlayerPath, r.URL.Path == defaultV5Path:
 			mu.Lock()
-			routeHits = append(routeHits, "v5_player")
+			routeHits = append(routeHits, r.URL.Path)
 			mu.Unlock()
 			w.Header().Set("X-Tt-Logid", "log-v5-empty-200")
 			w.Header().Set("Server-Timing", "inner;dur=12")
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == defaultVideoTabPath:
 			mu.Lock()
-			routeHits = append(routeHits, "video_tab")
+			routeHits = append(routeHits, r.URL.Path)
 			vtMethod = r.Method
 			vtQuery = r.URL.RawQuery
 			vtHeaders = r.Header.Clone()
@@ -136,8 +136,8 @@ func TestResolvePlaybackFallsBackToVideoTabOnEmpty200(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(routeHits, []string{"v5_player", "video_tab"}) {
-		t.Fatalf("routeHits = %v, want [v5_player video_tab]", routeHits)
+	if !slices.Equal(routeHits, []string{defaultV5PlayerPath, defaultV5Path, defaultVideoTabPath}) {
+		t.Fatalf("routeHits = %v, want [v5_player v5 video_tab]", routeHits)
 	}
 	if vtMethod != http.MethodGet {
 		t.Fatalf("video_tab method = %s, want GET", vtMethod)
@@ -198,7 +198,7 @@ func TestResolvePlaybackSkipsRouteWithOnlyUndecodableStreams(t *testing.T) {
 				switch {
 				case strings.Contains(r.URL.Path, "device_register"):
 					_, _ = w.Write([]byte(`{"device_id":7100000000000001,"install_id":7200000000000001,"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`))
-				case r.URL.Path == defaultV5PlayerPath:
+				case r.URL.Path == defaultV5PlayerPath, r.URL.Path == defaultV5Path:
 					if tc.v5Codec == "" {
 						w.WriteHeader(http.StatusOK)
 						return
@@ -257,22 +257,22 @@ func TestResolvePlaybackFallsBackToLegacyWithArgusOnEmpty200(t *testing.T) {
 		case strings.Contains(r.URL.Path, "device_register"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"device_id":7100000000000001,"install_id":7200000000000001,"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`))
-		case r.URL.Path == defaultV5PlayerPath:
+		case r.URL.Path == defaultV5PlayerPath, r.URL.Path == defaultV5Path:
 			mu.Lock()
-			routeHits = append(routeHits, "v5_player")
+			routeHits = append(routeHits, r.URL.Path)
 			mu.Unlock()
 			w.Header().Set("X-Tt-Logid", "log-v5-empty")
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == defaultVideoTabPath:
 			mu.Lock()
-			routeHits = append(routeHits, "video_tab")
+			routeHits = append(routeHits, r.URL.Path)
 			mu.Unlock()
 			w.Header().Set("X-Tt-Logid", "log-vt-empty")
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == defaultLegacyPath:
 			body, _ := io.ReadAll(r.Body)
 			mu.Lock()
-			routeHits = append(routeHits, "legacy")
+			routeHits = append(routeHits, r.URL.Path)
 			legacyHdrs = r.Header.Clone()
 			legacyBody = body
 			legacyQuery = r.URL.RawQuery
@@ -308,8 +308,8 @@ func TestResolvePlaybackFallsBackToLegacyWithArgusOnEmpty200(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(routeHits, []string{"v5_player", "video_tab", "legacy"}) {
-		t.Fatalf("routeHits = %v, want [v5_player video_tab legacy]", routeHits)
+	if !slices.Equal(routeHits, []string{defaultV5PlayerPath, defaultV5Path, defaultVideoTabPath, defaultLegacyPath}) {
+		t.Fatalf("routeHits = %v, want [v5_player v5 video_tab legacy]", routeHits)
 	}
 	if !strings.Contains(legacyQuery, "ts=") || !strings.Contains(legacyQuery, "_rticket=") {
 		t.Fatalf("legacy query missing ts/_rticket: %s", legacyQuery)
@@ -386,7 +386,8 @@ func TestResolvePlaybackRefreshesSignedR2ConfigOnEmpty200(t *testing.T) {
 		case strings.Contains(r.URL.Path, "device_register"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"device_id":7100000000000001,"install_id":7200000000000001,"device_id_str":"7100000000000001","install_id_str":"7200000000000001"}`))
-		case r.URL.Path == defaultV5PlayerPath || r.URL.Path == defaultVideoTabPath || r.URL.Path == defaultLegacyPath:
+		case r.URL.Path == defaultV5PlayerPath, r.URL.Path == defaultVideoTabPath, r.URL.Path == defaultLegacyPath,
+			r.URL.Path == defaultV5Path && r.URL.Query().Get("version_code") != refreshedCfg.VersionCode:
 			mu.Lock()
 			pathsHit = append(pathsHit, r.URL.Path)
 			mu.Unlock()
@@ -451,7 +452,7 @@ func TestResolvePlaybackRefreshesSignedR2ConfigOnEmpty200(t *testing.T) {
 	}
 
 	mu.Lock()
-	wantPaths := []string{defaultV5PlayerPath, defaultVideoTabPath, defaultLegacyPath, defaultV5Path}
+	wantPaths := []string{defaultV5PlayerPath, defaultV5Path, defaultVideoTabPath, defaultLegacyPath, defaultV5Path}
 	if !slices.Equal(pathsHit, wantPaths) {
 		t.Fatalf("pathsHit = %v, want %v", pathsHit, wantPaths)
 	}
@@ -493,6 +494,9 @@ func TestResolvePlaybackGatewayErrorAndClassify(t *testing.T) {
 			w.Header().Set("X-Tt-Logid", "log-v5-gw")
 			w.Header().Set("Server-Timing", "gw;dur=5")
 			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == defaultV5Path:
+			w.Header().Set("X-Tt-Logid", "log-standard-v5-gw")
+			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == defaultVideoTabPath:
 			w.Header().Set("X-Tt-Logid", "log-vt-gw")
 			w.Header().Set("Server-Timing", "gw;dur=6")
@@ -525,12 +529,13 @@ func TestResolvePlaybackGatewayErrorAndClassify(t *testing.T) {
 	if !errors.Is(err, sdk.ErrAnonymousLimited) {
 		t.Fatalf("errors.Is(err, sdk.ErrAnonymousLimited) = false, want true")
 	}
-	if gw.EpisodeID != epID || len(gw.Attempts) != 3 {
-		t.Fatalf("gateway error = %+v, want 3 attempts for %s", gw, epID)
+	if gw.EpisodeID != epID || len(gw.Attempts) != 4 {
+		t.Fatalf("gateway error = %+v, want 4 attempts for %s", gw, epID)
 	}
 	if gw.Attempts[0].Route != RouteV5Player || gw.Attempts[0].LogID != "log-v5-gw" || gw.Attempts[0].ServerTiming != "gw;dur=5" ||
-		gw.Attempts[1].Route != RouteVideoTab || gw.Attempts[1].LogID != "log-vt-gw" ||
-		gw.Attempts[2].Route != RouteLegacy || gw.Attempts[2].LogID != "log-legacy-gw" || gw.Attempts[2].BodyLen != 0 || gw.Attempts[2].HTTPStatus != http.StatusOK {
+		gw.Attempts[1].Route != RouteV5 || gw.Attempts[1].LogID != "log-standard-v5-gw" ||
+		gw.Attempts[2].Route != RouteVideoTab || gw.Attempts[2].LogID != "log-vt-gw" ||
+		gw.Attempts[3].Route != RouteLegacy || gw.Attempts[3].LogID != "log-legacy-gw" || gw.Attempts[3].BodyLen != 0 || gw.Attempts[3].HTTPStatus != http.StatusOK {
 		t.Fatalf("unexpected gateway attempts: %+v", gw.Attempts)
 	}
 	if gw.LastLogID() != "log-legacy-gw" {
