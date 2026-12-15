@@ -1600,6 +1600,58 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 	}
 }
 
+func TestBiliMovieRedirectPlaysChineseEdition(t *testing.T) {
+	const epID, cid = 8709645, 44305089213
+	v := bili.Video{BVID: "BV1gnCizmEBU", Title: "【波斯王子：时之刃】中文版"}
+	svc := &stubBiliService{
+		detailFn: func(context.Context, string) (bili.VideoDetail, error) {
+			return bili.VideoDetail{Video: bili.Video{BVID: v.BVID, EPID: epID, CID: cid}}, nil
+		},
+		pgcDetailFn: func(_ context.Context, _, ep int64) (bili.PGCSeason, error) {
+			if ep != epID {
+				t.Errorf("season lookup ep%d", ep)
+			}
+			return bili.PGCSeason{SeasonID: 373526, Episodes: []bili.PGCEpisode{
+				{EPID: 8709643, CID: 44305089102, Title: "原版"},
+				{EPID: epID, CID: cid, Title: "中文版", BVID: v.BVID},
+			}}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	a.biliOpenVideo(v)
+	bp := a.bili.player
+	waitUntil(t, a, tt, "movie opened", func() bool { return bp.pl.vp != nil || bp.errMsg != "" })
+	if bp.pgc == nil || bp.pgcEpIdx != 1 || bp.pb.CID != cid || bp.pb.URL != "https://cdn.example/pgc.mp4" {
+		t.Fatalf("episode index %d, cid %d, error %q", bp.pgcEpIdx, bp.pb.CID, bp.errMsg)
+	}
+}
+
+func TestBiliMovieRetryIgnoresArchiveCID(t *testing.T) {
+	var calls atomic.Int32
+	svc := &stubBiliService{
+		detailFn: func(context.Context, string) (bili.VideoDetail, error) {
+			return bili.VideoDetail{Video: bili.Video{EPID: 42}}, nil
+		},
+		pgcDetailFn: func(context.Context, int64, int64) (bili.PGCSeason, error) {
+			if calls.Add(1) == 1 {
+				return bili.PGCSeason{}, errors.New("剧集加载失败")
+			}
+			return bili.PGCSeason{Episodes: []bili.PGCEpisode{{EPID: 42, CID: 99}}}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	a.switchMode(modeBili)
+	a.biliOpenVideo(bili.Video{BVID: "BV1gnCizmEBU", CID: 11})
+	bp := a.bili.player
+	waitUntil(t, a, tt, "episode retry", func() bool { return tt.HasText("剧集加载失败") })
+	click(t, tt, "重试")
+	waitUntil(t, a, tt, "episode playing", func() bool { return bp.pl.vp != nil })
+	if bp.pb.CID != 99 || calls.Load() != 2 {
+		t.Fatalf("retry played cid%d after %d lookups", bp.pb.CID, calls.Load())
+	}
+}
+
 func TestBiliDASHCoreMediaFallbackAndQualityRetention(t *testing.T) {
 	t.Parallel()
 	svc := &stubBiliService{
