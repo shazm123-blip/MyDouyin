@@ -540,8 +540,8 @@ func TestResolvePlaybackGatewayErrorAndClassify(t *testing.T) {
 	if _, err2 := c.ResolvePlayback(context.Background(), epID); !errors.Is(err2, sdk.ErrAnonymousLimited) {
 		t.Fatalf("second ResolvePlayback err = %v, want ErrAnonymousLimited", err2)
 	}
-	if got := registerHits.Load(); got != 1 {
-		t.Fatalf("device_register hit %d times across empty 200s, want at most 1", got)
+	if got := registerHits.Load(); got != 2 {
+		t.Fatalf("device_register hit %d times across empty 200s, want initial registration and one recovery", got)
 	}
 
 	info := ClassifyError(err)
