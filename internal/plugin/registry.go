@@ -100,6 +100,7 @@ func (b *BaseInstance) Close() error {
 
 type builtinBundle struct {
 	manifest Manifest
+	fsys     fs.FS
 	compiled *compiledPlugin
 }
 
@@ -137,14 +138,9 @@ func loadBuiltinPlugins() ([]builtinBundle, error) {
 				builtinInitErr = fmt.Errorf("plugin builtin/%s: %w", de.Name(), err)
 				return
 			}
-			cp, err := compilePluginFS(m, sub)
-			if err != nil {
-				builtinInitErr = fmt.Errorf("plugin builtin/%s: %w", de.Name(), err)
-				return
-			}
 			builtinPlugins = append(builtinPlugins, builtinBundle{
 				manifest: m,
-				compiled: cp,
+				fsys:     sub,
 			})
 		}
 	})
@@ -279,9 +275,24 @@ func (r *Registry) Reload() error {
 			continue
 		}
 		builtinVersions[b.manifest.ID] = strings.TrimSpace(b.manifest.Version)
-		cp := b.compiled
+		bundle := b
+		var (
+			compileOnce sync.Once
+			compiled    *compiledPlugin
+			compileErr  error
+		)
 		add(b.manifest, func(m Manifest, cfg RuntimeConfig, h *HistoryStore) (Instance, error) {
-			return newScriptInstance(m, cfg, h, cp)
+			compileOnce.Do(func() {
+				if bundle.compiled != nil {
+					compiled = bundle.compiled
+					return
+				}
+				compiled, compileErr = compilePluginFS(m, bundle.fsys)
+			})
+			if compileErr != nil {
+				return nil, compileErr
+			}
+			return newScriptInstance(m, cfg, h, compiled)
 		})
 	}
 

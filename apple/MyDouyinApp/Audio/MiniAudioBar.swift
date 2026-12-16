@@ -133,7 +133,7 @@ public struct MenuBarAudioPopover: View {
                     Spacer()
                 }
 
-                ProgressView(value: store.audioEngine.durationSec > 0 ? min(1, store.audioEngine.currentTimeSec / store.audioEngine.durationSec) : 0)
+                MenuBarAudioProgress(engine: store.audioEngine)
 
                 HStack {
                     Button { store.audioEngine.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
@@ -188,6 +188,14 @@ public struct MenuBarAudioPopover: View {
         }
         .padding(16)
         .frame(width: 290)
+    }
+}
+
+private struct MenuBarAudioProgress: View {
+    let engine: AudioPlaybackEngine
+
+    var body: some View {
+        ProgressView(value: engine.durationSec > 0 ? min(1, engine.currentTimeSec / engine.durationSec) : 0)
     }
 }
 #endif

@@ -28,8 +28,20 @@ public actor ImagePipeline {
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
 
     public init() {
-        let cfg = CoreClient.loopbackConfiguration(.ephemeral)
+        let cfg = CoreClient.loopbackConfiguration(.default)
         cfg.timeoutIntervalForRequest = 20
+        cfg.requestCachePolicy = .useProtocolCachePolicy
+        let cachesDir = (try? FileManager.default.url(
+            for: .cachesDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ))?.appending(path: "MyDouyinCovers", directoryHint: .isDirectory)
+        cfg.urlCache = URLCache(
+            memoryCapacity: 4 * 1024 * 1024,
+            diskCapacity: 50 * 1024 * 1024,
+            directory: cachesDir
+        )
         self.session = URLSession(configuration: cfg)
     }
 

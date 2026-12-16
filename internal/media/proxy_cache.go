@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"sync"
 )
@@ -17,7 +18,29 @@ const (
 	vodCacheHoleScanMax int64 = 64        // scan up to 64 chunks (16 MiB) for next cached chunk
 )
 
-var defaultVODCache = newVODCachePool(vodGlobalCacheLimit, vodRouteCacheLimit, vodCacheChunkSize)
+var defaultVODCache = newDefaultVODCachePool()
+
+func newDefaultVODCachePool() *vodCachePool {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return newVODCachePool(16<<20, 8<<20, vodCacheChunkSize)
+	}
+	return newVODCachePool(vodGlobalCacheLimit, vodRouteCacheLimit, vodCacheChunkSize)
+}
+
+// TrimCaches evicts all buffered VOD proxy chunks and drops idle upstream
+// proxy connections to return memory promptly under mobile/TV memory pressure.
+func TrimCaches() {
+	defaultVODCache.clearAll()
+	DropIdleConnections()
+}
+
+func (p *vodCachePool) clearAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for p.lruTail != nil {
+		p.evictLocked(p.lruTail)
+	}
+}
 
 type vodCachePool struct {
 	mu        sync.Mutex

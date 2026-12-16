@@ -298,7 +298,7 @@ return function(nVal) {
 		return fmt.Errorf("编译 base.js 签名器失败：%w", err)
 	}
 	// Closure Library installs Symbol.dispose on the player's own builtins.
-	rt := moejs.NewRuntime(moejs.Options{MutableIntrinsics: true})
+	rt := moejs.NewRuntime(moejs.Options{MutableIntrinsics: true, MemoryLimit: 32 << 20})
 	var fn moejs.Value
 	err = rt.RunContext(ctx, func(rt *moejs.Runtime) error {
 		var err error
@@ -313,6 +313,19 @@ return function(nVal) {
 		w.svc.SetSigning(jsURL, sts)
 	}
 	return nil
+}
+
+func (w *ytLocalSigner) trim() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.player.rt != nil {
+		w.player.rt.ClearInterrupt()
+		w.player.rt.ReleaseCallData()
+	}
+	w.player = ytNPlayer{}
+	w.mu.Unlock()
 }
 
 // attestLocked readies window.__ytMintPo unless its token is still good:

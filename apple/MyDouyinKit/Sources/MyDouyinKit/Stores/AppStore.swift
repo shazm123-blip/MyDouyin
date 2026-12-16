@@ -74,8 +74,11 @@ public final class AppStore {
     private var pendingHandoffPayload: HandoffPayload?
     private var hasDirtySyncState: Bool = false
     private var lastWebDAVUploadAt: Date = .distantPast
+    private var feedLRUOrder: [String] = []
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
+    private static let maxCachedFeeds = 8
+    private static let maxItemsPerFeed = 300
 
     public init() {
         if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
@@ -124,7 +127,9 @@ public final class AppStore {
         offlineBooks = await books
 
         startEventStream(client: coreClient)
-        await silentWebDAVRestoreIfConfigured()
+        Task { [weak self] in
+            await self?.silentWebDAVRestoreIfConfigured()
+        }
 
         if let pendingURL = pendingDeepLinkURL {
             pendingDeepLinkURL = nil
@@ -196,6 +201,7 @@ public final class AppStore {
                 if self.activeVideoSession == nil {
                     self.videoEngine.teardown()
                 }
+                self.evictInactiveFeeds()
             }
         }
     }
@@ -281,6 +287,7 @@ public final class AppStore {
             let filters = activeFiltersByFeed[key] ?? [:]
             let page = try await client.feed(mode: mode, channel: channel, filter: filters)
             feedByModeChannel[key] = page
+            touchFeedLRU(key)
         } catch {
             showToast(error.localizedDescription)
         }
@@ -303,11 +310,35 @@ public final class AppStore {
             for item in next.items where seen.insert(item.stableKey).inserted {
                 merged.items.append(item)
             }
+            if merged.items.count > Self.maxItemsPerFeed {
+                merged.items.removeFirst(merged.items.count - Self.maxItemsPerFeed)
+            }
             merged.nextCursor = next.nextCursor
             merged.hasMore = next.hasMore
             feedByModeChannel[key] = merged
+            touchFeedLRU(key)
         } catch {
             showToast(error.localizedDescription)
+        }
+    }
+
+    private func touchFeedLRU(_ key: String) {
+        feedLRUOrder.removeAll { $0 == key }
+        feedLRUOrder.append(key)
+        while feedByModeChannel.count > Self.maxCachedFeeds, let oldest = feedLRUOrder.first {
+            feedLRUOrder.removeFirst()
+            if oldest != key {
+                feedByModeChannel.removeValue(forKey: oldest)
+            }
+        }
+    }
+
+    private func evictInactiveFeeds() {
+        let activeKeys = Set(activeChannelByMode.map { feedKey(mode: $0.key, channel: $0.value) })
+        let removable = feedByModeChannel.keys.filter { !activeKeys.contains($0) }
+        for k in removable {
+            feedByModeChannel.removeValue(forKey: k)
+            feedLRUOrder.removeAll { $0 == k }
         }
     }
 
@@ -467,7 +498,9 @@ public final class AppStore {
             )
             let session = try await client.play(request: req)
             if previousSession?.sessionId != session.sessionId {
-                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                Task { [weak self] in
+                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                }
             }
             activeVideoSession = session
             await videoEngine.load(
@@ -517,7 +550,9 @@ public final class AppStore {
             )
             let session = try await client.play(request: req)
             if previousSession?.sessionId != session.sessionId {
-                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                Task { [weak self] in
+                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                }
             }
             let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
             await audioEngine.load(session: session, client: client, albumRule: rule)
@@ -645,15 +680,24 @@ public final class AppStore {
         guard !slice.isEmpty else { return }
         showToast("开始缓存 \(slice.count) 章到本地…")
         var cachedCount = 0
+        var savedAny = false
+        var lastTitle = book.title
+        var lastTotal = chapters.count
         for ep in slice {
             if let existing = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: ep.id), !existing.paragraphs.isEmpty {
                 cachedCount += 1
                 continue
             }
             if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
-                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover)
+                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true)
+                if !ch.bookTitle.isEmpty { lastTitle = ch.bookTitle }
+                lastTotal = max(lastTotal, ch.total)
+                savedAny = true
                 cachedCount += 1
             }
+        }
+        if savedAny {
+            await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
         }
         offlineBooks = await OfflineBookCache.shared.listBooks()
         showToast("已离线缓存《\(book.title)》\(cachedCount) 章")
@@ -663,9 +707,12 @@ public final class AppStore {
 
     public func refreshAuthAndSettings() async {
         guard let client else { return }
-        if let a = try? await client.authStatus() { authStatus = a }
-        if let s = try? await client.settings() { coreSettings = s }
-        if let w = try? await client.webdav() { webdavView = w }
+        async let a = try? client.authStatus()
+        async let s = try? client.settings()
+        async let w = try? client.webdav()
+        if let loadedAuth = await a { authStatus = loadedAuth }
+        if let loadedSettings = await s { coreSettings = loadedSettings }
+        if let loadedDAV = await w { webdavView = loadedDAV }
     }
 
     public func syncWebDAVNow(upload: Bool) async {

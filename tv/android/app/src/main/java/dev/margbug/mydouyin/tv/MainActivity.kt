@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.setBackgroundColor(Color.BLACK)
         WatchNextManager.parseDeepLink(intent)?.let(vm::openWatchNext)
         setContent {
-            val keepScreenOn = shouldKeepScreenOn(vm.sleepTimer.state) &&
+            val keepScreenOn = !vm.sleepTimer.isExpired &&
                 isPlayerRemoteState(vm.remote) &&
                 (vm.playback.isPlaying || vm.playback.buffering)
             LaunchedEffect(keepScreenOn) {

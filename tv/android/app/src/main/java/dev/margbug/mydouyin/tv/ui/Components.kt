@@ -513,8 +513,12 @@ fun MediaCardView(
         val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
         val marquee = isTv && focused
         val titleLines = if (isTv) 1 else 2
-        val measurer = rememberTextMeasurer()
-        val title = if (marquee) remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) } else card.title
+        val title = if (marquee) {
+            val measurer = rememberTextMeasurer()
+            remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) }
+        } else {
+            card.title
+        }
         Text(
             title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)

@@ -199,6 +199,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 
 private val SIDE_PANEL = 320.dp
@@ -357,12 +358,16 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     var bullets by remember { mutableStateOf(emptyList<Bullet>()) }
     var now by remember { mutableLongStateOf(0L) }
     val measurer = rememberTextMeasurer(cacheSize = 256)
+    val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }
     LaunchedEffect(session.sessionId, live) {
         while (true) {
             withFrameMillis { }
             val pos = if (live) SystemClock.uptimeMillis() else pb.positionMs()
             now = pos
             bullets = pb.danmaku.tick(pos)
+            if (!live && !pb.isPlaying) {
+                snapshotFlow { pb.isPlaying }.first { it }
+            }
         }
     }
     val baseSp = 22f * settings.danmakuFontScale
@@ -376,7 +381,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
                     color = Color(b.color).copy(alpha = settings.danmakuOpacity),
                     fontSize = (baseSp * (b.size / 25f).coerceIn(0.7f, 1.6f)).sp,
                     fontWeight = FontWeight.Medium,
-                    shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f),
+                    shadow = bulletShadow,
                 ),
             )
             val w = layout.size.width.toFloat()
@@ -395,10 +400,11 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     val cues = pb.cues ?: return
     if (!settings.subtitlesEnabled) return
     var lines by remember { mutableStateOf(emptyList<String>()) }
+    val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
     LaunchedEffect(cues, settings.subtitlesBilingual) {
         while (true) {
             lines = cues.linesAt((pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L), settings.subtitlesBilingual)
-            delay(100)
+            delay(if (pb.isPlaying) 150L else 500L)
         }
     }
     if (lines.isEmpty()) return
@@ -411,7 +417,7 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
                     fontSize = (if (i == 0) 24f else 18f).times(settings.subtitleFontScale).sp,
                     color = if (i == 0) Color.White else Color(0xFFE5E5EA),
                     fontWeight = FontWeight.Medium,
-                    shadow = Shadow(Color.Black, Offset(2f, 2f), 4f),
+                    shadow = subtitleShadow,
                 ),
             )
         }
@@ -484,7 +490,7 @@ private fun Modifier.playerWheel(vm: AppViewModel, blocked: () -> Boolean): Modi
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent()
-                if (event.type != PointerEventType.Scroll || isBlocked() || vm.sleepTimer.state.isExpired) continue
+                if (event.type != PointerEventType.Scroll || isBlocked() || vm.sleepTimer.isExpired) continue
                 val playing = when (val state = vm.remote) {
                     is RemoteState.ShortFeed -> state.phase == ShortPhase.FEED_PLAYING
                     is RemoteState.LongPlayer -> state.phase == LongPhase.Playing
@@ -540,7 +546,7 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val audio = audioStageInfo(session, vm.playOrigin, vm.sessionCoverUrl(session), pb.isPlaying, pb.buffering)
     val root = remember { FocusRequester() }
     val phase = state.phase
-    val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.state.isExpired
+    val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.isExpired
     // Where a pointer holds the seek bar, which keeps the chrome up until it lets go (#365).
     var pointerSeekMs by remember { mutableStateOf<Long?>(null) }
     BoxWithConstraints(
@@ -1495,7 +1501,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val docked = state.phase == ShortPhase.ACTION_DOCK
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
     val options = state.phase == ShortPhase.OPTIONS && session != null
-    val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.state.isExpired
+    val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.isExpired
     val splitHongguo = session?.source == Mode.HONGGUO && vm.cinemaPrefs.hongguoSplitLayout && !cleanScreen
     Box(
         Modifier.fillMaxSize().background(Color.Black)
@@ -1513,7 +1519,13 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
             val rawRelated = vm.relatedWorks?.valueOrNull.orEmpty()
             val relatedCount = if (session?.source == Mode.HONGGUO) rawRelated.count { it.isHongguoSameWork } else rawRelated.size
-            val sleepState = vm.sleepTimer.state
+            val sleepState = if (docked || drawer || options) {
+                vm.sleepTimer.state
+            } else if (vm.sleepTimer.isActive) {
+                SleepTimerState.EndOfEpisode
+            } else {
+                SleepTimerState.Off
+            }
             val canOpenCreator = canOpenCreatorPage(session, card)
             val canOpenDetail = canOpenPlayerDetail(session, card)
             val danmakuEnabled = vm.settings.danmakuEnabled

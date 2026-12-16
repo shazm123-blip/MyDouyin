@@ -123,7 +123,7 @@ public final class AudioPlaybackEngine {
             object: item,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
@@ -143,7 +143,7 @@ public final class AudioPlaybackEngine {
         ) { [weak self] note in
             let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             let msg = err?.localizedDescription ?? "音频播放中断"
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
@@ -259,15 +259,19 @@ public final class AudioPlaybackEngine {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if sec.isFinite && sec >= 0 {
-                    self.currentTimeSec = sec
+                    if abs(sec - self.currentTimeSec) >= 0.1 {
+                        self.currentTimeSec = sec
+                    }
                     self.updateActiveTranscript(at: sec)
                 }
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite && dur > 0 {
                     let durationChanged = abs(dur - self.durationSec) > 1.0
-                    self.durationSec = dur
+                    if abs(dur - self.durationSec) > 0.5 {
+                        self.durationSec = dur
+                    }
                     if durationChanged && self.isPlaying {
                         self.updateNowPlaying()
                     }
@@ -289,7 +293,31 @@ public final class AudioPlaybackEngine {
 
     private func updateActiveTranscript(at sec: Double) {
         guard !transcriptCues.isEmpty else { return }
-        activeCueIndex = transcriptCues.lastIndex { $0.startSec <= sec && sec <= $0.endSec }
+        // Binary search last cue with startSec <= sec (cues are sorted by startSec).
+        var lo = 0
+        var hi = transcriptCues.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if transcriptCues[mid].startSec <= sec {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        var found: Int? = nil
+        var idx = lo - 1
+        while idx >= 0 {
+            let cue = transcriptCues[idx]
+            if sec <= cue.endSec {
+                found = idx
+                break
+            }
+            if sec - cue.startSec > 30 { break }
+            idx -= 1
+        }
+        if found != activeCueIndex {
+            activeCueIndex = found
+        }
     }
 
     private func updateNowPlaying() {

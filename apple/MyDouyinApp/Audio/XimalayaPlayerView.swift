@@ -53,36 +53,12 @@ public struct XimalayaPlayerView: View {
                     .padding(.horizontal, 24)
 
                     // Scrubber
-                    VStack(spacing: 6) {
-                        Slider(
-                            value: Binding(
-                                get: { isScrubbing ? scrubTime : engine.currentTimeSec },
-                                set: { scrubTime = $0 }
-                            ),
-                            in: 0...max(engine.durationSec, 1),
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if !editing { engine.seek(to: scrubTime) }
-                            }
-                        )
-                        .tint(AppleMode.ximalaya.accentColor(for: scheme))
-
-                        HStack {
-                            Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if let rem = engine.sleepTimerRemainingSec {
-                                Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.orange)
-                            }
-                            Spacer()
-                            Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    XimalayaTimelineBar(
+                        engine: engine,
+                        tint: AppleMode.ximalaya.accentColor(for: scheme),
+                        isScrubbing: $isScrubbing,
+                        scrubTime: $scrubTime
+                    )
                     .padding(.horizontal, 28)
 
                     // Transport controls
@@ -234,5 +210,45 @@ public struct XimalayaPlayerView: View {
             }
         }
         .frame(minWidth: 380, minHeight: 460)
+    }
+}
+
+private struct XimalayaTimelineBar: View {
+    let engine: AudioPlaybackEngine
+    let tint: Color
+    @Binding var isScrubbing: Bool
+    @Binding var scrubTime: Double
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Slider(
+                value: Binding(
+                    get: { isScrubbing ? scrubTime : engine.currentTimeSec },
+                    set: { scrubTime = $0 }
+                ),
+                in: 0...max(engine.durationSec, 1),
+                onEditingChanged: { editing in
+                    isScrubbing = editing
+                    if !editing { engine.seek(to: scrubTime) }
+                }
+            )
+            .tint(tint)
+
+            HStack {
+                Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let rem = engine.sleepTimerRemainingSec {
+                    Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }

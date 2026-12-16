@@ -27,6 +27,33 @@ public struct FanqieReaderView: View {
     @State private var autoReadTask: Task<Void, Never>?
     @State private var isLoading = true
     @State private var containerSize: CGSize = .zero
+    @State private var paginationTask: Task<Void, Never>?
+
+    private struct ReaderLayoutKey: Equatable {
+        let itemId: String
+        let width: Int
+        let height: Int
+        let fontSize: Double
+        let lineSpacingMultiplier: Double
+        let paragraphSpacing: Double
+        let horizontalMargin: Double
+        let columnMode: ReaderColumnMode
+        let pageTurnMode: ReaderPageTurnMode
+    }
+
+    private func layoutKey(for size: CGSize) -> ReaderLayoutKey {
+        ReaderLayoutKey(
+            itemId: chapter?.itemId ?? "",
+            width: Int(size.width.rounded()),
+            height: Int(size.height.rounded()),
+            fontSize: settings.fontSize,
+            lineSpacingMultiplier: settings.lineSpacingMultiplier,
+            paragraphSpacing: settings.paragraphSpacing,
+            horizontalMargin: settings.horizontalMargin,
+            columnMode: settings.columnMode,
+            pageTurnMode: settings.pageTurnMode
+        )
+    }
 
     public init(book: CoreMediaCard, onClose: @escaping () -> Void) {
         self.book = book
@@ -101,18 +128,31 @@ public struct FanqieReaderView: View {
                         .transition(.opacity)
                 }
             }
-            .onChange(of: geo.size, initial: true) { _, newSize in
-                containerSize = newSize
-                repaginate(for: newSize)
-            }
-            .onChange(of: store.preferences.reader) { _, _ in
-                repaginate(for: containerSize)
+            .onChange(of: layoutKey(for: geo.size), initial: true) { _, _ in
+                containerSize = geo.size
+                repaginate(for: geo.size)
             }
         }
         .preferredColorScheme(theme.isDark ? .dark : .light)
-        .sheet(isPresented: $showTypographySheet) { typographySheet }
+        .sheet(isPresented: $showTypographySheet) {
+            typographySheet
+                .task {
+                    guard officialTones.isEmpty, let client = store.client else { return }
+                    if let toneResp = try? await client.fanqieAudioTones(bookId: book.id) {
+                        officialTones = toneResp.tones
+                    }
+                }
+        }
         .sheet(isPresented: $showTOCSheet) { tocSheet }
-        .sheet(isPresented: $showCommentsSheet) { commentsSheet }
+        .sheet(isPresented: $showCommentsSheet) {
+            commentsSheet
+                .task {
+                    guard chapterComments.isEmpty, let client = store.client else { return }
+                    if let page = try? await client.comments(mode: .fanqie, id: book.id) {
+                        chapterComments = page.items
+                    }
+                }
+        }
         .task(id: book.id) {
             let initial = store.activeReaderInitialItemID
             store.activeReaderInitialItemID = ""
@@ -130,6 +170,7 @@ public struct FanqieReaderView: View {
         }
         .onDisappear {
             autoReadTask?.cancel()
+            paginationTask?.cancel()
             Task { await persistProgress() }
         }
         .focusable()
@@ -564,22 +605,43 @@ public struct FanqieReaderView: View {
         }
     }
 
-    private func repaginate(for size: CGSize) {
+    private func repaginate(for size: CGSize, landAtEnd: Bool = false, targetParagraph: Int? = nil) {
+        paginationTask?.cancel()
+        guard settings.pageTurnMode != .verticalScroll else { return }
         guard let chapter, size.width >= 100, size.height >= 160 else { return }
         let dual = isDualColumn(for: size.width)
         let horizontalPad = settings.horizontalMargin * 2 + (dual ? 37 : 0)
         let colWidth = dual ? (size.width - horizontalPad) / 2.0 : (size.width - horizontalPad)
         let colHeight = max(120, size.height - 80)
+        let title = chapter.title
+        let paragraphs = chapter.paragraphs
+        let itemId = chapter.itemId
+        let fontSize = settings.fontSize
+        let lineSpacing = settings.lineSpacingMultiplier
+        let paraSpacing = settings.paragraphSpacing
+        let pageSize = CGSize(width: colWidth, height: colHeight)
 
-        pages = CoreTextPaginator.paginate(
-            chapterTitle: chapter.title,
-            paragraphs: chapter.paragraphs,
-            pageSize: CGSize(width: colWidth, height: colHeight),
-            fontSize: settings.fontSize,
-            lineSpacingMultiplier: settings.lineSpacingMultiplier,
-            paragraphSpacing: settings.paragraphSpacing
-        )
-        currentPageIndex = min(currentPageIndex, max(0, pages.count - 1))
+        paginationTask = Task {
+            let computed = await Task.detached(priority: .userInitiated) {
+                CoreTextPaginator.paginate(
+                    chapterTitle: title,
+                    paragraphs: paragraphs,
+                    pageSize: pageSize,
+                    fontSize: fontSize,
+                    lineSpacingMultiplier: lineSpacing,
+                    paragraphSpacing: paraSpacing
+                )
+            }.value
+            guard !Task.isCancelled, self.chapter?.itemId == itemId else { return }
+            self.pages = computed
+            if landAtEnd {
+                self.currentPageIndex = max(0, computed.count - 1)
+            } else if let targetParagraph {
+                self.currentPageIndex = self.pageIndex(forParagraph: targetParagraph)
+            } else {
+                self.currentPageIndex = min(self.currentPageIndex, max(0, computed.count - 1))
+            }
+        }
     }
 
     private func turnPage(forward: Bool, step: Int = 1) {
@@ -631,17 +693,14 @@ public struct FanqieReaderView: View {
     }
 
     private func loadBookAndChapter(itemID: String) async {
+        async let chapterTask: Void = loadChapter(itemID: itemID)
         if let client = store.client {
             async let detTask = try? client.detail(card: book)
-            async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
             if let det = await detTask {
                 toc = det.routes.first?.episodes ?? []
             }
-            if let toneResp = await tonesTask {
-                officialTones = toneResp.tones
-            }
         }
-        await loadChapter(itemID: itemID)
+        await chapterTask
     }
 
     private func loadChapter(itemID: String, landAtEnd: Bool = false) async {
@@ -651,12 +710,7 @@ public struct FanqieReaderView: View {
         // 1) Try local offline cache first for instant zero-network reading!
         if !itemID.isEmpty, let cached = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: itemID) {
             chapter = cached
-            repaginate(for: containerSize)
-            if landAtEnd {
-                currentPageIndex = max(0, pages.count - 1)
-            } else {
-                currentPageIndex = pageIndex(forParagraph: cached.paragraph)
-            }
+            repaginate(for: containerSize, landAtEnd: landAtEnd, targetParagraph: landAtEnd ? nil : cached.paragraph)
             return
         }
 
@@ -664,17 +718,9 @@ public struct FanqieReaderView: View {
         do {
             let loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
             chapter = loaded
-            repaginate(for: containerSize)
-            if landAtEnd {
-                currentPageIndex = max(0, pages.count - 1)
-            } else {
-                currentPageIndex = pageIndex(forParagraph: loaded.paragraph)
-            }
+            repaginate(for: containerSize, landAtEnd: landAtEnd, targetParagraph: landAtEnd ? nil : loaded.paragraph)
             if !loaded.paragraphs.isEmpty {
                 await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
-            }
-            if let page = try? await client.comments(mode: .fanqie, id: book.id) {
-                chapterComments = page.items
             }
         } catch {
             store.showToast(error.localizedDescription)

@@ -219,10 +219,17 @@ func (c *Core) modeInfo(ctx context.Context, m Mode) ModeInfo {
 
 func (c *Core) listModes(r *http.Request) (any, error) {
 	all := c.allModes()
-	out := make([]ModeInfo, 0, len(all))
-	for _, m := range all {
-		out = append(out, c.modeInfo(r.Context(), m))
+	out := make([]ModeInfo, len(all))
+	var wg sync.WaitGroup
+	ctx := r.Context()
+	for i, m := range all {
+		wg.Add(1)
+		go func(idx int, mode Mode) {
+			defer wg.Done()
+			out[idx] = c.modeInfo(ctx, mode)
+		}(i, m)
 	}
+	wg.Wait()
 	return map[string]any{"modes": out}, nil
 }
 
@@ -897,13 +904,23 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 }
 
 func (c *Core) authStatus(r *http.Request) (any, error) {
-	out := map[Mode]AuthState{}
-	for _, m := range c.allModes() {
-		if a := c.signInMode(m); a != nil {
-			out[m] = a.Auth(r.Context())
-		} else {
-			out[m] = AuthState{}
-		}
+	all := c.allModes()
+	states := make([]AuthState, len(all))
+	var wg sync.WaitGroup
+	ctx := r.Context()
+	for i, m := range all {
+		wg.Add(1)
+		go func(idx int, mode Mode) {
+			defer wg.Done()
+			if a := c.signInMode(mode); a != nil {
+				states[idx] = a.Auth(ctx)
+			}
+		}(i, m)
+	}
+	wg.Wait()
+	out := make(map[Mode]AuthState, len(all))
+	for i, m := range all {
+		out[m] = states[i]
 	}
 	return map[string]any{"modes": out}, nil
 }

@@ -1011,6 +1011,8 @@ class PlaybackController(
 
     internal var hongguoReport: Job? = null
         private set
+    private var lastWatchNextSyncMs = 0L
+    private var lastWatchNextKey = ""
 
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
         val s = session ?: return
@@ -1048,11 +1050,21 @@ class PlaybackController(
         )
         // Keep a periodic report from landing after a later seek, switch or close.
         val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
+        val watchNextKey = "${s.source.id}:${s.id}:${report.episodeIndex}"
+        val nowMs = SystemClock.elapsedRealtime()
+        val syncWatchNext = finished || flush || watchNextKey != lastWatchNextKey ||
+            (nowMs - lastWatchNextSyncMs) >= WATCH_NEXT_SYNC_INTERVAL_MS
+        if (syncWatchNext) {
+            lastWatchNextSyncMs = nowMs
+            lastWatchNextKey = watchNextKey
+        }
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
-            val poster = WatchNextManager.sanitizePosterUri(card.cover)
-            WatchNextManager.sync(context, report, poster)
+            if (syncWatchNext) {
+                val poster = WatchNextManager.sanitizePosterUri(card.cover)
+                WatchNextManager.sync(context, report, poster)
+            }
         }
         if (s.source == Mode.HONGGUO) hongguoReport = saved
     }
@@ -1068,6 +1080,7 @@ class PlaybackController(
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
+        private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES

@@ -18,6 +18,8 @@ public final class VideoPlaybackEngine {
     public private(set) var activeSubtitle: SubtitleCue?
     public private(set) var selectedSubtitleID: String = ""
     public private(set) var danmakuEngine = DanmakuEngine()
+    public private(set) var currentDanmakuSegment: Int = 0
+    public private(set) var currentChapter: CoreChapter?
     public private(set) var sleepTimerRemainingSec: Int? = nil
     public private(set) var errorMessage: String?
 
@@ -86,6 +88,7 @@ public final class VideoPlaybackEngine {
         self.durationSec = Double(max(session.durationSec, 0))
         let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
         self.currentTimeSec = Double(max(effectiveStart, 0))
+        self.syncTimeDerivedState(at: self.currentTimeSec)
         self.playbackRate = defaultSpeed
         self.errorMessage = nil
 
@@ -134,7 +137,7 @@ public final class VideoPlaybackEngine {
             object: item,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
@@ -154,7 +157,7 @@ public final class VideoPlaybackEngine {
         ) { [weak self] note in
             let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             let msg = err?.localizedDescription ?? "视频播放中断"
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
@@ -166,7 +169,8 @@ public final class VideoPlaybackEngine {
 
         if effectiveStart > 0 {
             let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
-            await player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+            let tol = CMTime(seconds: 1.0, preferredTimescale: 600)
+            await player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol)
         }
         play()
 
@@ -199,7 +203,11 @@ public final class VideoPlaybackEngine {
         currentTimeSec = clamped
         let cm = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: cm, toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
-        activeSubtitle = subtitleEngine.activeCue(at: clamped)
+        let nextCue = subtitleEngine.activeCue(at: clamped)
+        if nextCue != activeSubtitle {
+            activeSubtitle = nextCue
+        }
+        syncTimeDerivedState(at: clamped)
     }
 
     public func skip(by deltaSeconds: Double) {
@@ -225,11 +233,6 @@ public final class VideoPlaybackEngine {
             subtitleEngine = SubtitleEngine.parse(raw)
             activeSubtitle = subtitleEngine.activeCue(at: currentTimeSec)
         }
-    }
-
-    /// 0-based 6-minute danmaku segment index matching Go Core's `adaptDanmakuSeg`.
-    public var currentDanmakuSegment: Int {
-        max(0, Int(currentTimeSec / 360.0))
     }
 
     public func loadDanmakuIfNeeded(client: CoreClient, enabled: Bool) async {
@@ -272,10 +275,21 @@ public final class VideoPlaybackEngine {
         }
     }
 
-    public var currentChapter: CoreChapter? {
-        guard let chapters = session?.chapters, !chapters.isEmpty else { return nil }
-        let t = Int(currentTimeSec)
-        return chapters.last { $0.startSec <= t } ?? chapters.first
+    private func syncTimeDerivedState(at sec: Double) {
+        let seg = max(0, Int(sec / 360.0))
+        if seg != currentDanmakuSegment {
+            currentDanmakuSegment = seg
+        }
+        let nextChapter: CoreChapter?
+        if let chapters = session?.chapters, !chapters.isEmpty {
+            let t = Int(sec)
+            nextChapter = chapters.last { $0.startSec <= t } ?? chapters.first
+        } else {
+            nextChapter = nil
+        }
+        if nextChapter != currentChapter {
+            currentChapter = nextChapter
+        }
     }
 
     /// Fully releases the hardware video decoder and buffers.
@@ -292,6 +306,8 @@ public final class VideoPlaybackEngine {
         subtitleEngine = SubtitleEngine()
         activeSubtitle = nil
         danmakuEngine = DanmakuEngine()
+        currentDanmakuSegment = 0
+        currentChapter = nil
         loadedDanmakuSegments.removeAll()
         progressReportCounter = 0
         if !keepSessionMetadata {
@@ -307,18 +323,27 @@ public final class VideoPlaybackEngine {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if sec.isFinite && sec >= 0 {
-                    self.currentTimeSec = sec
-                    self.activeSubtitle = self.subtitleEngine.activeCue(at: sec)
+                    if abs(sec - self.currentTimeSec) >= 0.05 {
+                        self.currentTimeSec = sec
+                    }
+                    let nextCue = self.subtitleEngine.activeCue(at: sec)
+                    if nextCue != self.activeSubtitle {
+                        self.activeSubtitle = nextCue
+                    }
+                    self.syncTimeDerivedState(at: sec)
                 }
                 if let item = self.player.currentItem {
                     let dur = item.duration.seconds
-                    if dur.isFinite && dur > 0 {
+                    if dur.isFinite && dur > 0 && abs(dur - self.durationSec) > 0.25 {
                         self.durationSec = dur
                     }
-                    self.isBuffering = item.isPlaybackBufferEmpty && self.isPlaying
+                    let buffering = item.isPlaybackBufferEmpty && self.isPlaying
+                    if buffering != self.isBuffering {
+                        self.isBuffering = buffering
+                    }
                 }
                 if self.isPlaying && self.session != nil {
                     self.progressReportCounter += 1

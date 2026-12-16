@@ -540,8 +540,9 @@ func (c *Core) snapshotLazyModes() []*lazyMode {
 	return out
 }
 
-// Trim answers Android's onTrimMemory: the modes drop their caches, and the
-// heap goes back to the OS.
+// Trim answers Android's onTrimMemory and Apple's memory warnings: modes drop
+// their caches, inactive play sessions and VOD proxy chunks are released, and
+// the heap goes back to the OS.
 func (c *Core) Trim(level int) {
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
@@ -550,6 +551,26 @@ func (c *Core) Trim(level int) {
 		}
 	}
 	c.profileMu.RUnlock()
+
+	if level >= 10 {
+		var drop []*PlayScope
+		c.mu.Lock()
+		if len(c.sessions) > 1 {
+			drop = append(drop, c.sessions[:len(c.sessions)-1]...)
+			c.sessions = c.sessions[len(c.sessions)-1:]
+		}
+		c.mu.Unlock()
+		for _, s := range drop {
+			s.release()
+		}
+	}
+
+	c.marketMu.Lock()
+	c.market = nil
+	c.marketMu.Unlock()
+
+	media.TrimCaches()
+	imageClient.CloseIdleConnections()
 	debug.FreeOSMemory()
 }
 

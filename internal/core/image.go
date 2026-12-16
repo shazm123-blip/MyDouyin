@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"douyin/internal/netproxy"
@@ -28,7 +29,23 @@ var imageReferer = map[Mode]string{
 
 const maxImageBytes = 12 << 20
 
-var imageProxy netproxy.Resolver
+var (
+	imageProxy      netproxy.Resolver
+	imageProxyMu    sync.Mutex
+	imageProxyLast  string
+	heicTranscodeSm = make(chan struct{}, 2)
+)
+
+func syncImageProxy(raw string) {
+	imageProxyMu.Lock()
+	if raw == imageProxyLast {
+		imageProxyMu.Unlock()
+		return
+	}
+	imageProxyLast = raw
+	imageProxyMu.Unlock()
+	_ = imageProxy.Set(raw)
+}
 
 // imageClient fetches covers the modes leave to the plain fetch, through
 // the TV's overseas proxy for YouTube and TikTok.
@@ -62,7 +79,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	_ = imageProxy.Set(c.env.settings.Get().ProxyURL)
+	syncImageProxy(c.env.settings.Get().ProxyURL)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	ref := imageReferer[m]
@@ -133,16 +150,26 @@ func heicToJPEG(data []byte) []byte {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels {
 		return nil
 	}
+	heicTranscodeSm <- struct{}{}
+	defer func() { <-heicTranscodeSm }()
+
 	img, err := heic.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil
 	}
-	// Decode gives NRGBA; jpeg encodes RGBA without going through At per pixel.
-	b := img.Bounds()
-	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Copy(rgba, image.Point{}, img, b, draw.Src, nil)
+	var src image.Image = img
+	switch img.(type) {
+	case *image.YCbCr, *image.RGBA:
+		// jpeg.Encode already has fast paths for YCbCr and RGBA without allocating a copy.
+	default:
+		// Decode may give NRGBA; copy to RGBA so jpeg avoids At() per pixel.
+		b := img.Bounds()
+		rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+		draw.Copy(rgba, image.Point{}, img, b, draw.Src, nil)
+		src = rgba
+	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: 82}); err != nil {
+	if err := jpeg.Encode(&buf, src, &jpeg.Options{Quality: 82}); err != nil {
 		return nil
 	}
 	return buf.Bytes()

@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.player
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,6 +12,7 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 /** Parsed Google TV Watch Next deep link (`mydouyin://play?source=...&id=...&ep=...`). */
 data class WatchNextLaunch(
@@ -30,6 +32,7 @@ object WatchNextManager {
     private const val MIN_SERIES_WATCHED_SEC = 10
     private const val MIN_REMAINING_SEC = 120
     private const val FINISHED_RATIO = 0.92
+    private val programIdCache = ConcurrentHashMap<String, Long>()
 
     /**
      * Unwraps Go core's ephemeral `http://127.0.0.1:<port>/api/v1/image?url=...&token=...`
@@ -109,11 +112,13 @@ object WatchNextManager {
         val contentId = "${report.source.id}:${report.id}"
         runCatching {
             val resolver = context.contentResolver
-            val existingId = findProgramId(context, contentId)
+            val existingId = programIdCache[contentId]
+                ?: findProgramId(context, contentId)?.also { programIdCache[contentId] = it }
             val totalEps = report.card?.totalEpisodes ?: 0
             if (!shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)) {
                 if (existingId != null) {
                     resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingId), null, null)
+                    programIdCache.remove(contentId)
                 }
                 return
             }
@@ -145,11 +150,20 @@ object WatchNextManager {
             }
             val values = builder.build().toContentValues()
             if (existingId != null) {
-                resolver.update(TvContractCompat.buildWatchNextProgramUri(existingId), values, null, null)
+                val updated = resolver.update(TvContractCompat.buildWatchNextProgramUri(existingId), values, null, null)
+                if (updated <= 0) {
+                    programIdCache.remove(contentId)
+                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
+                        runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
+                    }
+                }
             } else {
-                resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
+                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
+                }
             }
         }.onFailure {
+            programIdCache.remove(contentId)
             Log.d(TAG, "Watch Next sync skipped: ${it.message}")
         }
     }

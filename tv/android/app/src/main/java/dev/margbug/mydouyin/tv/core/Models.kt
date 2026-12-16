@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.core
 
 import androidx.annotation.DrawableRes
+import androidx.compose.runtime.Immutable
 import dev.margbug.mydouyin.tv.R
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.KSerializer
@@ -36,6 +37,7 @@ private val EmptyExtra = JsonObject(emptyMap())
  * Built-in modes carry compiled-in drawable icons; runtime-installed `moejs` plugins
  * have `icon == 0` and fetch metadata/icons dynamically from `/api/v1/modes`.
  */
+@Immutable
 @Serializable(with = Mode.Serializer::class)
 class Mode private constructor(
     val id: String,
@@ -130,6 +132,7 @@ class Mode private constructor(
     }
 }
 
+@Immutable
 @Serializable
 data class ModeInfo(
     val id: Mode,
@@ -161,6 +164,7 @@ enum class Aspect(val ratio: Float) {
 @Serializable
 enum class CoverFormat { @SerialName("auto") AUTO, @SerialName("heic") HEIC }
 
+@Immutable
 @Serializable
 data class MediaCard(
     val source: Mode,
@@ -268,6 +272,7 @@ data class FilterOption(val value: String, val label: String)
 @Serializable
 data class FilterGroup(val key: String, val label: String, val options: List<FilterOption> = emptyList())
 
+@Immutable
 @Serializable
 data class Shelf(
     val id: String,
@@ -278,6 +283,7 @@ data class Shelf(
     val cursor: String = "",
 )
 
+@Immutable
 @Serializable
 data class FeedPage(
     val hero: MediaCard? = null,
@@ -288,6 +294,7 @@ data class FeedPage(
     val hasMore: Boolean = false,
 )
 
+@Immutable
 @Serializable
 data class Episode(
     val index: Int,
@@ -369,6 +376,7 @@ data class PlayRequest(
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
 
+@Immutable
 @Serializable
 data class QualityOption(val id: String, val label: String = id, val active: Boolean = false)
 
@@ -384,6 +392,7 @@ data class RouteOption(
 @Serializable
 enum class SubtitleFormat { @SerialName("vtt") VTT, @SerialName("srt") SRT }
 
+@Immutable
 @Serializable
 data class SubtitleTrack(
     val id: String,
@@ -420,6 +429,7 @@ data class PlayActions(
 @Serializable
 data class Chapter(val title: String, val startSec: Int, val endSec: Int = 0, val cover: String = "")
 
+@Immutable
 @Serializable
 data class PlaySession(
     val sessionId: String,
@@ -780,6 +790,7 @@ enum class TapToPause(val label: String) {
  * TV settings (internal/core Settings). `PUT /api/v1/settings` replaces the whole object, so every
  * field the core has must round-trip here, including ones the TV never edits ([theme], [danmakuBlock]).
  */
+@Immutable
 @Serializable
 data class TvSettings(
     val theme: String = "dark",

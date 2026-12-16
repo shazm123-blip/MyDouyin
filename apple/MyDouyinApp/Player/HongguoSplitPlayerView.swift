@@ -57,9 +57,8 @@ public struct HongguoSplitPlayerView: View {
                                 }
                         )
 
-                    DanmakuCanvasOverlay(
-                        engine: engine.danmakuEngine,
-                        currentTimeSec: engine.currentTimeSec,
+                    LiveDanmakuLayer(
+                        videoEngine: engine,
                         preferences: store.preferences.danmaku
                     )
                     .task(id: "\(session.sessionId)-\(store.preferences.danmaku.enabled)-\(engine.currentDanmakuSegment)") {
@@ -153,28 +152,9 @@ public struct HongguoSplitPlayerView: View {
 
                         Spacer()
 
-                        HStack(spacing: 14) {
-                            Button {
-                                engine.togglePlayPause()
-                            } label: {
-                                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                                    .foregroundStyle(.white)
-                            }
-                            .buttonStyle(.plain)
-
-                            Text(MediaFormatting.duration(Int(engine.currentTimeSec)))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.white)
-
-                            ProgressView(value: engine.durationSec > 0 ? min(1, engine.currentTimeSec / engine.durationSec) : 0)
-                                .tint(.white)
-
-                            Text(MediaFormatting.duration(Int(engine.durationSec)))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(Color.theaterInkSecondary)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 18)
+                        HongguoProgressFooter(engine: engine)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 18)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -357,6 +337,33 @@ public struct HongguoSplitPlayerView: View {
                 }
             }
             .padding(.bottom, 16)
+        }
+    }
+}
+
+private struct HongguoProgressFooter: View {
+    let engine: VideoPlaybackEngine
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                engine.togglePlayPause()
+            } label: {
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Text(MediaFormatting.duration(Int(engine.currentTimeSec)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white)
+
+            ProgressView(value: engine.durationSec > 0 ? min(1, engine.currentTimeSec / engine.durationSec) : 0)
+                .tint(.white)
+
+            Text(MediaFormatting.duration(Int(engine.durationSec)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Color.theaterInkSecondary)
         }
     }
 }

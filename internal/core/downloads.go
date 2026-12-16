@@ -18,7 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 // Offline downloads: a job plays its item the way the TV would, with split
@@ -396,9 +399,12 @@ type dlRun struct {
 }
 
 var downloadClient = &http.Client{Transport: &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+	Proxy:                 func(r *http.Request) (*url.URL, error) { return netproxy.EnvProxy(r.URL) },
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          32,
+	MaxIdleConnsPerHost:   16,
 	ResponseHeaderTimeout: 60 * time.Second,
-	IdleConnTimeout:       30 * time.Second,
+	IdleConnTimeout:       60 * time.Second,
 }}
 
 // get fetches u, or its n bytes from off when n > 0.
@@ -591,13 +597,13 @@ func (r *dlRun) mirror(pls map[string]mediaPlaylist, entry, master string) (dlRe
 			return dlResult{}, err
 		}
 	}
-	err := r.fetchAll(files, func(f hlsFile) (io.Writer, func() error, error) {
+	err := r.fetchAllParallel(files, func(f hlsFile) (io.Writer, func() error, error) {
 		out, err := os.Create(filepath.Join(tmp, f.name))
 		if err != nil {
 			return nil, nil, err
 		}
 		return out, out.Close, nil
-	})
+	}, 4)
 	if err != nil {
 		return dlResult{}, err
 	}
@@ -605,6 +611,86 @@ func (r *dlRun) mirror(pls map[string]mediaPlaylist, entry, master string) (dlRe
 		return dlResult{}, err
 	}
 	return dlResult{file: r.j.Item.JobID + "/hls/" + entry, streamType: "hls"}, nil
+}
+
+// fetchAllParallel downloads independent HLS mirror files concurrently using up
+// to workers goroutines while reporting monotonic completion progress.
+func (r *dlRun) fetchAllParallel(files []hlsFile, open func(hlsFile) (io.Writer, func() error, error), workers int) error {
+	if len(files) <= 1 || workers <= 1 {
+		return r.fetchAll(files, open)
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	defer cancel()
+
+	jobs := make(chan hlsFile, len(files))
+	for _, f := range files {
+		jobs <- f
+	}
+	close(jobs)
+
+	var (
+		wg        sync.WaitGroup
+		errOnce   sync.Once
+		firstErr  error
+		completed atomic.Int64
+		bytesDone atomic.Int64
+	)
+	total := float64(len(files))
+	nWorkers := min(workers, len(files))
+	for range nWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 64<<10)
+			for f := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
+				if err == nil {
+					for k, v := range r.headers {
+						req.Header.Set(k, v)
+					}
+					if f.n > 0 {
+						req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", f.off, f.off+f.n-1))
+					}
+				}
+				var resp *http.Response
+				if err == nil {
+					resp, err = downloadClient.Do(req)
+				}
+				if err == nil && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+					resp.Body.Close()
+					err = fmt.Errorf("下载失败（HTTP %d）", resp.StatusCode)
+				}
+				if err != nil {
+					errOnce.Do(func() { firstErr = err; cancel() })
+					return
+				}
+				w, closeFn, openErr := open(f)
+				if openErr == nil {
+					n, copyErr := io.CopyBuffer(w, resp.Body, buf)
+					if n > 0 {
+						bytesDone.Add(n)
+					}
+					if cerr := closeFn(); copyErr == nil {
+						copyErr = cerr
+					}
+					openErr = copyErr
+				}
+				resp.Body.Close()
+				if openErr != nil {
+					errOnce.Do(func() { firstErr = openErr; cancel() })
+					return
+				}
+				done := completed.Add(1)
+				r.d.progress(r.j, bytesDone.Load(), 0, float64(done)/total)
+			}
+		}()
+	}
+	wg.Wait()
+	r.bytes += bytesDone.Load()
+	return firstErr
 }
 
 // fetchAll saves files one after another into what open gives for each,

@@ -2072,6 +2072,10 @@ func (b *biliMode) Trim() {
 	b.collections.clear()
 	b.seasons.clear()
 	b.danmaku.clear()
+	b.mu.Lock()
+	clear(b.refs)
+	clear(b.lastReport)
+	b.mu.Unlock()
 }
 
 // --- helpers the three adapters share ---
