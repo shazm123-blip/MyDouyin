@@ -109,7 +109,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         teardownStreamPlayer()
         if let sid = activeOfficialSessionId, let client = activeClient {
             activeOfficialSessionId = nil
-            Task { await client.closeSession(sessionId: sid) }
+            Task { try? await client.closePlay(sessionId: sid) }
         }
         isSpeaking = false
         isPaused = false
@@ -141,7 +141,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 let play = try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: toneId)
                 guard !Task.isCancelled, self.isSpeaking else {
                     if !play.sessionId.isEmpty {
-                        await client.closeSession(sessionId: play.sessionId)
+                        try? await client.closePlay(sessionId: play.sessionId)
                     }
                     return
                 }
@@ -194,7 +194,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         teardownStreamPlayer()
         if let sid = activeOfficialSessionId, let client = activeClient {
             activeOfficialSessionId = nil
-            Task { await client.closeSession(sessionId: sid) }
+            Task { try? await client.closePlay(sessionId: sid) }
         }
         fallbackNotice = notice
         activeEngineLabel = "Apple 离线语音（自动回落）"
