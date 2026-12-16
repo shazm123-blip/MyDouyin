@@ -17,7 +17,8 @@ internal class LoudnessAudioProcessor : BaseAudioProcessor() {
     @Volatile var bypassed = false
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
-        if (bypassed) return AudioFormat.NOT_SET
+        // Keep the processor configured for PCM formats so runtime loudness/speed toggles
+        // take effect immediately; Media3 skips all AudioProcessors during bitstream passthrough.
         return when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT -> inputAudioFormat
             else -> AudioFormat.NOT_SET
@@ -39,7 +40,7 @@ internal class LoudnessAudioProcessor : BaseAudioProcessor() {
             output = replaceOutputBuffer(inputBuffer.capacity() + 1)
         }
         when {
-            abs(gain - 1f) < 0.01f -> output.put(inputBuffer)
+            bypassed || abs(gain - 1f) < 0.01f -> output.put(inputBuffer)
             inputAudioFormat.encoding == C.ENCODING_PCM_16BIT -> {
                 while (inputBuffer.hasRemaining()) {
                     val sample = inputBuffer.short * (gain / 32768f)

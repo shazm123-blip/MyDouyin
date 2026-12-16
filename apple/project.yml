@@ -38,8 +38,7 @@ targets:
         PRODUCT_NAME: MyDouyin
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
-        INFOPLIST_KEY_CFBundleDisplayName: MyDouyin
-        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_IDENTITY: "-"
         LD_RUNPATH_SEARCH_PATHS:
@@ -51,12 +50,17 @@ targets:
         CFBundleDisplayName: MyDouyin
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.entertainment
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSUserActivityTypes:
           - dev.margbug.mydouyin.watch
           - dev.margbug.mydouyin.read
           - dev.margbug.mydouyin.listen
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.margbug.mydouyin
+            CFBundleURLSchemes:
+              - mydouyin
 
   MyDouyinMobile:
     type: application
@@ -74,6 +78,7 @@ targets:
         PRODUCT_NAME: MyDouyin
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -84,6 +89,7 @@ targets:
         CFBundleDisplayName: MyDouyin
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
+        NSLocalNetworkUsageDescription: "用于连接局域网内的 WebDAV 服务器（NAS）与本地语音合成（TTS）服务。"
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         UILaunchScreen: {}

@@ -1058,6 +1058,8 @@ func (c *Core) fqAudioStream(r *http.Request) (any, error) {
 	}
 	if created {
 		c.addSession(scope, false)
+	} else if scope.isReleased() {
+		return nil, errScopeReleased
 	}
 	return res, nil
 }

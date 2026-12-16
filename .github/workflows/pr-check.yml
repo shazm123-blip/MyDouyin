@@ -256,14 +256,17 @@ jobs:
             fi
           fi
 
-      - name: Cross-platform go vet (windows, darwin)
+      - name: Cross-platform go vet (windows, darwin, coreheadless)
         run: |
           GOOS=windows GOARCH=amd64 go vet . ./cmd/hevcdiag ./internal/... &
           pid_win=$!
           GOOS=darwin GOARCH=arm64 go vet . ./cmd/hevcdiag ./cmd/hgdiag ./cmd/nativevideo ./cmd/play ./cmd/spike ./internal/... &
           pid_mac=$!
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet -tags coreheadless ./internal/core &
+          pid_apple_core=$!
           wait "$pid_win"
           wait "$pid_mac"
+          wait "$pid_apple_core"
 
   test:
     name: Fast tests & release script check
@@ -308,6 +311,7 @@ jobs:
             ./internal/core \
             ./internal/companion \
             ./internal/dy \
+            ./internal/fq/... \
             ./internal/hg/... \
             ./internal/bili \
             ./internal/yt \

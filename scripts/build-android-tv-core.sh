@@ -27,7 +27,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
-[[ ${#ABIS[@]} -gt 0 ]] || ABIS=(arm64-v8a armeabi-v7a)
+[[ ${#ABIS[@]} -gt 0 ]] || ABIS=(arm64-v8a)
 
 GO="${GO:-$(command -v go || true)}"
 [[ -n "$GO" ]] || GO="$HOME/.local/bin/go"
@@ -42,7 +42,7 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
 	done
 fi
 [[ -d "${ANDROID_NDK_HOME:-}" ]] || { echo "Android NDK not found (set ANDROID_NDK_HOME)" >&2; exit 1; }
-API="${ANDROID_API:-23}"
+API="${ANDROID_API:-28}"
 
 case "$(uname -s)" in
 Darwin) HOST=darwin-x86_64 ;; # the NDK ships one universal macOS toolchain

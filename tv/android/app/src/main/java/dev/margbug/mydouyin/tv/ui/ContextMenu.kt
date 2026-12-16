@@ -380,7 +380,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
             val inHongguoRecent = card.source == Mode.HONGGUO &&
                 focusedCard.feedKey == vm.feedKey(Mode.HONGGUO, "track") &&
                 vm.feeds[focusedCard.feedKey]?.filter?.get("track") == "recent"
-            if ((focusedCard.fromPage == Page.HISTORY || inHongguoRecent) && returnTo == RemoteState.BrowseContent) {
+            if ((focusedCard.fromPage == Page.HISTORY || focusedCard.fromPage == Page.HUB || inHongguoRecent) && returnTo == RemoteState.BrowseContent) {
                 add(
                     ContextMenuAction(
                         id = "remove_history",

@@ -46,7 +46,7 @@ public struct HubHomeView: View {
                                         showModeBadge: true,
                                         onSelect: { onOpenDetail(card) },
                                         onPlayDirect: {
-                                            Task { await store.openCardForPlayback(card) }
+                                            Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                                         },
                                         onRemoveHistory: {
                                             Task { await store.removeHistoryItem(card) }
@@ -151,7 +151,7 @@ public struct HubHomeView: View {
 
                     HStack(spacing: 12) {
                         Button {
-                            Task { await store.openCardForPlayback(card) }
+                            Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                         } label: {
                             Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
                                 .font(.subheadline.weight(.semibold))
@@ -309,7 +309,7 @@ public struct HubHomeView: View {
 
                     ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
                         Button {
-                            let card = CoreMediaCard(source: item.source, id: item.id, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                            let card = CoreMediaCard(source: item.source, id: item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
                             Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                         } label: {
                             HStack(spacing: 10) {

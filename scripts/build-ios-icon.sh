@@ -14,6 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/resources/icon.svg"
+APPLE_OUT="$ROOT/apple/MyDouyinApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-iOS.png"
 OUT="$ROOT/ios/MyDouyin/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -56,6 +57,10 @@ let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
 EOF
 swift "$WORK/flatten.swift" "$WORK/icon.svg.png" "$OUT"
+if [[ -d "$(dirname "$APPLE_OUT")" ]]; then
+	cp "$OUT" "$APPLE_OUT"
+	echo "-> ${APPLE_OUT#"$ROOT/"}"
+fi
 
 sips -g pixelWidth -g pixelHeight -g hasAlpha "$OUT" | tail -3
 echo "-> ${OUT#"$ROOT/"}"

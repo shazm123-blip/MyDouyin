@@ -13,6 +13,8 @@ public struct GlobalSearchView: View {
     @State private var recentQueries: [String] = []
     @State private var hotQueries: [String] = []
     @State private var isSearching: Bool = false
+    @State private var hasSearched: Bool = false
+    @State private var searchTask: Task<Void, Never>?
 
     public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
         self.onOpenDetail = onOpenDetail
@@ -34,11 +36,27 @@ public struct GlobalSearchView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
                     } else if !sections.isEmpty {
-                        ForEach(sections) { section in
-                            if !section.items.isEmpty {
+                        let nonEmpty = sections.filter { !$0.items.isEmpty }
+                        if !nonEmpty.isEmpty {
+                            ForEach(nonEmpty) { section in
                                 searchSectionRow(section)
                             }
+                        } else {
+                            let errors = sections.compactMap { $0.error.isEmpty ? nil : "\($0.label.isEmpty ? $0.source : $0.label)：\($0.error)" }
+                            ContentUnavailableView(
+                                "未找到「\(query)」相关结果",
+                                systemImage: "magnifyingglass",
+                                description: Text(errors.isEmpty ? "可以尝试切换平台或更换关键词" : errors.joined(separator: "\n"))
+                            )
+                            .padding(.top, 60)
                         }
+                    } else if hasSearched && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView(
+                            "未找到「\(query)」相关结果",
+                            systemImage: "magnifyingglass",
+                            description: Text("可以尝试切换平台或更换关键词")
+                        )
+                        .padding(.top, 60)
                     } else {
                         suggestionsView
                     }
@@ -51,10 +69,13 @@ public struct GlobalSearchView: View {
         .navigationTitle("全局搜索")
         .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
         .onSubmit(of: .search) {
-            Task { await performSearch() }
+            triggerSearch()
         }
         .task {
             await loadSuggestions()
+        }
+        .onDisappear {
+            searchTask?.cancel()
         }
     }
 
@@ -63,12 +84,12 @@ public struct GlobalSearchView: View {
             HStack(spacing: 8) {
                 filterPill(title: "全部 5 平台", active: selectedMode == nil, accent: .accentColor) {
                     selectedMode = nil
-                    if !query.isEmpty { Task { await performSearch() } }
+                    if !query.isEmpty { triggerSearch() }
                 }
                 ForEach(AppleMode.allCases) { mode in
                     filterPill(title: mode.displayName, active: selectedMode == mode, accent: mode.accentColor(for: scheme)) {
                         selectedMode = mode
-                        if !query.isEmpty { Task { await performSearch() } }
+                        if !query.isEmpty { triggerSearch() }
                     }
                 }
             }
@@ -199,15 +220,24 @@ public struct GlobalSearchView: View {
         }
     }
 
+    private func triggerSearch() {
+        searchTask?.cancel()
+        searchTask = Task { await performSearch() }
+    }
+
     private func performSearch() async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let client = store.client else { return }
+        let modeSnapshot = selectedMode
         isSearching = true
+        hasSearched = true
         defer { isSearching = false }
         do {
-            let res = try await client.search(query: trimmed, mode: selectedMode)
+            let res = try await client.search(query: trimmed, mode: modeSnapshot)
+            guard !Task.isCancelled else { return }
             sections = res.sections
         } catch {
+            guard !Task.isCancelled else { return }
             store.showToast(error.localizedDescription)
         }
     }

@@ -22,17 +22,55 @@ public final class VideoPlaybackEngine {
     public private(set) var errorMessage: String?
 
     public var onEpisodeFinished: (() -> Void)?
+    public var onPeriodicProgress: (() -> Void)?
 
-    private var timeObserver: Any?
-    private var endObserver: (any NSObjectProtocol)?
+    private final class CleanupBox: @unchecked Sendable {
+        let player: AVPlayer
+        var timeObserver: Any?
+        var endObserver: (any NSObjectProtocol)?
+        var failedObserver: (any NSObjectProtocol)?
+        var statusObservation: NSKeyValueObservation?
+
+        init(player: AVPlayer) {
+            self.player = player
+        }
+
+        func removeItemObservers() {
+            if let obs = endObserver {
+                NotificationCenter.default.removeObserver(obs)
+                endObserver = nil
+            }
+            if let obs = failedObserver {
+                NotificationCenter.default.removeObserver(obs)
+                failedObserver = nil
+            }
+            statusObservation?.invalidate()
+            statusObservation = nil
+        }
+
+        func cleanup() {
+            removeItemObservers()
+            if let obs = timeObserver {
+                player.removeTimeObserver(obs)
+                timeObserver = nil
+            }
+        }
+    }
+
+    private let cleanupBox: CleanupBox
     private var subtitleEngine = SubtitleEngine()
     private var loadedDanmakuSegments: Set<Int> = []
     private var sleepTimerTask: Task<Void, Never>?
     private var progressReportCounter = 0
 
     public init() {
+        self.cleanupBox = CleanupBox(player: player)
         player.automaticallyWaitsToMinimizeStalling = true
         installTimeObserver()
+    }
+
+    deinit {
+        cleanupBox.cleanup()
     }
 
     public func load(
@@ -40,21 +78,17 @@ public final class VideoPlaybackEngine {
         client: CoreClient,
         defaultSpeed: Double,
         preferBilingualSubtitles: Bool,
-        offlineURL: URL? = nil
+        offlineURL: URL? = nil,
+        overrideStartAtSec: Int? = nil
     ) async {
         teardown(keepSessionMetadata: false)
         self.session = session
         self.durationSec = Double(max(session.durationSec, 0))
-        self.currentTimeSec = Double(max(session.resumePositionSec, 0))
+        let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
+        self.currentTimeSec = Double(max(effectiveStart, 0))
         self.playbackRate = defaultSpeed
         self.errorMessage = nil
 
-        AudioSessionCoordinator.shared.onPauseRequested = { [weak self] in
-            self?.pause()
-        }
-        AudioSessionCoordinator.shared.onResumeAfterInterruption = { [weak self] in
-            self?.play()
-        }
         AudioSessionCoordinator.shared.activate(.video)
 
         let mediaURL: URL?
@@ -80,13 +114,30 @@ public final class VideoPlaybackEngine {
         item.preferredForwardBufferDuration = 12
         player.replaceCurrentItem(with: item)
 
-        endObserver = NotificationCenter.default.addObserver(
+        let itemID = ObjectIdentifier(item)
+        cleanupBox.statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            guard observedItem.status == .failed else { return }
+            let observedID = ObjectIdentifier(observedItem)
+            let msg = observedItem.error?.localizedDescription ?? "视频流加载失败"
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let current = self.player.currentItem,
+                      ObjectIdentifier(current) == observedID else { return }
+                self.isPlaying = false
+                self.isBuffering = false
+                self.errorMessage = msg
+            }
+        }
+
+        cleanupBox.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      let current = self.player.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
                 self.isPlaying = false
                 if self.sleepTimerRemainingSec == -1 {
                     self.sleepTimerRemainingSec = nil
@@ -96,9 +147,25 @@ public final class VideoPlaybackEngine {
             }
         }
 
-        let startAt = max(session.resumePositionSec, session.skipIntroSec)
-        if startAt > 0 {
-            let cm = CMTime(seconds: Double(startAt), preferredTimescale: 600)
+        cleanupBox.failedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] note in
+            let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            let msg = err?.localizedDescription ?? "视频播放中断"
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let current = self.player.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
+                self.isPlaying = false
+                self.isBuffering = false
+                self.errorMessage = msg
+            }
+        }
+
+        if effectiveStart > 0 {
+            let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
             await player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
         }
         play()
@@ -160,13 +227,21 @@ public final class VideoPlaybackEngine {
         }
     }
 
+    /// 0-based 6-minute danmaku segment index matching Go Core's `adaptDanmakuSeg`.
+    public var currentDanmakuSegment: Int {
+        max(0, Int(currentTimeSec / 360.0))
+    }
+
     public func loadDanmakuIfNeeded(client: CoreClient, enabled: Bool) async {
         guard enabled, let info = session?.danmaku, info.supported, !info.endpoint.isEmpty else { return }
-        let segment = max(1, Int(currentTimeSec / 360.0) + 1)
+        let segment = currentDanmakuSegment
         guard !loadedDanmakuSegments.contains(segment) else { return }
         loadedDanmakuSegments.insert(segment)
-        if let batch = try? await client.danmaku(endpoint: info.endpoint, segment: segment) {
+        do {
+            let batch = try await client.danmaku(endpoint: info.endpoint, segment: segment)
             danmakuEngine.append(batch)
+        } catch {
+            loadedDanmakuSegments.remove(segment)
         }
     }
 
@@ -208,29 +283,29 @@ public final class VideoPlaybackEngine {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemainingSec = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
+        cleanupBox.removeItemObservers()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        player.volume = 1.0
         isPlaying = false
         isBuffering = false
         subtitleEngine = SubtitleEngine()
         activeSubtitle = nil
         danmakuEngine = DanmakuEngine()
         loadedDanmakuSegments.removeAll()
+        progressReportCounter = 0
         if !keepSessionMetadata {
             session = nil
             currentTimeSec = 0
             durationSec = 0
+            errorMessage = nil
             AudioSessionCoordinator.shared.activate(.idle)
         }
     }
 
     private func installTimeObserver() {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+        cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -245,7 +320,13 @@ public final class VideoPlaybackEngine {
                     }
                     self.isBuffering = item.isPlaybackBufferEmpty && self.isPlaying
                 }
-                self.progressReportCounter += 1
+                if self.isPlaying && self.session != nil {
+                    self.progressReportCounter += 1
+                    if self.progressReportCounter >= 60 {
+                        self.progressReportCounter = 0
+                        self.onPeriodicProgress?()
+                    }
+                }
             }
         }
     }

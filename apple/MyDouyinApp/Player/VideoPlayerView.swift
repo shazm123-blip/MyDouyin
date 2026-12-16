@@ -192,7 +192,7 @@ private struct MacAirPlayPicker: NSViewRepresentable {
 private struct IOSAirPlayPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = .white
+        view.tintColor = .label
         view.activeTintColor = .systemBlue
         return view
     }
@@ -337,7 +337,40 @@ public struct VideoPlayerView: View {
                 // Live gesture feedback overlays (brightness / volume / seek / 2x-3x boost)
                 gestureIndicatorOverlay
 
-                if engine.isBuffering {
+                if let errMsg = engine.errorMessage, !errMsg.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.yellow)
+                        Text("播放失败")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text(errMsg)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 360)
+                        Button("重试") {
+                            let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                            let activeRoute = session.routes.first(where: \.active)?.id ?? ""
+                            let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
+                            let resumeSec = Int(engine.currentTimeSec)
+                            Task {
+                                await store.playVideo(
+                                    card: session.asCard,
+                                    episodeIndex: session.currentEpisodeIndex,
+                                    episodeId: activeEp?.id ?? "",
+                                    routeId: activeRoute,
+                                    quality: activeQuality,
+                                    resumeAtSec: resumeSec > 0 ? resumeSec : nil
+                                )
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(24)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if engine.isBuffering {
                     ProgressView()
                         .controlSize(.large)
                         .tint(.white)
@@ -369,7 +402,7 @@ public struct VideoPlayerView: View {
             }
             #endif
         }
-        .task(id: "\(session.sessionId)-\(store.preferences.danmaku.enabled)") {
+        .task(id: "\(session.sessionId)-\(store.preferences.danmaku.enabled)-\(engine.currentDanmakuSegment)") {
             if let client = store.client {
                 await engine.loadDanmakuIfNeeded(client: client, enabled: store.preferences.danmaku.enabled)
             }
@@ -806,11 +839,19 @@ public struct VideoPlayerView: View {
                         ForEach(session.qualities) { q in
                             Button {
                                 showControlsSheet = false
+                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
+                                let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
+                                let resumeSec = Int(engine.currentTimeSec)
                                 Task {
                                     await store.playVideo(
                                         card: session.asCard,
                                         episodeIndex: session.currentEpisodeIndex,
-                                        quality: q.id
+                                        episodeId: activeEp?.id ?? "",
+                                        routeId: activeRoute,
+                                        quality: q.id,
+                                        audioTrack: activeAudio,
+                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
                                     )
                                 }
                             } label: {
@@ -829,11 +870,19 @@ public struct VideoPlayerView: View {
                         ForEach(session.audioTracks) { track in
                             Button {
                                 showControlsSheet = false
+                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
+                                let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
+                                let resumeSec = Int(engine.currentTimeSec)
                                 Task {
                                     await store.playVideo(
                                         card: session.asCard,
                                         episodeIndex: session.currentEpisodeIndex,
-                                        audioTrack: track.id
+                                        episodeId: activeEp?.id ?? "",
+                                        routeId: activeRoute,
+                                        quality: activeQuality,
+                                        audioTrack: track.id,
+                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
                                     )
                                 }
                             } label: {

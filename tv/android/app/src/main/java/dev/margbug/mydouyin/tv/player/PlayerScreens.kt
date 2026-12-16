@@ -1567,8 +1567,10 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 } else null,
             )
 
-            // Hongguo Split Mode: persistent right 380dp translucent panel (选集 / 相关原著 / 评论) + 1-click Pure Black Centered toggle.
-            if (splitHongguo && !drawer && !options) {
+            // Hongguo Split Mode: single persistent 380dp right panel across FEED_PLAYING and SIDE_DRAWER.
+            // During FEED_PLAYING focus is disabled so D-Pad stays with RemoteMachine; pressing RIGHT
+            // activates SIDE_DRAWER focus while keeping the "纯黑居中" layout toggle reachable via remote.
+            if (splitHongguo && !options) {
                 val activeSession = session!!
                 Column(
                     modifier = Modifier
@@ -1576,7 +1578,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         .fillMaxHeight()
                         .width(380.dp)
                         .background(Color(0xEB0B0D12))
-                        .padding(horizontal = 20.dp, vertical = TvDims.overscanV),
+                        .padding(horizontal = 20.dp, vertical = TvDims.overscanV)
+                        .then(if (!drawer) Modifier.focusProperties { canFocus = false } else Modifier),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
@@ -1612,12 +1615,17 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                                 }
                             }
                         }
-                        PillButton("纯黑居中", {
-                            vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = false) }
-                        })
+                        PillButton(
+                            text = "纯黑居中",
+                            onClick = {
+                                vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = false) }
+                                if (drawer) vm.intent(UiIntent.LeftDrawerEdge)
+                            },
+                            modifier = if (!drawer) Modifier.focusProperties { canFocus = false } else Modifier,
+                        )
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        SideDrawer(vm, activeSession)
+                        SideDrawer(vm, activeSession, interactive = drawer)
                     }
                 }
             }
@@ -1643,11 +1651,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         durationMs = if (hasProgress) durationMs else 0L,
                         onSeek = if (hasProgress) ::seekToPosition else null,
                     ) {
-                        if (session?.source == Mode.HONGGUO) {
-                            vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = !it.hongguoSplitLayout) }
-                        } else {
-                            cleanScreen = !cleanScreen
-                        }
+                        cleanScreen = !cleanScreen
                     }
                 }
             }
@@ -1658,7 +1662,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             )
             TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             when {
-                drawer -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
+                drawer && !splitHongguo -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
                     SideDrawer(vm, session)
                 }
                 options -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
@@ -2029,7 +2033,7 @@ internal fun shortDrawerTabs(session: PlaySession, hasCues: Boolean, hasRelated:
 }
 
 @Composable
-private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
+private fun SideDrawer(vm: AppViewModel, s: PlaySession, interactive: Boolean = true) {
     val isTv = LocalIsTv.current
     val first = remember { FocusRequester() }
     val panel = remember { FocusRequester() }
@@ -2052,7 +2056,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     // A held ← stops at the edge instead of closing.
     // While comments or related works load, fail or are empty there is nothing to focus: the panel takes focus itself, else every
     // key but Back went nowhere (#267).
-    val leftEdgeCloses = if (isTv) {
+    val leftEdgeCloses = if (isTv && interactive) {
         Modifier.onKeyEvent { e ->
             if (e.key != Key.DirectionLeft || e.type != KeyEventType.KeyDown) return@onKeyEvent false
             if (!focusManager.moveFocus(FocusDirection.Left) && e.nativeKeyEvent.repeatCount == 0) vm.intent(UiIntent.LeftDrawerEdge)
@@ -2061,6 +2065,8 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
             drawerHasFocus = it.hasFocus
             panelFocused = it.isFocused
         }.focusRequester(panel).focusable()
+    } else if (!interactive) {
+        Modifier.focusProperties { canFocus = false }
     } else {
         Modifier
     }
@@ -2199,7 +2205,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
             }
         }
     }
-    if (isTv) LaunchedEffect(s.sessionId, vm.comments?.load is Load.Ready, vm.relatedWorks is Load.Ready) {
+    if (isTv && interactive) LaunchedEffect(s.sessionId, interactive, vm.comments?.load is Load.Ready, vm.relatedWorks is Load.Ready) {
         if (!drawerHasFocus || panelFocused) {
             withFrameNanos { }
             if (!runCatching { first.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {

@@ -89,6 +89,7 @@ import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
 import dev.margbug.mydouyin.tv.ui.theme.onAccentInkOf
@@ -100,13 +101,18 @@ val LocalEnterPip = androidx.compose.runtime.staticCompositionLocalOf<(() -> Uni
 
 @Composable
 fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
+    val darkTheme = when (vm.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
     MyDouyinTvTheme(
-        accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
-        darkTheme = true,
-        onAccent = onAccentInkOf(vm.mode, darkTheme = true),
+        accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = darkTheme),
+        darkTheme = darkTheme,
+        onAccent = onAccentInkOf(vm.mode, darkTheme = darkTheme),
     ) {
         CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.fillMaxSize().background(TvColors.ground)) {
                 when (val core = vm.core) {
                     CoreUi.Starting -> StatusMessage("正在启动 MyDouyin TV 内核…", Modifier.align(Alignment.Center))
                     is CoreUi.Missing -> CoreProblem(
@@ -744,6 +750,7 @@ private fun PhoneRemoteModal(vm: AppViewModel) {
             if (loginMode != null) {
                 PillButton("去 WebDAV 同步", {
                     vm.closeModal()
+                    vm.settingsCategory = SettingsCategory.PLATFORM_ACCOUNTS
                     vm.showPage(Page.SETTINGS)
                     if (isTv) vm.intent(UiIntent.EnterContent)
                 }, selected = true)
@@ -917,7 +924,7 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     val (label, action) = when (error.action) {
         dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> loginLabel to { vm.startLogin(vm.mode) }
         dev.margbug.mydouyin.tv.core.ErrorAction.PROXY -> "用手机填写代理" to { vm.openPhoneRemote() }
-        dev.margbug.mydouyin.tv.core.ErrorAction.COMPANION -> "去设置" to { vm.showPage(Page.SETTINGS) }
+        dev.margbug.mydouyin.tv.core.ErrorAction.COMPANION -> "去配对桌面伴侣" to { vm.showPage(Page.COMPANION) }
         else -> "重试" to retry
     }
     StatusMessage(error.message.ifEmpty { "加载失败" }, Modifier.fillMaxWidth().height(240.dp), label, action, autoFocus)

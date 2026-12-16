@@ -53,6 +53,10 @@ public struct ModeBrowseView: View {
                 channelBar
                 Divider()
             }
+            if let filters = currentFeed?.filters, !filters.isEmpty {
+                filterBar(filters)
+                Divider()
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -167,6 +171,49 @@ public struct ModeBrowseView: View {
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 10)
+        }
+        .background(Color.appCanvasPrimary)
+    }
+
+    private func filterBar(_ groups: [CoreFilterGroup]) -> some View {
+        let activeFilters = store.activeFiltersByFeed[feedKey] ?? [:]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(groups) { group in
+                    if !group.label.isEmpty {
+                        Text(group.label)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    let currentValue = activeFilters[group.key] ?? group.options.first?.value ?? ""
+                    ForEach(group.options) { opt in
+                        let selected = opt.value == currentValue
+                        Button {
+                            Task {
+                                await store.setFeedFilter(
+                                    mode: mode,
+                                    channel: activeChannelID,
+                                    key: group.key,
+                                    value: opt.value
+                                )
+                            }
+                        } label: {
+                            Text(opt.label)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(
+                                    selected ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 8)
         }
         .background(Color.appCanvasPrimary)
     }

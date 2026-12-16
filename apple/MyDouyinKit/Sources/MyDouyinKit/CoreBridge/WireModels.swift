@@ -633,11 +633,12 @@ public struct CoreProgressReport: Codable, Sendable, Hashable {
     public var source: String
     public var id: String
     public var episodeIndex: Int
-    public var ref: Int64
+    @Lenient public var episodeId: String = ""
+    @Lenient public var ref: Int64 = 0
     public var positionSec: Int
     public var durationSec: Int
-    public var finished: Bool
-    public var flush: Bool
+    @Lenient public var finished: Bool = false
+    @Lenient public var flush: Bool = false
     public var card: CoreMediaCard
 
     public init(
@@ -645,6 +646,7 @@ public struct CoreProgressReport: Codable, Sendable, Hashable {
         source: String,
         id: String,
         episodeIndex: Int,
+        episodeId: String = "",
         ref: Int64 = 0,
         positionSec: Int,
         durationSec: Int,
@@ -656,6 +658,7 @@ public struct CoreProgressReport: Codable, Sendable, Hashable {
         self.source = source
         self.id = id
         self.episodeIndex = episodeIndex
+        self.episodeId = episodeId
         self.ref = ref
         self.positionSec = positionSec
         self.durationSec = durationSec
@@ -775,6 +778,7 @@ public struct CoreAuthState: Codable, Sendable, Hashable {
     @Lenient public var account: String = ""
     @Lenient public var canQr: Bool = false
     @Lenient public var canImport: Bool = false
+    @Lenient public var multiAccount: Bool = false
 }
 
 public struct CoreAuthStatus: Codable, Sendable, Hashable {
@@ -784,6 +788,7 @@ public struct CoreAuthStatus: Codable, Sendable, Hashable {
 public struct CoreAccountInfo: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var id: String = ""
     @Lenient public var name: String = ""
+    @Lenient public var handle: String = ""
     @Lenient public var avatar: String = ""
     @Lenient public var active: Bool = false
     @Lenient public var vip: Bool = false
@@ -907,7 +912,7 @@ public struct CoreDownloadRequest: Encodable, Sendable, Hashable {
 public struct CoreDownloadItem: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var jobId: String = ""
     @Lenient public var source: String = ""
-    @Lenient public var id: String = ""
+    @Lenient public var mediaId: String = ""
     @Lenient public var title: String = ""
     @Lenient public var subtitle: String = ""
     @Lenient public var author: String = ""
@@ -927,6 +932,16 @@ public struct CoreDownloadItem: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var error: String = ""
     @Lenient public var createdAt: String = ""
     @Lenient public var updatedAt: String = ""
+
+    public var id: String {
+        jobId.isEmpty ? "\(source):\(mediaId):\(episodeIndex)" : jobId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case jobId, source, mediaId = "id", title, subtitle, author, cover, aspect
+        case episodeIndex, episodeId, quality, mediaType, streamType, status
+        case progress, bytesDone, bytesTotal, filePath, fileUrl, error, createdAt, updatedAt
+    }
 
     public enum Phase: Sendable, Equatable { case active, completed, failed }
 
@@ -983,7 +998,10 @@ public struct CoreFanqieAudioTone: Codable, Sendable, Hashable, Identifiable {
 
     public var label: String {
         let base = displayName.isEmpty ? title : displayName
-        return badge.isEmpty ? base : "\(base) · \(badge)"
+        if badge.isEmpty || base.contains(badge) {
+            return base
+        }
+        return "\(base) · \(badge)"
     }
 }
 

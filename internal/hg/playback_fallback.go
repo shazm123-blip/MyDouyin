@@ -321,11 +321,22 @@ func (c *Client) runPlaybackPass(ctx context.Context, dev deviceIdentity, episod
 			// A missing neighbour can invalidate the entire batch.
 			raw, attempt, err = c.doPlaybackRoute(ctx, dev, route, episodeID, ctKey, idType, cfg, prof, playbackRouteOpts{})
 			if err != nil {
+				if ctx.Err() != nil {
+					return playbackPassResult{err: ctx.Err()}
+				}
 				if isTerminalPlaybackError(err) {
 					return playbackPassResult{err: err}
 				}
+				c.routeHealth.recordFailure(route, time.Now(), false)
 				transientFailure = transientFailure || isNetworkError(err) || attempt.HTTPStatus >= 500
 				lastErr = err
+				continue
+			}
+			if len(bytes.TrimSpace(raw)) == 0 {
+				log.Printf("hg: playback single-retry empty 200 ep=%s route=%s path=%s logid=%q timing=%q",
+					episodeID, attempt.Route, attempt.Path, attempt.LogID, attempt.ServerTiming)
+				c.routeHealth.recordFailure(route, time.Now(), true)
+				attempts = append(attempts, attempt)
 				continue
 			}
 			opts.ids = nil

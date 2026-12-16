@@ -58,6 +58,7 @@ func cacheLimitMBToBytes(mb int) (int64, error) {
 // bounded disk cache, web session auth, external sidecar, and custom book sources).
 type Service struct {
 	httpClient     *http.Client
+	mediaClient    *http.Client
 	limiter        *HostLimiter
 	web            *webClient
 	ohg            *OHGCatalog
@@ -103,6 +104,15 @@ func NewService(cfg Config) (*Service, error) {
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = NewHTTPClient(cfg.ProxyFunc, 30*time.Second)
+	}
+	mediaHC := hc
+	if hc.Timeout != 0 {
+		mediaHC = &http.Client{
+			Transport:     hc.Transport,
+			CheckRedirect: hc.CheckRedirect,
+			Jar:           hc.Jar,
+			Timeout:       0,
+		}
 	}
 
 	store, err := NewStore(cfg.Dir, now)
@@ -181,6 +191,7 @@ func NewService(cfg Config) (*Service, error) {
 
 	return &Service{
 		httpClient:     hc,
+		mediaClient:    mediaHC,
 		limiter:        limiter,
 		web:            newWebClient(cfg.WebBaseURL, cfg.SearchBaseURL, hc, customHC, limiter, auth, ua, now),
 		ohg:            ohg,
@@ -242,9 +253,13 @@ func (s *Service) getSidecar() *SidecarClient {
 	return s.sidecar
 }
 
-// MediaClient returns the configured HTTP client (including proxy settings)
-// for downloading Fanqie media streams such as official AI reading audio.
+// MediaClient returns a streaming HTTP client (sharing transport and proxy
+// settings, with Timeout disabled) for Fanqie media streams such as official
+// AI reading audio.
 func (s *Service) MediaClient() *http.Client {
+	if s.mediaClient != nil {
+		return s.mediaClient
+	}
 	return s.httpClient
 }
 

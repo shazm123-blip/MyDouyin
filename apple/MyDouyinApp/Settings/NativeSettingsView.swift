@@ -1,6 +1,12 @@
 import CoreImage.CIFilterBuiltins
+import ImageIO
 import MyDouyinKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// Native Apple Settings:
 /// - macOS: Fixed-toolbar 5-pane native `Settings` window (`⌘,`, per HIG `settings.md › Desktop`)
@@ -347,9 +353,12 @@ private struct ProxyConfigEditor: View {
                 Task {
                     guard let client = store.client else { return }
                     let trimmed = proxyText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let updated = try? await client.updateSettings(["proxyUrl": .string(trimmed)]) {
+                    do {
+                        let updated = try await client.updateSettings(["proxyUrl": .string(trimmed)])
                         await store.refreshAuthAndSettings()
                         store.showToast(updated.proxyUrl.isEmpty ? "已恢复跟随系统代理" : "已应用独立代理")
+                    } catch {
+                        store.showToast(error.localizedDescription)
                     }
                 }
             }
@@ -370,6 +379,8 @@ private struct PureGoQRLoginSheet: View {
     @State private var qrStart: CoreQRStart?
     @State private var statusText = "正在向 Go 内核请求二维码…"
     @State private var qrCGImage: CGImage?
+    @State private var reloadNonce = 0
+    @State private var canRetry = false
 
     var body: some View {
         NavigationStack {
@@ -382,15 +393,28 @@ private struct PureGoQRLoginSheet: View {
                         .frame(width: 200, height: 200)
                         .padding(14)
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else {
+                } else if !canRetry {
                     ProgressView()
                         .frame(width: 200, height: 200)
                 }
 
                 if let code = qrStart?.userCode, !code.isEmpty {
-                    Text("设备验证码：\(code)")
-                        .font(.title3.weight(.bold).monospaced())
-                        .textSelection(.enabled)
+                    VStack(spacing: 8) {
+                        Text("设备验证码：\(code)")
+                            .font(.title3.weight(.bold).monospaced())
+                            .textSelection(.enabled)
+                        HStack(spacing: 12) {
+                            Button("复制验证码") {
+                                Self.copyToClipboard(code)
+                                store.showToast("已复制验证码 \(code)")
+                            }
+                            .buttonStyle(.bordered)
+                            if let rawURL = qrStart?.verificationUrl, let url = URL(string: rawURL) {
+                                Link("打开验证页", destination: url)
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
                 }
 
                 Text(statusText)
@@ -398,6 +422,13 @@ private struct PureGoQRLoginSheet: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
+
+                if canRetry {
+                    Button("重新获取二维码") {
+                        reloadNonce += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
             .padding(24)
             .navigationTitle("\(mode.displayName) · 扫码登录")
@@ -407,25 +438,34 @@ private struct PureGoQRLoginSheet: View {
                 }
             }
         }
-        .frame(minWidth: 360, minHeight: 380)
-        .task {
+        .frame(minWidth: 360, minHeight: 400)
+        .task(id: reloadNonce) {
             await runQRFlow()
         }
     }
 
     private func runQRFlow() async {
         guard let client = store.client else { return }
+        canRetry = false
+        qrCGImage = nil
+        statusText = "正在向 Go 内核请求二维码…"
         do {
             let started = try await client.startQR(mode: mode)
             qrStart = started
             statusText = started.hint.isEmpty ? "请使用对应 App 扫描二维码完成登录" : started.hint
             let qrTarget = started.qrUrl.isEmpty ? started.verificationUrl : started.qrUrl
-            qrCGImage = Self.generateQRCode(from: qrTarget)
+            qrCGImage = Self.renderQRImage(from: qrTarget)
 
-            let pollInterval = max(2, started.pollIntervalSec)
+            var pollInterval = max(2, started.pollIntervalSec)
             while !Task.isCancelled {
                 try await Task.sleep(for: .seconds(pollInterval))
                 let poll = try await client.pollQR(mode: mode, sessionId: started.sessionId)
+                if !poll.qrUrl.isEmpty, let refreshed = Self.renderQRImage(from: poll.qrUrl) {
+                    qrCGImage = refreshed
+                }
+                if poll.slowDown {
+                    pollInterval = min(pollInterval + 5, 30)
+                }
                 switch poll.status {
                 case "confirmed":
                     await store.refreshAuthAndSettings()
@@ -435,21 +475,45 @@ private struct PureGoQRLoginSheet: View {
                 case "scanned":
                     statusText = "已扫码，请在手机上点击确认…"
                 case "expired", "failed":
-                    statusText = poll.message.isEmpty ? "二维码已过期，请关闭重试" : poll.message
+                    statusText = poll.message.isEmpty ? "二维码已过期，请点击重新获取" : poll.message
+                    canRetry = true
                     return
                 default:
                     break
                 }
             }
         } catch {
-            statusText = error.localizedDescription
+            if !Task.isCancelled {
+                statusText = error.localizedDescription
+                canRetry = true
+            }
         }
     }
 
-    private static func generateQRCode(from string: String) -> CGImage? {
-        guard !string.isEmpty else { return nil }
+    private static func copyToClipboard(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #elseif canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
+    }
+
+    private static func renderQRImage(from string: String) -> CGImage? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.lowercased().hasPrefix("data:image/"),
+           let comma = trimmed.firstIndex(of: ",") {
+            let base64 = String(trimmed[trimmed.index(after: comma)...])
+            if let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
+               let source = CGImageSourceCreateWithData(data as CFData, nil),
+               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                return image
+            }
+            return nil
+        }
         let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
+        filter.message = Data(trimmed.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))

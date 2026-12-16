@@ -173,6 +173,7 @@ data class VideoTechBadges(
 }
 
 /** Pure decision logic for HDMI eARC passthrough, loudness bypass, and HUD badges. */
+@OptIn(UnstableApi::class)
 object PassthroughPolicy {
     fun encodingForMime(mimeType: String?): Int? = when (mimeType?.lowercase()) {
         MimeTypes.AUDIO_AC3 -> C.ENCODING_AC3

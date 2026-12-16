@@ -8,6 +8,9 @@ import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ProgressReport
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 /** Parsed Google TV Watch Next deep link (`mydouyin://play?source=...&id=...&ep=...`). */
 data class WatchNextLaunch(
@@ -24,8 +27,40 @@ data class WatchNextLaunch(
 object WatchNextManager {
     private const val TAG = "WatchNext"
     private const val MIN_WATCHED_SEC = 30
+    private const val MIN_SERIES_WATCHED_SEC = 10
     private const val MIN_REMAINING_SEC = 120
     private const val FINISHED_RATIO = 0.92
+
+    /**
+     * Unwraps Go core's ephemeral `http://127.0.0.1:<port>/api/v1/image?url=...&token=...`
+     * proxy URLs back to their upstream HTTPS poster URL so system `TvProvider` neither
+     * persists dead loopback URLs nor leaks the core Bearer token.
+     */
+    fun sanitizePosterUri(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.lowercase().orEmpty()
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        if (isLoopback) {
+            if (uri.path != "/api/v1/image") return null
+            val rawQuery = uri.rawQuery.orEmpty()
+            val upstream = rawQuery.split('&').firstNotNullOfOrNull { pair ->
+                val idx = pair.indexOf('=')
+                if (idx <= 0) return@firstNotNullOfOrNull null
+                val k = pair.substring(0, idx)
+                if (k != "url") return@firstNotNullOfOrNull null
+                runCatching { URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name()) }.getOrNull()
+            }?.trim().orEmpty()
+            if (upstream.isEmpty()) return null
+            return sanitizePosterUri(upstream)
+        }
+        val query = uri.rawQuery.orEmpty()
+        if (query.split('&').any { it.startsWith("token=") }) return null
+        return trimmed
+    }
 
     fun parseDeepLink(intent: Intent?): WatchNextLaunch? {
         val data = intent?.data ?: return null
@@ -50,7 +85,18 @@ object WatchNextManager {
             .appendQueryParameter("pos", positionSec.coerceAtLeast(0).toString())
             .build()
 
-    fun shouldPublish(positionSec: Int, durationSec: Int, finished: Boolean): Boolean {
+    fun shouldPublish(
+        positionSec: Int,
+        durationSec: Int,
+        finished: Boolean,
+        episodeIndex: Int = 0,
+        totalEpisodes: Int = 0,
+    ): Boolean {
+        if (totalEpisodes > 1 && episodeIndex < totalEpisodes - 1) {
+            if (finished) return true
+            if (episodeIndex > 0) return true
+            return positionSec >= MIN_SERIES_WATCHED_SEC
+        }
         if (finished || durationSec <= 0) return false
         if (positionSec < MIN_WATCHED_SEC) return false
         val remaining = durationSec - positionSec
@@ -64,12 +110,14 @@ object WatchNextManager {
         runCatching {
             val resolver = context.contentResolver
             val existingId = findProgramId(context, contentId)
-            if (!shouldPublish(report.positionSec, report.durationSec, report.finished)) {
+            val totalEps = report.card?.totalEpisodes ?: 0
+            if (!shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)) {
                 if (existingId != null) {
                     resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingId), null, null)
                 }
                 return
             }
+            val safePoster = sanitizePosterUri(posterUri)
             val title = report.card?.title?.takeIf { it.isNotBlank() } ?: report.id
             val desc = buildString {
                 append(report.source.fallbackLabel)
@@ -80,7 +128,7 @@ object WatchNextManager {
             }
             val builder = WatchNextProgram.Builder()
                 .setType(
-                    if ((report.card?.totalEpisodes ?: 0) > 1) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
+                    if (totalEps > 1) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
                     else TvContractCompat.WatchNextPrograms.TYPE_MOVIE,
                 )
                 .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
@@ -92,8 +140,8 @@ object WatchNextManager {
                 .setLastPlaybackPositionMillis(report.positionSec * 1000)
                 .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
                 .setIntentUri(buildDeepLink(report.source, report.id, report.episodeIndex, report.positionSec))
-            if (!posterUri.isNullOrBlank()) {
-                builder.setPosterArtUri(Uri.parse(posterUri))
+            if (!safePoster.isNullOrBlank()) {
+                builder.setPosterArtUri(Uri.parse(safePoster))
             }
             val values = builder.build().toContentValues()
             if (existingId != null) {

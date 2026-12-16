@@ -134,7 +134,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HUB) }
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
             // Flat 6-platform pure Android TV navigation (secondary channels live in the top horizontal bar).
-            Mode.TV_PROFILE_MODES.forEach { m ->
+            Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }.forEach { m ->
                 val info = vm.modeInfo(m)
                 RailItem(
                     icon = null,

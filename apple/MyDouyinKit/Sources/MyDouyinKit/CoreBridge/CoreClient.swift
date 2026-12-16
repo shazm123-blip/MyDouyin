@@ -45,7 +45,9 @@ public final class CoreClient: Sendable {
     }
 
     public func isCoreURL(_ url: URL) -> Bool {
-        url.host == apiBaseURL.host && url.port == apiBaseURL.port
+        url.scheme?.lowercased() == apiBaseURL.scheme?.lowercased()
+            && url.host?.lowercased() == apiBaseURL.host?.lowercased()
+            && url.port == apiBaseURL.port
     }
 
     public func imageURL(for rawURL: String, source: String) -> URL? {
@@ -59,6 +61,7 @@ public final class CoreClient: Sendable {
 
     public func tokenizedURL(_ pathOrURL: String) -> URL? {
         guard let resolved = try? resolve(pathOrURL) else { return nil }
+        guard isCoreURL(resolved) else { return resolved }
         return Self.setting("token", to: endpoint.token, in: resolved)
     }
 
@@ -214,11 +217,11 @@ public final class CoreClient: Sendable {
     }
 
     public func cancelDownload(jobId: String) async throws {
-        let _: CoreOK = try await send("POST", ["downloads", jobId, "cancel"], body: [String: String]())
+        let _: CoreDownloadItem = try await send("POST", ["downloads", jobId, "cancel"], body: [String: String]())
     }
 
     public func retryDownload(jobId: String) async throws {
-        let _: CoreOK = try await send("POST", ["downloads", jobId, "retry"], body: [String: String]())
+        let _: CoreDownloadItem = try await send("POST", ["downloads", jobId, "retry"], body: [String: String]())
     }
 
     public func deleteDownload(jobId: String) async throws {
@@ -239,8 +242,17 @@ public final class CoreClient: Sendable {
         try await get(["auth", mode.rawValue, "qr", "poll"], query: ["sessionId": sessionId])
     }
 
-    public func importAuth(mode: AppleMode, cookieHeader: String) async throws -> CoreOK {
-        try await send("POST", ["auth", mode.rawValue, "import"], body: ["cookie": cookieHeader])
+    public func importAuth(mode: AppleMode, cookieHeader: String) async throws -> CoreAuthState {
+        let trimmed = cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+        let u = try url(["auth", mode.rawValue, "import"])
+        var req = request(u, method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if trimmed.hasPrefix("[") || trimmed.hasPrefix("{") {
+            req.httpBody = Data(trimmed.utf8)
+        } else {
+            req.httpBody = try CoreJSON.encoder().encode(["cookie": trimmed])
+        }
+        return try decode(await execute(req))
     }
 
     public func logout(mode: AppleMode) async throws {
@@ -252,7 +264,7 @@ public final class CoreClient: Sendable {
     }
 
     public func switchAccount(mode: AppleMode, accountId: String) async throws {
-        let _: CoreOK = try await send("POST", ["auth", mode.rawValue, "accounts", accountId, "switch"], body: [String: String]())
+        let _: CoreAccountsResponse = try await send("POST", ["auth", mode.rawValue, "accounts", accountId, "switch"], body: [String: String]())
     }
 
     public func removeAccount(mode: AppleMode, accountId: String) async throws {
@@ -379,7 +391,9 @@ public final class CoreClient: Sendable {
     private func request(_ url: URL, method: String) -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+        if isCoreURL(url) {
+            req.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+        }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         return req
     }
@@ -418,9 +432,12 @@ public final class CoreClient: Sendable {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    private static func encodeFilter(_ filter: [String: String]) -> String {
-        let clean = filter.filter { !$0.value.isEmpty }
-        guard !clean.isEmpty, let data = try? CoreJSON.encoder().encode(clean) else { return "" }
-        return String(decoding: data, as: UTF8.self)
+    public static func encodeFilter(_ filter: [String: String]) -> String {
+        let clean = filter.filter { !$0.key.isEmpty && !$0.value.isEmpty }
+        guard !clean.isEmpty else { return "" }
+        return clean
+            .sorted { $0.key < $1.key }
+            .map { "\(escape($0.key))=\(escape($0.value))" }
+            .joined(separator: "&")
     }
 }

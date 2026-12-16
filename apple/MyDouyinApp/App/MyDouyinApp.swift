@@ -2,6 +2,8 @@ import MyDouyinKit
 import SwiftUI
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 
 @main
@@ -15,6 +17,12 @@ struct MyDouyinAppleApp: App {
             MacShellView()
                 .environment(store)
                 .task { await store.bootstrap() }
+                .onOpenURL { url in
+                    Task { await store.handleDeepLink(url) }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    Task { await store.shutdown() }
+                }
                 .onContinueUserActivity(HandoffPayload.Kind.watch.rawValue) { act in
                     Task { await store.handleHandoff(act) }
                 }
@@ -40,17 +48,27 @@ struct MyDouyinAppleApp: App {
                         store.videoEngine.togglePlayPause()
                     } else if store.audioEngine.hasActiveSession {
                         store.audioEngine.togglePlayPause()
+                    } else if store.ttsEngine.isSpeaking {
+                        store.ttsEngine.togglePause()
                     }
                 }
-                .keyboardShortcut(.space, modifiers: [])
+                .keyboardShortcut("p", modifiers: [.command])
 
                 Button("快退 \(store.preferences.seekStepSeconds) 秒") {
-                    store.videoEngine.skip(by: -Double(store.preferences.seekStepSeconds))
+                    if store.activeVideoSession != nil {
+                        store.videoEngine.skip(by: -Double(store.preferences.seekStepSeconds))
+                    } else if store.audioEngine.hasActiveSession {
+                        store.audioEngine.skip(by: -Double(store.preferences.seekStepSeconds))
+                    }
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [.command])
 
                 Button("快进 \(store.preferences.seekStepSeconds) 秒") {
-                    store.videoEngine.skip(by: Double(store.preferences.seekStepSeconds))
+                    if store.activeVideoSession != nil {
+                        store.videoEngine.skip(by: Double(store.preferences.seekStepSeconds))
+                    } else if store.audioEngine.hasActiveSession {
+                        store.audioEngine.skip(by: Double(store.preferences.seekStepSeconds))
+                    }
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command])
 
@@ -113,6 +131,9 @@ struct MyDouyinAppleApp: App {
             IPadShellView()
                 .environment(store)
                 .task { await store.bootstrap() }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                    Task { await store.shutdown() }
+                }
                 .onOpenURL { url in
                     Task { await store.handleDeepLink(url) }
                 }

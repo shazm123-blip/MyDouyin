@@ -48,7 +48,7 @@ public actor OfflineBookCache {
         if let data = try? CoreJSON.encoder().encode(chapter) {
             try? data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
         }
-        updateMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: cover, totalChapters: chapter.total)
+        updateMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: chapter.total)
     }
 
     public func cachedItemIDs(bookId: String) -> Set<String> {

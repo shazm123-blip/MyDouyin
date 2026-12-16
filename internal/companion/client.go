@@ -592,16 +592,18 @@ func (c *Client) stream(ctx context.Context, onEvent func(Event), onStatus func(
 	if wentOnline && onStatus != nil {
 		onStatus(true)
 	}
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	defer streamCancel()
 	go func() {
 		t := time.NewTicker(clientPingEvery)
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-streamCtx.Done():
 				return
 			case <-t.C:
 			}
-			pctx, cancel := context.WithTimeout(ctx, clientPingWait)
+			pctx, cancel := context.WithTimeout(streamCtx, clientPingWait)
 			err := conn.Ping(pctx)
 			cancel()
 			if err != nil {

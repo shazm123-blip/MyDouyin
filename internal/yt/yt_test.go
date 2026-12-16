@@ -593,3 +593,20 @@ func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
 		t.Fatalf("formats = %+v", sess.Formats)
 	}
 }
+
+func TestIsBotCheckReason(t *testing.T) {
+	for _, s := range []string{
+		"Sign in to confirm you’re not a bot",
+		"The page needs to be reloaded.",
+		"页面需要重新加载",
+		"頁面需要重新整理",
+		"请证明您不是机器人",
+	} {
+		if !IsBotCheckReason(s) {
+			t.Errorf("IsBotCheckReason(%q) = false, want true", s)
+		}
+	}
+	if IsBotCheckReason("This video is private") {
+		t.Error("IsBotCheckReason(private) = true, want false")
+	}
+}

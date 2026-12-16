@@ -82,8 +82,25 @@ public actor ImagePipeline {
         return decoded
     }
 
+    /// Unwraps ephemeral Go Core loopback `/api/v1/image?url=...` proxy URLs back to their
+    /// original upstream URL so persisted covers (e.g. OfflineBookCache) survive port/token changes.
+    public nonisolated static func unwrapProxyURL(_ rawURL: String) -> String {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let comps = URLComponents(string: trimmed),
+              let host = comps.host?.lowercased(),
+              (host == "127.0.0.1" || host == "localhost" || host == "::1"),
+              comps.path == "/api/v1/image",
+              let upstream = comps.queryItems?.first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !upstream.isEmpty else {
+            return trimmed
+        }
+        return upstream
+    }
+
     private func resolveURL(rawURL: String, source: String) -> URL? {
-        guard let parsed = URL(string: rawURL) else { return nil }
+        let candidate = Self.unwrapProxyURL(rawURL)
+        guard let parsed = URL(string: candidate) else { return nil }
         if let endpoint,
            let base = URL(string: endpoint.apiBaseUrl),
            let scheme = parsed.scheme?.lowercased(),
@@ -99,7 +116,7 @@ public actor ImagePipeline {
             imageEndpoint.appendPathComponent("image", isDirectory: false)
             var comps = URLComponents(url: imageEndpoint, resolvingAgainstBaseURL: false)
             comps?.queryItems = [
-                URLQueryItem(name: "url", value: rawURL),
+                URLQueryItem(name: "url", value: candidate),
                 URLQueryItem(name: "source", value: source),
                 URLQueryItem(name: "token", value: endpoint.token),
             ]

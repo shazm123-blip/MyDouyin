@@ -195,4 +195,55 @@ struct MyDouyinKitTests {
         #expect(decodedSettings.ttsEngine == .fanqieOfficial)
         #expect(decodedSettings.fanqiePlaybackRate == 1.0)
     }
+
+    @Test func filterEncodingUsesQueryStringAndTokenizedURLProtectsExternalHosts() throws {
+        #expect(CoreClient.encodeFilter(["kind": "comic", "sort": "hot"]) == "kind=comic&sort=hot")
+        #expect(CoreClient.encodeFilter(["empty": "", "kind": "novel"]) == "kind=novel")
+        #expect(CoreClient.encodeFilter([:]) == "")
+
+        let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:41234", token: "secret-tok")
+        let client = try CoreClient(endpoint: endpoint)
+        let local = client.tokenizedURL("/api/v1/media/s/1")
+        #expect(local?.absoluteString == "http://127.0.0.1:41234/api/v1/media/s/1?token=secret-tok")
+        let external = client.tokenizedURL("https://cdn.example.com/video.mp4?sig=abc")
+        #expect(external?.absoluteString == "https://cdn.example.com/video.mp4?sig=abc")
+    }
+
+    @Test @MainActor func danmakuSegmentIsZeroBased() {
+        let engine = VideoPlaybackEngine()
+        #expect(engine.currentDanmakuSegment == 0)
+    }
+
+    @Test func downloadItemUsesJobIdAndProxyCoverUnwrapsCleanly() throws {
+        let json = """
+        {"jobId": "job-ep2", "source": "bili", "id": "BV1xx411c7mD", "episodeIndex": 1, "title": "P2"}
+        """
+        let item = try CoreJSON.decoder().decode(CoreDownloadItem.self, from: Data(json.utf8))
+        #expect(item.id == "job-ep2")
+        #expect(item.mediaId == "BV1xx411c7mD")
+
+        let proxy = "http://127.0.0.1:49999/api/v1/image?url=https%3A%2F%2Fcdn.example.com%2Fbook.jpg&source=fanqie&token=old"
+        #expect(ImagePipeline.unwrapProxyURL(proxy) == "https://cdn.example.com/book.jpg")
+        #expect(ImagePipeline.unwrapProxyURL("https://cdn.example.com/book.jpg") == "https://cdn.example.com/book.jpg")
+
+        let dupToneJSON = """
+        {"id": 80, "title": "升级版", "displayName": "多角色 · 升级版", "badge": "多角色"}
+        """
+        let dupTone = try CoreJSON.decoder().decode(CoreFanqieAudioTone.self, from: Data(dupToneJSON.utf8))
+        #expect(dupTone.label == "多角色 · 升级版")
+
+        let report = CoreProgressReport(
+            sessionId: "s1",
+            source: "hongguo",
+            id: "drama-1",
+            episodeIndex: 2,
+            episodeId: "ep-7003",
+            positionSec: 45,
+            durationSec: 90,
+            card: CoreMediaCard(source: "hongguo", id: "drama-1")
+        )
+        let encoded = try CoreJSON.encoder().encode(report)
+        let text = String(decoding: encoded, as: UTF8.self)
+        #expect(text.contains("\"episodeId\":\"ep-7003\""))
+    }
 }

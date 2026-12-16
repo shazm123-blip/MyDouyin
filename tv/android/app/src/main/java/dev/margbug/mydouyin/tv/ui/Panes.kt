@@ -1228,8 +1228,8 @@ private fun LazyListScope.generalSettingsItems(
             value = caps.summaryLabel(),
             valueColor = if (caps.hasBitstreamSupport) TvColors.ok else TvColors.textDim,
         ) {
-            vm.playback.startAudioCapabilitiesMonitor()
-            vm.showToast(caps.summaryLabel())
+            val latest = vm.playback.refreshAudioCapabilities()
+            vm.showToast(latest.summaryLabel())
         }
     }
     item {
@@ -1273,7 +1273,6 @@ private fun LazyListScope.generalSettingsItems(
             SettingRow("屏幕方向", vm.touchOrientation.label) { vm.cycleTouchOrientation() }
         }
     }
-    item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item {
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
             set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
@@ -1448,6 +1447,24 @@ private fun LazyListScope.platformAccountSettingsItems(
         }
     }
     if (Mode.TVBOX !in hidden) item { LocalT3Setting(vm) }
+    item("webdav-sync-header") { SettingsHeader("跨端同步与桌面伴侣") }
+    item("webdav-sync-section") {
+        val accent = LocalAccent.current
+        WebDavSyncSection(
+            vm,
+            WebDavColors(text = TvColors.text, dim = TvColors.textDim, faint = TvColors.textFaint, field = TvColors.ground, accent = accent),
+        ) { label, onClick -> PillButton(label, onClick) }
+    }
+    item("companion-entry") {
+        val companionSummary = when {
+            vm.companion.online -> "已连接 · ${vm.companion.peerName.ifEmpty { vm.companion.host }}"
+            vm.companion.paired -> "已配对（离线） · 点击管理"
+            else -> "配对桌面伴侣同步影视源与登录态"
+        }
+        SettingRow("桌面伴侣与局域网同步", companionSummary) {
+            vm.showPage(Page.COMPANION)
+        }
+    }
     if (vis.accountModes.isNotEmpty()) {
         item { SettingsHeader("平台账号") }
         items(vis.accountModes, key = { "acct-${it.id}" }) { m -> // MyTV has no account

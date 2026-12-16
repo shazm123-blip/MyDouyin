@@ -45,6 +45,17 @@ public final class LiveActivityBridge {
             accentHex: accentHex
         )
         let stale = now.addingTimeInterval(180)
+        // Reconcile against live system activities (handles relaunch and user dismissal).
+        let activeAudioIDs = Activity<MyDouyinActivityAttributes>.activities
+            .filter { $0.attributes.kind == .audio && $0.activityState == .active }
+            .map(\.id)
+        if let existingID = audioActivityID, !activeAudioIDs.contains(existingID) {
+            audioActivityID = nil
+        }
+        if audioActivityID == nil, let adopted = activeAudioIDs.first {
+            audioActivityID = adopted
+        }
+
         if let existingID = audioActivityID {
             Task.detached {
                 let content = ActivityContent(state: state, staleDate: stale)
@@ -64,11 +75,13 @@ public final class LiveActivityBridge {
 
     public func endAudio() {
         #if canImport(ActivityKit) && os(iOS)
-        guard let existingID = audioActivityID else { return }
+        let targetID = audioActivityID
         audioActivityID = nil
         Task.detached {
-            if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) {
-                await act.end(nil, dismissalPolicy: .immediate)
+            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .audio {
+                if targetID == nil || act.id == targetID || act.activityState == .active {
+                    await act.end(nil, dismissalPolicy: .immediate)
+                }
             }
         }
         #endif
@@ -97,6 +110,16 @@ public final class LiveActivityBridge {
             accentHex: 0x0A84FF
         )
         let stale = now.addingTimeInterval(120)
+        let activeDownloadIDs = Activity<MyDouyinActivityAttributes>.activities
+            .filter { $0.attributes.kind == .download && $0.activityState == .active }
+            .map(\.id)
+        if let existingID = downloadActivityID, !activeDownloadIDs.contains(existingID) {
+            downloadActivityID = nil
+        }
+        if downloadActivityID == nil, let adopted = activeDownloadIDs.first {
+            downloadActivityID = adopted
+        }
+
         if let existingID = downloadActivityID {
             Task.detached {
                 let content = ActivityContent(state: state, staleDate: stale)
@@ -116,23 +139,25 @@ public final class LiveActivityBridge {
 
     public func endDownload(completedTitle: String? = nil) {
         #if canImport(ActivityKit) && os(iOS)
-        guard let existingID = downloadActivityID else { return }
+        let targetID = downloadActivityID
         downloadActivityID = nil
         Task.detached {
-            guard let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) else { return }
-            if let completedTitle {
-                let finalState = MyDouyinActivityAttributes.ContentState(
-                    title: completedTitle,
-                    subtitle: "离线缓存已完成",
-                    progress: 1.0,
-                    isPlaying: false,
-                    trailingText: "完成",
-                    accentHex: 0x30D158
-                )
-                let content = ActivityContent(state: finalState, staleDate: nil)
-                await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(10)))
-            } else {
-                await act.end(nil, dismissalPolicy: .immediate)
+            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .download {
+                guard targetID == nil || act.id == targetID || act.activityState == .active else { continue }
+                if let completedTitle {
+                    let finalState = MyDouyinActivityAttributes.ContentState(
+                        title: completedTitle,
+                        subtitle: "离线缓存已完成",
+                        progress: 1.0,
+                        isPlaying: false,
+                        trailingText: "完成",
+                        accentHex: 0x30D158
+                    )
+                    let content = ActivityContent(state: finalState, staleDate: nil)
+                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(10)))
+                } else {
+                    await act.end(nil, dismissalPolicy: .immediate)
+                }
             }
         }
         #endif

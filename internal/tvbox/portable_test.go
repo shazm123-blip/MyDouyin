@@ -87,7 +87,9 @@ func TestPortableStateNoLocalSubscriptionUnchanged(t *testing.T) {
 
 func TestSyncedSubPathStaysInProfileDir(t *testing.T) {
 	t.Parallel()
-	if isSyncedSub("synced-subs/../../etc/passwd") || isSyncedSub("synced-subs/a/b.json") {
+	if isSyncedSub("synced-subs/../../etc/passwd") ||
+		isSyncedSub("synced-subs/a/b.json") ||
+		isSyncedSub(`synced-subs/a\..\..\secret.json`) {
 		t.Fatal("escaping path accepted as synced subscription")
 	}
 }

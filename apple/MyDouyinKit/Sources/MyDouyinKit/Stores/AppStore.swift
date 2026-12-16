@@ -1,5 +1,9 @@
 import Foundation
+import MediaPlayer
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum AppDestination: Hashable, Sendable {
     case home
@@ -30,8 +34,14 @@ public final class AppStore {
     // Mode browsing state (lazy per mode)
     public private(set) var channelsByMode: [AppleMode: [CoreChannelTab]] = [:]
     public private(set) var activeChannelByMode: [AppleMode: String] = [:]
+    public private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
     public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
     public private(set) var loadingFeedKeys: Set<String> = []
+
+    // Fanqie TTS continuation state (survives dismissing FanqieReaderView)
+    public private(set) var activeTTSBookID: String = ""
+    public private(set) var activeTTSChapter: CoreReadChapter?
+    public private(set) var activeReaderSyncedChapter: CoreReadChapter?
 
     // Auth, Settings & WebDAV
     public private(set) var authStatus: CoreAuthStatus = CoreAuthStatus()
@@ -52,6 +62,7 @@ public final class AppStore {
     // Active full-screen presentations
     public var activeVideoSession: CorePlaySession?
     public var activeReaderCard: CoreMediaCard?
+    public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
     public var toastMessage: String?
@@ -59,6 +70,8 @@ public final class AppStore {
     private var eventTask: Task<Void, Never>?
     private var backgroundTrimTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var pendingDeepLinkURL: URL?
+    private var pendingHandoffPayload: HandoffPayload?
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
 
@@ -110,11 +123,22 @@ public final class AppStore {
 
         startEventStream(client: coreClient)
         await silentWebDAVRestoreIfConfigured()
+
+        if let pendingURL = pendingDeepLinkURL {
+            pendingDeepLinkURL = nil
+            await handleDeepLink(pendingURL)
+        } else if let pendingHandoff = pendingHandoffPayload {
+            pendingHandoffPayload = nil
+            let card = CoreMediaCard(source: pendingHandoff.source, id: pendingHandoff.id, title: pendingHandoff.title)
+            await openCardForPlayback(card, episodeIndex: pendingHandoff.episodeIndex)
+        }
     }
 
     public func shutdown() async {
         eventTask?.cancel()
         eventTask = nil
+        await reportVideoProgress(flush: true, closeSession: true)
+        await reportAudioProgress(flush: true, closeSession: true)
         videoEngine.teardown()
         audioEngine.stop()
         ttsEngine.stop()
@@ -125,7 +149,32 @@ public final class AppStore {
     /// Called when the app moves to background: trims memory aggressively when idle.
     public func handleEnterBackground() {
         backgroundTrimTask?.cancel()
-        Task { await silentWebDAVUploadIfConfigured() }
+        #if os(iOS)
+        var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "MyDouyin.WebDAVUpload") {
+            if bgTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskID)
+                bgTaskID = .invalid
+            }
+        }
+        Task { [weak self] in
+            defer {
+                if bgTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskID)
+                    bgTaskID = .invalid
+                }
+            }
+            await self?.reportVideoProgress(flush: true, closeSession: false)
+            await self?.reportAudioProgress(flush: true, closeSession: false)
+            await self?.silentWebDAVUploadIfConfigured()
+        }
+        #else
+        Task { [weak self] in
+            await self?.reportVideoProgress(flush: true, closeSession: false)
+            await self?.reportAudioProgress(flush: true, closeSession: false)
+            await self?.silentWebDAVUploadIfConfigured()
+        }
+        #endif
 
         let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
         let hasActiveDownloads = downloads.contains { $0.phase == .active }
@@ -148,6 +197,9 @@ public final class AppStore {
     public func handleEnterForeground() {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
+        if let client {
+            startEventStream(client: client)
+        }
     }
 
     // MARK: - Hub & History
@@ -197,6 +249,18 @@ public final class AppStore {
         "\(mode.rawValue)::\(channel)"
     }
 
+    public func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
+        let fKey = feedKey(mode: mode, channel: channel)
+        var current = activeFiltersByFeed[fKey] ?? [:]
+        if value.isEmpty {
+            current.removeValue(forKey: key)
+        } else {
+            current[key] = value
+        }
+        activeFiltersByFeed[fKey] = current
+        await ensureFeedLoaded(mode: mode, channel: channel, forceRefresh: true)
+    }
+
     public func ensureFeedLoaded(mode: AppleMode, channel: String, forceRefresh: Bool = false) async {
         guard let client else { return }
         let key = feedKey(mode: mode, channel: channel)
@@ -207,7 +271,8 @@ public final class AppStore {
         defer { loadingFeedKeys.remove(key) }
 
         do {
-            let page = try await client.feed(mode: mode, channel: channel)
+            let filters = activeFiltersByFeed[key] ?? [:]
+            let page = try await client.feed(mode: mode, channel: channel, filter: filters)
             feedByModeChannel[key] = page
         } catch {
             showToast(error.localizedDescription)
@@ -224,7 +289,8 @@ public final class AppStore {
         defer { loadingFeedKeys.remove(key) }
 
         do {
-            let next = try await client.feed(mode: mode, channel: channel, cursor: current.nextCursor)
+            let filters = activeFiltersByFeed[key] ?? [:]
+            let next = try await client.feed(mode: mode, channel: channel, cursor: current.nextCursor, filter: filters)
             var merged = current
             var seen = Set(current.items.map(\.stableKey))
             for item in next.items where seen.insert(item.stableKey).inserted {
@@ -236,6 +302,66 @@ public final class AppStore {
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    // MARK: - Fanqie TTS chapter continuation (survives reader dismissal)
+
+    public func startFanqieTTS(bookID: String, chapter: CoreReadChapter, fromParagraph: Int = 0) {
+        let resolvedBookID = chapter.bookId.isEmpty ? bookID : chapter.bookId
+        activeTTSBookID = resolvedBookID
+        activeTTSChapter = chapter
+        audioEngine.pause()
+        ttsEngine.start(
+            paragraphs: chapter.paragraphs,
+            fromParagraph: fromParagraph,
+            settings: preferences.reader,
+            client: client,
+            bookId: resolvedBookID,
+            itemId: chapter.itemId
+        )
+    }
+
+    public func advanceFanqieTTSChapter() async {
+        guard let current = activeTTSChapter else {
+            AudioSessionCoordinator.shared.activate(.idle)
+            return
+        }
+        let nextItemID = current.nextId
+        guard !nextItemID.isEmpty else {
+            AudioSessionCoordinator.shared.activate(.idle)
+            return
+        }
+        let bookID = current.bookId.isEmpty ? activeTTSBookID : current.bookId
+        var loaded: CoreReadChapter?
+        if let client {
+            loaded = try? await client.fanqieChapter(bookId: bookID, itemId: nextItemID)
+        }
+        if loaded == nil {
+            loaded = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextItemID)
+        }
+        guard let next = loaded else {
+            AudioSessionCoordinator.shared.activate(.idle)
+            showToast("下一章加载失败，已停止朗读")
+            return
+        }
+        activeTTSBookID = next.bookId.isEmpty ? bookID : next.bookId
+        activeTTSChapter = next
+        activeReaderSyncedChapter = next
+        if let client {
+            try? await client.saveFanqieProgress(CoreReadProgress(
+                bookId: activeTTSBookID,
+                itemId: next.itemId,
+                paragraph: 0
+            ))
+        }
+        ttsEngine.start(
+            paragraphs: next.paragraphs,
+            fromParagraph: 0,
+            settings: preferences.reader,
+            client: client,
+            bookId: activeTTSBookID,
+            itemId: next.itemId
+        )
     }
 
     // MARK: - Playback orchestration (strict decoder & audio isolation)
@@ -254,13 +380,16 @@ public final class AppStore {
         guard let mode = card.appleMode else { return }
         switch mode {
         case .fanqie:
+            await reportVideoProgress(flush: true, closeSession: true)
             videoEngine.teardown()
             activeVideoSession = nil
+            activeReaderInitialItemID = episodeId
             activeReaderCard = card
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .read, source: mode.rawValue, id: card.id, title: card.title
             ))
         case .ximalaya:
+            await reportVideoProgress(flush: true, closeSession: true)
             videoEngine.teardown()
             activeVideoSession = nil
             ttsEngine.stop()
@@ -279,16 +408,21 @@ public final class AppStore {
         episodeId: String = "",
         routeId: String = "",
         quality: String = "",
-        audioTrack: String = ""
+        audioTrack: String = "",
+        resumeAtSec: Int? = nil
     ) async {
         guard let client else { return }
+        let previousSession = videoEngine.session
+        let previousPos = Int(videoEngine.currentTimeSec)
+        let previousDur = Int(videoEngine.durationSec)
         audioEngine.pause()
         ttsEngine.stop()
 
         // Check offline completed download first for zero-network playback.
         if let completed = downloads.first(where: {
-            $0.source == card.source && $0.id == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
+            $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
+            await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
             let offlineSession = CorePlaySession(
                 sessionId: "offline-\(completed.jobId)",
                 source: card.source,
@@ -306,7 +440,8 @@ public final class AppStore {
                 client: client,
                 defaultSpeed: preferences.defaultPlaybackSpeed,
                 preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
-                offlineURL: offlineURL
+                offlineURL: offlineURL,
+                overrideStartAtSec: resumeAtSec
             )
             return
         }
@@ -324,12 +459,16 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
+            if previousSession?.sessionId != session.sessionId {
+                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+            }
             activeVideoSession = session
             await videoEngine.load(
                 session: session,
                 client: client,
                 defaultSpeed: preferences.defaultPlaybackSpeed,
-                preferBilingualSubtitles: preferences.youtubeBilingualSubtitles
+                preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
+                overrideStartAtSec: resumeAtSec
             )
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .watch,
@@ -337,7 +476,7 @@ public final class AppStore {
                 id: session.id,
                 title: session.title,
                 episodeIndex: session.currentEpisodeIndex,
-                positionSec: session.resumePositionSec
+                positionSec: resumeAtSec ?? session.resumePositionSec
             ))
         } catch {
             showToast(error.localizedDescription)
@@ -352,26 +491,15 @@ public final class AppStore {
         activeVideoSession = nil
         HandoffCoordinator.shared.clear()
 
-        if let client, let session, !session.sessionId.hasPrefix("offline-") {
-            let report = CoreProgressReport(
-                sessionId: session.sessionId,
-                source: session.source,
-                id: session.id,
-                episodeIndex: session.currentEpisodeIndex,
-                positionSec: pos,
-                durationSec: dur,
-                finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
-                flush: true,
-                card: session.asCard
-            )
-            try? await client.reportProgress(report)
-            try? await client.closePlay(sessionId: session.sessionId)
-            await refreshHistory()
-        }
+        await flushAndCloseSession(session, pos: pos, dur: dur, closeSession: true)
+        await refreshHistory()
     }
 
     public func playXimalaya(card: CoreMediaCard, episodeIndex: Int = 0, episodeId: String = "") async {
         guard let client else { return }
+        let previousSession = audioEngine.session
+        let previousPos = Int(audioEngine.currentTimeSec)
+        let previousDur = Int(audioEngine.durationSec)
         do {
             let req = CorePlayRequest(
                 source: AppleMode.ximalaya.rawValue,
@@ -381,6 +509,9 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
+            if previousSession?.sessionId != session.sessionId {
+                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+            }
             let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
             await audioEngine.load(session: session, client: client, albumRule: rule)
             HandoffCoordinator.shared.publish(HandoffPayload(
@@ -396,6 +527,55 @@ public final class AppStore {
         }
     }
 
+    public func reportVideoProgress(flush: Bool, closeSession: Bool) async {
+        await flushAndCloseSession(
+            videoEngine.session,
+            pos: Int(videoEngine.currentTimeSec),
+            dur: Int(videoEngine.durationSec),
+            closeSession: closeSession,
+            flush: flush
+        )
+    }
+
+    public func reportAudioProgress(flush: Bool, closeSession: Bool) async {
+        await flushAndCloseSession(
+            audioEngine.session,
+            pos: Int(audioEngine.currentTimeSec),
+            dur: Int(audioEngine.durationSec),
+            closeSession: closeSession,
+            flush: flush
+        )
+    }
+
+    private func flushAndCloseSession(
+        _ session: CorePlaySession?,
+        pos: Int,
+        dur: Int,
+        closeSession: Bool,
+        flush: Bool = true
+    ) async {
+        guard let client, let session, !session.sessionId.isEmpty, !session.sessionId.hasPrefix("offline-") else { return }
+        let currentEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+            ?? (session.episodes.indices.contains(session.currentEpisodeIndex) ? session.episodes[session.currentEpisodeIndex] : nil)
+        let report = CoreProgressReport(
+            sessionId: session.sessionId,
+            source: session.source,
+            id: session.id,
+            episodeIndex: session.currentEpisodeIndex,
+            episodeId: currentEp?.id ?? "",
+            ref: currentEp?.ref ?? 0,
+            positionSec: max(0, pos),
+            durationSec: max(0, dur),
+            finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
+            flush: flush,
+            card: session.asCard
+        )
+        try? await client.reportProgress(report)
+        if closeSession {
+            try? await client.closePlay(sessionId: session.sessionId)
+        }
+    }
+
     public func updateXimalayaAlbumRule(albumID: String, rule: AlbumAudioRule) {
         preferences.ximalayaAlbumRules[albumID] = rule
         if audioEngine.session?.id == albumID {
@@ -405,8 +585,10 @@ public final class AppStore {
 
     /// Jumps directly from a Hongguo drama to its associated Fanqie original novel in the native reader.
     public func openFanqieOriginalNovel(bookId: String, title: String) {
+        Task { await reportVideoProgress(flush: true, closeSession: true) }
         videoEngine.teardown()
         activeVideoSession = nil
+        activeReaderInitialItemID = ""
         activeReaderCard = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: bookId, title: title)
     }
 
@@ -524,6 +706,10 @@ public final class AppStore {
 
     public func handleHandoff(_ activity: NSUserActivity) async {
         guard let payload = HandoffCoordinator.parse(activity) else { return }
+        guard client != nil else {
+            pendingHandoffPayload = payload
+            return
+        }
         let card = CoreMediaCard(source: payload.source, id: payload.id, title: payload.title)
         await openCardForPlayback(card, episodeIndex: payload.episodeIndex)
     }
@@ -533,6 +719,10 @@ public final class AppStore {
         guard url.scheme?.lowercased() == "mydouyin" else { return }
         let host = url.host?.lowercased() ?? ""
         let path = url.path.lowercased()
+        if host == "play" && client == nil {
+            pendingDeepLinkURL = url
+            return
+        }
         switch host {
         case "audio":
             if path.contains("toggle") {
@@ -598,25 +788,35 @@ public final class AppStore {
     private func startEventStream(client: CoreClient) {
         eventTask?.cancel()
         eventTask = Task { [weak self] in
-            guard let ws = try? client.eventsWebSocket() else { return }
-            defer { ws.cancel(with: .goingAway, reason: nil) }
+            var backoffSec: UInt64 = 2
             while !Task.isCancelled {
-                do {
-                    let message = try await ws.receive()
-                    let data: Data?
-                    switch message {
-                    case .string(let s): data = Data(s.utf8)
-                    case .data(let d): data = d
-                    @unknown default: data = nil
-                    }
-                    guard let data, let event = try? CoreJSON.decoder().decode(CoreEvent.self, from: data) else {
-                        continue
-                    }
-                    await self?.handleCoreEvent(event)
-                } catch {
-                    try? await Task.sleep(for: .seconds(2))
-                    break
+                guard let ws = try? client.eventsWebSocket() else {
+                    try? await Task.sleep(for: .seconds(backoffSec))
+                    backoffSec = min(backoffSec * 2, 15)
+                    continue
                 }
+                while !Task.isCancelled {
+                    do {
+                        let message = try await ws.receive()
+                        backoffSec = 2
+                        let data: Data?
+                        switch message {
+                        case .string(let s): data = Data(s.utf8)
+                        case .data(let d): data = d
+                        @unknown default: data = nil
+                        }
+                        guard let data, let event = try? CoreJSON.decoder().decode(CoreEvent.self, from: data) else {
+                            continue
+                        }
+                        await self?.handleCoreEvent(event)
+                    } catch {
+                        break
+                    }
+                }
+                ws.cancel(with: .goingAway, reason: nil)
+                guard !Task.isCancelled else { break }
+                try? await Task.sleep(for: .seconds(backoffSec))
+                backoffSec = min(backoffSec * 2, 15)
             }
         }
     }
@@ -677,6 +877,143 @@ public final class AppStore {
                     await self.playXimalaya(card: session.asCard, episodeIndex: prevEp.index, episodeId: prevEp.id)
                 }
             }
+        }
+
+        videoEngine.onPeriodicProgress = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.reportVideoProgress(flush: false, closeSession: false)
+            }
+        }
+
+        audioEngine.onPeriodicProgress = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.reportAudioProgress(flush: false, closeSession: false)
+            }
+        }
+
+        audioEngine.onPauseProgressFlush = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.reportAudioProgress(flush: true, closeSession: false)
+            }
+        }
+
+        ttsEngine.onChapterFinished = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.advanceFanqieTTSChapter()
+            }
+        }
+
+        // Unified AudioSessionCoordinator & MPRemoteCommandCenter routing across Video / Ximalaya / TTS.
+        AudioSessionCoordinator.shared.onPauseRequested = { [weak self] in
+            guard let self else { return }
+            if self.videoEngine.isPlaying { self.videoEngine.pause() }
+            if self.audioEngine.isPlaying { self.audioEngine.pause() }
+            if self.ttsEngine.isSpeaking && !self.ttsEngine.isPaused { self.ttsEngine.pause() }
+        }
+        AudioSessionCoordinator.shared.onResumeAfterInterruption = { [weak self] in
+            guard let self else { return }
+            if self.activeVideoSession != nil {
+                self.videoEngine.play()
+            } else if self.audioEngine.hasActiveSession {
+                self.audioEngine.play()
+            } else if self.ttsEngine.isSpeaking && self.ttsEngine.isPaused {
+                self.ttsEngine.resume()
+            }
+        }
+
+        installUnifiedRemoteCommands()
+    }
+
+    private func installUnifiedRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession != nil {
+                    self.videoEngine.play()
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.play()
+                } else if self.ttsEngine.isSpeaking {
+                    self.ttsEngine.resume()
+                }
+            }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.videoEngine.isPlaying {
+                    self.videoEngine.pause()
+                } else if self.audioEngine.isPlaying {
+                    self.audioEngine.pause()
+                } else if self.ttsEngine.isSpeaking {
+                    self.ttsEngine.pause()
+                }
+            }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession != nil {
+                    self.videoEngine.togglePlayPause()
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.togglePlayPause()
+                } else if self.ttsEngine.isSpeaking {
+                    self.ttsEngine.togglePause()
+                }
+            }
+            return .success
+        }
+        center.skipBackwardCommand.preferredIntervals = [15]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession != nil {
+                    self.videoEngine.skip(by: -15)
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.skip(by: -15)
+                }
+            }
+            return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [30]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession != nil {
+                    self.videoEngine.skip(by: 30)
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.skip(by: 30)
+                }
+            }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession != nil {
+                    self.videoEngine.onEpisodeFinished?()
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.onNextTrackRequested?()
+                } else if self.ttsEngine.isSpeaking {
+                    await self.advanceFanqieTTSChapter()
+                }
+            }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.audioEngine.hasActiveSession {
+                    self.audioEngine.onPreviousTrackRequested?()
+                }
+            }
+            return .success
         }
     }
 }
