@@ -98,6 +98,9 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
+	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
+	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
+	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
 	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
 	mode("POST /api/v1/hongguo/sync", c.hgSync)
 	mode("GET /api/v1/douyin/dms", c.dyDMInbox)
@@ -573,6 +576,32 @@ func (c *Core) closePlay(r *http.Request) (any, error) {
 	}
 	c.closeSession(id)
 	return map[string]bool{"ok": true}, nil
+}
+
+func (c *Core) sessionScope(id string) *PlayScope {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	c.mu.Lock()
+	var found *PlayScope
+	for _, s := range c.sessions {
+		if s.id == id {
+			found = s
+			break
+		}
+	}
+	c.mu.Unlock()
+	if found == nil {
+		return nil
+	}
+	found.mu.Lock()
+	released := found.released
+	found.mu.Unlock()
+	if released {
+		return nil
+	}
+	return found
 }
 
 func (c *Core) progress(r *http.Request) (any, error) {
