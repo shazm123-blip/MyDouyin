@@ -5,6 +5,7 @@ import SwiftUI
 public struct XimalayaPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let onClose: () -> Void
 
@@ -30,8 +31,8 @@ public struct XimalayaPlayerView: View {
                         .frame(width: 240, height: 240)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .shadow(color: .black.opacity(engine.isPlaying ? 0.25 : 0.12), radius: engine.isPlaying ? 24 : 10, y: 10)
-                        .scaleEffect(engine.isPlaying ? 1.03 : 0.95)
-                        .animation(.spring(response: 0.35, dampingFraction: 0.78), value: engine.isPlaying)
+                        .scaleEffect(reduceMotion ? 1.0 : (engine.isPlaying ? 1.03 : 0.95))
+                        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78), value: engine.isPlaying)
 
                     VStack(spacing: 6) {
                         Text(session.subtitle.isEmpty ? session.title : session.subtitle)
@@ -78,38 +79,57 @@ public struct XimalayaPlayerView: View {
                     }
                     .padding(.horizontal, 28)
 
-                    // Transport controls
-                    HStack(spacing: 28) {
+                    // Transport controls (44x44pt minimum touch targets + VoiceOver labels)
+                    HStack(spacing: 16) {
                         Button { engine.skip(by: -15) } label: {
-                            Image(systemName: "gobackward.15").font(.title2)
+                            Image(systemName: "gobackward.15")
+                                .font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("后退 15 秒")
 
                         Button { engine.onPreviousTrackRequested?() } label: {
-                            Image(systemName: "backward.end.fill").font(.title2)
+                            Image(systemName: "backward.end.fill")
+                                .font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("上一集")
 
                         Button { engine.togglePlayPause() } label: {
                             Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                                 .font(.system(size: 56))
                                 .foregroundStyle(AppleMode.ximalaya.accentColor(for: scheme))
+                                .frame(minWidth: 60, minHeight: 60)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(engine.isPlaying ? "暂停" : "播放")
 
                         Button { engine.onNextTrackRequested?() } label: {
-                            Image(systemName: "forward.end.fill").font(.title2)
+                            Image(systemName: "forward.end.fill")
+                                .font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("下一集")
 
                         Button { engine.skip(by: 30) } label: {
-                            Image(systemName: "goforward.30").font(.title2)
+                            Image(systemName: "goforward.30")
+                                .font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("前进 30 秒")
                     }
 
                     // Bottom utility bar: Speed, Sleep Timer, Transcript, Episodes, AirPlay 2
-                    HStack(spacing: 22) {
+                    HStack(spacing: 12) {
                         Menu {
                             ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
                                 Button(String(format: "%.2gx", rate)) {
@@ -122,7 +142,10 @@ public struct XimalayaPlayerView: View {
                         } label: {
                             Text(String(format: "%.2gx", engine.playbackRate))
                                 .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("播放倍速 \(String(format: "%.2gx", engine.playbackRate))")
 
                         Menu {
                             Button("关闭定时") { engine.setSleepTimer(minutes: 0) }
@@ -133,22 +156,32 @@ public struct XimalayaPlayerView: View {
                         } label: {
                             Image(systemName: "moon.zzz")
                                 .font(.title3)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("定时关闭")
 
                         Button { showTranscript = true } label: {
                             Image(systemName: "quote.bubble")
                                 .font(.title3)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(engine.transcriptCues.isEmpty)
+                        .accessibilityLabel("音频文稿")
 
                         Button { showEpisodes = true } label: {
                             Image(systemName: "list.bullet")
                                 .font(.title3)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("专辑选集")
 
                         AirPlayRouteButton()
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .padding(.top, 4)
 
@@ -170,7 +203,9 @@ public struct XimalayaPlayerView: View {
                 episodesSheet
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)
+        #endif
     }
 
     private var transcriptSheet: some View {
@@ -199,7 +234,9 @@ public struct XimalayaPlayerView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 380, minHeight: 460)
+        #endif
     }
 
     private var episodesSheet: some View {
@@ -226,6 +263,8 @@ public struct XimalayaPlayerView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 380, minHeight: 460)
+        #endif
     }
 }

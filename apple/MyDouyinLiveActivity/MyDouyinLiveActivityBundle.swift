@@ -37,6 +37,7 @@ struct MyDouyinLiveActivityWidget: Widget {
                             .frame(width: 34, height: 34)
                             .background(accentColor(context), in: Circle())
                     }
+                    .accessibilityLabel(actionAccessibilityLabel(for: context))
                 }
 
                 DynamicIslandExpandedRegion(.center) {
@@ -90,6 +91,15 @@ struct MyDouyinLiveActivityWidget: Widget {
             context.state.isPlaying ? "pause.fill" : "play.fill"
         case .download:
             "folder.fill"
+        }
+    }
+
+    private func actionAccessibilityLabel(for context: ActivityViewContext<MyDouyinActivityAttributes>) -> String {
+        switch context.attributes.kind {
+        case .audio:
+            context.state.isPlaying ? "暂停播放" : "继续播放"
+        case .download:
+            "打开离线缓存"
         }
     }
 
@@ -201,6 +211,7 @@ private struct LockScreenLiveActivityView: View {
                         .frame(width: 34, height: 34)
                         .background(tint, in: Circle())
                 }
+                .accessibilityLabel(context.state.isPlaying ? "暂停播放" : "继续播放")
             }
         }
         .padding(14)

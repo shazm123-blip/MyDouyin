@@ -54,6 +54,7 @@ public final class AppStore {
     public var activeReaderCard: CoreMediaCard?
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
+    public var playerSidePaneToggleNonce: Int = 0
     public var toastMessage: String?
 
     private var eventTask: Task<Void, Never>?
@@ -251,6 +252,10 @@ public final class AppStore {
         routeId: String = "",
         quality: String = ""
     ) async {
+        if card.isReservationOnly {
+            showToast("这部短剧还未上线")
+            return
+        }
         guard let mode = card.appleMode else { return }
         switch mode {
         case .fanqie:
@@ -342,6 +347,25 @@ public final class AppStore {
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    public func stepVideoEpisode(delta: Int) async {
+        guard let session = videoEngine.session, session.episodes.count > 1 else { return }
+        let currentPos = session.episodes.firstIndex(where: { $0.index == session.currentEpisodeIndex }) ?? 0
+        guard let nextPos = VideoPlaybackEngine.stepEpisodePosition(
+            currentPos: currentPos,
+            totalCount: session.episodes.count,
+            delta: delta
+        ) else {
+            showToast(delta < 0 ? "已经是第一集" : "已经是最后一集")
+            return
+        }
+        let target = session.episodes[nextPos]
+        await playVideo(card: session.asCard, episodeIndex: target.index, episodeId: target.id)
+    }
+
+    public func togglePlayerSidePane() {
+        playerSidePaneToggleNonce &+= 1
     }
 
     public func closeVideoPlayer() async {

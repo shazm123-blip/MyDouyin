@@ -8,9 +8,11 @@ import SwiftUI
 /// Strictly 0 WebView login (100% pure Go QR / OAuth2 / Cookie paste) and NO upstream auto-updater.
 public struct NativeSettingsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var qrLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
+    @State private var showClearBooksConfirm = false
 
     public init() {}
 
@@ -65,7 +67,7 @@ public struct NativeSettingsView: View {
         Form {
             webdavSyncSection
             #if os(macOS)
-            Section("macOS 菜单栏听书播控（MenuBarExtra）") {
+            Section("菜单栏听书播控") {
                 Picker("显示策略", selection: Binding(
                     get: { store.preferences.menuBarVisibility },
                     set: { store.preferences.menuBarVisibility = $0 }
@@ -98,7 +100,7 @@ public struct NativeSettingsView: View {
 
     @ViewBuilder
     private var webdavSyncSection: some View {
-        Section("WebDAV 加密同步（零后台轮询耗电）") {
+        Section("云端同步（WebDAV）") {
             WebDAVConfigEditor()
         }
     }
@@ -134,7 +136,7 @@ public struct NativeSettingsView: View {
             }
         }
 
-        Section("弹幕（默认关闭 · 单层 Canvas 绘制）") {
+        Section("弹幕") {
             Toggle("默认开启弹幕", isOn: Binding(
                 get: { store.preferences.danmaku.enabled },
                 set: { store.preferences.danmaku.enabled = $0 }
@@ -177,8 +179,8 @@ public struct NativeSettingsView: View {
             ))
         }
 
-        Section("双引擎听书（Apple 离线语音 + OpenAI 兼容 TTS）") {
-            Picker("首选听书引擎", selection: Binding(
+        Section("听书语音") {
+            Picker("首选语音引擎", selection: Binding(
                 get: { store.preferences.reader.ttsEngine },
                 set: { store.preferences.reader.ttsEngine = $0 }
             )) {
@@ -205,17 +207,47 @@ public struct NativeSettingsView: View {
 
     @ViewBuilder
     private var accountsAndNetworkSections: some View {
-        Section("5 平台纯 Go 登录（零 WebView · 零 Keychain 弹窗）") {
+        Section("平台账号") {
             ForEach(AppleMode.allCases) { mode in
                 let st = store.authStatus.modes[mode.rawValue]
+                #if os(iOS)
+                NavigationLink {
+                    AccountModeDetailView(
+                        mode: mode,
+                        onStartQR: { qrLoginMode = mode },
+                        onImportCookie: { cookieImportMode = mode }
+                    )
+                } label: {
+                    let rowLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 12))
+                    rowLayout {
+                        Label(mode.displayName, systemImage: mode.sfSymbol)
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: 8)
+                        }
+                        if let st, st.signedIn {
+                            Label(st.account.isEmpty ? "已登录" : st.account, systemImage: "checkmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(.green)
+                                .lineLimit(1)
+                        } else {
+                            Text("未登录")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(minHeight: 36)
+                }
+                #else
                 HStack {
                     Label(mode.displayName, systemImage: mode.sfSymbol)
                     Spacer()
                     if let st, st.signedIn {
-                        Text(st.account.isEmpty ? "已登录" : st.account)
+                        Label(st.account.isEmpty ? "已登录" : st.account, systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
-                        Button("退出", role: .destructive) {
+                        Button("退出登录", role: .destructive) {
                             Task {
                                 try? await store.client?.logout(mode: mode)
                                 await store.refreshAuthAndSettings()
@@ -225,7 +257,7 @@ public struct NativeSettingsView: View {
                     } else {
                         if mode != .fanqie {
                             Button("扫码登录") { qrLoginMode = mode }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.bordered)
                         }
                         if mode == .fanqie || (st?.canImport ?? false) {
                             Button("导入 Cookie") { cookieImportMode = mode }
@@ -233,38 +265,49 @@ public struct NativeSettingsView: View {
                         }
                     }
                 }
+                #endif
             }
         }
 
-        Section("YouTube 独立代理（默认跟随系统/透明代理）") {
+        Section("YouTube 网络代理") {
             ProxyConfigEditor()
         }
     }
 
     @ViewBuilder
     private var storageAndAboutSections: some View {
-        Section("缓存清理") {
-            Button("清空内存图片缓存并触发 Go Core Trim") {
+        Section("存储与缓存") {
+            Button("释放图片与内存缓存") {
                 Task {
                     await ImagePipeline.shared.clearMemory()
                     await CoreRuntime.shared.trim(level: 15)
-                    store.showToast("已释放图片与内核内存缓存")
+                    store.showToast("已释放内存缓存")
                 }
             }
             Button("清空番茄离线书籍缓存", role: .destructive) {
-                Task {
-                    await OfflineBookCache.shared.clearAll()
-                    await store.refreshDownloads()
-                    store.showToast("已清空番茄离线缓存")
+                showClearBooksConfirm = true
+            }
+            .confirmationDialog(
+                "清空所有已缓存的离线章节？",
+                isPresented: $showClearBooksConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("清空离线书籍缓存", role: .destructive) {
+                    Task {
+                        await OfflineBookCache.shared.clearAll()
+                        await store.refreshDownloads()
+                        store.showToast("已清空番茄离线缓存")
+                    }
                 }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("此操作不可撤销，离线阅读需重新缓存章节。")
             }
         }
 
-        Section("关于 MyDouyin Apple 原生版") {
-            LabeledContent("架构", value: "Pure SwiftUI · Swift 6 · arm64")
-            LabeledContent("WebView 状态", value: "严格 0 WebView（未链接 WebKit）")
-            LabeledContent("启用模式", value: "B站 · YouTube · 红果 · 番茄 · 喜马拉雅")
-            LabeledContent("更新策略", value: "已关闭上游自动更新")
+        Section("关于 MyDouyin") {
+            LabeledContent("支持平台", value: "B站 · YouTube · 红果 · 番茄 · 喜马拉雅")
+            LabeledContent("更新方式", value: "本地手动更新")
         }
     }
 }
@@ -273,6 +316,7 @@ public struct NativeSettingsView: View {
 
 private struct WebDAVConfigEditor: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var url = ""
     @State private var dir = "/MyDouyin"
     @State private var user = ""
@@ -287,7 +331,10 @@ private struct WebDAVConfigEditor: View {
             SecureField(store.webdavView.passwordSet ? "密码（已保存，留空不变）" : "密码", text: $password)
             SecureField(store.webdavView.passphraseSet ? "加密口令（已保存，至少 8 位）" : "加密口令（至少 8 位）", text: $passphrase)
 
-            HStack(spacing: 10) {
+            let buttonLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            buttonLayout {
                 Button("保存并测试") {
                     Task { await saveAndTest() }
                 }
@@ -368,7 +415,7 @@ private struct PureGoQRLoginSheet: View {
     let mode: AppleMode
 
     @State private var qrStart: CoreQRStart?
-    @State private var statusText = "正在向 Go 内核请求二维码…"
+    @State private var statusText = "正在获取登录二维码…"
     @State private var qrCGImage: CGImage?
 
     var body: some View {
@@ -407,7 +454,9 @@ private struct PureGoQRLoginSheet: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 360, minHeight: 380)
+        #endif
         .task {
             await runQRFlow()
         }
@@ -467,7 +516,7 @@ private struct CookieImportSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴 \(mode.displayName) 的完整 Cookie 字符串（将加密存放在本地 0600 私有目录，零 WebView）。")
+                Text("粘贴 \(mode.displayName) 的完整 Cookie 字符串（仅加密保存在本机私有目录）。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $cookieText)
@@ -499,6 +548,68 @@ private struct CookieImportSheet: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 280)
+        #endif
     }
 }
+
+#if os(iOS)
+private struct AccountModeDetailView: View {
+    @Environment(AppStore.self) private var store
+
+    let mode: AppleMode
+    let onStartQR: () -> Void
+    let onImportCookie: () -> Void
+
+    private var status: CoreAuthState? {
+        store.authStatus.modes[mode.rawValue]
+    }
+
+    var body: some View {
+        Form {
+            Section("当前状态") {
+                if let status, status.signedIn {
+                    LabeledContent("状态") {
+                        Label(status.account.isEmpty ? "已登录" : status.account, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
+                } else {
+                    LabeledContent("状态", value: "未登录")
+                }
+            }
+
+            Section("账号操作") {
+                if let status, status.signedIn {
+                    Button("退出登录", role: .destructive) {
+                        Task {
+                            try? await store.client?.logout(mode: mode)
+                            await store.refreshAuthAndSettings()
+                        }
+                    }
+                } else {
+                    if mode != .fanqie {
+                        Button {
+                            onStartQR()
+                        } label: {
+                            Label("扫码登录", systemImage: "qrcode")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    }
+                    if mode == .fanqie || (status?.canImport ?? false) {
+                        Button {
+                            onImportCookie()
+                        } label: {
+                            Label("导入 Cookie", systemImage: "key.horizontal")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(mode.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif

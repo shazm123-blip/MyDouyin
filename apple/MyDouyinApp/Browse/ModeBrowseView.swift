@@ -64,7 +64,7 @@ public struct ModeBrowseView: View {
                         }
 
                         if !page.items.isEmpty {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16)], spacing: 20) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16, alignment: .top)], spacing: 20) {
                                 ForEach(page.items, id: \.stableKey) { card in
                                     MediaCardView(
                                         card: card,
@@ -154,15 +154,17 @@ public struct ModeBrowseView: View {
                     } label: {
                         Text(ch.title)
                             .font(.subheadline.weight(active ? .semibold : .regular))
-                            .foregroundStyle(active ? Color.white : Color.primary)
+                            .foregroundStyle(active ? mode.onAccentColor(for: scheme) : Color.primary)
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 36)
                             .background(
                                 active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
                                 in: Capsule()
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 24)

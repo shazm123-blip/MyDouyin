@@ -9,6 +9,8 @@ import SwiftUI
 /// - Seamless offline reading from `OfflineBookCache`.
 public struct FanqieReaderView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let book: CoreMediaCard
     public let onClose: () -> Void
@@ -34,7 +36,13 @@ public struct FanqieReaderView: View {
     }
 
     private var settings: ReaderSettings { store.preferences.reader }
-    private var theme: ReaderPaperTheme { settings.paperTheme }
+    /// Respects system Dark Mode automatically when `autoNightDarkTheme` is enabled and a light paper is selected.
+    private var theme: ReaderPaperTheme {
+        if settings.autoNightDarkTheme && systemScheme == .dark && !settings.paperTheme.isDark {
+            return .charcoal
+        }
+        return settings.paperTheme
+    }
 
     private func isDualColumn(for width: CGFloat) -> Bool {
         switch settings.columnMode {
@@ -102,7 +110,7 @@ public struct FanqieReaderView: View {
                 repaginate(for: containerSize)
             }
         }
-        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .toolbarColorScheme(theme.isDark ? .dark : .light, for: .automatic)
         .sheet(isPresented: $showTypographySheet) { typographySheet }
         .sheet(isPresented: $showTOCSheet) { tocSheet }
         .sheet(isPresented: $showCommentsSheet) { commentsSheet }
@@ -160,16 +168,22 @@ public struct FanqieReaderView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { turnPage(forward: false, step: step) }
+                    .accessibilityHidden(true)
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD.toggle() }
                     }
+                    .accessibilityHidden(true)
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { turnPage(forward: true, step: step) }
+                    .accessibilityHidden(true)
             }
         }
+        .accessibilityAction(named: "上一页") { turnPage(forward: false, step: step) }
+        .accessibilityAction(named: "下一页") { turnPage(forward: true, step: step) }
+        .accessibilityAction(named: showHUD ? "隐藏阅读工具栏" : "显示阅读工具栏") { showHUD.toggle() }
     }
 
     private func verticalScrollReader(chapter: CoreReadChapter) -> some View {
@@ -194,8 +208,11 @@ public struct FanqieReaderView: View {
                                 Image(systemName: "text.bubble")
                                     .font(.caption2)
                                     .foregroundStyle(theme.secondaryColor.opacity(0.65))
+                                    .frame(minWidth: 32, minHeight: 32)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("查看本段评论")
                         }
                     }
                 }
@@ -234,10 +251,11 @@ public struct FanqieReaderView: View {
     }
 
     private var pageTransition: AnyTransition {
+        if reduceMotion { return .identity }
         switch settings.pageTurnMode {
-        case .instant, .verticalScroll: .identity
-        case .slide: .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
-        case .cover: .move(edge: .trailing)
+        case .instant, .verticalScroll: return .identity
+        case .slide: return .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
+        case .cover: return .move(edge: .trailing)
         }
     }
 
@@ -312,8 +330,10 @@ public struct FanqieReaderView: View {
                     Button { showTOCSheet = true } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "list.bullet")
-                            Text("目录").font(.caption2)
+                            Text("目录").font(.caption)
                         }
+                        .frame(minWidth: 56, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -323,8 +343,10 @@ public struct FanqieReaderView: View {
                         VStack(spacing: 4) {
                             Image(systemName: store.ttsEngine.isSpeaking ? "stop.circle.fill" : "headphones")
                                 .foregroundStyle(store.ttsEngine.isSpeaking ? .orange : .primary)
-                            Text(store.ttsEngine.isSpeaking ? "停听书" : "双引擎听书").font(.caption2)
+                            Text(store.ttsEngine.isSpeaking ? "停止听书" : "听书").font(.caption)
                         }
+                        .frame(minWidth: 56, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -334,8 +356,10 @@ public struct FanqieReaderView: View {
                         VStack(spacing: 4) {
                             Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
                                 .foregroundStyle(isAutoReading ? Color.accentColor : .primary)
-                            Text(isAutoReading ? "停自动翻" : "自动阅读").font(.caption2)
+                            Text(isAutoReading ? "停止自动" : "自动阅读").font(.caption)
                         }
+                        .frame(minWidth: 56, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -344,8 +368,10 @@ public struct FanqieReaderView: View {
                     Button { showTypographySheet = true } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "textformat.size")
-                            Text("排版与主题").font(.caption2)
+                            Text("排版与主题").font(.caption)
                         }
+                        .frame(minWidth: 64, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -355,34 +381,45 @@ public struct FanqieReaderView: View {
             .padding(.vertical, 14)
             .background(.regularMaterial)
         }
+        .environment(\.colorScheme, theme.isDark ? .dark : .light)
     }
 
     private var typographySheet: some View {
         NavigationStack {
             Form {
-                Section("纸张与 OLED 主题") {
+                Section("纸张与深色主题") {
+                    Toggle("深色模式下自动切换深炭灰", isOn: Binding(
+                        get: { store.preferences.reader.autoNightDarkTheme },
+                        set: { store.preferences.reader.autoNightDarkTheme = $0 }
+                    ))
                     HStack(spacing: 10) {
                         ForEach(ReaderPaperTheme.allCases) { item in
                             Button {
                                 store.preferences.reader.paperTheme = item
+                                if !item.isDark && systemScheme == .dark {
+                                    store.preferences.reader.autoNightDarkTheme = false
+                                }
                             } label: {
                                 VStack(spacing: 4) {
                                     Circle()
                                         .fill(item.backgroundColor)
-                                        .frame(width: 34, height: 34)
+                                        .frame(width: 36, height: 36)
                                         .overlay(
                                             Circle().strokeBorder(
-                                                settings.paperTheme == item ? Color.accentColor : Color.primary.opacity(0.2),
-                                                lineWidth: settings.paperTheme == item ? 2.5 : 1
+                                                theme == item ? Color.accentColor : Color.primary.opacity(0.25),
+                                                lineWidth: theme == item ? 2.5 : 1
                                             )
                                         )
                                     Text(item.displayName)
                                         .font(.caption2)
                                         .foregroundStyle(.primary)
                                 }
+                                .frame(minHeight: 54)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .frame(maxWidth: .infinity)
+                            .accessibilityAddTraits(theme == item ? .isSelected : [])
                         }
                     }
                     .padding(.vertical, 4)
@@ -395,7 +432,7 @@ public struct FanqieReaderView: View {
                     )) {
                         ForEach(ReaderPageTurnMode.allCases) { m in Text(m.displayName).tag(m) }
                     }
-                    Picker("大屏分栏（iPad / Mac）", selection: Binding(
+                    Picker("双栏排版", selection: Binding(
                         get: { store.preferences.reader.columnMode },
                         set: { store.preferences.reader.columnMode = $0 }
                     )) {
@@ -414,11 +451,20 @@ public struct FanqieReaderView: View {
                         get: { store.preferences.reader.fontSize },
                         set: { store.preferences.reader.fontSize = $0 }
                     ), in: 14...32, step: 1)
-                    Slider(value: Binding(
-                        get: { store.preferences.reader.lineSpacingMultiplier },
-                        set: { store.preferences.reader.lineSpacingMultiplier = $0 }
-                    ), in: 1.2...2.2, step: 0.05) {
-                        Text("行距 \(String(format: "%.2fx", settings.lineSpacingMultiplier))")
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("行距")
+                            Spacer()
+                            Text(String(format: "%.2fx", settings.lineSpacingMultiplier))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: Binding(
+                            get: { store.preferences.reader.lineSpacingMultiplier },
+                            set: { store.preferences.reader.lineSpacingMultiplier = $0 }
+                        ), in: 1.2...2.2, step: 0.05) {
+                            Text("行距")
+                        }
                     }
                     Stepper("段距：\(Int(settings.paragraphSpacing)) pt", value: Binding(
                         get: { store.preferences.reader.paragraphSpacing },
@@ -430,13 +476,13 @@ public struct FanqieReaderView: View {
                     ), in: 12...48, step: 4)
                 }
 
-                Section("自动阅读与双引擎听书") {
+                Section("自动阅读与听书") {
                     Stepper("自动翻页速度：\(settings.autoReadCPM) 字/分", value: Binding(
                         get: { store.preferences.reader.autoReadCPM },
                         set: { store.preferences.reader.autoReadCPM = $0 }
                     ), in: 200...900, step: 30)
 
-                    Picker("听书引擎", selection: Binding(
+                    Picker("语音引擎", selection: Binding(
                         get: { store.preferences.reader.ttsEngine },
                         set: { store.preferences.reader.ttsEngine = $0 }
                     )) {
@@ -455,11 +501,20 @@ public struct FanqieReaderView: View {
                                 }
                             }
                         }
-                        Slider(value: Binding(
-                            get: { store.preferences.reader.fanqiePlaybackRate },
-                            set: { store.preferences.reader.fanqiePlaybackRate = $0 }
-                        ), in: 0.75...2.5, step: 0.05) {
-                            Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("朗读倍速")
+                                Spacer()
+                                Text(String(format: "%.2fx", settings.fanqiePlaybackRate))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Slider(value: Binding(
+                                get: { store.preferences.reader.fanqiePlaybackRate },
+                                set: { store.preferences.reader.fanqiePlaybackRate = $0 }
+                            ), in: 0.75...2.5, step: 0.05) {
+                                Text("朗读倍速")
+                            }
                         }
                     }
 
@@ -469,14 +524,19 @@ public struct FanqieReaderView: View {
                     ))
                 }
             }
-            .navigationTitle("阅读排版与听书设置")
+            .navigationTitle("排版与听书设置")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { showTypographySheet = false }
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 520)
+        #endif
     }
 
     private var tocSheet: some View {
@@ -495,13 +555,18 @@ public struct FanqieReaderView: View {
                 }
             }
             .navigationTitle("目录（共 \(toc.count) 章）")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { showTOCSheet = false }
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 380, minHeight: 480)
+        #endif
     }
 
     private var commentsSheet: some View {
