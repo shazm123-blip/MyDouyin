@@ -408,6 +408,65 @@ func TestHGPlayerDrawerSwitchCheckpointsAndClosesOutgoing(t *testing.T) {
 	}
 }
 
+func TestHGPlayerSwipeResumeAndClose(t *testing.T) {
+	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
+		return hg.Playback{EpisodeID: id, Streams: []hg.Stream{{Codec: "h264", URL: "https://cdn.example/" + id + ".mp4"}}}, nil
+	}}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	path := filepath.Join(a.hgDir(), "hongguo-history.json")
+	a.hgOpenPlayer(hg.Series{ID: "s", EpisodeCount: 2}, []hg.Episode{{ID: "one", Index: 1}, {ID: "two", Index: 2}}, 0)
+	hp := a.hg.player
+	opened := func(idx, sec int) *fakeHGVideoPlayer {
+		t.Helper()
+		waitUntil(t, a, tt, "episode opened", func() bool { return hp.epIdx == idx && hp.pl.vp != nil })
+		vp := hp.pl.vp.(*fakeHGVideoPlayer)
+		if got := vp.Position(); got != time.Duration(sec)*time.Second {
+			t.Errorf("episode %d resumed at %v, want %ds", idx+1, got, sec)
+		}
+		hp.lastNav = time.Time{}
+		return vp
+	}
+	check := func(id string, sec int) {
+		t.Helper()
+		if a.hg != nil {
+			if err := a.hg.hist.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hist, err := hg.NewHistoryStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _ := hist.Get("s")
+		if got := e.Positions[id]; got != time.Duration(sec)*time.Second {
+			t.Fatalf("%s on disk = %v, want %ds", id, got, sec)
+		}
+	}
+	vp := opened(0, 0)
+	vp.setPos(12 * time.Second)
+	hp.savedAt = time.Time{}
+	tt.Frame()
+	check("one", 12)
+	vp.setPos(17 * time.Second)
+	a.hgTogglePlay()
+	check("one", 17)
+	a.hgSeek(hp, 23*time.Second)
+	check("one", 23)
+	a.hgStepEpisode(1)
+	opened(1, 0).setPos(34 * time.Second)
+	a.hgStepEpisode(-1)
+	opened(0, 23).setPos(87 * time.Second)
+	a.hgStepEpisode(1)
+	opened(1, 34)
+	a.hgStepEpisode(-1)
+	opened(0, 0).setPos(9 * time.Second)
+	a.hgClose()
+	check("one", 9)
+	check("two", 34)
+}
+
 func TestHGPlayerPrefetchAt75PercentAndCacheReuse(t *testing.T) {
 	t.Parallel()
 	svc := &playerStubHGService{

@@ -275,7 +275,7 @@ func (c *Core) detail(r *http.Request) (any, error) {
 // fillResume puts the hub's record of the item into a detail the site
 // gave no resume point for.
 func (c *Core) fillResume(m Mode, d *Detail) {
-	if d.ResumePositionSec > 0 || d.Card.ID == "" {
+	if d.ResumePositionSec > 0 || d.Card.ID == "" || (m == ModeHongguo && d.Card.Episode > 0) {
 		return
 	}
 	it, ok := c.env.hub.Get(hubSource(m), d.Card.ID)

@@ -643,24 +643,8 @@ func (hp *hgPlayer) qualityOptions() []string {
 }
 
 func (h *hgApp) savedPosition(seriesID string, ep hg.Episode) time.Duration {
-	if h == nil || h.hist == nil || seriesID == "" {
-		return 0
-	}
-	entry, ok := hgMergedProgress(h, seriesID)
-	if !ok {
-		return 0
-	}
-	if ep.ID != "" {
-		if pos, exists := entry.Positions[ep.ID]; exists && pos > 0 {
-			return pos
-		}
-	}
-	if (ep.ID != "" && entry.EpisodeID == ep.ID) || (ep.Index > 0 && entry.EpisodeIndex == ep.Index) {
-		if entry.Position > 0 {
-			return entry.Position
-		}
-	}
-	return 0
+	entry, _ := hgMergedProgress(h, seriesID)
+	return entry.ResumePosition(ep)
 }
 
 // hgPlaying reports whether MyHongguo currently shows the episode player page.
@@ -1586,7 +1570,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			hp.finished = false
 
 			startPos := resume
-			if dur := hp.duration(); dur > 2*time.Second && startPos >= dur-time.Second {
+			if hg.PlayedThrough(startPos, hp.duration()) {
 				startPos = 0
 			}
 			hp.applySpeed(a.rateOf(modeHongguo))

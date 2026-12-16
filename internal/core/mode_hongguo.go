@@ -872,13 +872,14 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 	if !s.PublishAt.IsZero() {
 		d.Year = strconv.Itoa(s.PublishAt.Year())
 	}
-	if e, ok := h.hist.Get(s.ID); ok {
-		if i := slices.IndexFunc(eps, func(ep hg.Episode) bool { return ep.ID == e.EpisodeID }); i >= 0 {
-			d.ResumeEpisodeIndex = i
-		} else if e.EpisodeIndex > 0 && e.EpisodeIndex <= len(eps) {
-			d.ResumeEpisodeIndex = e.EpisodeIndex - 1
-		}
-		d.ResumePositionSec = int(e.Position.Seconds())
+	idx := slices.IndexFunc(eps, func(ep hg.Episode) bool { return ep.ID == hist.EpisodeID })
+	if idx < 0 {
+		idx = hist.EpisodeIndex - 1
+	}
+	if idx >= 0 && idx < len(eps) {
+		d.ResumeEpisodeIndex = idx
+		d.ResumePositionSec = int(hist.ResumePosition(eps[idx]).Seconds())
+		d.Card.Episode, d.Card.ProgressSec = idx+1, d.ResumePositionSec
 	}
 	var seasons []hg.Season
 	d.Related, seasons = h.relatedWorks(ctx, s)
@@ -1165,14 +1166,8 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		seen[def] = true
 		out.Qualities = append(out.Qualities, Quality{ID: def, Label: def, Active: def == adaptFirst(chosen.Definition, chosen.Quality)})
 	}
-	if e, ok := h.hist.Get(s.ID); ok {
-		epNum := max(ep.Index, idx+1)
-		if pos, ok := e.Positions[ep.ID]; ok {
-			out.ResumePositionSec = int(pos.Seconds())
-		} else if e.EpisodeID == ep.ID || (e.EpisodeID == "" && e.EpisodeIndex == epNum) {
-			out.ResumePositionSec = int(e.Position.Seconds())
-		}
-	}
+	ep.Duration = adaptFirstDur(pb.Duration, ep.Duration)
+	out.ResumePositionSec = int(hist.ResumePosition(ep).Seconds())
 	if idx+1 < len(eps) {
 		next := h.card(s)
 		next.Episode, next.Subtitle = idx+2, out.Episodes[idx+1].Title
@@ -1576,9 +1571,7 @@ func (h *hongguoMode) Report(ctx context.Context, r ProgressReport) error {
 		ep.Index = r.EpisodeIndex + 1
 	}
 	dur := adaptFirstDur(time.Duration(r.DurationSec)*time.Second, ep.Duration)
-	if ep.Duration <= 0 && dur > 0 {
-		ep.Duration = dur
-	}
+	ep.Duration = dur
 	pos := time.Duration(r.PositionSec) * time.Second
 	uploadPos := pos
 	if r.Finished && uploadPos <= 0 && dur > 0 {
