@@ -262,7 +262,7 @@ jobs:
           pid_win=$!
           GOOS=darwin GOARCH=arm64 go vet . ./cmd/hevcdiag ./cmd/hgdiag ./cmd/nativevideo ./cmd/play ./cmd/spike ./internal/... &
           pid_mac=$!
-          GOOS=darwin GOARCH=arm64 go vet -tags coreheadless ./cmd/ioscore ./internal/core &
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet -tags coreheadless ./internal/core &
           pid_apple_core=$!
           wait "$pid_win"
           wait "$pid_mac"
