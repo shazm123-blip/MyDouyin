@@ -15,6 +15,7 @@ public struct FanqieReaderView: View {
 
     @State private var chapter: CoreReadChapter?
     @State private var toc: [CoreEpisode] = []
+    @State private var officialTones: [CoreFanqieAudioTone] = []
     @State private var pages: [ReaderPageSlice] = []
     @State private var currentPageIndex: Int = 0
     @State private var showHUD = false
@@ -442,6 +443,26 @@ public struct FanqieReaderView: View {
                         ForEach(ReaderTTSEngine.allCases) { e in Text(e.displayName).tag(e) }
                     }
 
+                    if settings.ttsEngine == .fanqieOfficial {
+                        if !officialTones.isEmpty {
+                            Picker("番茄官方音色", selection: Binding(
+                                get: { store.preferences.reader.fanqieToneID },
+                                set: { store.preferences.reader.fanqieToneID = $0 }
+                            )) {
+                                Text("默认推荐音色").tag(Int64(0))
+                                ForEach(officialTones) { tone in
+                                    Text(tone.label).tag(tone.id)
+                                }
+                            }
+                        }
+                        Slider(value: Binding(
+                            get: { store.preferences.reader.fanqiePlaybackRate },
+                            set: { store.preferences.reader.fanqiePlaybackRate = $0 }
+                        ), in: 0.75...2.5, step: 0.05) {
+                            Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
+                        }
+                    }
+
                     Toggle("显示行尾段评气泡", isOn: Binding(
                         get: { store.preferences.reader.showParagraphCommentBadges },
                         set: { store.preferences.reader.showParagraphCommentBadges = $0 }
@@ -583,22 +604,45 @@ public struct FanqieReaderView: View {
         }
         guard let chapter else { return }
         let startPara = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        let activeBookId = chapter.bookId.isEmpty ? book.id : chapter.bookId
         store.audioEngine.pause()
         store.ttsEngine.onChapterFinished = { [weak store] in
             guard let store, !chapter.nextId.isEmpty else { return }
             Task {
                 await loadChapter(itemID: chapter.nextId)
                 if let next = self.chapter {
-                    store.ttsEngine.start(paragraphs: next.paragraphs, fromParagraph: 0, settings: store.preferences.reader)
+                    let nextBookId = next.bookId.isEmpty ? book.id : next.bookId
+                    store.ttsEngine.start(
+                        paragraphs: next.paragraphs,
+                        fromParagraph: 0,
+                        settings: store.preferences.reader,
+                        client: store.client,
+                        bookId: nextBookId,
+                        itemId: next.itemId
+                    )
                 }
             }
         }
-        store.ttsEngine.start(paragraphs: chapter.paragraphs, fromParagraph: startPara, settings: settings)
+        store.ttsEngine.start(
+            paragraphs: chapter.paragraphs,
+            fromParagraph: startPara,
+            settings: settings,
+            client: store.client,
+            bookId: activeBookId,
+            itemId: chapter.itemId
+        )
     }
 
     private func loadBookAndChapter(itemID: String) async {
-        if let client = store.client, let det = try? await client.detail(card: book) {
-            toc = det.routes.first?.episodes ?? []
+        if let client = store.client {
+            async let detTask = try? client.detail(card: book)
+            async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
+            if let det = await detTask {
+                toc = det.routes.first?.episodes ?? []
+            }
+            if let toneResp = await tonesTask {
+                officialTones = toneResp.tones
+            }
         }
         await loadChapter(itemID: itemID)
     }

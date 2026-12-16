@@ -109,6 +109,7 @@ public enum ReaderColumnMode: String, CaseIterable, Codable, Sendable, Identifia
 }
 
 public enum ReaderTTSEngine: String, CaseIterable, Codable, Sendable, Identifiable {
+    case fanqieOfficial
     case appleSystem
     case openAI
 
@@ -116,6 +117,7 @@ public enum ReaderTTSEngine: String, CaseIterable, Codable, Sendable, Identifiab
 
     public var displayName: String {
         switch self {
+        case .fanqieOfficial: "番茄官方 AI 朗读"
         case .appleSystem: "Apple 离线语音"
         case .openAI: "OpenAI 兼容 TTS"
         }
@@ -150,12 +152,35 @@ public struct ReaderSettings: Codable, Sendable, Hashable {
     public var showParagraphCommentBadges: Bool = true
     /// Auto-read pace in Chinese characters per minute (0 = off when not active; default target 420 cpm).
     public var autoReadCPM: Int = 420
-    public var ttsEngine: ReaderTTSEngine = .appleSystem
+    public var ttsEngine: ReaderTTSEngine = .fanqieOfficial
+    public var fanqieToneID: Int64 = 0
+    public var fanqiePlaybackRate: Double = 1.0
     public var systemTTSVoiceIdentifier: String = ""
     public var systemTTSRate: Double = 0.52
     public var openAITTS: OpenAITTSConfig = OpenAITTSConfig()
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paperTheme = try c.decodeIfPresent(ReaderPaperTheme.self, forKey: .paperTheme) ?? .sepia
+        autoNightDarkTheme = try c.decodeIfPresent(Bool.self, forKey: .autoNightDarkTheme) ?? true
+        pageTurnMode = try c.decodeIfPresent(ReaderPageTurnMode.self, forKey: .pageTurnMode) ?? .slide
+        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? .systemSans
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 19
+        lineSpacingMultiplier = try c.decodeIfPresent(Double.self, forKey: .lineSpacingMultiplier) ?? 1.55
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 14
+        horizontalMargin = try c.decodeIfPresent(Double.self, forKey: .horizontalMargin) ?? 24
+        columnMode = try c.decodeIfPresent(ReaderColumnMode.self, forKey: .columnMode) ?? .automatic
+        showParagraphCommentBadges = try c.decodeIfPresent(Bool.self, forKey: .showParagraphCommentBadges) ?? true
+        autoReadCPM = try c.decodeIfPresent(Int.self, forKey: .autoReadCPM) ?? 420
+        ttsEngine = try c.decodeIfPresent(ReaderTTSEngine.self, forKey: .ttsEngine) ?? .fanqieOfficial
+        fanqieToneID = try c.decodeIfPresent(Int64.self, forKey: .fanqieToneID) ?? 0
+        fanqiePlaybackRate = try c.decodeIfPresent(Double.self, forKey: .fanqiePlaybackRate) ?? 1.0
+        systemTTSVoiceIdentifier = try c.decodeIfPresent(String.self, forKey: .systemTTSVoiceIdentifier) ?? ""
+        systemTTSRate = try c.decodeIfPresent(Double.self, forKey: .systemTTSRate) ?? 0.52
+        openAITTS = try c.decodeIfPresent(OpenAITTSConfig.self, forKey: .openAITTS) ?? OpenAITTSConfig()
+    }
 }
 
 // MARK: - Playback, Audio, Download & macOS Preferences
