@@ -2,37 +2,52 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Dual-engine speech synthesizer for Fanqie novels:
-/// - Engine 1: Apple native offline `AVSpeechSynthesizer` (zero network, works completely offline)
+/// Multi-engine speech synthesizer for Fanqie novels:
+/// - Engine 1: Fanqie Official AI Reading (`GET /api/v1/fanqie/audio/play` via Go Core loopback proxy)
+///   with multi-voice tone selection and automatic fallback to Apple native offline speech
 /// - Engine 2: OpenAI-compatible `/audio/speech` endpoint (OpenAI, Fish Speech, Kokoro, ChatTTS)
-///   with automatic fallback to Apple native speech on network failure.
+///   with automatic fallback to Apple native speech on network failure
+/// - Engine 3: Apple native offline `AVSpeechSynthesizer` (zero network, works completely offline)
 @Observable
 @MainActor
 public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     public private(set) var isSpeaking: Bool = false
     public private(set) var isPaused: Bool = false
     public private(set) var currentParagraphIndex: Int = 0
-    public private(set) var activeEngineLabel: String = "Apple 离线语音"
+    public private(set) var activeEngineLabel: String = "番茄官方 AI 朗读"
     public private(set) var fallbackNotice: String?
 
     public var onChapterFinished: (() -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
+    private var streamPlayer: AVPlayer?
+    private var streamEndObserver: (any NSObjectProtocol)?
+    private var streamFailedObserver: (any NSObjectProtocol)?
+    private var activeOfficialSessionId: String?
+    private var activeClient: CoreClient?
     private var paragraphs: [String] = []
     private var settings = ReaderSettings()
-    private var openAITask: Task<Void, Never>?
+    private var networkTask: Task<Void, Never>?
 
     public override init() {
         super.init()
         synthesizer.delegate = self
     }
 
-    public func start(paragraphs: [String], fromParagraph: Int, settings: ReaderSettings) {
+    public func start(
+        paragraphs: [String],
+        fromParagraph: Int,
+        settings: ReaderSettings,
+        client: CoreClient? = nil,
+        bookId: String = "",
+        itemId: String = ""
+    ) {
         stop()
         guard !paragraphs.isEmpty else { return }
         self.paragraphs = paragraphs
         self.settings = settings
+        self.activeClient = client
         self.currentParagraphIndex = max(0, min(fromParagraph, paragraphs.count - 1))
         self.isSpeaking = true
         self.isPaused = false
@@ -45,7 +60,13 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             self?.resume()
         }
         AudioSessionCoordinator.shared.activate(.spokenAudio)
-        speakCurrentParagraph()
+
+        if settings.ttsEngine == .fanqieOfficial, let client, !bookId.isEmpty, !itemId.isEmpty {
+            activeEngineLabel = "番茄官方 AI 朗读"
+            startOfficialChapterAudio(client: client, bookId: bookId, itemId: itemId, toneId: settings.fanqieToneID)
+        } else {
+            speakCurrentParagraph()
+        }
     }
 
     public func pause() {
@@ -55,6 +76,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             synthesizer.pauseSpeaking(at: .word)
         }
         audioPlayer?.pause()
+        streamPlayer?.pause()
     }
 
     public func resume() {
@@ -64,6 +86,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             synthesizer.continueSpeaking()
         } else if let audioPlayer {
             audioPlayer.play()
+        } else if let streamPlayer {
+            let rate = Float(max(0.75, min(2.5, settings.fanqiePlaybackRate)))
+            streamPlayer.playImmediately(atRate: rate)
         } else {
             speakCurrentParagraph()
         }
@@ -74,19 +99,106 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     }
 
     public func stop() {
-        openAITask?.cancel()
-        openAITask = nil
+        networkTask?.cancel()
+        networkTask = nil
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
         audioPlayer?.stop()
         audioPlayer = nil
+        teardownStreamPlayer()
+        if let sid = activeOfficialSessionId, let client = activeClient {
+            activeOfficialSessionId = nil
+            Task { try? await client.closePlay(sessionId: sid) }
+        }
         isSpeaking = false
         isPaused = false
     }
 
     public static func availableChineseVoices() -> [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix("zh") }
+    }
+
+    private func teardownStreamPlayer() {
+        if let obs = streamEndObserver {
+            NotificationCenter.default.removeObserver(obs)
+            streamEndObserver = nil
+        }
+        if let obs = streamFailedObserver {
+            NotificationCenter.default.removeObserver(obs)
+            streamFailedObserver = nil
+        }
+        streamPlayer?.pause()
+        streamPlayer?.replaceCurrentItem(with: nil)
+        streamPlayer = nil
+    }
+
+    private func startOfficialChapterAudio(client: CoreClient, bookId: String, itemId: String, toneId: Int64) {
+        networkTask?.cancel()
+        networkTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let play = try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: toneId)
+                guard !Task.isCancelled, self.isSpeaking else {
+                    if !play.sessionId.isEmpty {
+                        try? await client.closePlay(sessionId: play.sessionId)
+                    }
+                    return
+                }
+                guard let url = client.tokenizedURL(play.streamUrl) ?? URL(string: play.streamUrl) else {
+                    throw URLError(.badURL)
+                }
+                self.activeOfficialSessionId = play.sessionId
+                let title = play.toneTitle.isEmpty ? "官方音色" : play.toneTitle
+                self.activeEngineLabel = "番茄 AI 朗读（\(title)）"
+
+                let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
+                let item = AVPlayerItem(asset: asset)
+                let player = AVPlayer(playerItem: item)
+                self.streamPlayer = player
+
+                self.streamEndObserver = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemDidPlayToEndTime,
+                    object: item,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSpeaking else { return }
+                        self.stop()
+                        self.onChapterFinished?()
+                    }
+                }
+                self.streamFailedObserver = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemFailedToPlayToEndTime,
+                    object: item,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isSpeaking else { return }
+                        self.fallbackFromOfficial("番茄官方音频流中断，已自动回落至 Apple 离线语音")
+                    }
+                }
+
+                if !self.isPaused {
+                    let rate = Float(max(0.75, min(2.5, self.settings.fanqiePlaybackRate)))
+                    player.playImmediately(atRate: rate)
+                }
+            } catch {
+                guard !Task.isCancelled, self.isSpeaking else { return }
+                self.fallbackFromOfficial("番茄官方 AI 朗读暂不可用，已自动回落至 Apple 离线语音")
+            }
+        }
+    }
+
+    private func fallbackFromOfficial(_ notice: String) {
+        teardownStreamPlayer()
+        if let sid = activeOfficialSessionId, let client = activeClient {
+            activeOfficialSessionId = nil
+            Task { try? await client.closePlay(sessionId: sid) }
+        }
+        fallbackNotice = notice
+        activeEngineLabel = "Apple 离线语音（自动回落）"
+        speakCurrentParagraph()
     }
 
     private func speakCurrentParagraph() {
@@ -105,7 +217,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             activeEngineLabel = "OpenAI TTS (\(settings.openAITTS.voice))"
             speakWithOpenAI(text: text)
         } else {
-            activeEngineLabel = "Apple 离线语音"
+            if fallbackNotice == nil {
+                activeEngineLabel = "Apple 离线语音"
+            }
             speakWithSystemVoice(text: text)
         }
     }
@@ -125,8 +239,8 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
 
     private func speakWithOpenAI(text: String) {
         let cfg = settings.openAITTS
-        openAITask?.cancel()
-        openAITask = Task { [weak self] in
+        networkTask?.cancel()
+        networkTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let base = cfg.baseURL.hasSuffix("/") ? String(cfg.baseURL.dropLast()) : cfg.baseURL

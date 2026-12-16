@@ -127,6 +127,13 @@ func ClassifyError(err error) ErrorInfo {
 			Retryable:      true,
 			CanResetDevice: true,
 		}
+	case isGatewayErr && gw != nil && gw.transientFailure:
+		return ErrorInfo{
+			Kind:            ErrKindNetwork,
+			Message:         "部分播放线路返回空响应，其他线路连接失败或服务异常，请稍后重试",
+			Retryable:       true,
+			CanOpenSettings: true,
+		}
 	case isGatewayErr:
 		msg := "匿名访问受限，可尝试重置设备或配置签名服务"
 		if logID := gw.LastLogID(); logID != "" {

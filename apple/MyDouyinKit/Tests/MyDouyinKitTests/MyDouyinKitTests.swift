@@ -151,4 +151,48 @@ struct MyDouyinKitTests {
         let img = client.imageURL(for: "https://example.com/a.jpg", source: "bili")
         #expect(img?.path == "/api/v1/image")
     }
+
+    @Test("Fanqie official AI audio wire models decode cleanly and default to fanqieOfficial TTS")
+    func fanqieOfficialAudioModels() throws {
+        let tonesJSON = """
+        {
+          "bookId": "7123456",
+          "defaultToneId": 74,
+          "ttsStatus": "ok",
+          "tones": [
+            {"id": 74, "title": "成熟大叔", "displayName": "成熟大叔音", "badge": "官方AI", "multiTone": true, "gender": 1}
+          ]
+        }
+        """
+        let tones = try CoreJSON.decoder().decode(CoreFanqieAudioTones.self, from: Data(tonesJSON.utf8))
+        #expect(tones.bookId == "7123456")
+        #expect(tones.defaultToneId == 74)
+        #expect(tones.tones.count == 1)
+        #expect(tones.tones[0].label == "成熟大叔音 · 官方AI")
+
+        let playJSON = """
+        {
+          "sessionId": "sess-9",
+          "bookId": "7123456",
+          "itemId": "ch-1",
+          "toneId": 74,
+          "toneTitle": "成熟大叔",
+          "streamUrl": "/api/v1/media/s/1",
+          "durationMs": 124000,
+          "codec": "mp3"
+        }
+        """
+        let play = try CoreJSON.decoder().decode(CoreFanqieAudioPlay.self, from: Data(playJSON.utf8))
+        #expect(play.sessionId == "sess-9")
+        #expect(play.toneId == 74)
+        #expect(play.durationMs == 124000)
+
+        let legacySettingsJSON = """
+        {"fontSize": 22, "paperTheme": "charcoal"}
+        """
+        let decodedSettings = try CoreJSON.decoder().decode(ReaderSettings.self, from: Data(legacySettingsJSON.utf8))
+        #expect(decodedSettings.fontSize == 22)
+        #expect(decodedSettings.ttsEngine == .fanqieOfficial)
+        #expect(decodedSettings.fanqiePlaybackRate == 1.0)
+    }
 }

@@ -184,9 +184,9 @@ type hgPlayer struct {
 	// 75% next-episode pre-resolve & stream pre-warm cache (never populated from browse grids).
 	prefetchEpID string
 	prefetchPB   *hg.Playback
+	prefetchCh   <-chan *hg.Playback
 	prefetchURL  string
 	prefetchWarm *media.WarmVideo
-	prefetchBusy bool
 	prefetchGen  int
 
 	// Danmaku playback state.
@@ -288,8 +288,8 @@ func (hp *hgPlayer) closePrefetch() {
 	}
 	hp.prefetchEpID = ""
 	hp.prefetchPB = nil
+	hp.prefetchCh = nil
 	hp.prefetchURL = ""
-	hp.prefetchBusy = false
 	hp.prefetchGen++
 }
 
@@ -312,6 +312,7 @@ type hgCandidate struct {
 }
 
 type hgPlaybackStart struct {
+	pending        <-chan *hg.Playback
 	candidate      int
 	mediaEngineErr error // retry this candidate with Source Reader
 }
@@ -642,24 +643,8 @@ func (hp *hgPlayer) qualityOptions() []string {
 }
 
 func (h *hgApp) savedPosition(seriesID string, ep hg.Episode) time.Duration {
-	if h == nil || h.hist == nil || seriesID == "" {
-		return 0
-	}
-	entry, ok := hgMergedProgress(h, seriesID)
-	if !ok {
-		return 0
-	}
-	if ep.ID != "" {
-		if pos, exists := entry.Positions[ep.ID]; exists && pos > 0 {
-			return pos
-		}
-	}
-	if (ep.ID != "" && entry.EpisodeID == ep.ID) || (ep.Index > 0 && entry.EpisodeIndex == ep.Index) {
-		if entry.Position > 0 {
-			return entry.Position
-		}
-	}
-	return 0
+	entry, _ := hgMergedProgress(h, seriesID)
+	return entry.ResumePosition(ep)
 }
 
 // hgPlaying reports whether MyHongguo currently shows the episode player page.
@@ -697,6 +682,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 		relatedLoaded bool
 		preEpID       string
 		prePB         *hg.Playback
+		prePending    <-chan *hg.Playback
 		preURL        string
 		preWarm       *media.WarmVideo
 	)
@@ -710,15 +696,14 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 			related = top.related.Clone()
 			relatedLoaded = true
 		}
-		if top.prefetchEpID != "" && top.prefetchPB != nil {
+		if top.prefetchEpID != "" && (top.prefetchPB != nil || top.prefetchCh != nil) {
 			preEpID = top.prefetchEpID
 			prePB = top.prefetchPB
+			prePending = top.prefetchCh
 			preURL = top.prefetchURL
 			preWarm = top.prefetchWarm
 			top.prefetchWarm = nil
-			top.prefetchPB = nil
-			top.prefetchEpID = ""
-			top.prefetchURL = ""
+			top.closePrefetch()
 		}
 	}
 	if !relatedLoaded {
@@ -746,6 +731,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 		quality:       a.quality,
 		prefetchEpID:  preEpID,
 		prefetchPB:    prePB,
+		prefetchCh:    prePending,
 		prefetchURL:   preURL,
 		prefetchWarm:  preWarm,
 	}
@@ -991,12 +977,16 @@ func (a *app) hgPlayEpisode(idx int) {
 	var cachedPB *hg.Playback
 	var warm *media.WarmVideo
 	var warmURL string
-	if hp.prefetchEpID == ep.ID && hp.prefetchPB != nil && !hg.IsExpired(*hp.prefetchPB, time.Now()) {
-		cp := *hp.prefetchPB
-		cachedPB = &cp
-		warm = hp.prefetchWarm
-		warmURL = hp.prefetchURL
-		hp.prefetchWarm = nil
+	var start hgPlaybackStart
+	if hp.prefetchEpID == ep.ID {
+		start.pending = hp.prefetchCh
+		if hp.prefetchPB != nil && !hg.IsExpired(*hp.prefetchPB, time.Now()) {
+			cp := *hp.prefetchPB
+			cachedPB = &cp
+			warm = hp.prefetchWarm
+			warmURL = hp.prefetchURL
+			hp.prefetchWarm = nil
+		}
 	}
 	hp.closePrefetch()
 
@@ -1008,7 +998,7 @@ func (a *app) hgPlayEpisode(idx int) {
 	}
 	a.ensureEmojis()
 
-	a.hgLoadEpisodeStream(hp, ep, cachedPB, warm, warmURL, resume, hgPlaybackStart{})
+	a.hgLoadEpisodeStream(hp, ep, cachedPB, warm, warmURL, resume, start)
 	a.syncFollowAway()
 	a.hgLoadCommentFeed(hp.epComments, false)
 	if hp.drawerOpen && hp.drawerTab == hgDrawerTabComments && hp.commentTab == hgCommentTabSeries {
@@ -1515,6 +1505,13 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			pl  players
 			err error
 		)
+		if start.pending != nil {
+			select {
+			case cachedPB = <-start.pending:
+			case <-ctx.Done():
+				return
+			}
+		}
 		if cachedPB != nil && (start.candidate > 0 || start.mediaEngineErr != nil || !hg.IsExpired(*cachedPB, time.Now())) {
 			pb = *cachedPB
 		} else {
@@ -1573,7 +1570,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			hp.finished = false
 
 			startPos := resume
-			if dur := hp.duration(); dur > 2*time.Second && startPos >= dur-time.Second {
+			if hg.PlayedThrough(startPos, hp.duration()) {
 				startPos = 0
 			}
 			hp.applySpeed(a.rateOf(modeHongguo))
@@ -1900,40 +1897,43 @@ func (a *app) hgSeek(hp *hgPlayer, target time.Duration) {
 	a.hgCheckpoint(true)
 }
 
+// A switch can claim the model before the UI receives the prefetch callback.
+// Publish it once without waiting for a consumer. A failed prefetch closes the
+// channel without a model so foreground playback can try again.
+func hgResolvePrefetch(svc hg.Service, epID string, pending chan<- *hg.Playback) (hg.Playback, error) {
+	defer close(pending)
+	ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
+	defer cancel()
+	pb, err := svc.ResolvePlayback(ctx, epID)
+	if err == nil {
+		pending <- &pb
+	}
+	return pb, err
+}
+
 func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 	h := a.hg
 	if h == nil || h.svc == nil || hp == nil || ep.ID == "" {
 		return
 	}
 	hp.closePrefetch()
-	hp.prefetchBusy = true
 	hp.prefetchEpID = ep.ID
+	pending := make(chan *hg.Playback, 1)
+	hp.prefetchCh = pending
 	gen, epID, svc, quality := hp.prefetchGen, ep.ID, h.svc, hp.quality
 	prewarm := a.win != nil && a.openHGStream == nil && !a.hgSourceReader
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
-		pb, err := svc.ResolvePlayback(ctx, epID)
-		cancel()
-		var (
-			warmURL string
-			warm    *media.WarmVideo
-		)
-		if err == nil && prewarm {
-			warmURL, warm = hgStartPrewarm(pb, quality, svc.MediaClient())
-		}
+		pb, err := hgResolvePrefetch(svc, epID, pending)
 		a.post(func() {
 			if a.hg != h || h.player != hp || hp.prefetchGen != gen {
-				warm.Close()
 				return
 			}
-			hp.prefetchBusy = false
+			hp.prefetchCh = nil
 			if err == nil {
-				cp := pb
-				hp.prefetchPB = &cp
-				hp.prefetchURL = warmURL
-				hp.prefetchWarm = warm
-			} else {
-				warm.Close()
+				hp.prefetchPB = &pb
+				if prewarm {
+					hp.prefetchURL, hp.prefetchWarm = hgStartPrewarm(pb, quality, svc.MediaClient())
+				}
 			}
 		})
 	}()
@@ -2023,7 +2023,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 	// 75% pre-resolve for the next episode (at most once per next episode).
 	if dur > 0 && at >= dur*3/4 && hp.epIdx+1 < len(hp.episodes) {
 		nextEp := hp.episodes[hp.epIdx+1]
-		if nextEp.ID != "" && !hp.prefetchBusy && hp.prefetchEpID != nextEp.ID {
+		if nextEp.ID != "" && hp.prefetchCh == nil && hp.prefetchEpID != nextEp.ID {
 			a.hgPrefetchEpisode(hp, nextEp)
 		}
 	}

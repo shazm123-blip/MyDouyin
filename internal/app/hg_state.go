@@ -188,9 +188,9 @@ type hgPage struct {
 	epErr          hg.ErrorInfo
 	prefetchEpID   string
 	prefetchPB     *hg.Playback
+	prefetchCh     <-chan *hg.Playback
 	prefetchURL    string
 	prefetchWarm   *media.WarmVideo
-	prefetchBusy   bool
 	prefetchGen    int
 
 	// hgPagePerson
@@ -387,8 +387,8 @@ func (p *hgPage) closePrefetch() {
 	}
 	p.prefetchEpID = ""
 	p.prefetchPB = nil
+	p.prefetchCh = nil
 	p.prefetchURL = ""
-	p.prefetchBusy = false
 	p.prefetchGen++
 }
 
@@ -1454,38 +1454,27 @@ func (a *app) hgPrefetchDetailTargetEpisode(p *hgPage) {
 	if ep.ID == "" {
 		return
 	}
-	if p.prefetchEpID == ep.ID && (p.prefetchBusy || (p.prefetchPB != nil && !hg.IsExpired(*p.prefetchPB, time.Now()))) {
+	if p.prefetchEpID == ep.ID && (p.prefetchCh != nil || (p.prefetchPB != nil && !hg.IsExpired(*p.prefetchPB, time.Now()))) {
 		return
 	}
 	p.closePrefetch()
 	p.prefetchEpID = ep.ID
-	p.prefetchBusy = true
+	pending := make(chan *hg.Playback, 1)
+	p.prefetchCh = pending
 	gen, epID, svc, quality := p.prefetchGen, ep.ID, h.svc, a.quality
 	prewarm := a.win != nil && a.openHGStream == nil && !a.hgSourceReader
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
-		pb, err := svc.ResolvePlayback(ctx, epID)
-		cancel()
-		var (
-			warmURL string
-			warm    *media.WarmVideo
-		)
-		if err == nil && prewarm {
-			warmURL, warm = hgStartPrewarm(pb, quality, svc.MediaClient())
-		}
+		pb, err := hgResolvePrefetch(svc, epID, pending)
 		a.post(func() {
 			if a.hg != h || p.prefetchGen != gen || p.prefetchEpID != epID {
-				warm.Close()
 				return
 			}
-			p.prefetchBusy = false
+			p.prefetchCh = nil
 			if err == nil {
-				cp := pb
-				p.prefetchPB = &cp
-				p.prefetchURL = warmURL
-				p.prefetchWarm = warm
-			} else {
-				warm.Close()
+				p.prefetchPB = &pb
+				if prewarm {
+					p.prefetchURL, p.prefetchWarm = hgStartPrewarm(pb, quality, svc.MediaClient())
+				}
 			}
 		})
 	}()

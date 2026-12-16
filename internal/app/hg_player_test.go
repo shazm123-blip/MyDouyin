@@ -408,6 +408,65 @@ func TestHGPlayerDrawerSwitchCheckpointsAndClosesOutgoing(t *testing.T) {
 	}
 }
 
+func TestHGPlayerSwipeResumeAndClose(t *testing.T) {
+	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
+		return hg.Playback{EpisodeID: id, Streams: []hg.Stream{{Codec: "h264", URL: "https://cdn.example/" + id + ".mp4"}}}, nil
+	}}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	path := filepath.Join(a.hgDir(), "hongguo-history.json")
+	a.hgOpenPlayer(hg.Series{ID: "s", EpisodeCount: 2}, []hg.Episode{{ID: "one", Index: 1}, {ID: "two", Index: 2}}, 0)
+	hp := a.hg.player
+	opened := func(idx, sec int) *fakeHGVideoPlayer {
+		t.Helper()
+		waitUntil(t, a, tt, "episode opened", func() bool { return hp.epIdx == idx && hp.pl.vp != nil })
+		vp := hp.pl.vp.(*fakeHGVideoPlayer)
+		if got := vp.Position(); got != time.Duration(sec)*time.Second {
+			t.Errorf("episode %d resumed at %v, want %ds", idx+1, got, sec)
+		}
+		hp.lastNav = time.Time{}
+		return vp
+	}
+	check := func(id string, sec int) {
+		t.Helper()
+		if a.hg != nil {
+			if err := a.hg.hist.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hist, err := hg.NewHistoryStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _ := hist.Get("s")
+		if got := e.Positions[id]; got != time.Duration(sec)*time.Second {
+			t.Fatalf("%s on disk = %v, want %ds", id, got, sec)
+		}
+	}
+	vp := opened(0, 0)
+	vp.setPos(12 * time.Second)
+	hp.savedAt = time.Time{}
+	tt.Frame()
+	check("one", 12)
+	vp.setPos(17 * time.Second)
+	a.hgTogglePlay()
+	check("one", 17)
+	a.hgSeek(hp, 23*time.Second)
+	check("one", 23)
+	a.hgStepEpisode(1)
+	opened(1, 0).setPos(34 * time.Second)
+	a.hgStepEpisode(-1)
+	opened(0, 23).setPos(87 * time.Second)
+	a.hgStepEpisode(1)
+	opened(1, 34)
+	a.hgStepEpisode(-1)
+	opened(0, 0).setPos(9 * time.Second)
+	a.hgClose()
+	check("one", 9)
+	check("two", 34)
+}
+
 func TestHGPlayerPrefetchAt75PercentAndCacheReuse(t *testing.T) {
 	t.Parallel()
 	svc := &playerStubHGService{
@@ -461,7 +520,7 @@ func TestHGPlayerPrefetchAt75PercentAndCacheReuse(t *testing.T) {
 	tt.Frame()
 
 	waitUntil(t, a, tt, "ep-2 prefetch completed", func() bool {
-		return a.hg.player.prefetchEpID == "ep-2" && a.hg.player.prefetchPB != nil && !a.hg.player.prefetchBusy
+		return a.hg.player.prefetchEpID == "ep-2" && a.hg.player.prefetchPB != nil && a.hg.player.prefetchCh == nil
 	})
 
 	if svc.resolveCount("ep-2") != 1 {
@@ -477,6 +536,84 @@ func TestHGPlayerPrefetchAt75PercentAndCacheReuse(t *testing.T) {
 
 	if svc.resolveCount("ep-2") != 1 {
 		t.Fatalf("advancing to prefetched ep-2 made extra ResolvePlayback call: count=%d", svc.resolveCount("ep-2"))
+	}
+}
+
+func TestHGPlayerSwitchDuringPrefetch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"next", 1}, {"detail", 1}, {"failed", 2}, {"expired", 2}, {"skip", 1}, {"cancel", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			var calls atomic.Int32
+			svc := &playerStubHGService{resolveFn: func(ctx context.Context, id string) (hg.Playback, error) {
+				pb := hg.Playback{EpisodeID: id, Streams: []hg.Stream{{URL: "https://cdn.example/" + id, Codec: "h264"}}}
+				if id != "target" {
+					return pb, nil
+				}
+				if calls.Add(1) == 1 {
+					close(ready)
+					select {
+					case <-ctx.Done():
+						return hg.Playback{}, ctx.Err()
+					case <-release:
+					}
+					switch tc.name {
+					case "failed":
+						return hg.Playback{}, errors.New("prefetch failed")
+					case "expired":
+						pb.ExpiresAt = time.Now().Add(-time.Minute)
+					}
+				} else if tc.want == 1 {
+					return hg.Playback{}, sdk.ErrAnonymousLimited
+				}
+				return pb, nil
+			}}
+			a, tt, _, _ := newHGPlayerTestEnv(t, svc, time.Minute)
+			a.switchMode(modeHongguo)
+			series := hg.Series{ID: "switch", EpisodeCount: 3}
+			eps := []hg.Episode{{ID: "first", Index: 1}, {ID: "target", Index: 2}, {ID: "other", Index: 3}}
+			if tc.name == "detail" {
+				p := &hgPage{kind: hgPageDetail, seriesID: series.ID, series: series, episodes: eps[1:]}
+				a.hg.stack = append(a.hg.stack, p)
+				a.hgPrefetchDetailTargetEpisode(p)
+			} else {
+				a.hgOpenPlayer(series, eps, 0)
+				waitUntil(t, a, tt, "first ready", func() bool { return a.hg.player.pl.vp != nil })
+				a.hgPrefetchEpisode(a.hg.player, eps[1])
+			}
+			select {
+			case <-ready:
+			case <-time.After(3 * time.Second):
+				t.Fatal("prefetch did not start")
+			}
+			wantID := "target"
+			switch tc.name {
+			case "detail":
+				a.hgOpenPlayer(series, eps[1:], 0)
+			case "cancel", "skip":
+				if tc.name == "cancel" {
+					a.hgPlayEpisode(1)
+				}
+				wantID = "other"
+				a.hgPlayEpisode(2)
+			default:
+				a.hgPlayEpisode(1)
+			}
+			if wantID == "target" {
+				unblock()
+			}
+			waitUntil(t, a, tt, "switch complete", func() bool { return !a.hg.player.loading })
+			if hp := a.hg.player; hp.pl.vp == nil || hp.pb.EpisodeID != wantID || svc.resolveCount(wantID) != tc.want {
+				t.Fatalf("playing %q, want %q, requests=%d error=%v", hp.pb.EpisodeID, wantID, svc.resolveCount(wantID), hp.errInfo.Kind)
+			}
+		})
 	}
 }
 
@@ -515,7 +652,7 @@ func TestHGDetailPreResolvesTargetEpisodeAndCachesDetail(t *testing.T) {
 	tt.Frame()
 	waitUntil(t, a, tt, "detail pre-resolved ep-1", func() bool {
 		top := a.hg.top()
-		return top != nil && top.kind == hgPageDetail && top.prefetchEpID == "ep-detail-1" && top.prefetchPB != nil && !top.prefetchBusy
+		return top != nil && top.kind == hgPageDetail && top.prefetchEpID == "ep-detail-1" && top.prefetchPB != nil && top.prefetchCh == nil
 	})
 	if got := svc.resolveCount("ep-detail-1"); got != 1 {
 		t.Fatalf("detail pre-resolve count = %d, want 1", got)

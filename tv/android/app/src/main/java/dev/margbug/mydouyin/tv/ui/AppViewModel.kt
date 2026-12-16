@@ -1283,8 +1283,14 @@ class AppViewModel internal constructor(
                 audioPlayerMinimized = false
                 resolveJob?.cancel()
                 relatedWorksJob?.cancel()
-                playback.session?.let(::syncDetailWatched)
+                val closing = playback.session
+                closing?.let(::syncDetailWatched)
                 playback.close()
+                if (closing?.source == Mode.HONGGUO) viewModelScope.launch {
+                    playback.hongguoReport?.join()
+                    refreshHongguoHistory()
+                    detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
+                }
                 playbackQueue = null
                 liveList = null
                 livePreferredQualityBySource.clear()
@@ -2029,7 +2035,12 @@ class AppViewModel internal constructor(
         if (card.source == Mode.FANQIE) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
-        play(req, live = card.isLive, startAtSec = if (resume) det.resumePositionSec else 0)
+        val start = when {
+            !resume -> 0
+            card.source == Mode.HONGGUO -> null
+            else -> det.resumePositionSec
+        }
+        play(req, live = card.isLive, startAtSec = start)
     }
 
     fun toggleDetailAction(action: InteractAction) {
@@ -2112,6 +2123,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
+            if (request.source == Mode.HONGGUO) playback.hongguoReport?.join()
             val key = prefetchKey(request)
             var pending = prefetched.remove(key)
             try {
@@ -2219,10 +2231,11 @@ class AppViewModel internal constructor(
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
         val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
+        val start = if (s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
         if (cached != null) {
             resolveJob?.cancel()
-            onSessionResolved(cached, req, startAtSec = 0)
+            onSessionResolved(cached, req, startAtSec = start)
             return
         }
         if (playback.canSeamlessEpisodeSwitch()) {
@@ -2230,7 +2243,7 @@ class AppViewModel internal constructor(
         } else {
             playback.prepareSwitch()
         }
-        resolve(req, 0)
+        resolve(req, start)
     }
 
     private fun episodeStep(delta: Int) {
@@ -2420,6 +2433,7 @@ class AppViewModel internal constructor(
         if (key in prefetched || key in prefetchInFlight) return
         val c = client ?: return
         val flight = viewModelScope.async(start = CoroutineStart.LAZY) {
+            if (req.source == Mode.HONGGUO) playback.hongguoReport?.join()
             val result = runCatching { c.play(req) }
             if (prefetchInFlight[key] === coroutineContext[Job]) {
                 prefetchInFlight.remove(key)
@@ -3098,9 +3112,24 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- history
 
+    private var historyJob: Job? = null
+
     fun refreshHistory() {
         val c = client ?: return
-        viewModelScope.launch { history = runCatching { c.history() }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }) }
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            val result = runCatching { c.history() }
+            ensureActive()
+            history = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+        }
+    }
+
+    private fun refreshHongguoHistory() {
+        refreshHistory()
+        if (page == Page.FEED && mode == Mode.HONGGUO && channelId == "track") {
+            val key = feedKey(Mode.HONGGUO, "track")
+            loadFeed(Mode.HONGGUO, "track", feeds[key]?.filter ?: emptyMap())
+        }
     }
 
     /**
@@ -3118,11 +3147,7 @@ class AppViewModel internal constructor(
             if (status.modes[Mode.HONGGUO.id]?.signedIn != true) return@launch
             val synced = runCatching { c.syncHongguo() }.isSuccess
             if (!synced) return@launch
-            refreshHistory()
-            if (page == Page.FEED && mode == Mode.HONGGUO && channelId == "track") {
-                val key = feedKey(Mode.HONGGUO, "track")
-                loadFeed(Mode.HONGGUO, "track", feeds[key]?.filter ?: emptyMap())
-            }
+            refreshHongguoHistory()
         }
     }
 

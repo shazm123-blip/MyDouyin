@@ -970,6 +970,43 @@ public struct CoreEvent: Codable, Sendable, Hashable {
     public static let toast = "toast"
 }
 
+// MARK: - Fanqie Official AI Reading (#832)
+
+public struct CoreFanqieAudioTone: Codable, Sendable, Hashable, Identifiable {
+    @Lenient public var id: Int64 = 0
+    @Lenient public var title: String = ""
+    @Lenient public var displayName: String = ""
+    @Lenient public var description: String = ""
+    @Lenient public var badge: String = ""
+    @Lenient public var multiTone: Bool = false
+    @Lenient public var gender: Int = 0
+
+    public var label: String {
+        let base = displayName.isEmpty ? title : displayName
+        return badge.isEmpty ? base : "\(base) · \(badge)"
+    }
+}
+
+public struct CoreFanqieAudioTones: Codable, Sendable, Hashable {
+    @Lenient public var bookId: String = ""
+    @Lenient public var defaultToneId: Int64 = 0
+    @Lenient public var ttsStatus: String = ""
+    @Lenient public var tones: [CoreFanqieAudioTone] = []
+}
+
+public struct CoreFanqieAudioPlay: Codable, Sendable, Hashable {
+    @Lenient public var sessionId: String = ""
+    @Lenient public var bookId: String = ""
+    @Lenient public var itemId: String = ""
+    @Lenient public var toneId: Int64 = 0
+    @Lenient public var toneTitle: String = ""
+    @Lenient public var streamUrl: String = ""
+    @Lenient public var durationMs: Int64 = 0
+    @Lenient public var codec: String = ""
+    @Lenient public var bitrate: Int = 0
+    @Lenient public var size: Int64 = 0
+}
+
 // MARK: - Coding
 
 public enum CoreJSON {

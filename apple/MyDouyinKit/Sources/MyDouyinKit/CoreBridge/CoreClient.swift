@@ -175,7 +175,7 @@ public final class CoreClient: Sendable {
         try await send("DELETE", ["hub", "history"], query: ["source": source, "id": id])
     }
 
-    // MARK: - Fanqie Reader
+    // MARK: - Fanqie Reader & Official AI Audio
 
     public func fanqieChapter(bookId: String, itemId: String = "") async throws -> CoreReadChapter {
         try await get(["fanqie", "chapter"], query: ["book": bookId, "item": itemId])
@@ -183,6 +183,18 @@ public final class CoreClient: Sendable {
 
     public func saveFanqieProgress(_ progress: CoreReadProgress) async throws {
         try await send("POST", ["fanqie", "progress"], body: progress)
+    }
+
+    public func fanqieAudioTones(bookId: String) async throws -> CoreFanqieAudioTones {
+        try await get(["fanqie", "audio", "tones"], query: ["book": bookId])
+    }
+
+    public func fanqieAudioPlay(bookId: String, itemId: String, toneId: Int64 = 0) async throws -> CoreFanqieAudioPlay {
+        var query: [String: String] = ["book": bookId, "item": itemId]
+        if toneId > 0 {
+            query["tone"] = String(toneId)
+        }
+        return try await get(["fanqie", "audio", "play"], query: query)
     }
 
     // MARK: - Hongguo Cloud Sync

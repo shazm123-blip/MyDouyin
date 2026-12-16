@@ -121,6 +121,9 @@ func TestHistoryStoreLegacyWatched(t *testing.T) {
 	if got := watched("visits"); !slices.Equal(got, []int{1}) {
 		t.Fatalf("visits after opening 1 again: %v, want [1]", got)
 	}
+	if e, _ := s.Get("old"); e.Positions["o5"] != 10*time.Second {
+		t.Fatalf("legacy position after opening 6: %v", e.Positions)
+	}
 }
 
 func TestHistoryStoreMergeCloudHistoryProgressAwareAndPersisted(t *testing.T) {

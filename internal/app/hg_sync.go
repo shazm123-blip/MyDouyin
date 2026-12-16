@@ -547,16 +547,10 @@ func hgApplyCloudProgress(local hg.WatchEntry, cloud hg.CloudProgress) hg.WatchE
 		e.EpisodeCount = cloud.EpisodeCount
 	}
 	e.MarkCloudProgress(cloud.EpisodeIndex, cloud.Position, cloud.Duration)
-	e.EpisodeID, e.EpisodeIndex, e.Position = cloud.EpisodeID, cloud.EpisodeIndex, cloud.Position
+	e.Positions = maps.Clone(local.Positions)
+	e.SetEpisodeProgress(cloud.EpisodeID, cloud.EpisodeIndex, cloud.Position)
 	if !cloud.UpdatedAt.IsZero() {
 		e.UpdatedAt = cloud.UpdatedAt
-	}
-	e.Positions = maps.Clone(local.Positions)
-	if cloud.EpisodeID != "" {
-		if e.Positions == nil {
-			e.Positions = map[string]time.Duration{}
-		}
-		e.Positions[cloud.EpisodeID] = cloud.Position
 	}
 	return e
 }

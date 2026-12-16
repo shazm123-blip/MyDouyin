@@ -336,7 +336,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                                     val here = canResume && ep.index == det.resumeEpisodeIndex
                                     PillButton(
                                         text = ep.title.ifEmpty { "第${ep.index + 1}集" },
-                                        onClick = { vm.playFromDetail(ep.index, resume = here) },
+                                        onClick = { vm.playFromDetail(ep.index, resume = source == Mode.HONGGUO || here) },
                                         modifier = Modifier.weight(1f),
                                         selected = here,
                                         watched = ep.watched,
