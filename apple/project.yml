@@ -18,10 +18,22 @@ settings:
     ARCHS: arm64
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
     EXCLUDED_ARCHS[sdk=macosx*]: x86_64
-    ONLY_ACTIVE_ARCH: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
+  configs:
+    Debug:
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      ONLY_ACTIVE_ARCH: NO
+      DEAD_CODE_STRIPPING: YES
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_STYLE: non-global
+      STRIP_SWIFT_SYMBOLS: YES
+      LLVM_LTO: YES_THIN
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_COMPILATION_MODE: wholemodule
 
 targets:
   MyDouyinMac:
@@ -30,6 +42,8 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: MyDouyinApp
+        excludes:
+          - "App/Info-*.plist"
     dependencies:
       - package: MyDouyinKit
     settings:
@@ -68,6 +82,8 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: MyDouyinApp
+        excludes:
+          - "App/Info-*.plist"
     dependencies:
       - package: MyDouyinKit
       - target: MyDouyinLiveActivity
@@ -91,7 +107,6 @@ targets:
         CFBundleVersion: "1"
         NSLocalNetworkUsageDescription: "用于连接局域网内的 WebDAV 服务器（NAS）与本地语音合成（TTS）服务。"
         NSSupportsLiveActivities: true
-        NSSupportsLiveActivitiesFrequentUpdates: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

@@ -531,7 +531,13 @@ func (c *Client) Run(ctx context.Context, onEvent func(Event), onStatus func(onl
 			onStatus(false)
 		}
 		if errors.Is(err, ErrNotPaired) {
-			backoff = 5 * time.Second
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.wake:
+				backoff = time.Second
+				continue
+			}
 		} else if err == nil {
 			backoff = time.Second
 		}

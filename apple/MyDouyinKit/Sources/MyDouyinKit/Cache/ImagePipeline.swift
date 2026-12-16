@@ -57,8 +57,9 @@ public actor ImagePipeline {
         let token = endpoint?.token ?? ""
         let session = self.session
 
-        let task = Task<CGImage?, Never> {
+        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
             var req = URLRequest(url: targetURL)
+            req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
             if !token.isEmpty {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }

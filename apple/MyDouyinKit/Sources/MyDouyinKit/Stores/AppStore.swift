@@ -72,6 +72,8 @@ public final class AppStore {
     private var toastTask: Task<Void, Never>?
     private var pendingDeepLinkURL: URL?
     private var pendingHandoffPayload: HandoffPayload?
+    private var hasDirtySyncState: Bool = false
+    private var lastWebDAVUploadAt: Date = .distantPast
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
 
@@ -142,7 +144,7 @@ public final class AppStore {
         videoEngine.teardown()
         audioEngine.stop()
         ttsEngine.stop()
-        await silentWebDAVUploadIfConfigured()
+        await silentWebDAVUploadIfConfigured(force: hasDirtySyncState)
         await CoreRuntime.shared.stop()
     }
 
@@ -178,6 +180,10 @@ public final class AppStore {
 
         let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
         let hasActiveDownloads = downloads.contains { $0.phase == .active }
+        if !hasActiveDownloads {
+            eventTask?.cancel()
+            eventTask = nil
+        }
         guard !hasActiveAudio && !hasActiveDownloads else { return }
 
         backgroundTrimTask = Task { [weak self] in
@@ -215,6 +221,7 @@ public final class AppStore {
     public func removeHistoryItem(_ card: CoreMediaCard) async {
         guard let client else { return }
         try? await client.deleteHistory(source: card.source, id: card.id)
+        hasDirtySyncState = true
         history.removeAll { $0.source == card.source && $0.id == card.id }
     }
 
@@ -571,6 +578,7 @@ public final class AppStore {
             card: session.asCard
         )
         try? await client.reportProgress(report)
+        hasDirtySyncState = true
         if closeSession {
             try? await client.closePlay(sessionId: session.sessionId)
         }
@@ -687,9 +695,15 @@ public final class AppStore {
         }
     }
 
-    private func silentWebDAVUploadIfConfigured() async {
+    private func silentWebDAVUploadIfConfigured(force: Bool = false) async {
         guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
-        _ = try? await client.uploadWebDAV()
+        if !force {
+            guard hasDirtySyncState, Date().timeIntervalSince(lastWebDAVUploadAt) >= 300 else { return }
+        }
+        if (try? await client.uploadWebDAV()) != nil {
+            hasDirtySyncState = false
+            lastWebDAVUploadAt = Date()
+        }
     }
 
     // MARK: - Helpers

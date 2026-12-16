@@ -4,6 +4,8 @@ import android.os.Build
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -74,6 +78,18 @@ class CoreClient(
 
     private val authImportHttp by lazy {
         this.http.newBuilder().followRedirects(false).build()
+    }
+
+    /** Dedicated HTTP client for ExoPlayer media streaming so streams never contend with API or Coil. */
+    val mediaHttp: OkHttpClient by lazy {
+        this.http.newBuilder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            })
+            .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
+            .pingInterval(0, TimeUnit.MILLISECONDS)
+            .build()
     }
 
     fun isCoreUrl(url: HttpUrl): Boolean = url.host == api.host && url.port == api.port
@@ -234,7 +250,7 @@ class CoreClient(
 
     internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
         val url = v1("auth", mode.id, "import").build()
-        return decode(AuthModeStatus.serializer(), execute("POST", url, json(cookies), authImportHttp))
+        return executeAndDecode("POST", url, AuthModeStatus.serializer(), authImportHttp) { json(cookies) }
     }
 
     suspend fun logout(mode: Mode) { post<Map<String, String>, Unit>(v1("auth", mode.id, "logout"), emptyMap()) }
@@ -248,7 +264,7 @@ class CoreClient(
     // --- settings & native ---
 
     suspend fun settings(): TvSettings = get(v1("settings"))
-    suspend fun saveSettings(settings: TvSettings): TvSettings = send("PUT", v1("settings"), json(settings))
+    suspend fun saveSettings(settings: TvSettings): TvSettings = sendWithBody("PUT", v1("settings"), settings)
     suspend fun reportProxy(proxyUrl: String) { post<ProxyUpdate, Unit>(v1("native", "proxy"), ProxyUpdate(proxyUrl)) }
 
     // --- companion ---
@@ -267,7 +283,7 @@ class CoreClient(
     // --- WebDAV logins (#779) ---
 
     suspend fun webdav(): WebDavView = get(v1("webdav"))
-    suspend fun saveWebDav(patch: WebDavPatch): WebDavView = send("PUT", v1("webdav"), json(patch))
+    suspend fun saveWebDav(patch: WebDavPatch): WebDavView = sendWithBody("PUT", v1("webdav"), patch)
     suspend fun webdavTest() { post<Map<String, String>, Unit>(v1("webdav", "test"), emptyMap()) }
     suspend fun webdavUpload(): WebDavResult = post(v1("webdav", "upload"), emptyMap<String, String>())
     suspend fun webdavRestore(): WebDavResult = post(v1("webdav", "restore"), emptyMap<String, String>())
@@ -324,10 +340,13 @@ class CoreClient(
     private suspend inline fun <reified T> get(url: HttpUrl.Builder): T = send("GET", url)
 
     private suspend inline fun <reified B, reified T> post(url: HttpUrl.Builder, body: B): T =
-        send("POST", url, json(body))
+        sendWithBody("POST", url, body)
+
+    private suspend inline fun <reified B, reified T> sendWithBody(method: String, url: HttpUrl.Builder, body: B): T =
+        executeAndDecode(method, url.build(), serializer(), http) { json(body) }
 
     private suspend inline fun <reified T> send(method: String, url: HttpUrl.Builder, body: RequestBody? = null): T =
-        decode(serializer(), execute(method, url.build(), body))
+        executeAndDecode(method, url.build(), serializer(), http) { body }
 
     private inline fun <reified B> json(body: B): RequestBody =
         CoreJson.encodeToString(serializer<B>(), body).toRequestBody(JSON)
@@ -336,6 +355,41 @@ class CoreClient(
         @Suppress("UNCHECKED_CAST")
         if (serializer.descriptor.serialName == "kotlin.Unit") return Unit as T
         return CoreJson.decodeFromString(serializer, body.ifBlank { "{}" })
+    }
+
+    private suspend fun <T> executeAndDecode(
+        method: String,
+        url: HttpUrl,
+        responseSerializer: KSerializer<T>,
+        transport: OkHttpClient = http,
+        buildBody: () -> RequestBody? = { null },
+    ): T {
+        if (coroutineContext[ContinuationInterceptor] == Dispatchers.IO) {
+            return executeAndDecodeOnIO(method, url, responseSerializer, transport, buildBody)
+        }
+        return withContext(Dispatchers.IO) {
+            executeAndDecodeOnIO(method, url, responseSerializer, transport, buildBody)
+        }
+    }
+
+    private suspend fun <T> executeAndDecodeOnIO(
+        method: String,
+        url: HttpUrl,
+        responseSerializer: KSerializer<T>,
+        transport: OkHttpClient,
+        buildBody: () -> RequestBody?,
+    ): T {
+        val body = buildBody()
+        val request = Request.Builder().url(url).method(method, body ?: if (method == "GET") null else EMPTY).build()
+        return transport.newCall(request).await().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = runCatching { CoreJson.decodeFromString(ErrorBody.serializer(), text).error }
+                    .getOrDefault(ErrorDetail())
+                throw CoreException(response.code, detail.takeIf { it.message.isNotEmpty() } ?: detail.copy(message = "HTTP ${response.code}"))
+            }
+            decode(responseSerializer, text)
+        }
     }
 
     private suspend fun text(url: HttpUrl): String = execute("GET", url, null)
@@ -360,6 +414,11 @@ class CoreClient(
         private val EMPTY = ByteArray(0).toRequestBody(null)
 
         fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 32
+            })
+            .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)

@@ -16,6 +16,8 @@ public final class LiveActivityBridge {
     private var downloadActivityID: String?
     private var lastAudioUpdateAt: Date = .distantPast
     private var lastDownloadUpdateAt: Date = .distantPast
+    private var lastDownloadProgress: Double = -1
+    private var lastDownloadActiveCount: Int = -1
     #endif
 
     private init() {}
@@ -28,12 +30,14 @@ public final class LiveActivityBridge {
         isPlaying: Bool,
         trailingText: String,
         accentHex: UInt32,
+        timerStartDate: Date? = nil,
+        timerEndDate: Date? = nil,
         force: Bool = false
     ) {
         #if canImport(ActivityKit) && os(iOS)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let now = Date()
-        if !force && now.timeIntervalSince(lastAudioUpdateAt) < 1.5 { return }
+        if !force && now.timeIntervalSince(lastAudioUpdateAt) < 30.0 { return }
         lastAudioUpdateAt = now
 
         let state = MyDouyinActivityAttributes.ContentState(
@@ -42,9 +46,11 @@ public final class LiveActivityBridge {
             progress: progress,
             isPlaying: isPlaying,
             trailingText: trailingText,
-            accentHex: accentHex
+            accentHex: accentHex,
+            timerStartDate: timerStartDate,
+            timerEndDate: timerEndDate
         )
-        let stale = now.addingTimeInterval(180)
+        let stale: Date? = (isPlaying && timerEndDate != nil) ? timerEndDate?.addingTimeInterval(30) : now.addingTimeInterval(600)
         // Reconcile against live system activities (handles relaunch and user dismissal).
         let activeAudioIDs = Activity<MyDouyinActivityAttributes>.activities
             .filter { $0.attributes.kind == .audio && $0.activityState == .active }
@@ -97,8 +103,15 @@ public final class LiveActivityBridge {
         #if canImport(ActivityKit) && os(iOS)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let now = Date()
-        if !force && now.timeIntervalSince(lastDownloadUpdateAt) < 1.0 { return }
+        if !force &&
+            now.timeIntervalSince(lastDownloadUpdateAt) < 4.0 &&
+            abs(progress - lastDownloadProgress) < 0.05 &&
+            activeCount == lastDownloadActiveCount {
+            return
+        }
         lastDownloadUpdateAt = now
+        lastDownloadProgress = progress
+        lastDownloadActiveCount = activeCount
 
         let subtitle = activeCount > 1 ? "正在下载 \(activeCount) 个离线任务" : "离线缓存下载中"
         let state = MyDouyinActivityAttributes.ContentState(

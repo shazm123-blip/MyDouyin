@@ -1,5 +1,8 @@
 import CFNetwork
 import Foundation
+#if os(macOS)
+import SystemConfiguration
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -148,7 +151,7 @@ public actor CoreRuntime {
             defaults.set(deviceID, forKey: deviceIDKey)
         }
         #if os(macOS)
-        let deviceName = Host.current().localizedName ?? "Mac"
+        let deviceName = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? ProcessInfo.processInfo.hostName
         let platformSuffix = "-macos"
         #elseif canImport(UIKit)
         let deviceName = await MainActor.run { UIDevice.current.name }

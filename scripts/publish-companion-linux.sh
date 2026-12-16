@@ -101,7 +101,7 @@ build_arch() {
   (
     cd "$repo"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-      go build -trimpath \
+      go build -tags coreheadless -trimpath \
       -ldflags="-s -w -X douyin/internal/companiond.Version=${version}" \
       -o "$stage/mydouyin-companion" \
       ./cmd/mydouyin-companion

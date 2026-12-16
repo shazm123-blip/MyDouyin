@@ -694,7 +694,13 @@ private fun AudioPlayerStage(info: AudioStageInfo, oledPureBlack: Boolean, modif
     val coral = Color(0xFFF86442)
     BoxWithConstraints(modifier.background(Color(0xFF0A0706))) {
         if (!oledPureBlack && info.coverUrl.isNotEmpty()) {
-            Cover(info.coverUrl, Modifier.fillMaxSize().blur(56.dp), alpha = 0.28f)
+            Cover(
+                info.coverUrl,
+                Modifier.fillMaxSize().blur(56.dp),
+                alpha = 0.28f,
+                maxDecodeWidthPx = 256,
+                maxDecodeHeightPx = 256,
+            )
         }
         val glowPeak = if (oledPureBlack) Color(0x2BF86442) else Color(0x47F86442)
         val glowMid = if (oledPureBlack) Color(0x12F86442) else Color(0x1FF86442)

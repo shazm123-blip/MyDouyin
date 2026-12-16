@@ -24,7 +24,6 @@ import (
 	"github.com/beilunyang/openhongguo/adapters/memstore"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
-	"golang.org/x/net/http/httpproxy"
 
 	"douyin/internal/netproxy"
 )
@@ -324,16 +323,19 @@ func hongguoProxy(direct bool) func(*http.Request) (*url.URL, error) {
 		return nil
 	}
 	return func(req *http.Request) (*url.URL, error) {
-		cfg := httpproxy.FromEnvironment()
+		cfg := netproxy.EnvConfig()
 		proxy := &cfg.HTTPProxy
 		if req.URL.Scheme == "https" {
 			proxy = &cfg.HTTPSProxy
 		}
-		if *proxy == "" {
-			if p := netproxy.System(req.URL.Scheme); p != nil {
-				*proxy = p.String()
-			}
+		if *proxy != "" {
+			return netproxy.EnvProxy(req.URL)
 		}
+		p := netproxy.System(req.URL.Scheme)
+		if p == nil {
+			return nil, nil
+		}
+		*proxy = p.String()
 		return cfg.ProxyFunc()(req.URL)
 	}
 }

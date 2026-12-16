@@ -13,7 +13,7 @@ import kotlin.math.tanh
 @OptIn(UnstableApi::class)
 internal class LoudnessAudioProcessor : BaseAudioProcessor() {
     @Volatile var targetGain = 1f
-    /** When true (HDMI eARC passthrough active or loudness disabled), report inactive to avoid touching PCM. */
+    /** When true (HDMI eARC passthrough active or loudness disabled), skip gain processing and pass PCM through unchanged. */
     @Volatile var bypassed = false
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {

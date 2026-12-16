@@ -57,6 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -717,7 +718,8 @@ class PlaybackController(
         if (track == null) return
         scope.launch {
             val text = runCatching { client()?.subtitleText(track.url) }.getOrNull() ?: return@launch
-            if (subtitleId == track.id) cues = CueTrack(SubtitleParser.parse(text), track.bilingual)
+            val parsed = withContext(Dispatchers.Default) { SubtitleParser.parse(text) }
+            if (subtitleId == track.id) cues = CueTrack(parsed, track.bilingual)
         }
     }
 
@@ -785,11 +787,16 @@ class PlaybackController(
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLive = session?.isLive == true
         val load = DefaultLoadControl.Builder()
-            // Interleaved audio can fill the byte target before the video track can resume.
-            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
+            .setBufferDurationsMs(
+                if (isLive) 4_000 else 10_000,
+                if (isLive) 12_000 else 30_000,
+                500,
+                if (isLive) 1_500 else 2_000,
+            )
             .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
@@ -825,7 +832,7 @@ class PlaybackController(
     private fun mediaSource(s: PlaySession): MediaSource {
         // Streams come from the core's loopback media server: its client skips the system proxy.
         val core = checkNotNull(client()) { "core stopped" }
-        val http = OkHttpDataSource.Factory(core.http).setDefaultRequestProperties(s.headers)
+        val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
         val item = MediaItem.Builder().setUri(s.streamUrl).apply {
             when (s.streamKind) {
                 StreamType.HLS -> setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -943,7 +950,9 @@ class PlaybackController(
                 delay(1_000)
                 val p = player ?: continue
                 val s = session ?: continue
-                if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
+                if (settings().danmakuEnabled && s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) {
+                    loadSegmentFor(p.currentPosition)
+                }
                 diagnostics.sample(p)
                 if (s.isLive) {
                     if (checkLiveStall(p.playbackState, p.playWhenReady)) diagnostics.record("live_stall_recovery")

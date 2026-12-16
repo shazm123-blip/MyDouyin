@@ -130,6 +130,8 @@ private fun WideDetailScreen(
             Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd),
             alpha = if (TvColors.isDark) 0.5f else 0.26f,
             alignment = Alignment.TopCenter,
+            maxDecodeWidthPx = 1280,
+            maxDecodeHeightPx = 720,
         )
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.3f to ground, 0.75f to ground.copy(alpha = 0.5f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.8f to ground)))

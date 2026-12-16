@@ -74,10 +74,22 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters += listOf("zh", "zh-rCN", "en")
+    }
+
     packaging {
         // Sideloaded TV APKs ship directly without Play App Bundles: Deflate-compressing the
         // 16 KB-aligned Go core keeps the arm64-v8a APK compact while extracting cleanly on Android 9+.
         jniLibs.useLegacyPackaging = true
+        resources.excludes += setOf(
+            "DebugProbesKt.bin",
+            "META-INF/*.version",
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+            "META-INF/*.kotlin_module",
+            "kotlin/**/*.kotlin_builtins",
+        )
     }
 
     testOptions {
@@ -107,7 +119,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-session:$media3")
-    implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +82,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -262,6 +265,8 @@ fun Cover(
     contentScale: ContentScale = ContentScale.Crop,
     alpha: Float = 1f,
     alignment: Alignment = Alignment.Center,
+    maxDecodeWidthPx: Int = 0,
+    maxDecodeHeightPx: Int = 0,
 ) {
     val loader = LocalImageLoader.current
     if (url.isBlank() || loader == null) {
@@ -270,8 +275,20 @@ fun Cover(
     }
     var activeUrl by remember(url) { mutableStateOf(url) }
     var loaded by remember(url) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val model: Any = if (maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0) {
+        remember(activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
+            ImageRequest.Builder(context)
+                .data(activeUrl)
+                .size(maxDecodeWidthPx, maxDecodeHeightPx)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    } else {
+        activeUrl
+    }
     AsyncImage(
-        model = activeUrl,
+        model = model,
         imageLoader = loader,
         onSuccess = { loaded = true },
         onError = {

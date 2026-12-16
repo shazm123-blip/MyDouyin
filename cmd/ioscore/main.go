@@ -78,8 +78,9 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 	}
 	// Never overwrite the host Apple app's HOME / XDG_* environment variables.
 	cfg.PreserveEnv = true
-	// Keep the Go heap tight beside AVPlayer and decoded cover textures.
-	debug.SetGCPercent(25)
+	// Let SetMemoryLimit throttle GC dynamically under pressure instead of running
+	// aggressive mark-sweep cycles at low RSS.
+	debug.SetGCPercent(100)
 	if runtime.GOOS == "ios" {
 		debug.SetMemoryLimit(96 << 20)
 	} else {

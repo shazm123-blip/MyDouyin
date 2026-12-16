@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"douyin/internal/companion"
@@ -67,6 +68,7 @@ type Core struct {
 	market   []plugin.MarketItem // the last market fetched, for installs by id
 
 	modesMu        sync.Mutex
+	pluginSyncGen  atomic.Uint64
 	baseModes      []Mode
 	allowedPlugins []Mode
 	modes          map[Mode]*lazyMode
@@ -387,6 +389,10 @@ func (c *Core) syncPluginModes() {
 	if c.plugins == nil {
 		return
 	}
+	gen := c.plugins.Generation()
+	if gen != 0 && c.pluginSyncGen.Load() == gen {
+		return
+	}
 	manifests := c.plugins.Manifests()
 	var stale []*lazyMode
 
@@ -455,6 +461,9 @@ func (c *Core) syncPluginModes() {
 		nextList = ordered
 	}
 	c.modeList = nextList
+	if gen != 0 {
+		c.pluginSyncGen.Store(gen)
+	}
 	c.modesMu.Unlock()
 
 	for _, l := range stale {

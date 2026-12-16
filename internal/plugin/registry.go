@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -196,11 +197,20 @@ type registeredEntry struct {
 // Registry discovers built-in and external plugins and lazily opens runtimes.
 type Registry struct {
 	mu      sync.Mutex
+	gen     atomic.Uint64
 	opts    RegistryOptions
 	order   []string
 	entries map[string]registeredEntry
 	custom  map[string]registeredEntry
 	loaded  map[string]Instance
+}
+
+// Generation monotonically increases whenever registered or loaded plugins change.
+func (r *Registry) Generation() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.gen.Load()
 }
 
 func NewRegistry(opts RegistryOptions) (*Registry, error) {
@@ -233,6 +243,7 @@ func (r *Registry) RegisterCustom(m Manifest, f Factory) {
 	if !slices.Contains(r.order, id) {
 		r.order = append(r.order, id)
 	}
+	r.gen.Add(1)
 }
 
 func (r *Registry) Reload() error {
@@ -312,6 +323,7 @@ func (r *Registry) Reload() error {
 
 	r.order = nextOrder
 	r.entries = nextEntries
+	r.gen.Add(1)
 	return nil
 }
 
@@ -503,6 +515,7 @@ func (r *Registry) Install(b Bundle) (Manifest, error) {
 	if prev, ok := r.loaded[m.ID]; ok {
 		_ = prev.Close()
 		delete(r.loaded, m.ID)
+		r.gen.Add(1)
 	}
 	r.mu.Unlock()
 
@@ -751,6 +764,9 @@ func (r *Registry) Close() error {
 	r.mu.Lock()
 	loaded := r.loaded
 	r.loaded = map[string]Instance{}
+	if len(loaded) > 0 {
+		r.gen.Add(1)
+	}
 	r.mu.Unlock()
 	var firstErr error
 	for _, inst := range loaded {

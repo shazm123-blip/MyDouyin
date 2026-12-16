@@ -66,6 +66,7 @@ public final class AudioPlaybackEngine {
     private var progressReportCounter = 0
 
     public init() {
+        player.preventsDisplaySleepDuringVideoPlayback = false
         self.cleanupBox = CleanupBox(player: player)
         installTimeObserver()
     }
@@ -99,6 +100,7 @@ public final class AudioPlaybackEngine {
 
         let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
         let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 60
         player.replaceCurrentItem(with: item)
 
         let itemID = ObjectIdentifier(item)
@@ -264,14 +266,17 @@ public final class AudioPlaybackEngine {
                     self.updateActiveTranscript(at: sec)
                 }
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite && dur > 0 {
+                    let durationChanged = abs(dur - self.durationSec) > 1.0
                     self.durationSec = dur
+                    if durationChanged && self.isPlaying {
+                        self.updateNowPlaying()
+                    }
                     if self.skipOutroSec > 0 && !self.didTriggerOutroSkip && self.isPlaying && sec > 10 && (dur - sec) <= Double(self.skipOutroSec) {
                         self.didTriggerOutroSkip = true
                         self.onNextTrackRequested?()
                     }
                 }
                 if self.isPlaying && self.session != nil {
-                    self.updateLiveActivity(force: false)
                     self.progressReportCounter += 1
                     if self.progressReportCounter >= 30 {
                         self.progressReportCounter = 0
@@ -308,6 +313,15 @@ public final class AudioPlaybackEngine {
         let progress = durationSec > 0 ? min(1.0, max(0.0, currentTimeSec / durationSec)) : 0
         let remaining = max(0, Int(durationSec - currentTimeSec))
         let remMin = max(1, (remaining + 59) / 60)
+        var timerStart: Date?
+        var timerEnd: Date?
+        if isPlaying && durationSec > 0 && playbackRate > 0 {
+            let now = Date()
+            let scaledElapsed = max(0, currentTimeSec) / playbackRate
+            let scaledRemaining = max(1, (durationSec - currentTimeSec) / playbackRate)
+            timerStart = now.addingTimeInterval(-scaledElapsed)
+            timerEnd = now.addingTimeInterval(scaledRemaining)
+        }
         LiveActivityBridge.shared.updateAudio(
             source: session.source,
             title: session.title,
@@ -316,6 +330,8 @@ public final class AudioPlaybackEngine {
             isPlaying: isPlaying,
             trailingText: durationSec > 0 ? "\(remMin)m" : (isPlaying ? "播" : "停"),
             accentHex: AppleMode.ximalaya.darkAccentHex,
+            timerStartDate: timerStart,
+            timerEndDate: timerEnd,
             force: force
         )
     }

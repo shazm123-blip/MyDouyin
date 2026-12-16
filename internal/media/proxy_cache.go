@@ -27,6 +27,7 @@ type vodCachePool struct {
 	used      int64
 	lruHead   *vodCacheEntry // most recently used
 	lruTail   *vodCacheEntry // least recently used
+	bufPool   sync.Pool      // pools *[]byte of len == chunkSize
 }
 
 type vodRouteCache struct {
@@ -43,8 +44,8 @@ type vodRouteCache struct {
 type vodCacheEntry struct {
 	route        *vodRouteCache
 	chunkIdx     int64
-	lo, hi       int    // valid byte slice [lo, hi) within the chunk
-	data         []byte // len == hi - lo, raw upstream bytes
+	lo, hi       int    // valid byte slice [lo, hi) within buf
+	buf          []byte // fixed-size chunkSize buffer pooled by vodCachePool
 	gPrev, gNext *vodCacheEntry
 	rPrev, rNext *vodCacheEntry
 }
@@ -54,6 +55,20 @@ func newVODCachePool(globalMax, routeMax, chunkSize int64) *vodCachePool {
 		globalMax: globalMax,
 		routeMax:  routeMax,
 		chunkSize: chunkSize,
+	}
+}
+
+func (p *vodCachePool) getBuf() []byte {
+	if bp, ok := p.bufPool.Get().(*[]byte); ok && bp != nil && int64(len(*bp)) == p.chunkSize {
+		return *bp
+	}
+	return make([]byte, p.chunkSize)
+}
+
+func (p *vodCachePool) putBuf(buf []byte) {
+	if int64(len(buf)) == p.chunkSize {
+		b := buf
+		p.bufPool.Put(&b)
 	}
 }
 
@@ -116,7 +131,8 @@ func (rc *vodRouteCache) Close() {
 		next := e.rNext
 		p.unlinkGlobalLocked(e)
 		e.rPrev, e.rNext = nil, nil
-		e.data = nil
+		p.putBuf(e.buf)
+		e.buf = nil
 		e = next
 	}
 	p.used -= rc.used
@@ -156,41 +172,32 @@ func (rc *vodRouteCache) put(offset int64, data []byte) {
 				// Already fully covered; keep existing bytes and refresh LRU.
 				p.touchLocked(e)
 			case lo <= e.hi && hi >= e.lo:
-				// Overlapping or adjacent within the chunk: merge into one span.
-				newLo := min(lo, e.lo)
-				newHi := max(hi, e.hi)
-				merged := make([]byte, newHi-newLo)
-				copy(merged[e.lo-newLo:], e.data)
-				copy(merged[lo-newLo:], slice)
-				delta := int64(len(merged) - len(e.data))
-				e.lo, e.hi, e.data = newLo, newHi, merged
-				rc.used += delta
-				p.used += delta
+				// Overlapping or adjacent within the chunk: write in place into the
+				// fixed-size chunk buffer with zero heap reallocation.
+				copy(e.buf[lo:hi], slice)
+				e.lo = min(lo, e.lo)
+				e.hi = max(hi, e.hi)
 				p.touchLocked(e)
 			default:
-				// Disjoint range inside the same chunk: replace with latest access.
-				cp := make([]byte, take)
-				copy(cp, slice)
-				delta := int64(len(cp) - len(e.data))
-				e.lo, e.hi, e.data = lo, hi, cp
-				rc.used += delta
-				p.used += delta
+				// Disjoint range inside the same chunk: reuse the buffer in place.
+				copy(e.buf[lo:hi], slice)
+				e.lo, e.hi = lo, hi
 				p.touchLocked(e)
 			}
 		} else {
-			cp := make([]byte, take)
-			copy(cp, slice)
+			buf := p.getBuf()
+			copy(buf[lo:hi], slice)
 			e := &vodCacheEntry{
 				route:    rc,
 				chunkIdx: idx,
 				lo:       lo,
 				hi:       hi,
-				data:     cp,
+				buf:      buf,
 			}
 			rc.chunks[idx] = e
 			p.pushFrontLocked(e)
-			rc.used += int64(len(cp))
-			p.used += int64(len(cp))
+			rc.used += cs
+			p.used += cs
 		}
 
 		for rc.used > p.routeMax && rc.lruTail != nil {
@@ -257,8 +264,7 @@ func (rc *vodRouteCache) readPrefix(offset, maxLen int64) []byte {
 		}
 		p.touchLocked(e)
 		avail := min(int64(e.hi-rel), want)
-		startInData := rel - e.lo
-		chunkBytes := e.data[startInData : startInData+int(avail)]
+		chunkBytes := e.buf[rel : rel+int(avail)]
 		if out == nil {
 			out = make([]byte, 0, min(want, cs))
 		}
@@ -385,7 +391,7 @@ func (p *vodCachePool) evictLocked(e *vodCacheEntry) {
 	delete(rc.chunks, e.chunkIdx)
 	p.unlinkGlobalLocked(e)
 	p.unlinkRouteLocked(e)
-	n := int64(len(e.data))
+	n := int64(len(e.buf))
 	rc.used -= n
 	p.used -= n
 	if rc.used < 0 {
@@ -394,7 +400,8 @@ func (p *vodCachePool) evictLocked(e *vodCacheEntry) {
 	if p.used < 0 {
 		p.used = 0
 	}
-	e.data = nil
+	p.putBuf(e.buf)
+	e.buf = nil
 }
 
 // wrapClientWithVODCache returns a shallow copy of base whose Transport caches
