@@ -246,17 +246,24 @@ func (t *tvboxMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest)
 	if err != nil {
 		return PlaySession{}, err
 	}
+	filterAds := t.store.LoadState().AdsFiltered()
+	src, qualities := tvboxStream(res, req.Quality)
+	opts := media.StreamOptions{Headers: res.Headers, Client: t.svc.MediaClient(), FilterAds: filterAds}
+	u, err := scope.Stream(ctx, src, opts, true)
+	if err != nil {
+		// Try other direct-media routes of the same video when the initial
+		// stream fails (e.g. a geo-blocked 403 or dead 404 CDN).
+		if altU, altRes, altRI, altQuals, ok := t.tryFallbackStream(ctx, scope, site, d.Routes, ri, ei, src, filterAds); ok {
+			u, res, ri, qualities, err = altU, altRes, altRI, altQuals, nil
+		} else {
+			return PlaySession{}, t.streamErr(src, err)
+		}
+	}
 	if res.Message != "" {
 		t.e.events.Emit(EvToast, map[string]string{"message": res.Message, "level": "info"})
 	}
 	route := d.Routes[ri]
 	ep := route.Episodes[min(ei, len(route.Episodes)-1)]
-	src, qualities := tvboxStream(res, req.Quality)
-	opts := media.StreamOptions{Headers: res.Headers, Client: t.svc.MediaClient(), FilterAds: t.store.LoadState().AdsFiltered()}
-	u, err := scope.Stream(ctx, src, opts, true)
-	if err != nil {
-		return PlaySession{}, t.streamErr(src, err)
-	}
 	v := d.Vod
 	s := PlaySession{
 		ID: tvboxID(site.Key, vodID), Title: v.Title, Subtitle: tvJoin(ep.Name, route.Flag), Author: site.Name,
@@ -289,7 +296,17 @@ func (t *tvboxMode) streamErr(src string, err error) error {
 	var dial *net.OpError
 	switch {
 	case !loopback || localEngine:
-		return ErrUpstream(fmt.Errorf("视频流打不开：%w", err))
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "HTTP 403"):
+			return &Error{Status: http.StatusBadGateway, Code: "upstream", Action: ActionRetry,
+				Message: "当前片源视频流拒绝访问（HTTP 403，可能受地区或防盗链限制），请在顶部切换其他站点（如 360资源、如意资源、最大资源）重试"}
+		case strings.Contains(msg, "HTTP 404"):
+			return &Error{Status: http.StatusBadGateway, Code: "upstream", Action: ActionRetry,
+				Message: "当前线路视频流已失效（HTTP 404），请切换其他线路或在顶部更换站点重试"}
+		default:
+			return ErrUpstream(fmt.Errorf("视频流打不开：%w", err))
+		}
 	case engine == "":
 		return ErrNeedCompanion("这条线路的视频要由安卓源引擎在本机 127.0.0.1:" + port + " 提供，这台设备上没有安卓源引擎：" +
 			"请在电脑上打开 MyDouyin 的客厅伴侣服务、开启安卓源引擎并与电视配对后再播，或到电脑端观看")
@@ -337,6 +354,43 @@ func (t *tvboxMode) resolve(ctx context.Context, site tvbox.Site, routes []tvbox
 		return nil, ri, tvboxErr(tvbox.ErrNoPlayableURL)
 	}
 	return nil, ri, tvboxErr(tvbox.ErrNeedWebSniff)
+}
+
+// tryFallbackStream attempts remaining direct-media routes on the same item
+// when the chosen route's stream fails to open (such as a 403/404 CDN).
+func (t *tvboxMode) tryFallbackStream(
+	ctx context.Context,
+	scope *PlayScope,
+	site tvbox.Site,
+	routes []tvbox.PlayRoute,
+	failedRI, ei int,
+	failedSrc string,
+	filterAds bool,
+) (string, *tvbox.PlayResult, int, []Quality, bool) {
+	tried := map[string]bool{failedSrc: true}
+	for i, r := range routes {
+		if i == failedRI || len(r.Episodes) == 0 {
+			continue
+		}
+		epIdx := min(ei, len(r.Episodes)-1)
+		if !tvbox.IsDirectMediaURL(r.Episodes[epIdx].URL) {
+			continue
+		}
+		alt, err := t.play(ctx, site, r, epIdx)
+		if err != nil || alt.URL == "" || (alt.Parse && !tvbox.IsDirectMediaURL(alt.URL)) {
+			continue
+		}
+		altSrc, altQuals := tvboxStream(alt, "")
+		if tried[altSrc] {
+			continue
+		}
+		tried[altSrc] = true
+		opts := media.StreamOptions{Headers: alt.Headers, Client: t.svc.MediaClient(), FilterAds: filterAds}
+		if u, err := scope.Stream(ctx, altSrc, opts, true); err == nil {
+			return u, alt, i, altQuals, true
+		}
+	}
+	return "", nil, failedRI, nil, false
 }
 
 func (t *tvboxMode) play(ctx context.Context, site tvbox.Site, route tvbox.PlayRoute, ei int) (*tvbox.PlayResult, error) {

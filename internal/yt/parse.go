@@ -731,6 +731,8 @@ func parseFormats(streamingData map[string]any) []Format {
 				IsVideo:           isVideo,
 				IsAudio:           isAudio,
 				URL:               asString(m["url"]),
+				InitRange:         parseByteRange(m["initRange"]),
+				IndexRange:        parseByteRange(m["indexRange"]),
 			}
 			if f.Itag > 0 {
 				out = append(out, f)
@@ -739,6 +741,19 @@ func parseFormats(streamingData map[string]any) []Format {
 	}
 	addList(asSlice(streamingData["adaptiveFormats"]))
 	return out
+}
+
+func parseByteRange(v any) string {
+	m := asMap(v)
+	if m == nil {
+		return ""
+	}
+	start := strings.TrimSpace(asString(m["start"]))
+	end := strings.TrimSpace(asString(m["end"]))
+	if start == "" || end == "" {
+		return ""
+	}
+	return start + "-" + end
 }
 
 func hasOriginalAudioLabel(name string) bool {

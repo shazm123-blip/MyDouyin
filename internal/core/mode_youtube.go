@@ -503,12 +503,34 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	ws, err := m.svc.Watch(wctx, id)
 	cancel()
 	if err != nil {
+		// If WEB watch failed and we have no WebView/Companion, still attempt pure-Go WatchDirect.
+		if !m.sign.canSign() {
+			if dw, ok := m.svc.(yt.DirectWatcher); ok {
+				dctx, dcancel := context.WithTimeout(ctx, ytTimeout)
+				dws, dHdrs, derr := dw.WatchDirect(dctx, id)
+				dcancel()
+				if derr == nil && dws != nil && dws.PlayabilityErr == "" {
+					return m.playDirectSession(ctx, scope, req, id, dws, dws, dHdrs)
+				}
+			}
+		}
 		return PlaySession{}, m.err(err)
 	}
 	if ws.VideoID == "" {
 		ws.VideoID = id
 	}
 	if ws.PlayabilityErr != "" {
+		// On zero-WebView clients, WEB /watch may hit bot check while mobile InnerTube WatchDirect succeeds.
+		if !m.sign.canSign() {
+			if dw, ok := m.svc.(yt.DirectWatcher); ok {
+				dctx, dcancel := context.WithTimeout(ctx, ytTimeout)
+				dws, dHdrs, derr := dw.WatchDirect(dctx, id)
+				dcancel()
+				if derr == nil && dws != nil && dws.PlayabilityErr == "" {
+					return m.playDirectSession(ctx, scope, req, id, ws, dws, dHdrs)
+				}
+			}
+		}
 		if ws.NeedSignIn {
 			reason := strings.ToLower(ws.PlayabilityErr)
 			if strings.Contains(reason, "bot") || strings.Contains(reason, "机器人") || strings.Contains(reason, "機器人") {
@@ -521,6 +543,16 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			return PlaySession{}, ErrNeedLogin("YouTube 提示：" + ws.PlayabilityErr)
 		}
 		return PlaySession{}, ErrUnsupported("YouTube 提示：" + ws.PlayabilityErr)
+	}
+	if !ws.IsLive && !m.sign.canSign() {
+		if dw, ok := m.svc.(yt.DirectWatcher); ok {
+			dctx, dcancel := context.WithTimeout(ctx, ytTimeout)
+			dws, dHdrs, derr := dw.WatchDirect(dctx, id)
+			dcancel()
+			if derr == nil && dws != nil && dws.PlayabilityErr == "" {
+				return m.playDirectSession(ctx, scope, req, id, ws, dws, dHdrs)
+			}
+		}
 	}
 	d := ws.Detail
 	m.noteComments(id, d.CommentsToken)
@@ -583,6 +615,146 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	s.AudioTracks = ytAudioTracks(ws.Formats, af)
 	s.Subtitles = m.subtitles(scope, ws.Subtitles)
 	return s, nil
+}
+
+// playDirectSession serves a zero-WebView YouTube VOD/live stream from mobile
+// InnerTube adaptive MP4 formats (via local fMP4 DASH-to-HLS muxer) or HLS.
+func (m *ytMode) playDirectSession(
+	ctx context.Context,
+	scope *PlayScope,
+	req PlayRequest,
+	id string,
+	meta *yt.WatchSession,
+	dws *yt.WatchSession,
+	headers map[string]string,
+) (PlaySession, error) {
+	d := meta.Detail
+	if d.Title == "" {
+		d = dws.Detail
+	} else {
+		if d.DurationSec <= 0 {
+			d.DurationSec = dws.Detail.DurationSec
+		}
+		if d.Author == "" {
+			d.Author = dws.Detail.Author
+		}
+		if d.ChannelID == "" {
+			d.ChannelID = dws.Detail.ChannelID
+		}
+		if d.Cover == "" {
+			d.Cover = dws.Detail.Cover
+		}
+		if len(d.Chapters) == 0 {
+			d.Chapters = dws.Detail.Chapters
+		}
+	}
+	m.noteComments(id, d.CommentsToken)
+	signed := m.svc.HasSession()
+	isLive := meta.IsLive || dws.IsLive
+	s := PlaySession{
+		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.imageURL(d.Cover),
+		IsLive: isLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
+		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
+		Actions: PlayActions{
+			CanLike: signed, Liked: d.Liked, CanCollect: signed, CanFollow: signed && d.ChannelID != "",
+			Followed: d.Subscribed, LikeCount: parseCountText(d.LikesText),
+		},
+		Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{}, Subtitles: []Subtitle{},
+	}
+	if !isLive {
+		for i, ch := range d.Chapters {
+			end := d.DurationSec
+			if i+1 < len(d.Chapters) {
+				end = d.Chapters[i+1].StartSec
+			}
+			s.Chapters = append(s.Chapters, Chapter{Title: ch.Title, StartSec: ch.StartSec, EndSec: end})
+		}
+	}
+	loudness := meta.Loudness
+	if !loudness.Valid {
+		loudness = dws.Loudness
+	}
+	s.setVolumeGain(loudness)
+
+	opts := media.StreamOptions{Headers: headers, Client: m.svc.MediaClient(), Loudness: loudness}
+	if isLive && dws.HLSManifestURL != "" {
+		u, err := scope.Stream(ctx, dws.HLSManifestURL, opts, false)
+		if err != nil {
+			return PlaySession{}, m.err(err)
+		}
+		s.StreamURL, s.StreamType = u, "hls"
+		return s, nil
+	}
+
+	var directFormats []yt.Format
+	for _, f := range dws.Formats {
+		if f.URL != "" {
+			directFormats = append(directFormats, f)
+		}
+	}
+	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
+	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && wantH > 1080)
+	if vf != nil {
+		dashSrc := &media.DASHSource{
+			Video:    ytDASHTrack(*vf),
+			Audio:    ytDASHTrackPtr(af),
+			Duration: time.Duration(d.DurationSec) * time.Second,
+		}
+		opts.DASH = dashSrc
+		u, err := scope.Stream(ctx, vf.URL, opts, !isLive)
+		if err != nil {
+			return PlaySession{}, m.err(err)
+		}
+		s.StreamURL, s.StreamType = u, "hls"
+		if vf.Width > 0 && vf.Height > 0 {
+			s.AspectRatio = float64(vf.Width) / float64(vf.Height)
+			s.IsVertical = vf.Height > vf.Width
+		}
+		for _, h := range yt.AvailableHeights(directFormats, m.allowAV1) {
+			s.Qualities = append(s.Qualities, Quality{ID: strconv.Itoa(h), Label: yt.QualityLabel(h, 0), Active: h == vf.Res()})
+		}
+		s.AudioTracks = ytAudioTracks(directFormats, af)
+	} else if dws.HLSManifestURL != "" {
+		u, err := scope.Stream(ctx, dws.HLSManifestURL, opts, !isLive)
+		if err != nil {
+			return PlaySession{}, m.err(err)
+		}
+		s.StreamURL, s.StreamType = u, "hls"
+	} else {
+		return PlaySession{}, ErrUnsupported("没拿到 YouTube 的直连播放流（可能是受 DRM 保护或受限的视频）")
+	}
+
+	subs := meta.Subtitles
+	if len(subs) == 0 {
+		subs = dws.Subtitles
+	}
+	s.Subtitles = m.subtitles(scope, subs)
+	return s, nil
+}
+
+func ytDASHTrack(f yt.Format) media.DASHTrack {
+	tr := media.DASHTrack{
+		URLs:       []string{f.URL},
+		InitRange:  f.InitRange,
+		IndexRange: f.IndexRange,
+		Bandwidth:  f.Bitrate,
+		Codecs:     f.Codecs,
+		Width:      f.Width,
+		Height:     f.Height,
+	}
+	if f.FPS > 0 {
+		tr.FrameRate = strconv.Itoa(f.FPS)
+	}
+	return tr
+}
+
+func ytDASHTrackPtr(f *yt.Format) *media.DASHTrack {
+	if f == nil || f.URL == "" {
+		return nil
+	}
+	tr := ytDASHTrack(*f)
+	return &tr
 }
 
 // ytWantHeight is the height to play: the one picked in the player, else

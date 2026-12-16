@@ -546,3 +546,50 @@ func TestAudioTrackHeuristicsAndFallbackNames(t *testing.T) {
 		t.Fatalf("expected top-level isAutoDubbed zh-CN.6 last, got %+v", tracks[2])
 	}
 }
+
+func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
+	var seenClients []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtubei/v1/visitor_id":
+			_, _ = w.Write([]byte(`{"responseContext":{"visitorData":"vis-123"}}`))
+		case "/youtubei/v1/player":
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			cname := asString(getPath(req, "context", "client", "clientName"))
+			seenClients = append(seenClients, cname)
+			if cname == "IOS" {
+				_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{
+				"playabilityStatus":{"status":"OK"},
+				"videoDetails":{"videoId":"dQw4w9WgXcQ","title":"Direct VR Video","author":"Tester","lengthSeconds":"212"},
+				"streamingData":{
+					"adaptiveFormats":[
+						{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\"","width":1920,"height":1080,"fps":30,"bitrate":2500000,"url":"https://video.example/137.mp4","initRange":{"start":"0","end":"741"},"indexRange":{"start":"742","end":"1229"}},
+						{"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,"url":"https://audio.example/140.m4a","initRange":{"start":"0","end":"722"},"indexRange":{"start":"723","end":"1018"}}
+					]
+				}
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cl := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()})
+	sess, hdrs, err := cl.WatchDirect(context.Background(), "dQw4w9WgXcQ")
+	if err != nil {
+		t.Fatalf("WatchDirect: %v", err)
+	}
+	if len(seenClients) != 2 || seenClients[0] != "IOS" || seenClients[1] != "ANDROID_VR" {
+		t.Fatalf("seenClients = %v", seenClients)
+	}
+	if hdrs["User-Agent"] != androidVRUA {
+		t.Fatalf("unexpected UA: %q", hdrs["User-Agent"])
+	}
+	if len(sess.Formats) != 2 || sess.Formats[0].InitRange != "0-741" || sess.Formats[0].IndexRange != "742-1229" {
+		t.Fatalf("formats = %+v", sess.Formats)
+	}
+}

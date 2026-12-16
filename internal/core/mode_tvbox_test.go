@@ -706,3 +706,72 @@ func TestTVBoxProxyDefaultsDirectAndOptInUpdatesLive(t *testing.T) {
 		t.Fatalf("after disabling tvboxUseProxy, hits p1=%d p2=%d, want unchanged 1/2", proxy1Hits.Load(), proxy2Hits.Load())
 	}
 }
+
+func TestTVBoxPlayDirectRouteFallbackAnd403Hint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sub.json", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"sites":[{"key":"cms","name":"测试站","type":1,"api":"%s/vod","searchable":1}]}`, base)
+	})
+	mux.HandleFunc("/vod", func(w http.ResponseWriter, r *http.Request) {
+		ids := r.URL.Query().Get("ids")
+		switch ids {
+		case "101":
+			// First direct m3u8 route returns 403; second direct m3u8 route works.
+			fmt.Fprintf(w, `{"list":[{"vod_id":"101","vod_name":"双线测试","vod_play_from":"m3u8_blocked$$$m3u8_ok","vod_play_url":"第1集$%s/blocked.m3u8$$$第1集$%s/ok.m3u8"}]}`, base, base)
+		case "102":
+			// Share route + blocked m3u8 route: all playable streams return 403.
+			fmt.Fprintf(w, `{"list":[{"vod_id":"102","vod_name":"全封禁测试","vod_play_from":"share$$$m3u8_blocked","vod_play_url":"第1集$%s/share/102$$$第1集$%s/blocked.m3u8"}]}`, base, base)
+		default:
+			fmt.Fprintf(w, `{"class":[{"type_id":"1","type_name":"电影"}],"list":[{"vod_id":"101","vod_name":"双线测试"}]}`)
+		}
+	})
+	mux.HandleFunc("/blocked.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "The region has been denied.", http.StatusForbidden)
+	})
+	mux.HandleFunc("/ok.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n%s/seg.ts\n", base)
+	})
+	mux.HandleFunc("/seg.ts", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "tsdata")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base = srv.URL
+
+	c, err := Start(t.TempDir(), t.TempDir(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	api := apiClient{t: t, base: c.Info().APIBaseURL, tok: c.Info().Token}
+
+	var added TVSourceAdded
+	api.do("POST", "/api/v1/tvbox/sources", TVSourceInput{Kind: "sub", Name: "测试源", URL: base + "/sub.json"}, &added)
+
+	// 1) Item 101: route-0 fails with 403, Play automatically falls back to route-1 (m3u8_ok).
+	var sess PlaySession
+	api.do("POST", "/api/v1/play", PlayRequest{Source: ModeTVBox, ID: "cms::101", RouteID: "route-0"}, &sess)
+	if sess.StreamURL == "" || len(sess.Routes) != 2 || !sess.Routes[1].Active {
+		t.Fatalf("expected fallback to route-1, got routes=%+v stream=%q", sess.Routes, sess.StreamURL)
+	}
+
+	// 2) Non-loopback 403/404 streams produce actionable Chinese guidance.
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tv := a.(*tvboxMode)
+	err403 := tv.streamErr("https://play.dyttzyv.com/2026/index.m3u8", errors.New("media: HTTP 403"))
+	var ce *Error
+	if !errors.As(err403, &ce) || ce.Status != http.StatusBadGateway || !strings.Contains(ce.Message, "HTTP 403") || !strings.Contains(ce.Message, "360资源") {
+		t.Fatalf("streamErr(403) = %v (%+v)", err403, ce)
+	}
+	err404 := tv.streamErr("https://v.lzcdn27.com/2026/index.m3u8", errors.New("media: HTTP 404"))
+	ce = nil
+	if !errors.As(err404, &ce) || ce.Status != http.StatusBadGateway || !strings.Contains(ce.Message, "HTTP 404") {
+		t.Fatalf("streamErr(404) = %v (%+v)", err404, ce)
+	}
+}

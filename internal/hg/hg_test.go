@@ -868,7 +868,7 @@ func TestResetDeviceUsesSystemProxyUnlessDirect(t *testing.T) {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(name, "")
 	}
-	const host = "log5-applog-lq.fqnovel.com"
+	const host = "log-lq.snssdk.com"
 	var proxyHits atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect && r.Host == host+":443" {

@@ -72,6 +72,9 @@ func findMarketItem(items []plugin.MarketItem, id string) (plugin.MarketItem, bo
 
 // listPluginMarket serves GET /api/v1/plugins/market.
 func (c *Core) listPluginMarket(r *http.Request) (any, error) {
+	if c.plugins == nil || c.cfg.DisablePlugins {
+		return map[string]any{"plugins": []MarketPlugin{}}, nil
+	}
 	return map[string]any{"plugins": marketPlugins(c.fetchMarket(r.Context()), c.plugins.Manifests())}, nil
 }
 
@@ -137,6 +140,9 @@ func toMarketPlugin(it plugin.MarketItem, inst plugin.Manifest, installed bool) 
 // installMarketPlugin serves POST /api/v1/plugins/market/{id}/install: it
 // downloads the market's bundle and installs it, an update included.
 func (c *Core) installMarketPlugin(r *http.Request) (any, error) {
+	if c.plugins == nil || c.cfg.DisablePlugins {
+		return nil, errBadRequest("插件市场已关闭")
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	item, ok := c.marketItem(r.Context(), id)
 	if !ok {

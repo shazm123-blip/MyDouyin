@@ -1,4 +1,4 @@
-//go:build windows || (darwin && !ios) || (linux && !android)
+//go:build !coreheadless && (windows || (darwin && !ios) || (linux && !android))
 
 package media
 

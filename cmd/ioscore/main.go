@@ -1,13 +1,14 @@
-//go:build ios
+//go:build darwin
 
 // The CA store an app may read on iOS varies by sandbox: Go's HTTPS clients
 // verify against the bundled roots when the system ones fail.
 //go:debug x509usefallbackroots=1
 
-// Command ioscore is libmydouyin_core.a, the iOS app's Go core: four C
-// functions start, stop and trim internal/core in the app's process. Build
-// it with scripts/build-ios-core.sh (-buildmode=c-archive), which wraps it in
-// MyDouyinCore.xcframework with the header mydouyin_core.h.
+// Command ioscore is libmydouyin_core.a, the Apple apps' (iOS, iPadOS and
+// Apple Silicon macOS) Go core: four C functions start, stop and trim
+// internal/core in the app's process. Build it with scripts/build-apple-core.sh
+// (-buildmode=c-archive), which wraps it in MyDouyinCore.xcframework with the
+// header mydouyin_core.h.
 package main
 
 /*
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -74,10 +76,15 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 			return infoJSON(core.Info{Error: "configJson: " + err.Error()})
 		}
 	}
-	// iOS kills an app that outgrows its memory budget: the core keeps its
-	// heap near 96 MiB and collects early, beside AVPlayer and the images.
+	// Never overwrite the host Apple app's HOME / XDG_* environment variables.
+	cfg.PreserveEnv = true
+	// Keep the Go heap tight beside AVPlayer and decoded cover textures.
 	debug.SetGCPercent(25)
-	debug.SetMemoryLimit(96 << 20)
+	if runtime.GOOS == "ios" {
+		debug.SetMemoryLimit(96 << 20)
+	} else {
+		debug.SetMemoryLimit(192 << 20)
+	}
 	c, err := core.Start(dataDir, cacheDir, cfg)
 	if err != nil {
 		return infoJSON(core.Info{Error: err.Error()})

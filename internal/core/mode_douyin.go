@@ -1416,7 +1416,7 @@ func (m *dyMode) Auth(context.Context) AuthState {
 	m.mu.Lock()
 	acc := m.account
 	m.mu.Unlock()
-	return AuthState{SignedIn: m.signedIn(), Account: acc, CanQR: m.e.bridge != nil && m.e.bridge.Connected(), CanImport: true}
+	return AuthState{SignedIn: m.signedIn(), Account: acc, CanQR: m.e.bridge.WebViewConnected(), CanImport: true}
 }
 
 func (m *dyMode) evalQR(ctx context.Context, pageURL, js string) (WebResult, error) {
@@ -1427,7 +1427,7 @@ func (m *dyMode) evalQR(ctx context.Context, pageURL, js string) (WebResult, err
 }
 
 func (m *dyMode) QRStart(context.Context) (QRStart, error) {
-	if m.qrEval == nil && (m.e.bridge == nil || !m.e.bridge.Connected()) {
+	if m.qrEval == nil && !m.e.bridge.WebViewConnected() {
 		return QRStart{}, ErrUnsupported("抖音扫码需要电视 WebView，请稍后重试，或通过手机助手导入 Cookie")
 	}
 	const lifetime = 180
