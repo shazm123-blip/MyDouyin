@@ -279,6 +279,21 @@ public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable {
         return extra["kind"]?.stringValue == "adaptation"
     }
 
+    /// True when a Hongguo season/adaptation card is announced but not yet released ("待上线").
+    public var isReservationOnly: Bool {
+        if badge == "待上线" || subtitle.contains("待上线") {
+            return true
+        }
+        for key in ["reservationOnly", "isReservation", "reservation"] {
+            guard let value = extra[key] else { continue }
+            if value.boolValue == true { return true }
+            if let raw = value.stringValue?.lowercased(), raw == "true" || raw == "1" {
+                return true
+            }
+        }
+        return false
+    }
+
     /// When a Hongguo drama carries an associated Fanqie original book ID.
     public var fanqieOriginalBookID: String? {
         for key in ["fanqieBookId", "originalBookId", "bookId"] {

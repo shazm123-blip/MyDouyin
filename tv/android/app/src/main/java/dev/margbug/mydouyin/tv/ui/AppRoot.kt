@@ -176,7 +176,13 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
 
     if (isTv) LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { railFocus.requestFocus() }
+        withFrameNanos { }
+        // On the Cinema Hub landing page, place initial D-pad focus directly on the Hero primary CTA
+        // so the left rail stays cleanly collapsed on cold start instead of covering the Hero.
+        val focusedHub = vm.page == Page.HUB && runCatching { contentFocus.requestFocus() }.getOrDefault(false)
+        if (!focusedHub) {
+            runCatching { railFocus.requestFocus() }
+        }
         vm.focusEffects.collect { effect ->
             // The target layer may be composing in this very frame.
             withFrameNanos { }
@@ -261,7 +267,12 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(start = TvDims.overscanH + TvDims.railCollapsed + TvDims.gap, end = TvDims.overscanH, top = TvDims.overscanV)
+                .padding(
+                    start = TvDims.overscanH + TvDims.railCollapsed + TvDims.gap,
+                    end = TvDims.overscanH,
+                    top = TvDims.overscanV,
+                    bottom = TvDims.overscanV,
+                )
                 .focusRequester(contentFocus)
                 .focusRestorer()
                 .onFocusChanged { if (it.hasFocus) vm.intent(UiIntent.FocusedContent) }

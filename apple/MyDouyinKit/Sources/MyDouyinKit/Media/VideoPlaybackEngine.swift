@@ -14,6 +14,7 @@ public final class VideoPlaybackEngine {
     public private(set) var isBuffering: Bool = false
     public private(set) var currentTimeSec: Double = 0
     public private(set) var durationSec: Double = 0
+    public private(set) var naturalAspectRatio: Double = 0
     public private(set) var playbackRate: Double = 1.0
     public private(set) var activeSubtitle: SubtitleCue?
     public private(set) var selectedSubtitleID: String = ""
@@ -88,6 +89,7 @@ public final class VideoPlaybackEngine {
         self.durationSec = Double(max(session.durationSec, 0))
         let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
         self.currentTimeSec = Double(max(effectiveStart, 0))
+        self.naturalAspectRatio = session.aspectRatio > 0 ? session.aspectRatio : (session.isVertical ? 9.0 / 16.0 : 0)
         self.syncTimeDerivedState(at: self.currentTimeSec)
         self.playbackRate = defaultSpeed
         self.errorMessage = nil
@@ -292,6 +294,60 @@ public final class VideoPlaybackEngine {
         }
     }
 
+    // MARK: - Unified Adaptive Layout & Episode Grouping Helpers
+
+    public nonisolated static let defaultEpisodeGroupSize = 30
+
+    /// True when the decoded video stream (or session fallback) is vertical (< 0.92 aspect ratio).
+    public nonisolated static func isPortraitVideo(
+        naturalAspectRatio: Double,
+        sessionAspectRatio: Double,
+        isVerticalFallback: Bool
+    ) -> Bool {
+        let ratio = naturalAspectRatio > 0
+            ? naturalAspectRatio
+            : (sessionAspectRatio > 0 ? sessionAspectRatio : (isVerticalFallback ? 9.0 / 16.0 : 16.0 / 9.0))
+        return ratio < 0.92
+    }
+
+    /// True only on true wide canvases (iPad Landscape / macOS wide window), excluding iPhone Landscape (`height < 540`).
+    public nonisolated static func isWideSplitCanvas(width: Double, height: Double) -> Bool {
+        width >= 760 && height >= 540
+    }
+
+    /// Resolves which 0-based group contains `position`.
+    public nonisolated static func episodeGroupIndex(
+        forPosition position: Int,
+        totalCount: Int,
+        groupSize: Int = defaultEpisodeGroupSize
+    ) -> Int {
+        guard totalCount > 0, groupSize > 0 else { return 0 }
+        let clamped = min(max(0, position), totalCount - 1)
+        return clamped / groupSize
+    }
+
+    /// Returns the half-open slice range for `groupIndex` within `0..<totalCount`.
+    public nonisolated static func episodeGroupSlice(
+        totalCount: Int,
+        groupIndex: Int,
+        groupSize: Int = defaultEpisodeGroupSize
+    ) -> Range<Int> {
+        guard totalCount > 0, groupSize > 0 else { return 0..<0 }
+        let groupCount = max(1, (totalCount + groupSize - 1) / groupSize)
+        let safeGroup = min(max(0, groupIndex), groupCount - 1)
+        let start = safeGroup * groupSize
+        let end = min(totalCount, start + groupSize)
+        return start..<end
+    }
+
+    /// Computes the next valid episode array position, or `nil` at bounds.
+    public nonisolated static func stepEpisodePosition(currentPos: Int, totalCount: Int, delta: Int) -> Int? {
+        guard totalCount > 1 else { return nil }
+        let next = currentPos + delta
+        guard next >= 0 && next < totalCount else { return nil }
+        return next
+    }
+
     /// Fully releases the hardware video decoder and buffers.
     public func teardown(keepSessionMetadata: Bool = false) {
         sleepTimerTask?.cancel()
@@ -315,6 +371,7 @@ public final class VideoPlaybackEngine {
             currentTimeSec = 0
             durationSec = 0
             errorMessage = nil
+            naturalAspectRatio = 0
             AudioSessionCoordinator.shared.activate(.idle)
         }
     }
@@ -339,6 +396,13 @@ public final class VideoPlaybackEngine {
                     let dur = item.duration.seconds
                     if dur.isFinite && dur > 0 && abs(dur - self.durationSec) > 0.25 {
                         self.durationSec = dur
+                    }
+                    let size = item.presentationSize
+                    if size.width > 0 && size.height > 0 {
+                        let ratio = Double(size.width / size.height)
+                        if abs(ratio - self.naturalAspectRatio) > 0.02 {
+                            self.naturalAspectRatio = ratio
+                        }
                     }
                     let buffering = item.isPlaybackBufferEmpty && self.isPlaying
                     if buffering != self.isBuffering {

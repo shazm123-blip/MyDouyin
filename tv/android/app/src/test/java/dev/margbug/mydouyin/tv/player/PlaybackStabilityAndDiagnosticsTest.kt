@@ -400,6 +400,8 @@ class PlaybackStabilityAndDiagnosticsTest {
         mockRemoteWebUrl = "http://192.168.1.42:43210/remote?k=secret-key"
         vm.playback.diagnostics.record("codec_error_test")
         compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.waitForIdle()
         compose.onNodeWithText("设置").performClick()
         openDiagnosticsRow()
         waitFor { uploadedDiagnostics.isNotEmpty() && vm.remoteWebUrl == mockRemoteWebUrl }
@@ -447,6 +449,8 @@ class PlaybackStabilityAndDiagnosticsTest {
     @Test fun tvSettingsOpenScrollRefreshCopyAndCloseDiagnostics() {
         repeat(10) { vm.playback.diagnostics.record("error-$it") }
         compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.waitForIdle()
         compose.onNodeWithText("设置").performClick()
         openDiagnosticsRow()
         val copy = compose.onNodeWithText("复制诊断信息")

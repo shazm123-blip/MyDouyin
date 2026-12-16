@@ -1064,6 +1064,8 @@ class AppViewModel internal constructor(
     private var videoDownloadJob: Job? = null
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
         private set
+    var requestedDrawerTab by mutableStateOf<String?>(null)
+        private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
         private set
     private var relatedWorksForId: String? = null
@@ -1328,6 +1330,7 @@ class AppViewModel internal constructor(
                 relatedWorks = null
                 relatedWorksForId = null
                 shortDrawerTab = ShortDrawerTab.EPISODES
+                requestedDrawerTab = null
                 playOrigin = null
                 clearPrefetched()
             }
@@ -2248,7 +2251,7 @@ class AppViewModel internal constructor(
     /** Loads non-critical Hongguo related works only after the first video frame renders so startup bandwidth is uncontested. */
     private fun onPlayerFirstFrame() {
         val s = playback.session ?: return
-        if (remote is RemoteState.ShortFeed && s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+        if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
             deferredPostFrameJob?.cancel()
             deferredPostFrameJob = viewModelScope.launch(Dispatchers.Default) {
                 delay(1_200)
@@ -2275,18 +2278,24 @@ class AppViewModel internal constructor(
             }
             playback.open(s, effectiveReq, startAtSec, playOrigin)
             resetComments()
-            if (remote is RemoteState.ShortFeed) {
-                if (relatedWorksForId != s.id) {
-                    relatedWorksJob?.cancel()
-                    relatedWorks = null
-                    relatedWorksForId = null
-                    shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+            if (relatedWorksForId != s.id) {
+                relatedWorksJob?.cancel()
+                relatedWorks = null
+                relatedWorksForId = null
+                shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+            }
+            if (!s.isLive && relatedWorksForId != s.id) {
+                val cachedDetail = detail?.load?.valueOrNull
+                val cachedCard = cachedDetail?.card ?: detail?.card
+                if (cachedDetail != null && cachedCard?.source == s.source && cachedCard.id == s.id && cachedDetail.related.isNotEmpty()) {
+                    relatedWorksForId = s.id
+                    relatedWorks = Load.Ready(cachedDetail.related)
                 }
-                if (playback.renderedFirstFrame) {
-                    onPlayerFirstFrame()
-                }
-                prefetchNext()
-            } else if (s.source == Mode.HONGGUO) {
+            }
+            if (s.source == Mode.HONGGUO && relatedWorksForId != s.id && playback.renderedFirstFrame) {
+                onPlayerFirstFrame()
+            }
+            if (remote is RemoteState.ShortFeed || s.source == Mode.HONGGUO) {
                 prefetchNext()
             }
         } else {
@@ -2556,7 +2565,7 @@ class AppViewModel internal constructor(
             if (prefetchInFlight[key] === coroutineContext[Job]) {
                 prefetchInFlight.remove(key)
                 result.onSuccess { s ->
-                    if (remote is RemoteState.ShortFeed && nextPrefetchRequest()?.let(::prefetchKey) == key) {
+                    if ((remote is RemoteState.ShortFeed || remote is RemoteState.LongPlayer) && nextPrefetchRequest()?.let(::prefetchKey) == key) {
                         storePrefetched(key, s)
                     } else {
                         closeCorePlayAsync(s.sessionId)
@@ -2754,6 +2763,19 @@ class AppViewModel internal constructor(
     }
 
     fun openRelatedWorksDrawer() = openShortDrawer(ShortDrawerTab.RELATED)
+
+    fun openLongDrawerTab(tabName: String? = null) {
+        requestedDrawerTab = tabName
+        intent(UiIntent.OpenBottomDrawer)
+    }
+
+    fun consumeRequestedDrawerTab(): String? {
+        val t = requestedDrawerTab
+        requestedDrawerTab = null
+        return t
+    }
+
+    fun stepVideoBy(delta: Int) = videoStep(delta)
 
     fun loadRelatedWorks(force: Boolean = false) {
         val s = playback.session ?: return

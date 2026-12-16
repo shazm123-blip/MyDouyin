@@ -1116,18 +1116,13 @@ class PlaybackController(
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
-<<<<<<< HEAD
         }
         if (s.source == Mode.HONGGUO) hongguoReport = saved
-        scope.launch(Dispatchers.IO) {
-            val poster = WatchNextManager.sanitizePosterUri(card.cover)
-            WatchNextManager.sync(context, report, poster)
-=======
-            if (syncWatchNext) {
+        if (syncWatchNext) {
+            scope.launch(Dispatchers.IO) {
                 val poster = WatchNextManager.sanitizePosterUri(card.cover)
                 WatchNextManager.sync(context, report, poster)
             }
->>>>>>> main
         }
     }
 

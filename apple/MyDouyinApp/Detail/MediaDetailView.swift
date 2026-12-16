@@ -4,6 +4,8 @@ import SwiftUI
 public struct MediaDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let card: CoreMediaCard
     public let onOpenRelated: (CoreMediaCard) -> Void
@@ -17,6 +19,7 @@ public struct MediaDetailView: View {
     @State private var isBatchDownloadMode = false
     @State private var isLoading = true
     @State private var showAlbumRuleSheet = false
+    @State private var episodeGroupIndex = 0
 
     private enum DetailTab: String, CaseIterable, Identifiable {
         case episodes = "选集 / 目录"
@@ -77,6 +80,9 @@ public struct MediaDetailView: View {
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle(card.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .sheet(isPresented: $showAlbumRuleSheet) {
             ximalayaAlbumRuleSheet
         }
@@ -89,11 +95,15 @@ public struct MediaDetailView: View {
     private var headerSection: some View {
         let detCard = detail?.card ?? card
         let isPortrait = mode == .hongguo || mode == .fanqie
+        let stacked = sizeClass == .compact || dynamicTypeSize.isAccessibilitySize
+        let headerLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
 
-        HStack(alignment: .top, spacing: 24) {
+        headerLayout {
             AsyncCoverImage(url: detCard.cover, source: detCard.source, maxPixels: 680, alignment: .top)
                 .aspectRatio(isPortrait ? 2.0 / 3.0 : (mode == .ximalaya ? 1.0 : 16.0 / 9.0), contentMode: .fit)
-                .frame(width: isPortrait ? 156 : (mode == .ximalaya ? 172 : 288))
+                .frame(maxWidth: stacked ? (isPortrait ? 164 : .infinity) : (isPortrait ? 156 : (mode == .ximalaya ? 172 : 288)))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
 
@@ -147,37 +157,42 @@ public struct MediaDetailView: View {
         default: resumeIdx > 0 ? "继续播放 第 \(resumeIdx + 1) 集" : "立即播放"
         }
 
-        return HStack(spacing: 10) {
-            Button {
-                let targetEp = episodes.first(where: { $0.index == resumeIdx }) ?? episodes.first
-                Task {
-                    await store.openCardForPlayback(
-                        detCard,
-                        episodeIndex: targetEp?.index ?? resumeIdx,
-                        episodeId: targetEp?.id ?? "",
-                        routeId: selectedRouteID
-                    )
-                }
-            } label: {
-                Label(primaryLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .clipShape(Capsule())
-
-            if let det = detail, det.canCollect {
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
                 Button {
-                    Task { await toggleCollect(det) }
+                    let targetEp = episodes.first(where: { $0.index == resumeIdx }) ?? episodes.first
+                    Task {
+                        await store.openCardForPlayback(
+                            detCard,
+                            episodeIndex: targetEp?.index ?? resumeIdx,
+                            episodeId: targetEp?.id ?? "",
+                            routeId: selectedRouteID
+                        )
+                    }
                 } label: {
-                    let text = mode == .fanqie ? (det.collected ? "已在书架" : "加入书架") : (det.collected ? "已收藏" : "收藏")
-                    Label(text, systemImage: det.collected ? "star.fill" : "star")
-                        .font(.subheadline.weight(.medium))
+                    Label(primaryLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 40)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
                 .clipShape(Capsule())
-            }
+
+                if let det = detail, det.canCollect {
+                    Button {
+                        Task { await toggleCollect(det) }
+                    } label: {
+                        let text = mode == .fanqie ? (det.collected ? "已在书架" : "加入书架") : (det.collected ? "已收藏" : "收藏")
+                        Label(text, systemImage: det.collected ? "star.fill" : "star")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.secondary)
+                    .clipShape(Capsule())
+                }
 
             // Hongguo -> Direct jump to native Fanqie original novel reader!
             if mode == .hongguo, let bookID = detCard.fanqieOriginalBookID {
@@ -241,6 +256,7 @@ public struct MediaDetailView: View {
                 .buttonStyle(.bordered)
                 .clipShape(Capsule())
             }
+            }
         }
     }
 
@@ -293,9 +309,49 @@ public struct MediaDetailView: View {
                 .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
+            let groupSize = VideoPlaybackEngine.defaultEpisodeGroupSize
+            let needsGrouping = mode != .fanqie && episodes.count > groupSize
+            let groupCount = max(1, (episodes.count + groupSize - 1) / groupSize)
+            let safeGroup = min(max(0, episodeGroupIndex), groupCount - 1)
+            let displayedEpisodes: [CoreEpisode] = {
+                guard needsGrouping else { return episodes }
+                let range = VideoPlaybackEngine.episodeGroupSlice(
+                    totalCount: episodes.count,
+                    groupIndex: safeGroup,
+                    groupSize: groupSize
+                )
+                return Array(episodes[range])
+            }()
+
+            if needsGrouping {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(0..<groupCount, id: \.self) { g in
+                            let from = g * groupSize + 1
+                            let to = min(episodes.count, (g + 1) * groupSize)
+                            let active = g == safeGroup
+                            Button {
+                                episodeGroupIndex = g
+                            } label: {
+                                Text("\(from)-\(to)")
+                                    .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
+                                    .foregroundStyle(active ? mode.onAccentColor(for: scheme) : .primary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 34)
+                                    .background(
+                                        active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
             let minColWidth: CGFloat = mode == .fanqie ? 220 : 124
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minColWidth), spacing: 10)], spacing: 10) {
-                ForEach(episodes) { ep in
+                ForEach(displayedEpisodes) { ep in
                     let isResume = ep.index == det.resumeEpisodeIndex
                     let isChecked = selectedDownloadIndices.contains(ep.index)
                     Button {
@@ -346,7 +402,13 @@ public struct MediaDetailView: View {
                         .font(.headline)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 16) {
                         ForEach(sameWork, id: \.stableKey) { item in
-                            MediaCardView(card: item, onSelect: { onOpenRelated(item) })
+                            MediaCardView(card: item, onSelect: {
+                                if item.isReservationOnly {
+                                    store.showToast("这部短剧还未上线")
+                                } else {
+                                    onOpenRelated(item)
+                                }
+                            })
                         }
                     }
                 } else {
@@ -455,7 +517,9 @@ public struct MediaDetailView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 360, minHeight: 280)
+        #endif
     }
 
     private func tabLabel(_ tab: DetailTab, det: CoreDetail) -> String {
@@ -477,6 +541,12 @@ public struct MediaDetailView: View {
             let det = try await client.detail(card: card)
             detail = det
             selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
+            let routeEps = (det.routes.first(where: { $0.id == selectedRouteID }) ?? det.routes.first)?.episodes ?? []
+            let resumePos = routeEps.firstIndex(where: { $0.index == det.resumeEpisodeIndex }) ?? 0
+            episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
+                forPosition: resumePos,
+                totalCount: routeEps.count
+            )
             if let page = try? await client.comments(mode: mode, id: det.card.id) {
                 comments = page.items
             }

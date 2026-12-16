@@ -67,6 +67,10 @@ public extension AppleMode {
     func accentColor(for scheme: ColorScheme) -> Color {
         Color(hex: scheme == .dark ? darkAccentHex : lightAccentHex)
     }
+
+    func onAccentColor(for scheme: ColorScheme) -> Color {
+        Color(hex: onAccentHex(isDark: scheme == .dark))
+    }
 }
 
 public extension ReaderPaperTheme {

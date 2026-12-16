@@ -30,6 +30,7 @@ public struct AsyncCoverImage: View {
                 Image(systemName: AppleMode(rawValue: source)?.sfSymbol ?? "film")
                     .font(.title3)
                     .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
         .clipped()
@@ -76,6 +77,7 @@ public struct MediaCardView: View {
 
     @State private var isHovering = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         card: CoreMediaCard,
@@ -102,21 +104,16 @@ public struct MediaCardView: View {
     public var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .bottomLeading) {
-                    AsyncCoverImage(
-                        url: card.cover,
-                        source: card.source,
-                        maxPixels: ratio >= 1.3 ? 640 : 480,
-                        alignment: .top
-                    )
-                    .aspectRatio(ratio, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(isHovering ? 0.28 : 0.08), lineWidth: isHovering ? 1.0 : 0.5)
-                    )
-
-                    // Top-left mode badge & top-right duration/badge
+                AsyncCoverImage(
+                    url: card.cover,
+                    source: card.source,
+                    maxPixels: ratio >= 1.3 ? 640 : 480,
+                    alignment: .top
+                )
+                .aspectRatio(ratio, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    // Top-left mode badge, top-right duration/badge, bottom progress bar
                     VStack {
                         HStack {
                             if showModeBadge, let mode = card.appleMode {
@@ -145,7 +142,7 @@ public struct MediaCardView: View {
                             }
                         }
                         .padding(8)
-                        Spacer()
+                        Spacer(minLength: 0)
                         if card.progressFraction > 0.01 {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -161,8 +158,12 @@ public struct MediaCardView: View {
                         }
                     }
                 }
-                .scaleEffect(isHovering ? 1.02 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isHovering)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isHovering ? 0.28 : 0.08), lineWidth: isHovering ? 1.0 : 0.5)
+                )
+                .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(card.title)
@@ -183,7 +184,9 @@ public struct MediaCardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .buttonStyle(.plain)
         #if os(macOS)

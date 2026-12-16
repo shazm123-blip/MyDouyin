@@ -67,7 +67,15 @@ public struct GlobalSearchView: View {
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle("全局搜索")
-        .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
+        #if os(iOS)
+        .searchable(
+            text: $query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索影视、短剧、小说或有声书"
+        )
+        #else
+        .searchable(text: $query, prompt: "搜索影视、短剧、小说或有声书")
+        #endif
         .onSubmit(of: .search) {
             triggerSearch()
         }
@@ -82,12 +90,17 @@ public struct GlobalSearchView: View {
     private var modeFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filterPill(title: "全部 5 平台", active: selectedMode == nil, accent: .accentColor) {
+                filterPill(title: "全部平台", active: selectedMode == nil, accent: .accentColor, activeInk: .white) {
                     selectedMode = nil
                     if !query.isEmpty { triggerSearch() }
                 }
                 ForEach(AppleMode.allCases) { mode in
-                    filterPill(title: mode.displayName, active: selectedMode == mode, accent: mode.accentColor(for: scheme)) {
+                    filterPill(
+                        title: mode.displayName,
+                        active: selectedMode == mode,
+                        accent: mode.accentColor(for: scheme),
+                        activeInk: mode.onAccentColor(for: scheme)
+                    ) {
                         selectedMode = mode
                         if !query.isEmpty { triggerSearch() }
                     }
@@ -98,16 +111,18 @@ public struct GlobalSearchView: View {
         }
     }
 
-    private func filterPill(title: String, active: Bool, accent: Color, action: @escaping () -> Void) -> some View {
+    private func filterPill(title: String, active: Bool, accent: Color, activeInk: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(active ? .semibold : .regular))
-                .foregroundStyle(active ? .white : .primary)
+                .foregroundStyle(active ? activeInk : .primary)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
+                .frame(minHeight: 36)
                 .background(active ? accent : Color.appSurfaceControl, in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func searchSectionRow(_ section: CoreSearchSection) -> some View {
@@ -156,6 +171,8 @@ public struct GlobalSearchView: View {
                         }
                     }
                     .font(.subheadline)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
                     ForEach(recentQueries, id: \.self) { term in

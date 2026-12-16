@@ -131,7 +131,7 @@ fun HubHomePane(vm: AppViewModel) {
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize().focusGroup(),
+            modifier = Modifier.fillMaxSize().focusRestorer(resumeFocus).focusGroup(),
             contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(26.dp),
         ) {
@@ -203,7 +203,7 @@ fun HubHomePane(vm: AppViewModel) {
                                 label = info.label,
                                 subtitle = when {
                                     m == Mode.TVBOX -> "多源点播 · 字幕"
-                                    m == Mode.DONGPIAN -> "电影 · 剧集 · 综艺"
+                                    m == Mode.DONGPIAN -> "影视 · 综艺"
                                     info.signedIn -> "已登录"
                                     m == Mode.HONGGUO -> "免登录追短剧"
                                     else -> "进入浏览"

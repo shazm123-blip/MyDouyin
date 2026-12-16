@@ -89,10 +89,12 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
             }
         }
         .onKeyEvent {
-            // The expanded rail covers a portrait grid's first column, so → finds nothing when that
-            // column holds the page's only card (#377); go into the page then.
+            // The expanded rail overlaps the Hero primary CTA & first grid column, so always restore
+            // focus into `content` first instead of letting geometric DirectionRight skip over them.
             if (it.type != KeyEventType.KeyDown || it.key != Key.DirectionRight) return@onKeyEvent false
-            if (!focusManager.moveFocus(FocusDirection.Right)) runCatching { content.requestFocus() }
+            if (!runCatching { content.requestFocus() }.getOrDefault(false)) {
+                focusManager.moveFocus(FocusDirection.Right)
+            }
             true
         }
         .focusGroup()
@@ -115,13 +117,22 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         enterContent()
     }
     val featherTail by animateDpAsState(if (expanded) 96.dp else 0.dp, tween(TvDims.FOCUS_ANIM_MS), label = "railFeather")
+    val expandedStops = TvColors.railGradientExpanded
     Box(
         modifier
             .fillMaxHeight()
             .width(overscanH + width + featherTail)
             .background(
-                if (expanded) Brush.horizontalGradient(TvColors.railGradientExpanded)
-                else Brush.horizontalGradient(TvColors.railGradientCollapsed),
+                if (expanded && expandedStops.size >= 4) Brush.horizontalGradient(
+                    0.0f to expandedStops[0],
+                    0.74f to expandedStops[1],
+                    0.88f to expandedStops[2],
+                    1.0f to expandedStops[3],
+                ) else if (expanded) {
+                    Brush.horizontalGradient(expandedStops)
+                } else {
+                    Brush.horizontalGradient(TvColors.railGradientCollapsed)
+                },
             )
             .padding(start = overscanH, top = overscanV, bottom = overscanV)
             .then(interaction),
@@ -221,7 +232,7 @@ private fun RailItem(
     val dismissDrawer = LocalRailDrawerDismiss.current
     val touchLabel = if (isTv) Modifier else Modifier.semantics { contentDescription = label }
     val itemInk = when {
-        focused -> TvColors.focusText
+        focused -> TvColors.focusPillText
         selected -> accent
         else -> TvColors.text
     }
@@ -240,10 +251,10 @@ private fun RailItem(
                 afterClick()
             }
         },
-        modifier = Modifier.fillMaxWidth().height(if (isTv) 38.dp else 46.dp).then(touchLabel),
+        modifier = Modifier.fillMaxWidth().height(if (isTv) 40.dp else 46.dp).then(touchLabel),
         shape = RoundedCornerShape(12.dp),
         container = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
-        focusedContainer = if (selected) accent.copy(alpha = 0.5f) else TvColors.focusFill,
+        focusedContainer = TvColors.focusPillFill,
         focusScale = 1.0f,
     ) {
         Row(Modifier.padding(horizontal = if (isTv) 10.dp else 20.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
@@ -271,7 +282,7 @@ private fun RailItem(
                 Text(
                     label,
                     style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
-                    color = if (focused) TvColors.focusText else TvColors.text,
+                    color = if (focused) TvColors.focusPillText else TvColors.text,
                     maxLines = 1,
                 )
             }

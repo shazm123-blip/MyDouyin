@@ -94,6 +94,7 @@ import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
+import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ search
@@ -195,7 +196,7 @@ fun SearchPane(vm: AppViewModel) {
             if (locked == null) {
                 SearchScopeButton(query, submission, vm::submitSearch)
             }
-            PillButton("手机输入", vm::openPhoneRemote, leading = "📱", onFocus = { if (it) vm.onNonCardContentFocused() })
+            PillButton("手机输入", vm::openPhoneRemote, leadingIcon = TvIcons.QrCode2, onFocus = { if (it) vm.onNonCardContentFocused() })
             if (lockedInfo != null) {
                 PillButton(
                     "返回${lockedInfo.label}",
@@ -210,19 +211,33 @@ fun SearchPane(vm: AppViewModel) {
             // Stage 1: Compact keypad + spacious multi-column trending/recent candidate pills
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(Modifier.width(268.dp).focusRestorer(firstKeyFocus), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (s.layout == KeyboardLayout.T9) T9Keypad(vm, s.picking, firstKeyFocus) else LetterKeypad(vm, firstKeyFocus)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("⌫", vm::backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
-                        PillButton("清空", vm::clearInput, onFocus = { if (it) vm.onNonCardContentFocused() })
-                        PillButton(if (s.layout == KeyboardLayout.T9) "A–Z" else "T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("搜索", {
-                            vm.submitSearch(s.text)
-                            if (s.text.isNotBlank()) keyboardOpen = false
-                        }, selected = true, onFocus = { if (it) vm.onNonCardContentFocused() })
-                        if (submission != null) {
-                            PillButton("查看结果", { keyboardOpen = false }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                    if (s.layout == KeyboardLayout.T9) {
+                        T9Keypad(vm, s.picking, firstKeyFocus)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton("A–Z", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton("搜索", {
+                                vm.submitSearch(s.text)
+                                if (s.text.isNotBlank()) keyboardOpen = false
+                            }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            if (submission != null) {
+                                PillButton("查看结果", { keyboardOpen = false }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            }
+                        }
+                    } else {
+                        LetterKeypad(vm, firstKeyFocus)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton("⌫", vm::backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton("清空", vm::clearInput, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton("T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton("搜索", {
+                                vm.submitSearch(s.text)
+                                if (s.text.isNotBlank()) keyboardOpen = false
+                            }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            if (submission != null) {
+                                PillButton("查看结果", { keyboardOpen = false }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            }
                         }
                     }
                 }
@@ -624,8 +639,9 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
     }
     BackHandler(enabled = picking != null) { vm.cancelPick() }
     Box {
+        val digitRows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T9.KEYS.keys.chunked(3).forEach { row ->
+            digitRows.forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { k ->
                         TvSurface(
@@ -641,6 +657,34 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                             }
                         }
                     }
+                }
+            }
+            // Bottom row: standard phone/remote keypad geometry with 0 centered under 8.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvSurface(
+                    onClick = vm::backspace,
+                    onFocus = { if (it) vm.onNonCardContentFocused() },
+                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusProperties { canFocus = picking == null },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("⌫", style = MaterialTheme.typography.titleMedium, color = TvColors.text, modifier = Modifier.align(Alignment.Center))
+                }
+                TvSurface(
+                    onClick = { vm.pressKey("0") },
+                    onFocus = { if (it) vm.onNonCardContentFocused() },
+                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusRequester(keyFocus.getValue("0"))
+                        .focusProperties { canFocus = picking == null },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("0", style = MaterialTheme.typography.titleSmall, color = TvColors.text, modifier = Modifier.align(Alignment.Center))
+                }
+                TvSurface(
+                    onClick = vm::clearInput,
+                    onFocus = { if (it) vm.onNonCardContentFocused() },
+                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusProperties { canFocus = picking == null },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("清空", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
                 }
             }
         }
@@ -888,8 +932,8 @@ internal fun nextYouTubeQuality(height: Int): Int = cycle(YOUTUBE_QUALITIES, hei
 internal enum class SettingsCategory(val title: String) {
     GENERAL("通用与播放"),
     DANMAKU_SUBTITLE("弹幕与字幕"),
-    PLATFORMS("平台管理"),
-    PLATFORM_ACCOUNTS("平台与账号"),
+    PLATFORMS("平台显隐"),
+    PLATFORM_ACCOUNTS("账号与同步"),
 }
 
 internal data class PlatformSettingsVisibility(
@@ -1130,8 +1174,8 @@ private fun CinemaStatusDashboardCard(vm: AppViewModel) {
     ) {
         StatusDashboardChip(
             title = "HDMI eARC 源码透传",
-            value = if (cinema.earcPassthrough) caps.summaryLabel() else "PCM 软解",
-            accent = if (cinema.earcPassthrough) Color(0xFFF5B742) else TvColors.textDim,
+            value = if (cinema.earcPassthrough) caps.compactLabel() else "PCM 软解",
+            accent = if (cinema.earcPassthrough && caps.hasBitstreamSupport) Color(0xFFF5B742) else TvColors.text,
             modifier = Modifier.weight(1f),
         )
         Box(Modifier.width(1.dp).height(32.dp).background(TvColors.border))
@@ -1143,9 +1187,9 @@ private fun CinemaStatusDashboardCard(vm: AppViewModel) {
         )
         Box(Modifier.width(1.dp).height(32.dp).background(TvColors.border))
         StatusDashboardChip(
-            title = "SpiderJar 内存策略",
-            value = if (vm.spiderActive) "按需运行（60s 自动回收）" else "已休眠（0 MB）",
-            accent = if (vm.spiderActive) LocalAccent.current else TvColors.ok,
+            title = "本地源引擎",
+            value = if (vm.spiderActive) "运行中（空闲 60s 回收）" else "已休眠（0 MB）",
+            accent = if (vm.spiderActive) Color(0xFF38BDF8) else TvColors.ok,
             modifier = Modifier.weight(1f),
         )
     }
@@ -1182,22 +1226,10 @@ private fun LazyListScope.generalSettingsItems(
             }
             SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } }
             SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                androidx.compose.foundation.layout.FlowRow(
-                    maxItemsInEachRow = if (maxWidth >= 560.dp) 2 else 1,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        val rates = dev.margbug.mydouyin.tv.player.PlaybackController
-                        SettingRow("默认播放倍速", "${rates.normalizeDefaultSpeed(s.defaultSpeed)}x") {
-                            set { it.copy(defaultSpeed = cycle(rates.SPEEDS, rates.normalizeDefaultSpeed(it.defaultSpeed))) }
-                        }
-                    }
-                }
+            SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
+            val rates = dev.margbug.mydouyin.tv.player.PlaybackController
+            SettingRow("默认播放倍速", "${rates.normalizeDefaultSpeed(s.defaultSpeed)}x") {
+                set { it.copy(defaultSpeed = cycle(rates.SPEEDS, rates.normalizeDefaultSpeed(it.defaultSpeed))) }
             }
         }
     }
@@ -1243,18 +1275,9 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item {
-        val cinema = vm.cinemaPrefs
         SettingRow(
-            label = "红果短剧大屏布局",
-            value = if (cinema.hongguoSplitLayout) "左 9:16 + 右侧选集栏" else "纯黑居中（Mini LED 零光晕）",
-        ) {
-            vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = !it.hongguoSplitLayout) }
-        }
-    }
-    item {
-        SettingRow(
-            label = "TVBox SpiderJar 引擎",
-            value = if (vm.spiderActive) "按需运行中 · 离开 TVBox 60s 自动回收" else "已休眠（0 内存）",
+            label = "本地源引擎",
+            value = if (vm.spiderActive) "按需运行中 · 离开影视 60s 自动回收" else "已休眠（0 内存）",
             valueColor = if (vm.spiderActive) LocalAccent.current else TvColors.textDim,
         ) {
             vm.releaseSpiderNow()
@@ -1615,7 +1638,12 @@ internal fun accountSettingsModes(
 
 @Composable
 private fun SettingsHeader(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, color = LocalAccent.current, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = TvColors.textDim,
+        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+    )
 }
 
 @Composable

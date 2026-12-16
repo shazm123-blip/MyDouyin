@@ -95,21 +95,13 @@ public struct MacShellView: View {
                 detailPath.removeAll()
             }
 
-            // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
+            // Full-window theater overlays (Unified Video / Fanqie Reader)
             if let session = store.activeVideoSession {
-                if session.appleMode == .hongguo {
-                    HongguoSplitPlayerView(session: session) {
-                        Task { await store.closeVideoPlayer() }
-                    }
-                    .transition(.opacity)
-                    .zIndex(10)
-                } else {
-                    VideoPlayerView(session: session) {
-                        Task { await store.closeVideoPlayer() }
-                    }
-                    .transition(.opacity)
-                    .zIndex(10)
+                VideoPlayerView(session: session) {
+                    Task { await store.closeVideoPlayer() }
                 }
+                .transition(.opacity)
+                .zIndex(10)
             } else if let readerCard = store.activeReaderCard {
                 FanqieReaderView(book: readerCard) {
                     store.activeReaderCard = nil

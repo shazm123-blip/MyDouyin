@@ -6,6 +6,8 @@ import SwiftUI
 public struct HubHomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     public let onSelectMode: (AppleMode) -> Void
     public let onOpenDetail: (CoreMediaCard) -> Void
@@ -60,11 +62,14 @@ public struct HubHomeView: View {
                     }
                 }
 
-                // 5 Native Apple Platforms Grid
+                // 5 Native Apple Platforms Grid (collapses to 1 column at accessibility text sizes)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("进入平台")
                         .font(.title3.weight(.semibold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 12)], spacing: 12) {
+                    let platformColumns = dynamicTypeSize.isAccessibilitySize
+                        ? [GridItem(.flexible())]
+                        : [GridItem(.adaptive(minimum: 156), spacing: 12, alignment: .top)]
+                    LazyVGrid(columns: platformColumns, spacing: 12) {
                         ForEach(AppleMode.allCases) { mode in
                             platformEntryTile(mode)
                         }
@@ -92,119 +97,132 @@ public struct HubHomeView: View {
         default: "继续播放"
         }
 
-        GeometryReader { geo in
-            let wide = geo.size.width >= 660
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.appSurfaceCard)
+        let isWide = sizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+        let buttonLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
 
-                if wide {
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        AsyncCoverImage(url: card.cover, source: card.source, maxPixels: 960, alignment: .top)
-                            .aspectRatio(16.0 / 9.0, contentMode: .fill)
-                            .frame(width: geo.size.width * 0.54, height: 248)
-                            .clipped()
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0),
-                                        .init(color: .black.opacity(0.75), location: 0.22),
-                                        .init(color: .black, location: 0.45),
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        ModeBadgePill(mode: mode)
-                        if card.episode > 0 && card.totalEpisodes > 1 {
-                            Text(mode == .fanqie ? "第 \(card.episode) / \(card.totalEpisodes) 章" : "第 \(card.episode) / \(card.totalEpisodes) 集")
-                                .font(.caption.weight(.medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Text(card.title)
-                        .font(.title.weight(.bold))
-                        .lineLimit(2)
-                        .frame(maxWidth: wide ? geo.size.width * 0.5 : .infinity, alignment: .leading)
-
-                    let subtitleLine = buildHeroMeta(card)
-                    if !subtitleLine.isEmpty {
-                        Text(subtitleLine)
-                            .font(.subheadline)
+        ZStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    ModeBadgePill(mode: mode)
+                    if card.episode > 0 && card.totalEpisodes > 1 {
+                        Text(mode == .fanqie ? "第 \(card.episode) / \(card.totalEpisodes) 章" : "第 \(card.episode) / \(card.totalEpisodes) 集")
+                            .font(.caption.weight(.medium).monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
                     }
-
-                    if card.progressFraction > 0.01 {
-                        ProgressView(value: card.progressFraction)
-                            .tint(mode.accentColor(for: scheme))
-                            .frame(maxWidth: 320)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
-                        } label: {
-                            Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 9)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .clipShape(Capsule())
-
-                        Button {
-                            onOpenDetail(card)
-                        } label: {
-                            Text(mode == .fanqie ? "书籍详情" : "详情 / 选集")
-                                .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                        }
-                        .buttonStyle(.bordered)
-                        .clipShape(Capsule())
-                    }
-                    .padding(.top, 4)
                 }
-                .padding(24)
+
+                Text(card.title)
+                    .font(.title.weight(.bold))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                    .frame(maxWidth: isWide ? 420 : .infinity, alignment: .leading)
+
+                let subtitleLine = buildHeroMeta(card)
+                if !subtitleLine.isEmpty {
+                    Text(subtitleLine)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                }
+
+                if card.progressFraction > 0.01 {
+                    ProgressView(value: card.progressFraction)
+                        .tint(mode.accentColor(for: scheme))
+                        .frame(maxWidth: 320)
+                }
+
+                buttonLayout {
+                    Button {
+                        Task { await store.openCardForPlayback(card) }
+                    } label: {
+                        Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .clipShape(Capsule())
+
+                    Button {
+                        onOpenDetail(card)
+                    } label: {
+                        Text(mode == .fanqie ? "书籍详情" : "详情 / 选集")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .clipShape(Capsule())
+                }
+                .padding(.top, 4)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.appHairline, lineWidth: 0.5)
-            )
+            .padding(24)
+            .frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
         }
-        .frame(height: 248)
+        .background {
+            ZStack {
+                Color.appSurfaceCard
+                if isWide {
+                    GeometryReader { geo in
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            AsyncCoverImage(url: card.cover, source: card.source, maxPixels: 960, alignment: .top)
+                                .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                                .frame(width: geo.size.width * 0.54, height: geo.size.height)
+                                .clipped()
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0),
+                                            .init(color: .black.opacity(0.75), location: 0.22),
+                                            .init(color: .black, location: 0.45),
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                        }
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.appHairline, lineWidth: 0.5)
+        )
     }
 
     private var welcomeCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        let buttonLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "sparkles.tv.fill")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
                     Text("安静、原生的私人媒体与阅读库")
                         .font(.title3.weight(.bold))
-                    Text("冷启动零外网请求 · 纯原生 SwiftUI · 0 WebView")
+                    Text("聚合你的影视、短剧、小说与有声书进度")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            HStack(spacing: 12) {
+            buttonLayout {
                 Button {
                     onSelectMode(.bili)
                 } label: {
                     Label("立即浏览", systemImage: "play.circle.fill")
+                        .frame(minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
                 .clipShape(Capsule())
@@ -213,7 +231,7 @@ public struct HubHomeView: View {
                     onOpenSettings()
                 } label: {
                     Label("账号与同步", systemImage: "person.crop.circle")
-                        .lineLimit(1)
+                        .frame(minHeight: 36)
                 }
                 .buttonStyle(.bordered)
                 .clipShape(Capsule())
@@ -249,9 +267,10 @@ public struct HubHomeView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if signedIn {
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 6, height: 6)
+                            Label("已登录", systemImage: "checkmark.circle.fill")
+                                .labelStyle(.iconOnly)
+                                .font(.caption2)
+                                .foregroundStyle(.green)
                         }
                     }
                 }
@@ -278,6 +297,8 @@ public struct HubHomeView: View {
                 Spacer()
                 Button("管理全部") { onOpenDownloads() }
                     .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
