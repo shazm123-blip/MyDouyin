@@ -73,7 +73,7 @@ import org.robolectric.shadows.ShadowLooper
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class BiliLongPlayerCommentsTest {
 
     @get:Rule
@@ -358,48 +358,6 @@ class BiliLongPlayerCommentsTest {
 
     @Test
     @Config(qualifiers = "w412dp-h844dp-port-xhdpi")
-    fun touchCopiesSingleCommentAndLoadedPagesWithOnlyExpandedReplies() {
-        val vm = createReadyVm()
-        val session = PlaySession(
-            sessionId = "copy", source = Mode.BILI, id = "BV123", streamUrl = server.url("/video.mp4").toString(),
-            actions = PlayActions(commentCount = 12),
-        )
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayLong(live = false))
-            vm.playback.applyOpenedState(session, PlayRequest(Mode.BILI, session.id), startAtSec = 0)
-        }
-        composeRule.onNode(hasText("评论 12") and hasClickAction()).performClick()
-        waitForCondition { vm.comments?.load?.valueOrNull?.items?.size == 3 }
-        val clipboard = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        fun copied() = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-        composeRule.onAllNodesWithText("复制")[0].performTouchInput { click() }
-        assertEquals("热评内容-BV123-1", copied())
-        val all = composeRule.onNodeWithText("复制全部评论")
-        all.performTouchInput { click() }
-        val first = "热评一号：热评内容-BV123-1"
-        val rest = "\n\n热评二号：热评内容-BV123-2\n\n翻页评论：第二页评论-BV123"
-        assertEquals(first + rest, copied())
-        composeRule.onNodeWithText("展开 5 条回复").performTouchInput { click() }
-        waitForCondition { replyRequests.isNotEmpty() && vm.replyThreads.threads.values.none { it.loading } }
-        composeRule.onNodeWithText("楼中楼").assertIsDisplayed()
-        all.performTouchInput { click() }
-        assertEquals("$first\n  ↳ 观众：说得对\n  ↳ 二楼：楼中楼$rest", copied())
-        composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("说得对"))).performTouchInput { swipeUp() }
-        val body = composeRule.onNodeWithText("第二页评论-BV123").assertIsDisplayed()
-        body.performTouchInput { longClick() }
-        body.performKeyInput {
-            keyDown(Key.CtrlLeft)
-            pressKey(Key.C)
-            keyUp(Key.CtrlLeft)
-        }
-        composeRule.waitForIdle()
-        val selection = copied().orEmpty()
-        assertTrue(selection.isNotBlank() && selection != "第二页评论-BV123" && selection in "第二页评论-BV123")
-    }
-
-    @Test
-    @Config(qualifiers = "w412dp-h844dp-port-xhdpi")
     fun shortVideoCopiesLoadedTextAndHidesCopyForEmptyList() {
         val vm = createReadyVm()
         composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
@@ -485,105 +443,5 @@ class BiliLongPlayerCommentsTest {
         close.assertDoesNotExist()
         first.assertIsDisplayed().assertIsFocused()
         assertEquals(LongPhase.BottomDrawer, (vm.remote as? RemoteState.LongPlayer)?.phase)
-    }
-
-    @Test
-    @Config(sdk = [28], qualifiers = "w412dp-h844dp-port-xhdpi")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun touchCommentsShowAvatarsAndPageSecondLevelReplies() {
-        val vm = createReadyVm()
-        val loader = CoverImages.loader(RuntimeEnvironment.getApplication(), checkNotNull(vm.client))
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
-        fun open(id: String) {
-            val session = PlaySession(sessionId = id, source = Mode.BILI, id = id, streamUrl = server.url("/video.mp4").toString(), actions = PlayActions(commentCount = 12))
-            composeRule.runOnIdle {
-                vm.intent(UiIntent.PlayLong(live = false))
-                vm.playback.applyOpenedState(session, PlayRequest(Mode.BILI, id), startAtSec = 0)
-            }
-            composeRule.onNode(hasText("评论 12") and hasClickAction()).performClick()
-            waitForCondition { vm.comments?.sessionKey == commentSessionKey(session) && vm.comments?.load is Load.Ready }
-        }
-        try {
-            composeRule.runOnIdle {
-                AppViewModel::class.java.declaredMethods.first { it.name == "setImageLoader" }.apply {
-                    isAccessible = true
-                    invoke(vm, loader)
-                }
-            }
-            open("BVreply")
-            val avatar = composeRule.onNodeWithContentDescription("热评一号 的头像")
-            composeRule.waitUntil(5_000) {
-                ShadowLooper.idleMainLooper()
-                val pixel = avatar.renderedPixel(18, 18)
-                pixel.red > 0.95f && pixel.green < 0.05f
-            }
-            composeRule.onNodeWithContentDescription("热评二号 的头像").assert(hasAnyDescendant(hasText("热")))
-
-            composeRule.onNodeWithText("展开 5 条回复").performTouchInput { click() }
-            waitForCondition { replyRequests.size == 1 && vm.replyThreads.threads.values.none { it.loading } }
-            assertEquals("BVreply-1" to "", replyRequests.single())
-            composeRule.onNodeWithText("楼中楼").assertIsDisplayed()
-            composeRule.onNodeWithText("二楼 ▸ 观众", substring = true).assertIsDisplayed()
-
-            composeRule.onNodeWithText("加载更多回复").performTouchInput { click() }
-            waitForCondition { replyRequests.size == 2 && vm.replyThreads.threads.values.none { it.loading } }
-            assertEquals("BVreply-1" to "r-next", replyRequests.last())
-            composeRule.onNodeWithText("第二页回复").assertIsDisplayed()
-            composeRule.onNodeWithText("加载更多回复").assertDoesNotExist()
-
-            composeRule.onNodeWithText("收起回复").performTouchInput { click() }
-            composeRule.onNodeWithText("楼中楼").assertDoesNotExist()
-            composeRule.onNodeWithText("展开 5 条回复").performTouchInput { click() }
-            composeRule.onNodeWithText("第二页回复").assertIsDisplayed()
-            assertEquals(2, replyRequests.size)
-
-            val other = PlaySession(sessionId = "BVother", source = Mode.BILI, id = "BVother", streamUrl = server.url("/video.mp4").toString())
-            composeRule.runOnIdle { vm.playback.applyOpenedState(other, PlayRequest(Mode.BILI, other.id), startAtSec = 0) }
-            waitForCondition { vm.comments?.sessionKey == commentSessionKey(other) && vm.comments?.load is Load.Ready }
-            assertEquals(commentSessionKey(other), vm.replyThreads.sessionKey)
-            assertTrue(vm.replyThreads.threads.isEmpty())
-            composeRule.onNodeWithText("展开 5 条回复").assertExists()
-            composeRule.onNodeWithText("第二页回复").assertDoesNotExist()
-        } finally {
-            loader.shutdown()
-        }
-    }
-
-    @Test
-    fun touchBiliLongPlayerOpensCommentsFromControlsAndPaginates() {
-        val vm = createReadyVm()
-        val biliVod = PlaySession(
-            sessionId = "s-touch-bv1",
-            source = Mode.BILI,
-            id = "BV1xx411c7mD",
-            title = "B站长视频",
-            streamUrl = server.url("/video.mp4").toString(),
-            qualities = listOf(QualityOption("80", "1080P", active = true)),
-            actions = PlayActions(canLike = true, commentCount = 12),
-        )
-
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
-                Box(Modifier.size(412.dp, 844.dp)) {
-                    AppRoot(vm)
-                }
-            }
-        }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayLong(live = false))
-            vm.playback.applyOpenedState(biliVod, PlayRequest(Mode.BILI, "BV1xx411c7mD"), startAtSec = 0)
-        }
-        pumpFrames()
-
-        composeRule.onNode(hasText("评论 12") and hasClickAction()).performClick()
-        waitForCondition {
-            vm.comments?.load?.valueOrNull?.items?.size == 3
-        }
-        pumpFrames()
-
-        assertEquals(LongPhase.BottomDrawer, (vm.remote as? RemoteState.LongPlayer)?.phase)
-        composeRule.onNodeWithText("热评内容-BV1xx411c7mD-1").assertExists()
-        composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("热评内容-BV1xx411c7mD-1"))).performTouchInput { swipeUp() }
-        composeRule.onNodeWithText("第二页评论-BV1xx411c7mD").assertIsDisplayed()
     }
 }

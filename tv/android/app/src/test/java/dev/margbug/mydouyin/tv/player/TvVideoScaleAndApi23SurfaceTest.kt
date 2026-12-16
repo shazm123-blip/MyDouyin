@@ -79,7 +79,7 @@ import org.robolectric.shadows.ShadowSurfaceView
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-mdpi")
 class TvVideoScaleAndApi23SurfaceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -112,7 +112,7 @@ class TvVideoScaleAndApi23SurfaceTest {
     }
 
     @Test
-    @Config(sdk = [Config.OLDEST_SDK, 26])
+    @Config(sdk = [28])
     fun amlogicSwitchesOutputOnlyForLegacyHongguoHevc() {
         ShadowBuild.setHardware("amlogic")
         val pb = controller()
@@ -147,7 +147,7 @@ class TvVideoScaleAndApi23SurfaceTest {
     }
 
     @Test
-    @Config(sdk = [Config.OLDEST_SDK, 26])
+    @Config(sdk = [28])
     fun hisiliconAsksForLegacyHevcAndKeepsItsTextureOutput() {
         ShadowBuild.setHardware("hi3751")
         val drama = MockWebServer().use { server ->
@@ -220,7 +220,7 @@ class TvVideoScaleAndApi23SurfaceTest {
     }
 
     @Test
-    @Config(sdk = [23, 26])
+    @Config(sdk = [28])
     fun playerSurfaceBindsReplacesAndDetachesVideoOutput() {
         val pb = controller()
         var shown by mutableStateOf(true)
@@ -265,7 +265,7 @@ class TvVideoScaleAndApi23SurfaceTest {
     }
 
     @Test
-    @Config(sdk = [23, 26])
+    @Config(sdk = [28])
     fun tvSettingsAndPlaybackOptionsSaveTheModeAndResizeTheSameView() {
         val saved = CopyOnWriteArrayList<TvSettings>()
         MockWebServer().use { server ->

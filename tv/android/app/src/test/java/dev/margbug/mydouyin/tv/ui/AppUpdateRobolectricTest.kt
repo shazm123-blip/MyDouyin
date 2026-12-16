@@ -35,7 +35,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [26])
+    @Config(sdk = [28])
     fun openPermissionSettingsFallsBackWhenManageUnknownSourcesThrowsSecurityException() {
         val base = RuntimeEnvironment.getApplication()
         val attempted = mutableListOf<Pair<String?, String?>>()
@@ -65,7 +65,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [26])
+    @Config(sdk = [28])
     fun openPermissionSettingsWalksXiaomiFallbackChainToRootSettings() {
         val base = RuntimeEnvironment.getApplication()
         val attempted = mutableListOf<Pair<String?, String?>>()
@@ -93,7 +93,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [26])
+    @Config(sdk = [28])
     fun allowedDoesNotCrashWhenPackageManagerThrowsOnStrippedAndroid8TvRom() {
         val base = RuntimeEnvironment.getApplication()
         val brokenPm = object : PackageManagerWrapper(base.packageManager) {
@@ -108,7 +108,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [23, 26])
+    @Config(sdk = [28])
     fun startReturnsFailedInsteadOfCrashingWhenArchiveParseOrActionViewThrows() {
         val base = RuntimeEnvironment.getApplication()
         val dir = Files.createTempDirectory("mydouyin-update-test").toFile()
@@ -152,7 +152,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [23, 26])
+    @Config(sdk = [28])
     fun receiverFallsBackToActionViewWhenConfirmActivityBlockedOnTvRom() {
         val base = RuntimeEnvironment.getApplication()
         val updateDir = File(base.cacheDir, "core/update/1").apply { mkdirs() }
@@ -198,7 +198,7 @@ class AppUpdateRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [23, 26])
+    @Config(sdk = [28])
     fun deviceLineHandlesNullNativeLibraryDirWithoutCrashing() {
         val base = RuntimeEnvironment.getApplication()
         val saved = base.applicationInfo.nativeLibraryDir

@@ -35,7 +35,10 @@ class ContractJsonTest {
         assertEquals("android-tv-uuid", cfg.deviceId)
         assertTrue(cfg.enableRemoteWeb)
         val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(CoreStartConfig.serializer(), cfg)) as JsonObject
-        assertEquals(fixtures["startCoreConfig"]!!.jsonObject.keys, reencoded.keys)
+        assertTrue(reencoded.keys.containsAll(fixtures["startCoreConfig"]!!.jsonObject.keys))
+        assertTrue("enabledModes" in reencoded.keys)
+        assertTrue("disablePlugins" in reencoded.keys)
+        assertTrue("disableWebView" in reencoded.keys)
 
         val ready = CoreRuntime.parse(raw("startCoreResult"))
         assertTrue(ready is CoreStart.Ready)
@@ -342,7 +345,8 @@ class ContractJsonTest {
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertFalse(s.tvboxUseProxy)
         assertFalse(s.tvboxLocalT3)
-        assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").tvboxLocalT3)
+        assertTrue(CoreJson.decodeFromString(TvSettings.serializer(), "{}").tvboxLocalT3)
+        assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").danmakuEnabled)
         // Settings saved before #748 keep filling the danmaku area.
         assertEquals(0, CoreJson.decodeFromString(TvSettings.serializer(), "{}").danmakuLines)
         assertEquals(listOf("picks"), s.hiddenDouyinChannels)
@@ -418,22 +422,11 @@ class ContractJsonTest {
 
     /** The core's webview.eval script is an expression; it is inlined (no eval, which CSP may block). */
     @Test
-    fun webEvalScriptInlinesTheExpressionAndKeysTheCallback() {
-        val js = "(async () => { return 1\n})().then(v => JSON.stringify(v));"
-        val script = NativeReverseBridge.awaitScript("e7", js)
-        assertTrue(script.contains("return (\n(async () => { return 1\n})().then(v => JSON.stringify(v))\n);"))
-        assertTrue(script.contains("__mydouyinBridge.done(\"e7\""))
-        assertFalse(script.contains("eval("))
-    }
-
-    /** Android 5.1's stock WebView cannot parse those async scripts: it is turned away up front (#221). */
-    @Test
-    fun aWebViewBeforeChrome66IsTooOldForTheCoreScripts() {
-        val stock51 = "Mozilla/5.0 (Linux; Android 5.1.1; MiBOX3 Build/LMY47V; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/39.0.0.0 Safari/537.36"
-        val updated = "Mozilla/5.0 (Linux; Android 12; sdk_google_atv64_arm64 Build/STTE.230319.008; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/95.0.4638.74 Mobile Safari/537.36"
-        assertTrue(NativeReverseBridge.chromeMajor(stock51)!! < NativeReverseBridge.MIN_WEBVIEW_CHROME)
-        assertTrue(NativeReverseBridge.chromeMajor(updated)!! >= NativeReverseBridge.MIN_WEBVIEW_CHROME)
-        assertEquals(null, NativeReverseBridge.chromeMajor("Dalvik/2.1.0 (Linux; U; Android 5.1.1)"))
+    fun coreStartConfigDefaultsToPureTvProfile() {
+        val cfg = CoreStartConfig(deviceId = "tv-1", deviceName = "BRAVIA 7", appVersion = "0.4.0-tv")
+        assertEquals(Mode.TV_PROFILE_MODES, cfg.enabledModes)
+        assertTrue(cfg.disablePlugins)
+        assertTrue(cfg.disableWebView)
     }
 
     @Test

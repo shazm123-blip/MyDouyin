@@ -13,11 +13,15 @@ import kotlin.math.tanh
 @OptIn(UnstableApi::class)
 internal class LoudnessAudioProcessor : BaseAudioProcessor() {
     @Volatile var targetGain = 1f
+    /** When true (HDMI eARC passthrough active or loudness disabled), report inactive to avoid touching PCM. */
+    @Volatile var bypassed = false
 
-    // Stay in the PCM chain at unity so a settings change needs no sink rebuild.
-    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat = when (inputAudioFormat.encoding) {
-        C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT -> inputAudioFormat
-        else -> AudioFormat.NOT_SET
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (bypassed) return AudioFormat.NOT_SET
+        return when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT -> inputAudioFormat
+            else -> AudioFormat.NOT_SET
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {

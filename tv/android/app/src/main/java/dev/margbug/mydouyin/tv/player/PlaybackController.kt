@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -15,7 +16,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -29,6 +32,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaSession
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreJson
@@ -112,6 +116,7 @@ class PlaybackController(
      * to a quality the device can decode (#763).
      */
     private val onVodDecodeFailure: () -> Boolean = { false },
+    private val cinemaPrefs: () -> TvCinemaPrefs = { TvCinemaPrefs() },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -154,8 +159,23 @@ class PlaybackController(
         private set
     var subtitleId: String? by mutableStateOf(null)
         private set
+    var subtitleOffsetMs by mutableLongStateOf(0L)
+        private set
+    var audioCapabilities by mutableStateOf(AudioCapabilitiesSnapshot())
+        private set
+    var audioBadge by mutableStateOf(AudioOutputBadge("PCM 2.0", AudioBadgeTone.PCM, bypassLoudnessProcessor = true))
+        private set
+    var videoBadges by mutableStateOf(VideoTechBadges())
+        private set
+    var inPictureInPicture by mutableStateOf(false)
 
     val danmaku = DanmakuScheduler()
+    private var mediaSession: MediaSession? = null
+    private var mediaSessionSeq = 0
+    private val audioCapsMonitor = HdmiAudioCapabilitiesMonitor(context) { snapshot ->
+        audioCapabilities = snapshot
+        refreshAudioAndVideoBadges()
+    }
     private var resumeAtMs = 0L
     private var resumePlaying = true
     private var firstFrameAnchorMs = 0L
@@ -164,58 +184,68 @@ class PlaybackController(
     private var liveSocket: WebSocket? = null
     private val loadedSegments = HashSet<Int>()
     private var endedFired = false
-    /** True while paused by the sleep timer, so [suspend] tears down instead of keeping audio alive. */
+    /** True while paused by the sleep timer, so [suspend] tears down cleanly. */
     private var pausedForSleep = false
-    /** True while [MainActivity.onStop] left pure-audio Ximalaya playback running in the background. */
-    private var suspendedInBackground = false
-    private var audioServiceRunning = false
-    private var lastAudioNotifTitle = ""
-    private var lastAudioNotifSubtitle = ""
-    private var lastAudioNotifPlaying = false
     /** Core session ID that has not yet been torn down with `DELETE /api/v1/play/{id}` (#468). */
     private var activeCoreSessionId: String? = null
     private val liveStallTracker = LiveStallTracker()
     private var behindLiveWindowRecoveries = 0
     private var lastBehindLiveWindowAtMs = Long.MIN_VALUE
 
-    private val serviceBridge = object : AudioPlaybackService.ControlBridge {
-        override fun togglePlayPause() = this@PlaybackController.togglePlayPause()
-        override fun stopFromNotification() = this@PlaybackController.stopFromNotification()
-        override fun skip(step: Int) = onSkip(step)
-    }
-
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
             if (!switching) isPlaying = playing
-            syncAudioService()
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!switching && !playWhenReady) isPlaying = false
-            syncAudioService()
         }
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
             buffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_ENDED) fireEnded()
             checkLiveStall(state, player?.playWhenReady == true)
-            syncAudioService()
+            refreshAudioAndVideoBadges()
+        }
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshAudioAndVideoBadges()
+        }
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            refreshAudioAndVideoBadges()
         }
         override fun onRenderedFirstFrame() {
             onFirstFrameRendered()
+            refreshAudioAndVideoBadges()
         }
         override fun onPlayerError(e: PlaybackException) {
             handlePlayerError(e)
         }
-        override fun onVideoSizeChanged(size: VideoSize) = onVideoSize(size)
+        override fun onVideoSizeChanged(size: VideoSize) {
+            onVideoSize(size)
+            refreshAudioAndVideoBadges()
+        }
     }
 
     /** The card the user opened; its author id and badge go into progress reports. */
     private var origin: MediaCard? = null
 
+    fun startAudioCapabilitiesMonitor() {
+        audioCapsMonitor.start()
+    }
+
+    fun stopAudioCapabilitiesMonitor() {
+        audioCapsMonitor.stop()
+    }
+
+    fun adjustSubtitleOffset(deltaMs: Long) {
+        subtitleOffsetMs = (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+    }
+
+    fun resetSubtitleOffset() {
+        subtitleOffsetMs = 0L
+    }
+
     /** Stops the current stream at once while the next video or episode is being resolved (#265). */
     fun prepareSwitch(targetCard: MediaCard? = null) {
-        val keepAudioService = audioServiceRunning && (suspendedInBackground ||
-            session?.source == Mode.XIMALAYA && (targetCard == null || targetCard.source == Mode.XIMALAYA))
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
@@ -228,6 +258,7 @@ class PlaybackController(
         pausedForSleep = false
         renderedFirstFrame = false
         preserveSeriesFrame = false
+        subtitleOffsetMs = 0L
         buffering = true
         error = null
         endedFired = false
@@ -242,7 +273,6 @@ class PlaybackController(
             p.clearMediaItems()
         }
         isPlaying = false
-        if (!keepAudioService) stopAudioService()
     }
 
     /** True when switching episodes within the currently visible multi-episode video series (#492). */
@@ -290,7 +320,6 @@ class PlaybackController(
         switching = false
         buffering = false
         error = message
-        stopAudioService()
     }
 
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
@@ -298,9 +327,7 @@ class PlaybackController(
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
-            player?.removeListener(listener)
-            player?.release()
-            player = null
+            releasePlayerAndSession()
         }
         applyOpenedState(session, request, startAtSec, origin)
         val p = player ?: build()
@@ -308,7 +335,7 @@ class PlaybackController(
         loadOverlays(session)
         startProgressLoop()
         if (!renderedFirstFrame) startFirstFrameFallback(session.sessionId)
-        syncAudioService()
+        refreshAudioAndVideoBadges()
     }
 
     internal fun applyOpenedState(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
@@ -370,10 +397,7 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         closeCoreSession()
-        stopAudioService()
-        AudioPlaybackService.detach(serviceBridge)
-        player?.release()
-        player = null
+        releasePlayerAndSession()
         session = null
         measuredAspect = null
         manualLandscape = null
@@ -381,7 +405,6 @@ class PlaybackController(
         origin = null
         switching = false
         pausedForSleep = false
-        suspendedInBackground = false
         renderedFirstFrame = false
         preserveSeriesFrame = false
         firstFrameAnchorMs = 0L
@@ -389,10 +412,20 @@ class PlaybackController(
         buffering = false
         error = null
         cues = null
+        subtitleOffsetMs = 0L
+        videoBadges = VideoTechBadges()
         danmaku.clear()
         speedOverride = null
         boosted = false
         resetLiveRecovery()
+    }
+
+    private fun releasePlayerAndSession() {
+        runCatching { mediaSession?.release() }
+        mediaSession = null
+        player?.removeListener(listener)
+        player?.release()
+        player = null
     }
 
     internal fun resetLiveRecovery() {
@@ -428,9 +461,7 @@ class PlaybackController(
             resumeAtMs = p.currentPosition.coerceAtLeast(0)
             resumePlaying = play ?: p.playWhenReady
             diagnostics.record("$event @${resumeAtMs}ms")
-            p.removeListener(listener)
-            p.release()
-            player = null
+            releasePlayerAndSession()
             resume()
         }
         return true
@@ -466,7 +497,6 @@ class PlaybackController(
                         p.prepare()
                         p.play()
                     }
-                    syncAudioService()
                     return
                 }
             }
@@ -474,12 +504,10 @@ class PlaybackController(
                 diagnostics.record("live_recovery ${e.errorCodeName}")
                 error = null
                 buffering = true
-                syncAudioService()
                 return
             }
         }
         error = "播放失败：${e.errorCodeName}"
-        syncAudioService()
     }
 
     internal fun checkLiveStall(playbackState: Int, playWhenReady: Boolean, nowMs: Long = clockMs()): Boolean {
@@ -495,49 +523,25 @@ class PlaybackController(
         return onLiveStall()
     }
 
-    /**
-     * Pure-audio Ximalaya uses no hardware video decoder, so it stays alive across onStop (#463); with
-     * 后台播放 on, so does a playing video, as sound only (#752).
-     */
+    /** Keep the player alive across onStop only while displaying inside Android TV PiP. */
     internal fun shouldKeepAliveOnSuspend(): Boolean {
         val p = player ?: return false
-        val s = session ?: return false
-        if (error != null || pausedForSleep) return false
-        return s.source == Mode.XIMALAYA || (settings().backgroundPlayback && p.playWhenReady)
+        if (session == null || error != null || pausedForSleep) return false
+        return inPictureInPicture && p.playWhenReady
     }
 
-    /** A video playing on with the app off screen decodes no frames and keeps the network awake (#752). */
-    private fun applyBackgroundState(p: ExoPlayer, s: PlaySession) {
-        val soundOnly = suspendedInBackground && s.source != Mode.XIMALAYA
-        val params = p.trackSelectionParameters
-        if ((C.TRACK_TYPE_VIDEO in params.disabledTrackTypes) != soundOnly) {
-            p.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, soundOnly).build()
-        }
-        p.setWakeMode(if (s.source == Mode.XIMALAYA || soundOnly) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
-    }
-
-    /** Activity onStop: free video decoders, or keep pure-audio Ximalaya running in the background. */
+    /** Activity onStop: free video decoders immediately unless in Android TV Picture-in-Picture. */
     fun suspend() {
         val p = player
         if (shouldKeepAliveOnSuspend()) {
-            suspendedInBackground = true
-            if (p != null) {
-                resumeAtMs = p.currentPosition
-                resumePlaying = p.playWhenReady
-                if (!switching) reportProgress(flush = true)
-                session?.let { applyBackgroundState(p, it) }
-            }
-            syncAudioService()
+            if (p != null && !switching) reportProgress(flush = true)
             return
         }
-        suspendedInBackground = false
-        stopAudioService()
         if (p != null) {
             resumeAtMs = p.currentPosition
             resumePlaying = p.playWhenReady
             if (!switching) reportProgress(flush = true)
-            p.release()
-            player = null
+            releasePlayerAndSession()
             renderedFirstFrame = false
             preserveSeriesFrame = false
         }
@@ -560,13 +564,11 @@ class PlaybackController(
         return r to startAtSec
     }
 
-    /** Activity onStart: rebuild the player if a session was torn down, or keep background audio running. */
+    /** Activity onStart: rebuild the player if a session was torn down. */
     fun resume() {
-        suspendedInBackground = false
         val s = session ?: return
-        player?.let { p ->
-            applyBackgroundState(p, s)
-            syncAudioService()
+        if (player != null) {
+            refreshAudioAndVideoBadges()
             return
         }
         renderedFirstFrame = false
@@ -576,7 +578,7 @@ class PlaybackController(
         if (s.danmaku.mode == DanmakuMode.LIVE) openLiveDanmaku(s)
         startProgressLoop()
         startFirstFrameFallback(s.sessionId)
-        syncAudioService()
+        refreshAudioAndVideoBadges()
     }
 
     internal fun onVideoSize(size: VideoSize) {
@@ -624,7 +626,6 @@ class PlaybackController(
             isPlaying = false
             if (!switching && !endedFired) reportProgress(flush = true)
         }
-        syncAudioService()
     }
 
     fun playWhenReady(playing: Boolean) {
@@ -634,10 +635,9 @@ class PlaybackController(
             isPlaying = false
             if (!switching && !endedFired) reportProgress(flush = true)
         }
-        syncAudioService()
     }
 
-    /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting audio. */
+    /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting playback. */
     fun pauseForSleep() {
         pausedForSleep = true
         resumePlaying = false
@@ -648,7 +648,6 @@ class PlaybackController(
         }
         isPlaying = false
         if (!switching && !endedFired) reportProgress(flush = true)
-        stopAudioService()
     }
 
     /** Resumes playback if a stream was paused mid-play by the sleep timer (not after episode end). */
@@ -657,80 +656,6 @@ class PlaybackController(
         pausedForSleep = false
         resumePlaying = true
         player?.playWhenReady = true
-        syncAudioService()
-    }
-
-    /** Handles the Stop button in [AudioPlaybackService]'s notification. */
-    internal fun stopFromNotification() {
-        val p = player
-        resumePlaying = false
-        boosted = false
-        isPlaying = false
-        buffering = false
-        if (p != null) {
-            resumeAtMs = p.currentPosition
-            if (!switching) reportProgress(flush = true)
-            p.playWhenReady = false
-            if (suspendedInBackground) {
-                p.release()
-                player = null
-                renderedFirstFrame = false
-                preserveSeriesFrame = false
-                progressJob?.cancel()
-                firstFrameJob?.cancel()
-                firstFrameJob = null
-                closeLive()
-                closeCoreSession()
-            }
-        }
-        stopAudioService()
-    }
-
-    internal fun shouldRunAudioService(): Boolean {
-        val s = session ?: return false
-        if (error != null || pausedForSleep) return false
-        if (s.source != Mode.XIMALAYA && !suspendedInBackground) return false
-        if (switching) return audioServiceRunning
-        val p = player ?: return false
-        if (endedFired) return false
-        return isPlaying || (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE)
-    }
-
-    private fun syncAudioService() {
-        val s = session
-        if (s == null || !shouldRunAudioService()) {
-            stopAudioService()
-            return
-        }
-        if (switching && audioServiceRunning) return
-        val audio = s.source == Mode.XIMALAYA
-        val title = s.title.ifBlank { origin?.title.orEmpty() }.ifBlank { if (audio) "喜马拉雅" else "后台播放" }
-        val subtitle = if (audio) s.subtitle.ifBlank { s.author } else s.author.ifBlank { s.subtitle }
-        val subtitleShown = subtitle.ifBlank { origin?.author.orEmpty() }.ifBlank { "正在后台播放" }
-        val playing = isPlaying || (player?.playWhenReady == true && !switching)
-        if (audioServiceRunning &&
-            title == lastAudioNotifTitle &&
-            subtitleShown == lastAudioNotifSubtitle &&
-            playing == lastAudioNotifPlaying
-        ) {
-            return
-        }
-        AudioPlaybackService.attach(serviceBridge)
-        if (AudioPlaybackService.startOrUpdate(context, title, subtitleShown, playing, canSkip = !audio)) {
-            audioServiceRunning = true
-            lastAudioNotifTitle = title
-            lastAudioNotifSubtitle = subtitleShown
-            lastAudioNotifPlaying = playing
-        }
-    }
-
-    private fun stopAudioService() {
-        if (!audioServiceRunning) return
-        audioServiceRunning = false
-        lastAudioNotifTitle = ""
-        lastAudioNotifSubtitle = ""
-        lastAudioNotifPlaying = false
-        AudioPlaybackService.stop(context)
     }
 
     fun seekBy(seconds: Int) {
@@ -773,17 +698,54 @@ class PlaybackController(
 
     private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
-            // A previous player can still reset its sink after release times out.
-            val processor = LoudnessAudioProcessor()
+            val cinema = cinemaPrefs()
+            val processor = LoudnessAudioProcessor().apply {
+                bypassed = cinema.earcPassthrough
+            }
             loudnessProcessor = processor
             return DefaultAudioSink.Builder(context)
+                .setEnableAudioTrackPlaybackParams(enablePlaybackParams)
                 .setAudioProcessors(arrayOf(processor))
                 .build()
         }
     }.setEnableDecoderFallback(true)
 
+    private fun refreshAudioAndVideoBadges() {
+        val p = player
+        val s = session
+        val prefs = settings()
+        val cinema = cinemaPrefs()
+        val audioFmt = p?.audioFormat
+        val badge = PassthroughPolicy.evaluateAudio(
+            passthroughEnabled = cinema.earcPassthrough,
+            playbackSpeed = rate,
+            audioMimeType = audioFmt?.sampleMimeType,
+            channelCount = audioFmt?.channelCount?.takeIf { it > 0 } ?: 2,
+            capabilities = audioCapabilities,
+            loudnessNormEnabled = prefs.loudnessNorm && s?.isLive != true,
+        )
+        audioBadge = badge
+        loudnessProcessor?.bypassed = badge.bypassLoudnessProcessor
+        if (s != null) {
+            syncAudioGain(s, prefs)
+        }
+        videoBadges = PassthroughPolicy.evaluateVideo(p?.videoFormat)
+    }
+
+    /** Re-applies HDMI eARC passthrough or frame rate matching changes on an active player. */
+    fun applyCinemaPrefsChanged() {
+        val cinema = cinemaPrefs()
+        player?.setVideoChangeFrameRateStrategy(cinema.frameRateMatch.toMedia3Strategy())
+        refreshAudioAndVideoBadges()
+        val s = session
+        if (s != null && player != null && !s.isLive) {
+            rebuildPlayer(s, "cinema_audio_reconfigure")
+        }
+    }
+
     private fun syncAudioGain(s: PlaySession, prefs: TvSettings) {
-        loudnessProcessor?.targetGain = if (prefs.loudnessNorm && !s.isLive && s.volumeGain > 0f) s.volumeGain else 1f
+        loudnessProcessor?.targetGain =
+            if (!audioBadge.bypassLoudnessProcessor && prefs.loudnessNorm && !s.isLive && s.volumeGain > 0f) s.volumeGain else 1f
     }
 
     private fun build(): ExoPlayer {
@@ -798,24 +760,31 @@ class PlaybackController(
             .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+        val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            .setVideoChangeFrameRateStrategy(cinema.frameRateMatch.toMedia3Strategy())
             .build()
             .also {
                 it.addListener(listener)
                 diagnostics.attach(it)
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
+                runCatching {
+                    mediaSession?.release()
+                    mediaSession = MediaSession.Builder(context, it)
+                        .setId("mydouyin-tv-${++mediaSessionSeq}")
+                        .build()
+                }
             }
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
         syncAudioGain(s, settings())
-        applyBackgroundState(p, s)
         if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
@@ -986,7 +955,6 @@ class PlaybackController(
         markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()
-        syncAudioService()
     }
 
     /**
@@ -1032,8 +1000,10 @@ class PlaybackController(
             flush = flush,
             card = card,
         )
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
+            val poster = card.cover.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            WatchNextManager.sync(context, report, poster)
         }
     }
 

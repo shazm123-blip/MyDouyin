@@ -64,7 +64,7 @@ class DanmakuLinesTest {
             danmaku = DanmakuInfo(supported = true, mode = DanmakuMode.VOD),
         )
         pb.applyOpenedState(session, PlayRequest(session.source, session.id))
-        var settings by mutableStateOf(TvSettings(danmakuArea = 1f, danmakuLines = 2))
+        var settings by mutableStateOf(TvSettings(danmakuEnabled = true, danmakuArea = 1f, danmakuLines = 2))
         // The overlay redraws every frame: drive frames by hand so the test can go idle.
         compose.mainClock.autoAdvance = false
         compose.setContent { Box(Modifier.size(960.dp, 540.dp)) { DanmakuLayer(pb, settings, live = false) } }

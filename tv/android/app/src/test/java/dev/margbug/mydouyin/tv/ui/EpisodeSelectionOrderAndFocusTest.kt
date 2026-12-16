@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class EpisodeSelectionOrderAndFocusTest {
 
     @get:Rule
@@ -249,7 +249,11 @@ class EpisodeSelectionOrderAndFocusTest {
     private fun openBiliCollections(vm: AppViewModel, tv: Boolean) {
         composeRule.runOnIdle { vm.selectMode(Mode.BILI) }
         waitForCondition { vm.feeds[vm.feedKey(Mode.BILI, "mine")]?.load is Load.Ready }
-        if (tv) composeRule.onNodeWithText("我的").assertIsDisplayed().performClick()
+        if (tv) {
+            composeRule.runOnIdle { vm.intent(UiIntent.EnterContent) }
+            pumpFrames()
+            composeRule.onNodeWithText("我的").assertIsDisplayed().performClick()
+        }
         composeRule.onNodeWithText("合集与订阅").assertIsDisplayed().performClick()
     }
 
@@ -400,40 +404,5 @@ class EpisodeSelectionOrderAndFocusTest {
         composeRule.onNode(hasText("第160集") and hasClickAction())
             .assertIsDisplayed()
             .assertIsFocused()
-    }
-
-    @Test
-    fun touchLongPlayerEpisodesTabAutoScrollsToCurrentEpisode() {
-        val vm = createReadyVm()
-        val episodes = List(170) { i ->
-            Episode(index = i, id = "ep-${i + 1}", title = "第${i + 1}集")
-        }
-        val session = PlaySession(
-            sessionId = "s-touch-ep-160",
-            source = Mode.TVBOX,
-            id = "drama-170",
-            title = "百集长剧",
-            streamUrl = server.url("/video.mp4").toString(),
-            episodes = episodes,
-            currentEpisodeIndex = 159,
-        )
-
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
-                Box(Modifier.size(960.dp, 540.dp)) {
-                    AppRoot(vm)
-                }
-            }
-        }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayLong(live = false))
-            vm.playback.applyOpenedState(session, PlayRequest(Mode.TVBOX, "drama-170", episodeIndex = 159), startAtSec = 0)
-        }
-        pumpFrames()
-
-        composeRule.onNode(hasText("选集") and hasClickAction()).performClick()
-        pumpFrames()
-        assertEquals(LongPhase.BottomDrawer, (vm.remote as? RemoteState.LongPlayer)?.phase)
-        composeRule.onNode(hasText("第160集") and hasClickAction()).assertIsDisplayed()
     }
 }

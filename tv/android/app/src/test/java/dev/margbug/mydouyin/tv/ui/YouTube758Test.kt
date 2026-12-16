@@ -99,7 +99,7 @@ class YouTube758Test {
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w390dp-h844dp-port-xhdpi")
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class YouTube758UiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -169,7 +169,7 @@ class YouTube758UiTest {
         server.start()
         vm = newViewModel()
         vm.selectMode(Mode.YOUTUBE)
-        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
         await { vm.feeds["youtube/${vm.channelId}"]?.load is Load.Ready }
     }
 

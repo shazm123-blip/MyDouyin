@@ -64,7 +64,8 @@ import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.WebDavPatch
 import dev.margbug.mydouyin.tv.core.WebDavView
-import dev.margbug.mydouyin.tv.core.WebLoginSite
+import dev.margbug.mydouyin.tv.player.TvCinemaPrefs
+import dev.margbug.mydouyin.tv.player.WatchNextLaunch
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
@@ -138,7 +139,7 @@ sealed interface CoreUi {
 }
 
 /** Content panes reachable from the rail; a channel's own kind decides how [FEED] renders. */
-enum class Page { FEED, SEARCH, HISTORY, SETTINGS, COMPANION }
+enum class Page { HUB, FEED, SEARCH, HISTORY, SETTINGS, COMPANION }
 
 data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
@@ -683,18 +684,6 @@ internal fun searchQueueFeedKey(query: String, sectionKey: String): String = "se
 
 data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "", val retry: Boolean = false)
 
-internal data class WebLoginUi(
-    val site: WebLoginSite,
-    val importing: Boolean = false,
-    val error: String = "",
-    val searchQuery: String? = null,
-) {
-    val startUrl: String
-        get() = if (site == WebLoginSite.DOUYIN && !searchQuery.isNullOrBlank()) {
-            "https://www.douyin.com/search/" + android.net.Uri.encode(searchQuery)
-        } else site.loginUrl
-}
-
 data class PairUi(val peer: CompanionPeer, val code: String = "", val busy: Boolean = false, val error: String = "")
 
 data class ToastUi(val message: String, val level: ToastLevel, val id: Long)
@@ -925,7 +914,7 @@ class AppViewModel internal constructor(
         private set
     var channelId by mutableStateOf<String?>(null)
         private set
-    var page by mutableStateOf(Page.FEED)
+    var page by mutableStateOf(Page.HUB)
         private set
     val feeds = mutableStateMapOf<String, FeedState>()
     var hero by mutableStateOf<MediaCard?>(null)
@@ -947,6 +936,72 @@ class AppViewModel internal constructor(
     // --- playback ---
     var settings by mutableStateOf(TvSettings())
         private set
+    var cinemaPrefs by mutableStateOf(TvCinemaPrefs.load(app))
+        private set
+    private var pendingWatchNext: WatchNextLaunch? = null
+
+    fun updateCinemaPrefs(transform: (TvCinemaPrefs) -> TvCinemaPrefs) {
+        val prev = cinemaPrefs
+        val next = transform(prev)
+        cinemaPrefs = next
+        TvCinemaPrefs.save(getApplication(), next)
+        if (prev.earcPassthrough != next.earcPassthrough || prev.frameRateMatch != next.frameRateMatch) {
+            playback.applyCinemaPrefsChanged()
+        }
+    }
+
+    val spiderActive: Boolean
+        get() = bridge?.isSpiderProcessActive == true
+
+    fun releaseSpiderNow() {
+        bridge?.releaseSpiderNow()
+        showToast("已回收 TVBox SpiderJar 进程")
+    }
+
+    fun openWatchNext(launch: WatchNextLaunch) {
+        if (core != CoreUi.Ready) {
+            pendingWatchNext = launch
+            return
+        }
+        pendingWatchNext = null
+        val card = MediaCard(
+            source = launch.source,
+            id = launch.id,
+            episode = launch.episodeIndex + 1,
+            progressSec = launch.positionSec,
+        )
+        openCard(card, listOf(card))
+    }
+
+    fun onAppBackgrounded() {
+        if (!playback.inPictureInPicture) {
+            playback.suspend()
+            bridge?.releaseSpiderNow()
+        }
+        silentWebDavPush()
+    }
+
+    private fun silentWebDavPull() {
+        val c = client ?: return
+        viewModelScope.launch {
+            val view = runCatching { c.webdav() }.getOrNull() ?: return@launch
+            webdav = view
+            if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return@launch
+            runCatching { c.webdavRestore() }.onSuccess {
+                refreshHistory()
+                refreshAuth()
+                loadModes()
+            }
+        }
+    }
+
+    private fun silentWebDavPush() {
+        val c = client ?: return
+        val view = webdav
+        if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return
+        viewModelScope.launch { runCatching { c.webdavUpload() } }
+    }
+
     val playback = PlaybackController(
         app,
         viewModelScope,
@@ -957,6 +1012,7 @@ class AppViewModel internal constructor(
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
+        cinemaPrefs = { cinemaPrefs },
     )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
@@ -1019,8 +1075,6 @@ class AppViewModel internal constructor(
     var login by mutableStateOf<LoginUi?>(null)
         private set
     private var loginJob: Job? = null
-    internal var webLogin by mutableStateOf<WebLoginUi?>(null)
-        private set
     var companion by mutableStateOf(CompanionStatus())
         private set
     var peers by mutableStateOf<Load<List<CompanionPeer>>?>(null)
@@ -1077,12 +1131,11 @@ class AppViewModel internal constructor(
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
                     bridge?.setLocalT3(settings.tvboxLocalT3)
                     loadModes()
-                    val lastModeId = modePreferences.all["lastMode"] as? String
-                    selectMode(startupMode(lastModeId, settings.defaultMode, modes, settings.hiddenModes.toSet()))
+                    page = Page.HUB
                     refreshHistory()
-                    syncHongguoCloud(force = true)
-                    launch { refreshCompanion() }
+                    silentWebDavPull()
                     refreshRemoteUrl()
+                    pendingWatchNext?.let { openWatchNext(it) }
                 }
             }
         }
@@ -1132,13 +1185,6 @@ class AppViewModel internal constructor(
         if (diagnosticsOpen) {
             if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
                 closeDiagnostics()
-                return true
-            }
-            return false
-        }
-        if (webLogin != null) {
-            if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
-                closeWebLogin()
                 return true
             }
             return false
@@ -1345,7 +1391,6 @@ class AppViewModel internal constructor(
             else -> Unit
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
-        closeWebLogin()
         closeCompanionManual()
         if (remote == RemoteState.DetailSheet || remote == RemoteState.CreatorSheet || remote is RemoteState.ModePicker || remote is RemoteState.Browse) remote = RemoteState.BrowseContent
     }
@@ -1434,6 +1479,7 @@ class AppViewModel internal constructor(
         }
         if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
         page = Page.FEED
+        bridge?.notifyActiveMode(m)
     }
 
     private fun loadChannels(m: Mode) {
@@ -1479,14 +1525,13 @@ class AppViewModel internal constructor(
             focusedTarget = FocusedTarget.ContentOther
         }
         page = p
+        bridge?.notifyActiveMode(if (p == Page.FEED) mode else null)
         when (p) {
-            Page.HISTORY -> refreshHistory()
+            Page.HUB, Page.HISTORY -> refreshHistory()
             Page.SETTINGS -> {
-                viewModelScope.launch { refreshAuth() }
-                val readyInstalling = (update as? UpdateUi.Ready)?.installing == true
-                val stale = updateCheckedAtMs > 0L && System.currentTimeMillis() - updateCheckedAtMs >= UPDATE_STALE_MS
-                if (update == UpdateUi.Idle || (stale && update !is UpdateUi.Checking && update !is UpdateUi.Downloading && !readyInstalling)) {
-                    checkUpdate()
+                viewModelScope.launch {
+                    refreshAuth()
+                    loadWebDav()
                 }
             }
             Page.COMPANION -> viewModelScope.launch { refreshCompanion() }
@@ -3165,66 +3210,14 @@ class AppViewModel internal constructor(
     private var updateCheckedAtMs: Long = 0L
 
     fun checkUpdate() {
-        val c = client ?: return
-        if (update is UpdateUi.Checking || update is UpdateUi.Downloading || (update as? UpdateUi.Ready)?.installing == true) return
-        update = UpdateUi.Checking
-        updateJob?.cancel()
-        updateJob = viewModelScope.launch {
-            val res = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
-                .onFailure { if (it is CancellationException) throw it }
-            ensureActive()
-            if (res.isSuccess) updateCheckedAtMs = System.currentTimeMillis()
-            update = res.fold(::checked) { UpdateUi.Failed("检查失败：" + errorOf(it).message) }
-        }
+        update = UpdateUi.Idle
+        showToast("当前为独立原生构建，不跟随上游自动更新")
     }
 
-    /** Re-checks for the newest release before downloading so updates jump straight to latest. */
+    /** Upstream GitHub auto-updates are disabled so native TV builds cannot be overwritten. */
     fun downloadUpdate() {
-        val c = client ?: return
-        val prev = update.release ?: return
-        if (update is UpdateUi.Downloading) return
-        update = UpdateUi.Downloading(prev, 0, 0)
-        updateJob?.cancel()
-        updateJob = viewModelScope.launch {
-            val latest = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
-                .getOrElse {
-                    if (it is CancellationException) throw it
-                    ensureActive()
-                    update = UpdateUi.Failed("检查失败：" + errorOf(it).message, prev)
-                    return@launch
-                }
-            ensureActive()
-            updateCheckedAtMs = System.currentTimeMillis()
-            val refreshed = checked(latest)
-            if (refreshed !is UpdateUi.Found) {
-                update = refreshed
-                return@launch
-            }
-            val u = refreshed.update
-            update = UpdateUi.Downloading(u, 0, 0)
-            var d = runCatching { c.startUpdateDownload(u.asset) }
-                .getOrElse {
-                    if (it is CancellationException) throw it
-                    ensureActive()
-                    update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u)
-                    return@launch
-                }
-            while (true) {
-                ensureActive()
-                update = downloadStep(u, d)
-                if (d.state != "downloading") break
-                delay(500)
-                d = runCatching { c.updateDownload() }
-                    .getOrElse {
-                        if (it is CancellationException) throw it
-                        ensureActive()
-                        update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u)
-                        return@launch
-                    }
-            }
-            ensureActive()
-            installUpdate()
-        }
+        update = UpdateUi.Idle
+        showToast("当前为独立原生构建，已关闭上游更新下载")
     }
 
     fun cancelUpdate() {
@@ -3460,21 +3453,12 @@ class AppViewModel internal constructor(
 
     fun startLogin(m: Mode = mode, preferWeb: Boolean = false, searchQuery: String? = null) {
         val c = client ?: return
-        if (webLogin?.importing == true) return
-        val site = if (preferWeb) WebLoginSite.forMode(m) else null
-        if (site != null) {
-            closeLogin()
-            webLogin = WebLoginUi(site, searchQuery = searchQuery)
-            return
-        }
         if (!modeSupportsQrLogin(m, modeInfo(m))) {
-            closeWebLogin()
             closeLogin()
             openPhoneRemote(m)
             return
         }
 
-        closeWebLogin()
         closeLogin()
         login = LoginUi(m)
         intent(UiIntent.OpenModal(ModalKind.LOGIN))
@@ -3541,45 +3525,6 @@ class AppViewModel internal constructor(
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGIN) intent(UiIntent.CloseModal)
     }
 
-    internal fun closeWebLogin() {
-        if (webLogin?.importing != true) webLogin = null
-    }
-
-    internal fun prepareDouyinLogin(view: android.webkit.WebView) = bridge?.prepareDouyinLogin(view)
-
-    internal fun finishWebLogin(cookieHeader: String?, onImported: () -> Unit = {}) {
-        val current = webLogin ?: return
-        val c = client ?: return
-        if (current.importing) return
-        val cookies = current.site.cookiesForImport(cookieHeader)
-        if (cookies == null) {
-            webLogin = current.copy(error = "尚未检测到登录。请先在网页中完成登录和验证。")
-            return
-        }
-
-        val m = current.site.mode
-        webLogin = current.copy(importing = true, error = "")
-        viewModelScope.launch {
-            val result = runCatching { c.importAuth(m, cookies) }.getOrElse {
-                if (it is CancellationException) throw it
-                webLogin = current.copy(error = "无法导入登录状态，请确认已在网页中登录后重试。")
-                return@launch
-            }
-            if (!result.signedIn) {
-                webLogin = current.copy(error = "登录状态未生效，请在网页中重新登录。")
-                return@launch
-            }
-
-            onImported()
-            webLogin = null
-            auth = auth.copy(modes = auth.modes + (m.id to result))
-            modes = modes.map { if (it.id == m) it.copy(signedIn = true, needsLogin = false) else it }
-            refreshAuth()
-            loadModes()
-            invalidateMode(m)
-        }
-    }
-
     var accountMode by mutableStateOf(Mode.YOUTUBE)
         private set
 
@@ -3625,7 +3570,6 @@ class AppViewModel internal constructor(
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.logout(m) }.onSuccess {
-                if (m == Mode.DOUYIN) bridge?.discardDouyinLogin()
                 if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGOUT) closeModal()
                 showToast("已退出 ${m.fallbackLabel}")
                 refreshAuth()

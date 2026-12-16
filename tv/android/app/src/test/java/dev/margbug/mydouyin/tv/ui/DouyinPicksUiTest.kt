@@ -45,7 +45,7 @@ import org.robolectric.shadows.ShadowLooper
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class DouyinPicksUiTest {
 
     @get:Rule

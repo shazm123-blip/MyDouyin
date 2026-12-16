@@ -139,6 +139,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
 
     if (returnTo == RemoteState.BrowseRail) {
         val subtitle = when (vm.page) {
+            Page.HUB -> "继续观看 · 影院首页"
             Page.FEED -> vm.currentChannel()?.title?.let { "当前频道：$it" }.orEmpty()
             Page.SEARCH -> "搜索"
             Page.HISTORY -> "继续观看"
@@ -468,6 +469,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
     }
 
     val pageTitle = when (vm.page) {
+        Page.HUB -> "继续观看 · 快捷菜单"
         Page.FEED -> "${modeInfo.label} · 快捷菜单"
         Page.SEARCH -> "搜索 · 快捷菜单"
         Page.HISTORY -> "继续观看 · 快捷菜单"

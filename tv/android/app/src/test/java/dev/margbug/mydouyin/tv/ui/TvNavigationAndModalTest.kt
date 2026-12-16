@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -55,7 +56,7 @@ import org.robolectric.shadows.ShadowLooper
 /** Behavioral TV navigation and modal containment tests for #470. */
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+@Config(sdk = [28, 35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class TvNavigationAndModalTest {
 
     @get:Rule
@@ -156,8 +157,8 @@ class TvNavigationAndModalTest {
             assertEquals(RemoteState.BrowseContent, vm.remote)
             composeRule.onNodeWithText("通用与播放").assertIsFocused()
 
-            // D-pad Down navigates inside SettingsPane directly without manually pressing Right first.
-            composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            // D-pad Right moves from the left category rail directly into the right settings detail pane.
+            composeRule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
             pumpFrames()
             composeRule.onNodeWithText("默认启动平台").assertIsFocused()
 
@@ -236,7 +237,7 @@ class TvNavigationAndModalTest {
         pumpFrames()
 
         // 1. Open PhoneRemoteModal from the rail.
-        composeRule.onNodeWithText("手机扫码助手").performClick()
+        composeRule.onAllNodes(hasText("手机扫码助手") and hasClickAction()).onLast().performClick()
         pumpFrames()
         assertEquals(ModalKind.PHONE_REMOTE, (vm.remote as? RemoteState.Modal)?.kind)
         composeRule.onNode(hasText("关闭") and hasClickAction()).assertIsFocused()
@@ -295,7 +296,10 @@ class TvNavigationAndModalTest {
         }
         pumpFrames()
 
-        composeRule.onNodeWithText("桌面伴侣").performClick()
+        composeRule.runOnIdle {
+            vm.showPage(Page.COMPANION)
+            vm.intent(UiIntent.EnterContent)
+        }
         pumpFrames()
         assertEquals(Page.COMPANION, vm.page)
         assertEquals(RemoteState.BrowseContent, vm.remote)

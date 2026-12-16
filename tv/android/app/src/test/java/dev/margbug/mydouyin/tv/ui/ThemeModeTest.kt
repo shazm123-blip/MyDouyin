@@ -9,9 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
@@ -41,7 +44,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /** Unit and Robolectric Compose tests for Android dark/light/system appearance mode (#561). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class ThemeModeTest {
 
     @get:Rule
@@ -175,6 +178,8 @@ class ThemeModeTest {
 
         composeRule.waitForIdle()
         assertFalse(renderedDark)
+        composeRule.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("外观主题"))
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("外观主题").assertExists()
         composeRule.onNodeWithText("跟随系统").assertExists()
 

@@ -41,7 +41,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class SourcesPaneUaTest {
 
     @get:Rule
@@ -71,7 +71,7 @@ class SourcesPaneUaTest {
                         MockResponse().setResponseCode(200).setBody("""{"id":"live-new","kind":"${req.kind}","name":"${req.name}"}""")
                     }
                     path == "/api/v1/tvbox/sources" -> MockResponse().setResponseCode(200).setBody(
-                        """{"subscriptions":[],"disks":[],"lives":[{"id":"live-1","name":"客厅直播","url":"https://iptv.example/existing.m3u","userAgent":"ExistingUA/1.0"}],"activeSubId":"","tmdbKey":"","localType3":${if (savedSettings.lastOrNull()?.tvboxLocalT3 == true) "[\"DEX\"]" else "[]"},"skippedType3":["JVM"]}""",
+                        """{"subscriptions":[],"disks":[],"lives":[{"id":"live-1","name":"客厅直播","url":"https://iptv.example/existing.m3u","userAgent":"ExistingUA/1.0"}],"activeSubId":"","tmdbKey":"","localType3":${if (savedSettings.lastOrNull()?.tvboxLocalT3 != false) "[\"DEX\"]" else "[]"},"skippedType3":["JVM"]}""",
                     )
                     path == "/api/v1/tvbox/live/groups" -> MockResponse().setResponseCode(200).setBody("""{"groups":[]}""")
                     else -> MockResponse().setResponseCode(200).setBody("{}")
@@ -124,22 +124,27 @@ class SourcesPaneUaTest {
     fun enablingLocalT3SeparatesLocalAndCompanionSites() {
         val vm = showSources()
         val label = "允许电视本机解析 T3 源（实验）"
-        composeRule.onNodeWithText(label).performScrollTo().performClick()
-        composeRule.waitUntil(5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.sources.valueOrNull?.localType3 == listOf("DEX")
-        }
-        assertTrue(savedSettings.single().tvboxLocalT3)
+        // Android TV defaults tvboxLocalT3 = true so DEX spiders are ready out of the box.
+        assertTrue(vm.settings.tvboxLocalT3)
         composeRule.onNodeWithText("本机可解析 · DEX").performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText(label)))
             .performScrollToNode(hasText("本机已跳过 · JVM"))
         composeRule.onNodeWithText("本机已跳过 · JVM").assertIsDisplayed()
+
+        // Clicking once disables local T3; clicking again re-enables it.
         composeRule.onNodeWithText(label).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
             ShadowLooper.idleMainLooper()
-            savedSettings.size == 2 && vm.sources.valueOrNull?.localType3?.isEmpty() == true
+            savedSettings.size == 1 && vm.sources.valueOrNull?.localType3?.isEmpty() == true
         }
         composeRule.onNodeWithText("已跳过 1 个安卓源", substring = true).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithText(label).performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            savedSettings.size == 2 && vm.sources.valueOrNull?.localType3 == listOf("DEX")
+        }
+        assertTrue(savedSettings.last().tvboxLocalT3)
     }
 
     @Test
@@ -165,7 +170,7 @@ class SourcesPaneUaTest {
         composeRule.onNodeWithText("自定义 UA").assertIsDisplayed()
 
         // Open inline add form and submit a live source with custom User-Agent.
-        composeRule.onNodeWithText("添加直播 / 订阅").performClick()
+        composeRule.onNodeWithText("手动添加订阅").performClick()
         composeRule.onNodeWithText("User-Agent（选填）").assertIsDisplayed()
         composeRule.onNodeWithText("https://...").performTextInput("https://iptv.example/new.m3u")
         composeRule.onNodeWithText("例如：AptvPlayer/1.4.10（留空使用默认）").performTextInput("AptvPlayer/1.4.10")

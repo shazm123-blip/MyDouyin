@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import dev.margbug.mydouyin.tv.core.ChannelTab
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.remote.UiIntent
@@ -68,8 +65,9 @@ import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 internal val LocalRailDrawerDismiss = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
- * The collapsible left rail: 64dp of icons that widens to 210dp with labels while it holds focus.
- * Top: search, history, mode capsule. Middle: the mode's channels. Bottom: phone remote, companion, settings.
+ * The ultra-clean collapsible left rail: 64dp of icons that widens to 210dp with labels while it holds focus.
+ * Top: Continue Watching (Hub). Middle: 6 TV platforms. Bottom: global search, phone helper, settings.
+ * Secondary channels live in the top horizontal capsule bar inside the content area.
  */
 @Composable
 fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, modifier: Modifier = Modifier) {
@@ -116,10 +114,11 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         vm.showPage(page)
         enterContent()
     }
+    val featherTail by animateDpAsState(if (expanded) 96.dp else 0.dp, tween(TvDims.FOCUS_ANIM_MS), label = "railFeather")
     Box(
         modifier
             .fillMaxHeight()
-            .width(overscanH + width)
+            .width(overscanH + width + featherTail)
             .background(
                 if (expanded) Brush.horizontalGradient(TvColors.railGradientExpanded)
                 else Brush.horizontalGradient(TvColors.railGradientCollapsed),
@@ -130,89 +129,35 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         val scrollWholeRail = !isTv && !inDrawer
         val scroll = if (scrollWholeRail) Modifier.verticalScroll(rememberScrollState()) else Modifier
         Column(Modifier.width(width).fillMaxHeight().then(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!isTv) {
-                RailItem(TvIcons.Menu, if (expanded) "收起导航" else "展开导航", expanded) {
-                    if (!inDrawer) expanded = !expanded
-                }
-            }
-            RailItem(TvIcons.Search, "搜索", expanded, selected = vm.page == Page.SEARCH,
-                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SEARCH) },
-                afterPointerClick = ::leaveRailAfterPointerClick) { vm.openGlobalSearch(); enterContent() }
-            RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HISTORY,
+            RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HUB,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.HISTORY) },
-                afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HISTORY) }
-            ModeCapsule(
-                vm = vm,
-                expanded = expanded,
-                afterPointerClick = ::leaveRailAfterPointerClick,
-                onModeSwitched = ::enterContent,
-            )
+                afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HUB) }
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
-            val channels = vm.channels.valueOrNull.orEmpty()
-            val channelItem: @Composable (ChannelTab) -> Unit = { tab ->
+            // Flat 6-platform pure Android TV navigation (secondary channels live in the top horizontal bar).
+            Mode.TV_PROFILE_MODES.forEach { m ->
+                val info = vm.modeInfo(m)
                 RailItem(
-                    icon = TvIcons.Movie,
-                    label = tab.title,
+                    icon = null,
+                    modeForIcon = m,
+                    modeInfoForIcon = info,
+                    label = info.label,
                     expanded = expanded,
-                    selected = vm.page == Page.FEED && vm.channelId == tab.id,
-                    glyph = tab.title.take(1),
-                    onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.CHANNEL) },
+                    selected = vm.page == Page.FEED && vm.mode == m,
+                    dot = if (vm.isSignedIn(m)) TvColors.ok else null,
+                    onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
                     afterPointerClick = ::leaveRailAfterPointerClick,
                 ) {
-                    vm.selectChannel(tab)
+                    vm.chooseMode(m)
                     enterContent()
                 }
             }
-            if (scrollWholeRail) {
-                channels.forEach { channelItem(it) }
-                Spacer(Modifier.weight(1f))
-            } else {
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    itemsIndexed(channels, key = { i, tab -> "${tab.id}:$i" }) { _, tab -> channelItem(tab) }
-                }
-            }
-            if (modeSupportsAccount(vm.mode, vm.modeInfo())) {
-                val info = vm.modeInfo()
-                val signedIn = vm.isSignedIn(vm.mode)
-                val account = vm.accountName(vm.mode)
-                val label = when {
-                    signedIn -> account.ifBlank { "${info.label} · 已登录" }
-                    vm.mode == Mode.LIVE -> "导入直播账号"
-                    else -> "登录 ${info.label}"
-                }
-                RailItem(
-                    icon = TvIcons.Person,
-                    label = label,
-                    expanded = expanded,
-                    dot = if (signedIn) TvColors.ok else null,
-                    onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.ACCOUNT) },
-                ) {
-                    when {
-                        signedIn -> vm.openAccount(vm.mode)
-                        vm.mode == Mode.LIVE -> vm.openPhoneRemote()
-                        else -> vm.startLogin(vm.mode, preferWeb = !isTv)
-                    }
-                }
-            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
+            RailItem(TvIcons.Search, "全局搜索", expanded, selected = vm.page == Page.SEARCH,
+                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SEARCH) },
+                afterPointerClick = ::leaveRailAfterPointerClick) { vm.openGlobalSearch(); enterContent() }
             RailItem(TvIcons.QrCode2, "手机扫码助手", expanded,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.PHONE_REMOTE) }) { vm.openPhoneRemote() }
-            RailItem(
-                TvIcons.Computer,
-                when {
-                    vm.companion.online -> "伴侣 · ${vm.companion.peerName}"
-                    vm.companion.paired -> "伴侣离线"
-                    else -> "桌面伴侣"
-                },
-                expanded,
-                selected = vm.page == Page.COMPANION,
-                onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.COMPANION) },
-                afterPointerClick = ::leaveRailAfterPointerClick,
-                dot = when {
-                    vm.companion.online -> TvColors.ok
-                    vm.companion.paired -> Color(0xFFFFB020)
-                    else -> null
-                },
-            ) { openPage(Page.COMPANION) }
             RailItem(TvIcons.Settings, "设置", expanded, selected = vm.page == Page.SETTINGS,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SETTINGS) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.SETTINGS) }
