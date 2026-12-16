@@ -35,11 +35,18 @@ android {
         versionName = "$major.$minor.$patch-tv"
     }
 
+    val abiSplits = (findProperty("tvAbis") as String?)
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+        ?: listOf("arm64-v8a")
+
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
+            include(*abiSplits.toTypedArray())
             isUniversalApk = false
         }
     }

@@ -5,7 +5,7 @@
 # tv/android/app/src/main/jniLibs/.
 #
 # Usage:
-#   ./scripts/build-android-tv.sh [--skip-core] [--test] [--release-dir DIR] [debug|release]
+#   ./scripts/build-android-tv.sh [--abi arm64-v8a|armeabi-v7a]... [--skip-core] [--test] [--release-dir DIR] [debug|release]
 #
 #   --skip-core    keep whatever .so is already in jniLibs (an APK without one
 #                  starts, then shows "内核缺失" instead of the app)
@@ -27,8 +27,10 @@ VARIANT=debug
 SKIP_CORE=0
 RUN_TESTS=0
 RELEASE_DIR=""
+ABIS=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+	--abi) ABIS+=("$2"); shift 2 ;;
 	--skip-core) SKIP_CORE=1; shift ;;
 	--test) RUN_TESTS=1; shift ;;
 	debug|release) VARIANT="$1"; shift ;;
@@ -37,6 +39,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
+[[ ${#ABIS[@]} -gt 0 ]] || ABIS=(arm64-v8a)
 if [[ -n $RELEASE_DIR && $RELEASE_DIR != /* ]]; then
 	RELEASE_DIR="$PWD/$RELEASE_DIR"
 fi
@@ -72,19 +75,24 @@ asset_prefix=mydouyin-tv
 
 if [[ $SKIP_CORE -eq 0 ]]; then
 	echo "==> Go core (scripts/build-android-tv-core.sh)"
-	"$ROOT/scripts/build-android-tv-core.sh"
+	core_args=()
+	for abi in "${ABIS[@]}"; do core_args+=(--abi "$abi"); done
+	"$ROOT/scripts/build-android-tv-core.sh" "${core_args[@]}"
 fi
 
-if [[ ! -f "$core_libs/arm64-v8a/libmydouyin_core.so" ]]; then
-	echo "warning: no libmydouyin_core.so for arm64-v8a — the app will show the missing-core screen" >&2
-fi
+for abi in "${ABIS[@]}"; do
+	if [[ ! -f "$core_libs/$abi/libmydouyin_core.so" ]]; then
+		echo "warning: no libmydouyin_core.so for $abi — the app will show the missing-core screen" >&2
+	fi
+done
 
 cd "$APP"
 tasks=()
 [[ $RUN_TESTS -eq 1 ]] && tasks+=(testDebugUnitTest)
 if [[ $VARIANT == release ]]; then tasks+=(assembleRelease); else tasks+=(assembleDebug); fi
-echo "==> gradle ${tasks[*]}"
-"${gradle[@]}" "${tasks[@]}"
+abi_prop=$(IFS=,; echo "${ABIS[*]}")
+echo "==> gradle -PtvAbis=$abi_prop ${tasks[*]}"
+"${gradle[@]}" "-PtvAbis=$abi_prop" "${tasks[@]}"
 
 out="$app_build/outputs/apk/$VARIANT"
 echo "==> APKs ($VARIANT)"
@@ -108,7 +116,7 @@ if [[ -n $RELEASE_DIR ]]; then
 	fi
 	version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/mygo.json")
 	mkdir -p "$RELEASE_DIR/android-tv"
-	for abi in arm64-v8a; do
+	for abi in "${ABIS[@]}"; do
 		apk="$out/app-$abi-release.apk"
 		[[ -f $apk ]] || { echo "missing $apk" >&2; exit 1; }
 		name="$asset_prefix-$version-$abi.apk"
