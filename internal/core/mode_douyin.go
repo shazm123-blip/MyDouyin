@@ -1,3 +1,5 @@
+//go:build !applecore && !tvcore
+
 package core
 
 import (
@@ -221,41 +223,6 @@ func dyErr(err error) error {
 		return ErrNeedCompanion("抖音要求先完成验证：请在配对的电脑上打开 MyDouyin 刷一下抖音，过了验证再试")
 	}
 	return err
-}
-
-var dyChannels = []ChannelTab{
-	{ID: "recommend", Title: "推荐", Kind: "short_feed"},
-	{ID: "picks", Title: "精选", Kind: "grid"},
-	{ID: "follow", Title: "关注", Kind: "grid"},
-	{ID: "follow_live", Title: "关注直播", Kind: "live"},
-	{ID: "live", Title: "直播", Kind: "live"},
-	{ID: "history", Title: "历史", Kind: "grid"},
-	{ID: "mine", Title: "我的", Kind: "mine"},
-}
-
-// dyHiddenChannels is hidden as dyChannels IDs, once each, in their order. It
-// fails on an ID dyChannels lacks or on hiding them all (#753).
-func dyHiddenChannels(hidden []string) ([]string, error) {
-	var out []string
-	for _, ch := range dyChannels {
-		if slices.Contains(hidden, ch.ID) {
-			out = append(out, ch.ID)
-		}
-	}
-	var err error
-	for _, id := range hidden {
-		if !slices.ContainsFunc(dyChannels, func(ch ChannelTab) bool { return ch.ID == id }) {
-			err = errBadRequest("未知抖音栏目：" + id)
-			break
-		}
-	}
-	if len(out) == len(dyChannels) {
-		out = out[1:]
-		if err == nil {
-			err = errBadRequest("至少保留一个抖音栏目")
-		}
-	}
-	return out, err
 }
 
 func (m *dyMode) settings() Settings {
@@ -2093,15 +2060,6 @@ func cardID(v dy.Video) string {
 	return v.ID
 }
 
-func firstNonEmptyString(ss ...string) string {
-	for _, s := range ss {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 // shortCards turns a list into cards, keeping each video for its play; a
 // 图文 post, which the TV cannot play, is left out.
 func shortCards(e *env, mode Mode, cache *videoCache, vs []dy.Video, skipLive bool) []MediaCard {
@@ -2236,9 +2194,7 @@ func streamType(u string) string {
 // names it to play that pick over Settings.PreferredQuality.
 const smartQuality = "智能"
 
-// qualityRank orders the definitions internal/dy and internal/tiktok name a
-// video's qualities in; the names are also Settings.PreferredQuality's values.
-var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
+// qualityRank is defined in settings.go.
 
 // vodQuality is the definition v plays in for want: the one named, else the
 // finest below it (1080P for 4K where v has none), else ok is false and v

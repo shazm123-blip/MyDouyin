@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ const (
 	maxDecodeBytes      = 16 << 20
 	maxDecodeNodes      = 600_000
 	maxIdleWorkers      = 8
+	maxIdleWorkersMob   = 2
 	allEpisodesPageSize = 100
 	maxAllEpisodesTotal = 2000
 )
@@ -119,6 +121,17 @@ func (s *scriptInstance) Reconfigure(cfg RuntimeConfig) error {
 	return s.net.applyConfig(cfg)
 }
 
+// Trim closes all idle JS runtimes so their heap can be returned under memory pressure.
+func (s *scriptInstance) Trim() {
+	s.poolMu.Lock()
+	idle := s.idle
+	s.idle = nil
+	s.poolMu.Unlock()
+	for _, w := range idle {
+		w.close()
+	}
+}
+
 func (s *scriptInstance) Close() error {
 	s.poolMu.Lock()
 	s.closed = true
@@ -185,7 +198,11 @@ func (s *scriptInstance) releaseWorker(w *runtimeWorker, poisoned bool) {
 		return
 	}
 	s.poolMu.Lock()
-	if s.closed || len(s.idle) >= maxIdleWorkers {
+	limit := maxIdleWorkers
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		limit = maxIdleWorkersMob
+	}
+	if s.closed || len(s.idle) >= limit {
 		s.poolMu.Unlock()
 		w.close()
 		return

@@ -59,6 +59,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -757,7 +758,8 @@ class PlaybackController(
         if (track == null) return
         scope.launch {
             val text = runCatching { client()?.subtitleText(track.url) }.getOrNull() ?: return@launch
-            if (subtitleId == track.id) cues = CueTrack(SubtitleParser.parse(text), track.bilingual)
+            val parsed = withContext(Dispatchers.Default) { SubtitleParser.parse(text) }
+            if (subtitleId == track.id) cues = CueTrack(parsed, track.bilingual)
         }
     }
 
@@ -825,9 +827,14 @@ class PlaybackController(
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLive = session?.isLive == true
         val load = DefaultLoadControl.Builder()
-            // Fast 500ms first-frame playback threshold without over-buffering on 32-bit TVs.
-            .setBufferDurationsMs(10_000, 25_000, 500, 1_500)
+            .setBufferDurationsMs(
+                if (isLive) 4_000 else 10_000,
+                if (isLive) 12_000 else 25_000,
+                500,
+                if (isLive) 1_500 else 1_500,
+            )
             .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -996,7 +1003,9 @@ class PlaybackController(
                 delay(1_000)
                 val p = player ?: continue
                 val s = session ?: continue
-                if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported && settings().danmakuEnabled) loadSegmentFor(p.currentPosition)
+                if (settings().danmakuEnabled && s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) {
+                    loadSegmentFor(p.currentPosition)
+                }
                 diagnostics.sample(p)
                 if (s.isLive) {
                     if (checkLiveStall(p.playbackState, p.playWhenReady)) diagnostics.record("live_stall_recovery")
@@ -1055,6 +1064,8 @@ class PlaybackController(
 
     internal var hongguoReport: Job? = null
         private set
+    private var lastWatchNextSyncMs = 0L
+    private var lastWatchNextKey = ""
 
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
         val s = session ?: return
@@ -1094,14 +1105,29 @@ class PlaybackController(
         // Run Android TV WatchNext ContentProvider IPC on a separate fire-and-forget job
         // so Hongguo episode switches waiting on hongguoReport never stall behind WatchNext.
         val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
+        val watchNextKey = "${s.source.id}:${s.id}:${report.episodeIndex}"
+        val nowMs = SystemClock.elapsedRealtime()
+        val syncWatchNext = finished || flush || watchNextKey != lastWatchNextKey ||
+            (nowMs - lastWatchNextSyncMs) >= WATCH_NEXT_SYNC_INTERVAL_MS
+        if (syncWatchNext) {
+            lastWatchNextSyncMs = nowMs
+            lastWatchNextKey = watchNextKey
+        }
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
+<<<<<<< HEAD
         }
         if (s.source == Mode.HONGGUO) hongguoReport = saved
         scope.launch(Dispatchers.IO) {
             val poster = WatchNextManager.sanitizePosterUri(card.cover)
             WatchNextManager.sync(context, report, poster)
+=======
+            if (syncWatchNext) {
+                val poster = WatchNextManager.sanitizePosterUri(card.cover)
+                WatchNextManager.sync(context, report, poster)
+            }
+>>>>>>> main
         }
     }
 
@@ -1116,6 +1142,7 @@ class PlaybackController(
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
+        private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES

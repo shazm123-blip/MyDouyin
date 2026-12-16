@@ -55,11 +55,28 @@ struct MyDouyinLiveActivityWidget: Widget {
 
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 8) {
-                        ProgressView(value: context.state.progress)
+                        if context.attributes.kind == .audio,
+                           context.state.isPlaying,
+                           let start = context.state.timerStartDate,
+                           let end = context.state.timerEndDate,
+                           end > start {
+                            ProgressView(timerInterval: start...end, countsDown: false) {
+                                EmptyView()
+                            } currentValueLabel: {
+                                EmptyView()
+                            }
                             .tint(accentColor(context))
-                        Text(context.state.trailingText)
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            Text(timerInterval: start...end, countsDown: true)
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 36, alignment: .trailing)
+                        } else {
+                            ProgressView(value: context.state.progress)
+                                .tint(accentColor(context))
+                            Text(context.state.trailingText)
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.top, 4)
                 }
@@ -132,10 +149,22 @@ private struct CompactTrailingView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
     var body: some View {
-        Text(context.state.trailingText)
-            .font(.caption2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.white)
-            .lineLimit(1)
+        if context.attributes.kind == .audio,
+           context.state.isPlaying,
+           let start = context.state.timerStartDate,
+           let end = context.state.timerEndDate,
+           end > start {
+            Text(timerInterval: start...end, countsDown: true)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: 44, alignment: .trailing)
+        } else {
+            Text(context.state.trailingText)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -181,16 +210,40 @@ private struct LockScreenLiveActivityView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Spacer()
-                    Text(context.state.trailingText)
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
+                    if context.attributes.kind == .audio,
+                       context.state.isPlaying,
+                       let start = context.state.timerStartDate,
+                       let end = context.state.timerEndDate,
+                       end > start {
+                        Text(timerInterval: start...end, countsDown: true)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(minWidth: 42, alignment: .trailing)
+                    } else {
+                        Text(context.state.trailingText)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
                 }
                 Text(context.state.subtitle)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
-                ProgressView(value: context.state.progress)
+                if context.attributes.kind == .audio,
+                   context.state.isPlaying,
+                   let start = context.state.timerStartDate,
+                   let end = context.state.timerEndDate,
+                   end > start {
+                    ProgressView(timerInterval: start...end, countsDown: false) {
+                        EmptyView()
+                    } currentValueLabel: {
+                        EmptyView()
+                    }
                     .tint(tint)
+                } else {
+                    ProgressView(value: context.state.progress)
+                        .tint(tint)
+                }
             }
 
             if context.attributes.kind == .audio {

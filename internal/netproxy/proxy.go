@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,7 +62,63 @@ func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
 	if u := System(req.URL.Scheme); u != nil {
 		return u, nil
 	}
-	return httpproxy.FromEnvironment().ProxyFunc()(req.URL)
+	return EnvProxy(req.URL)
+}
+
+type envProxyKey struct {
+	httpProxy  string
+	httpsProxy string
+	noProxy    string
+}
+
+type envProxyCache struct {
+	key envProxyKey
+	cfg httpproxy.Config
+	fn  func(*url.URL) (*url.URL, error)
+}
+
+var cachedEnvProxy atomic.Pointer[envProxyCache]
+
+func currentEnvProxyCache() *envProxyCache {
+	key := envProxyKey{
+		httpProxy:  firstEnv("HTTP_PROXY", "http_proxy"),
+		httpsProxy: firstEnv("HTTPS_PROXY", "https_proxy"),
+		noProxy:    firstEnv("NO_PROXY", "no_proxy"),
+	}
+	if cur := cachedEnvProxy.Load(); cur != nil && cur.key == key {
+		return cur
+	}
+	cfg := httpproxy.Config{
+		HTTPProxy:  key.httpProxy,
+		HTTPSProxy: key.httpsProxy,
+		NoProxy:    key.noProxy,
+		CGI:        os.Getenv("REQUEST_METHOD") != "",
+	}
+	next := &envProxyCache{
+		key: key,
+		cfg: cfg,
+		fn:  cfg.ProxyFunc(),
+	}
+	cachedEnvProxy.Store(next)
+	return next
+}
+
+func firstEnv(a, b string) string {
+	if v := os.Getenv(a); v != "" {
+		return v
+	}
+	return os.Getenv(b)
+}
+
+// EnvProxy resolves the environment proxy for u using a cached httpproxy matcher
+// invalidated automatically if proxy env vars change.
+func EnvProxy(u *url.URL) (*url.URL, error) {
+	return currentEnvProxyCache().fn(u)
+}
+
+// EnvConfig returns a copy of the cached environment proxy config.
+func EnvConfig() httpproxy.Config {
+	return currentEnvProxyCache().cfg
 }
 
 // NewTransport builds an http.Transport tuned for API and media traffic over r.

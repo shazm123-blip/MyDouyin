@@ -139,6 +139,10 @@ func (c *SponsorClient) Check(ctx context.Context, server string) error {
 	return err
 }
 
+var defaultSponsorHTTP = &http.Client{
+	Transport: netproxy.NewTransport((*netproxy.Resolver)(nil).Proxy),
+}
+
 func (c *SponsorClient) fetch(ctx context.Context, base, prefix string) (map[string][]SponsorSegment, error) {
 	cats, _ := json.Marshal(SponsorCategories)
 	q := url.Values{"categories": {string(cats)}, "actionTypes": {`["skip","mute","poi","full"]`}}
@@ -149,7 +153,7 @@ func (c *SponsorClient) fetch(ctx context.Context, base, prefix string) (map[str
 	req.Header.Set("Accept", "application/json")
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Transport: netproxy.NewTransport((*netproxy.Resolver)(nil).Proxy)}
+		client = defaultSponsorHTTP
 	}
 	resp, err := client.Do(req)
 	if err != nil {

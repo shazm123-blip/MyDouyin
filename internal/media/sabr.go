@@ -21,7 +21,8 @@ import (
 const (
 	sabrMaxResponseBytes = 32 << 20
 	sabrSegCacheLimit    = 48       // max cached segments per track
-	sabrSegCacheBytes    = 32 << 20 // max cached segment bytes per track (32 MiB)
+	sabrSegCacheBytes    = 32 << 20 // max cached segment bytes per track on desktop (32 MiB)
+	sabrSegCacheBytesMob = 10 << 20 // tighter per-track cap on iOS/Android 96 MiB GOMEMLIMIT
 	sabrAudioSampleLimit = 12
 	sabrMaxRequestHops   = 10 // total control/retry hops per SABR request (matches googlevideo)
 	sabrMaxRedirectChain = 5  // max redirects before forcing fallback/reload
@@ -161,11 +162,15 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 		ts.segCache[segNum] = data
 		ts.segBytes += len(data)
 	}
-	if ts.live && (len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > sabrSegCacheBytes) {
+	segCap := sabrSegCacheBytes
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		segCap = sabrSegCacheBytesMob
+	}
+	if ts.live && (len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > segCap) {
 		slices.Sort(ts.segOrder)
 	}
 	now := time.Now()
-	for len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > sabrSegCacheBytes {
+	for len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > segCap {
 		evictIdx := 0
 		// Prefer entries behind the published edge whose grace has ended.
 		// Segments ahead of that edge need room for the next playlist.

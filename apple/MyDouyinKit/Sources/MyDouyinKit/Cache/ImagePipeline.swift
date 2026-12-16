@@ -28,8 +28,20 @@ public actor ImagePipeline {
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
 
     public init() {
-        let cfg = CoreClient.loopbackConfiguration(.ephemeral)
+        let cfg = CoreClient.loopbackConfiguration(.default)
         cfg.timeoutIntervalForRequest = 20
+        cfg.requestCachePolicy = .useProtocolCachePolicy
+        let cachesDir = (try? FileManager.default.url(
+            for: .cachesDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ))?.appending(path: "MyDouyinCovers", directoryHint: .isDirectory)
+        cfg.urlCache = URLCache(
+            memoryCapacity: 4 * 1024 * 1024,
+            diskCapacity: 50 * 1024 * 1024,
+            directory: cachesDir
+        )
         self.session = URLSession(configuration: cfg)
     }
 
@@ -57,8 +69,9 @@ public actor ImagePipeline {
         let token = endpoint?.token ?? ""
         let session = self.session
 
-        let task = Task<CGImage?, Never> {
+        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
             var req = URLRequest(url: targetURL)
+            req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
             if !token.isEmpty {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }

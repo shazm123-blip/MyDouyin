@@ -16,7 +16,7 @@ RUN go mod download
 COPY . .
 ARG COMPANION_VERSION=""
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
-	go build -trimpath -ldflags="-s -w${COMPANION_VERSION:+ -X douyin/internal/companiond.Version=${COMPANION_VERSION}}" -o /out/mydouyin-companion ./cmd/mydouyin-companion
+	go build -tags coreheadless -trimpath -ldflags="-s -w${COMPANION_VERSION:+ -X douyin/internal/companiond.Version=${COMPANION_VERSION}}" -o /out/mydouyin-companion ./cmd/mydouyin-companion
 
 FROM ${RUNTIME_IMAGE}
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,9 @@ class SleepTimerController(
 ) {
     var state by mutableStateOf<SleepTimerState>(SleepTimerState.Off)
         private set
+
+    val isExpired: Boolean by derivedStateOf { state.isExpired }
+    val isActive: Boolean by derivedStateOf { state.isActive }
 
     private var tickerJob: Job? = null
 

@@ -284,7 +284,7 @@ func contractFixtures() map[string]any {
 					Replies: []CommentReply{{
 						ID: "r1", Author: "作者", Avatar: "https://example.com/avatar.jpg", ReplyTo: "观众",
 						Text: "谢谢", TimeText: "刚刚", Location: "浙江", LikeCount: 2,
-						Images: []string{"https://example.com/reply.jpg"},
+						Images:   []string{"https://example.com/reply.jpg"},
 						Segments: []CommentSegment{{Kind: "mention", Text: "@观众"}, {Kind: "text", Text: " 谢谢"}},
 					}},
 				},
@@ -414,8 +414,8 @@ func contractFixtures() map[string]any {
 		},
 		"authStatus": map[string]any{
 			"modes": map[Mode]AuthState{
-				ModeBili: {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
-				ModeLive: {SignedIn: false, Account: "", CanQR: false, CanImport: true},
+				ModeBili:    {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
+				ModeLive:    {SignedIn: false, Account: "", CanQR: false, CanImport: true},
 				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
 			},
 		},
@@ -639,10 +639,10 @@ func TestCoreRoutesCoverKotlinClientPaths(t *testing.T) {
 		case strings.Contains(prefix, "importAuth"):
 			method = "POST"
 		}
-		// Handle `val url = v1("auth", mode.id, "import").build()` followed by `execute("POST", url, ...)`
+		// Handle `val url = v1("auth", mode.id, "import").build()` followed by `execute[AndDecode]("POST", url, ...)`
 		suffixEnd := min(len(kt), loc[1]+120)
 		suffix := kt[loc[1]:suffixEnd]
-		if m := regexp.MustCompile(`execute\(\s*"(GET|POST|PUT|DELETE)"`).FindStringSubmatch(suffix); len(m) == 2 {
+		if m := regexp.MustCompile(`execute(?:AndDecode)?\(\s*"(GET|POST|PUT|DELETE)"`).FindStringSubmatch(suffix); len(m) == 2 {
 			method = m[1]
 		}
 		checked++

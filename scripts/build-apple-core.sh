@@ -45,7 +45,7 @@ check_deps() {
 	local target_goos="$1"
 	echo "==> dependency graph ($target_goos/arm64)"
 	local deps desktop
-	deps="$(CGO_ENABLED=1 GOOS="$target_goos" GOARCH=arm64 "$GO" list -tags coreheadless -deps ./cmd/ioscore)"
+	deps="$(CGO_ENABLED=1 GOOS="$target_goos" GOARCH=arm64 "$GO" list -tags coreheadless,applecore -deps ./cmd/ioscore)"
 	desktop="$(grep -E '^github\.com/(egoist/mygo|ebitengine/purego)(/|$)' <<<"$deps" || true)"
 	if [[ -n "$desktop" ]]; then
 		echo "cmd/ioscore pulls desktop packages into $target_goos build:" >&2
@@ -135,7 +135,7 @@ for slice in "${SLICES[@]}"; do
 	CGO_ENABLED=1 GOOS="$goos" GOARCH=arm64 \
 		CC="$(xcrun --sdk "$sdk" --find clang)" CXX="$(xcrun --sdk "$sdk" --find clang++)" \
 		CGO_CFLAGS="$flags" CGO_CXXFLAGS="$flags" CGO_LDFLAGS="$flags" \
-		"$GO" build -tags coreheadless -trimpath -buildmode=c-archive -ldflags "-s -w" -o "$lib" ./cmd/ioscore
+		"$GO" build -tags coreheadless,applecore -trimpath -buildmode=c-archive -ldflags "-s -w" -o "$lib" ./cmd/ioscore
 	rm -f "$dir/libmydouyin_core.h"
 
 	syms="$(nm -gU "$lib" 2>/dev/null | awk '{print $NF}' | grep '^_MyDouyinCore' | sort -u)"

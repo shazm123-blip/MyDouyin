@@ -234,6 +234,76 @@ public struct DanmakuCanvasOverlay: View {
     }
 }
 
+/// Scoped danmaku host that only observes `videoEngine.currentTimeSec` when danmaku is enabled,
+/// preventing 4 Hz parent-view re-evaluation during normal playback when danmaku is off.
+struct LiveDanmakuLayer: View {
+    let videoEngine: VideoPlaybackEngine
+    let preferences: DanmakuPreferences
+
+    var body: some View {
+        if preferences.enabled {
+            DanmakuCanvasOverlay(
+                engine: videoEngine.danmakuEngine,
+                currentTimeSec: videoEngine.currentTimeSec,
+                preferences: preferences
+            )
+        }
+    }
+}
+
+/// Scoped timeline scrubber that isolates 4 Hz `currentTimeSec` reads from the root `VideoPlayerView`.
+private struct VideoTimelineRow: View {
+    let engine: VideoPlaybackEngine
+    let chapters: [CoreChapter]
+    @Binding var isScrubbing: Bool
+    @Binding var scrubTimeSec: Double
+    let onSeekCommitted: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec)))
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(Color.theaterInkPrimary)
+
+            ZStack {
+                Slider(
+                    value: Binding(
+                        get: { isScrubbing ? scrubTimeSec : engine.currentTimeSec },
+                        set: { scrubTimeSec = $0 }
+                    ),
+                    in: 0...max(engine.durationSec, 1),
+                    onEditingChanged: { editing in
+                        isScrubbing = editing
+                        if !editing {
+                            engine.seek(to: scrubTimeSec)
+                            onSeekCommitted()
+                        }
+                    }
+                )
+                .tint(.white)
+
+                if !chapters.isEmpty && engine.durationSec > 0 {
+                    GeometryReader { geo in
+                        ForEach(chapters) { chapter in
+                            let ratio = min(1, max(0, Double(chapter.startSec) / engine.durationSec))
+                            Rectangle()
+                                .fill(Color.white.opacity(0.85))
+                                .frame(width: 2, height: 8)
+                                .position(x: geo.size.width * ratio, y: geo.size.height / 2)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(height: 22)
+
+            Text(MediaFormatting.duration(Int(engine.durationSec)))
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(Color.theaterInkSecondary)
+        }
+    }
+}
+
 /// Full-screen theater video player for Bilibili & YouTube across macOS, iPadOS, and iOS.
 /// Includes iOS/iPadOS touch gestures (brightness, volume, horizontal seek, 2x/3x hold, pinch aspect),
 /// native PiP, bilingual subtitles, YouTube chapters, single-layer Canvas danmaku, and macOS float-on-top.
@@ -303,9 +373,8 @@ public struct VideoPlayerView: View {
                 .simultaneousGesture(iosPinchAspectGesture)
                 #endif
 
-                DanmakuCanvasOverlay(
-                    engine: engine.danmakuEngine,
-                    currentTimeSec: engine.currentTimeSec,
+                LiveDanmakuLayer(
+                    videoEngine: engine,
                     preferences: store.preferences.danmaku
                 )
 
@@ -706,47 +775,13 @@ public struct VideoPlayerView: View {
 
             // Bottom HUD bar with timeline & YouTube chapter ticks
             VStack(spacing: 10) {
-                HStack(spacing: 12) {
-                    Text(MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec)))
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(Color.theaterInkPrimary)
-
-                    ZStack {
-                        Slider(
-                            value: Binding(
-                                get: { isScrubbing ? scrubTimeSec : engine.currentTimeSec },
-                                set: { scrubTimeSec = $0 }
-                            ),
-                            in: 0...max(engine.durationSec, 1),
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if !editing {
-                                    engine.seek(to: scrubTimeSec)
-                                    hapticSelectionTrigger += 1
-                                }
-                            }
-                        )
-                        .tint(.white)
-
-                        if !session.chapters.isEmpty && engine.durationSec > 0 {
-                            GeometryReader { geo in
-                                ForEach(session.chapters) { chapter in
-                                    let ratio = min(1, max(0, Double(chapter.startSec) / engine.durationSec))
-                                    Rectangle()
-                                        .fill(Color.white.opacity(0.85))
-                                        .frame(width: 2, height: 8)
-                                        .position(x: geo.size.width * ratio, y: geo.size.height / 2)
-                                }
-                            }
-                            .allowsHitTesting(false)
-                        }
-                    }
-                    .frame(height: 22)
-
-                    Text(MediaFormatting.duration(Int(engine.durationSec)))
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(Color.theaterInkSecondary)
-                }
+                VideoTimelineRow(
+                    engine: engine,
+                    chapters: session.chapters,
+                    isScrubbing: $isScrubbing,
+                    scrubTimeSec: $scrubTimeSec,
+                    onSeekCommitted: { hapticSelectionTrigger += 1 }
+                )
 
                 HStack(spacing: 14) {
                     Button {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"douyin/internal/tiktok"
+	"douyin/internal/subutil"
 )
 
 const (
@@ -48,7 +48,7 @@ func (c *Client) TranslateSubtitlesFrom(ctx context.Context, cues []SubtitleCue,
 	for i := range out {
 		text := strings.TrimSpace(out[i].Text)
 		cueIndex[i] = -1
-		if text == "" || ((targetLang == "zh" || strings.HasPrefix(strings.ToLower(targetLang), "zh-")) && tiktok.IsMostlyChinese(text)) {
+		if text == "" || ((targetLang == "zh" || strings.HasPrefix(strings.ToLower(targetLang), "zh-")) && subutil.IsMostlyChinese(text)) {
 			out[i].Translated = text
 			continue
 		}
@@ -165,7 +165,7 @@ func (c *Client) translateBatch(ctx context.Context, texts []string, sourceLang,
 	endpoint := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" + lang
 	body, err := c.translateRequest(ctx, clients5Provider, http.MethodPost, endpoint, url.Values{"q": texts})
 	if err == nil {
-		if out, err := tiktok.ParseClients5TranslateReply(body, len(texts)); err == nil && len(out) == len(texts) {
+		if out, err := subutil.ParseClients5TranslateReply(body, len(texts)); err == nil && len(out) == len(texts) {
 			return out, nil
 		}
 	}
@@ -176,7 +176,7 @@ func (c *Client) translateBatch(ctx context.Context, texts []string, sourceLang,
 		endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + lang + "&dt=t"
 		body, err = c.translateRequest(ctx, googleProvider, http.MethodPost, endpoint, url.Values{"q": {joined}})
 		if err == nil {
-			if reply, err := tiktok.ParseGoogleTranslateReply(body); err == nil && reply != "" {
+			if reply, err := subutil.ParseGoogleTranslateReply(body); err == nil && reply != "" {
 				if lines := translatedLines(reply, len(texts)); lines != nil {
 					return lines, nil
 				}
@@ -227,7 +227,7 @@ func (c *Client) translateMyMemory(ctx context.Context, texts []string, sourceLa
 		body, err := c.translateRequest(ctx, myMemoryProvider, http.MethodGet, "https://api.mymemory.translated.net/get?"+query.Encode(), nil)
 		if err == nil {
 			var reply string
-			reply, err = tiktok.ParseMyMemoryTranslateReply(body)
+			reply, err = subutil.ParseMyMemoryTranslateReply(body)
 			if err == nil {
 				lines := translatedLines(reply, end-start)
 				if lines == nil {

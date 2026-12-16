@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"douyin/internal/companion"
@@ -27,7 +28,6 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
-	"douyin/internal/tvbox"
 )
 
 // Config is startCore's configJson.
@@ -67,6 +67,7 @@ type Core struct {
 	market   []plugin.MarketItem // the last market fetched, for installs by id
 
 	modesMu        sync.Mutex
+	pluginSyncGen  atomic.Uint64
 	baseModes      []Mode
 	allowedPlugins []Mode
 	modes          map[Mode]*lazyMode
@@ -169,13 +170,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		settings.mu.Unlock()
 	}
 	if len(cfg.EnabledModes) > 0 && slices.Contains(baseModes, ModeTVBox) {
-		tvboxDir := filepath.Join(profileDir, "tvbox")
-		if _, err := os.Stat(filepath.Join(tvboxDir, "tvbox-state.json")); os.IsNotExist(err) {
-			st := tvbox.NewStore(tvboxDir)
-			if len(st.LoadState().Subscriptions) == 0 {
-				_, _, _ = st.AddSubscription(tvbox.BuiltinCineFlowName, tvbox.BuiltinCineFlowURL)
-			}
-		}
+		seedDefaultTVBoxSubscription(profileDir)
 	}
 	reg := cfg.Plugins
 	ownsPlugins := false
@@ -259,6 +254,25 @@ func (c *Core) listen() error {
 		c.info.RemoteWebURL = c.remoteWebURL()
 	}
 	return nil
+}
+
+// remoteAuthorized checks the remote's key, which the QR code's URL holds
+// and the page sends back with each request.
+func (c *Core) remoteAuthorized(r *http.Request) bool {
+	k := r.URL.Query().Get("k")
+	if h := r.Header.Get("X-Remote-Key"); h != "" {
+		k = h
+	}
+	return k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(c.remoteKey)) == 1
+}
+
+func firstNonEmptyString(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // remoteWebURL is the phone remote's address for the QR code, found again
@@ -387,6 +401,10 @@ func (c *Core) syncPluginModes() {
 	if c.plugins == nil {
 		return
 	}
+	gen := c.plugins.Generation()
+	if gen != 0 && c.pluginSyncGen.Load() == gen {
+		return
+	}
 	manifests := c.plugins.Manifests()
 	var stale []*lazyMode
 
@@ -455,6 +473,9 @@ func (c *Core) syncPluginModes() {
 		nextList = ordered
 	}
 	c.modeList = nextList
+	if gen != 0 {
+		c.pluginSyncGen.Store(gen)
+	}
 	c.modesMu.Unlock()
 
 	for _, l := range stale {
@@ -531,8 +552,9 @@ func (c *Core) snapshotLazyModes() []*lazyMode {
 	return out
 }
 
-// Trim answers Android's onTrimMemory: the modes drop their caches, and the
-// heap goes back to the OS.
+// Trim answers Android's onTrimMemory and Apple's memory warnings: modes drop
+// their caches, inactive play sessions and VOD proxy chunks are released, and
+// the heap goes back to the OS.
 func (c *Core) Trim(level int) {
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
@@ -541,6 +563,26 @@ func (c *Core) Trim(level int) {
 		}
 	}
 	c.profileMu.RUnlock()
+
+	if level >= 10 {
+		var drop []*PlayScope
+		c.mu.Lock()
+		if len(c.sessions) > 1 {
+			drop = append(drop, c.sessions[:len(c.sessions)-1]...)
+			c.sessions = c.sessions[len(c.sessions)-1:]
+		}
+		c.mu.Unlock()
+		for _, s := range drop {
+			s.release()
+		}
+	}
+
+	c.marketMu.Lock()
+	c.market = nil
+	c.marketMu.Unlock()
+
+	media.TrimCaches()
+	imageClient.CloseIdleConnections()
 	debug.FreeOSMemory()
 }
 

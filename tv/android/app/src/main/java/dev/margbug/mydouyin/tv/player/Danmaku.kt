@@ -21,7 +21,7 @@ class DanmakuScheduler(
 ) {
     private data class Entry(val timeMs: Long, val item: DanmakuItem)
 
-    private var entries: List<Entry> = emptyList()
+    private val entries = ArrayList<Entry>()
     private val seen = HashSet<Pair<Long, String>>()
     private var cursor = 0
     private var lastPosMs = Long.MIN_VALUE
@@ -50,17 +50,22 @@ class DanmakuScheduler(
     fun add(items: List<DanmakuItem>) {
         val fresh = items.map { Entry((it.timeSec * 1000).toLong(), it) }.filter { seen.add(it.timeMs to it.item.text) }
         if (fresh.isEmpty()) return
-        entries = (entries + fresh).sortedBy { it.timeMs }
+        entries.addAll(fresh)
+        entries.sortBy { it.timeMs }
         if (lastPosMs != Long.MIN_VALUE) cursor = firstAtOrAfter(lastPosMs + 1)
     }
 
     /** Live danmaku have no media time; they enter at [nowMs] on the caller's clock. */
     fun pushLive(item: DanmakuItem, nowMs: Long) {
-        entries = entries + Entry(nowMs, item)
+        if (seen.isEmpty() && cursor >= LIVE_COMPACT_THRESHOLD && cursor * 2 >= entries.size) {
+            entries.subList(0, cursor).clear()
+            cursor = 0
+        }
+        entries.add(Entry(nowMs, item))
     }
 
     fun clear() {
-        entries = emptyList()
+        entries.clear()
         seen.clear()
         reset(Long.MIN_VALUE)
     }
@@ -134,6 +139,7 @@ class DanmakuScheduler(
 
     companion object {
         const val CATCH_UP_MS = 1_000L
+        private const val LIVE_COMPACT_THRESHOLD = 256
 
         /** Bilibili modes 4/5 are bottom/top fixed; words are accepted too. */
         fun kindOf(mode: String): BulletKind = when (mode.lowercase()) {

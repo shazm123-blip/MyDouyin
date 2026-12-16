@@ -1110,5 +1110,10 @@ func (m *ytMode) SetProxy(raw string) error { return m.svc.SetProxy(strings.Trim
 func (m *ytMode) Trim() {
 	m.mu.Lock()
 	clear(m.comments)
+	clear(m.replies)
+	clear(m.devCodes)
 	m.mu.Unlock()
+	if m.sign != nil {
+		m.sign.local.trim()
+	}
 }

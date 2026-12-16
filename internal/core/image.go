@@ -1,19 +1,15 @@
 package core
 
 import (
-	"bytes"
 	"context"
-	"image"
-	"image/jpeg"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"douyin/internal/netproxy"
-	"github.com/gen2brain/h265/heic"
-	"golang.org/x/image/draw"
 )
 
 // imageReferer is the Referer each built-in site's image CDN wants; plugins
@@ -28,7 +24,22 @@ var imageReferer = map[Mode]string{
 
 const maxImageBytes = 12 << 20
 
-var imageProxy netproxy.Resolver
+var (
+	imageProxy     netproxy.Resolver
+	imageProxyMu   sync.Mutex
+	imageProxyLast string
+)
+
+func syncImageProxy(raw string) {
+	imageProxyMu.Lock()
+	if raw == imageProxyLast {
+		imageProxyMu.Unlock()
+		return
+	}
+	imageProxyLast = raw
+	imageProxyMu.Unlock()
+	_ = imageProxy.Set(raw)
+}
 
 // imageClient fetches covers the modes leave to the plain fetch, through
 // the TV's overseas proxy for YouTube and TikTok.
@@ -62,7 +73,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	_ = imageProxy.Set(c.env.settings.Get().ProxyURL)
+	syncImageProxy(c.env.settings.Get().ProxyURL)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	ref := imageReferer[m]
@@ -120,30 +131,4 @@ func acceptsHEIF(r *http.Request) bool {
 	}
 	accept := strings.ToLower(r.Header.Get("Accept"))
 	return accept == "" || strings.Contains(accept, "image/heic") || strings.Contains(accept, "image/heif")
-}
-
-// maxCoverPixels bounds the picture heicToJPEG decodes, 64 MB as RGBA, as
-// decodeNativeImage bounds the desktop's: the core runs on the TV.
-const maxCoverPixels = 16 << 20
-
-// heicToJPEG re-encodes a HEIC cover as JPEG, or returns nil when it does not
-// decode, and the route serves the original bytes as before.
-func heicToJPEG(data []byte) []byte {
-	cfg, err := heic.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels {
-		return nil
-	}
-	img, err := heic.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-	// Decode gives NRGBA; jpeg encodes RGBA without going through At per pixel.
-	b := img.Bounds()
-	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Copy(rgba, image.Point{}, img, b, draw.Src, nil)
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: 82}); err != nil {
-		return nil
-	}
-	return buf.Bytes()
 }

@@ -16,7 +16,6 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hub"
 	"douyin/internal/media"
-	"douyin/internal/tiktok"
 )
 
 func init() { constructors[ModeFanqie] = newFanqieMode }
@@ -201,19 +200,28 @@ func parseFanqieImportCookies(raw []byte) (map[string]string, error) {
 	if parsed, err := fq.ParseCookieString(trimmed); err == nil && len(parsed) > 0 {
 		return parsed, nil
 	}
-	if cs, err := tiktok.ParseImportedCookies(trimmed); err == nil && len(cs) > 0 {
-		out := make(map[string]string, len(cs))
-		for _, c := range cs {
-			k, v := strings.TrimSpace(c.Name), strings.TrimSpace(c.Value)
+	if out := parseNetscapeCookieLines(trimmed); len(out) > 0 {
+		return out, nil
+	}
+	return nil, errors.New("未识别到有效的番茄小说 Cookie")
+}
+
+func parseNetscapeCookieLines(raw string) map[string]string {
+	out := make(map[string]string)
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) >= 7 {
+			k, v := strings.TrimSpace(parts[5]), strings.TrimSpace(parts[6])
 			if k != "" && v != "" {
 				out[k] = v
 			}
 		}
-		if len(out) > 0 {
-			return out, nil
-		}
 	}
-	return nil, errors.New("未识别到有效的番茄小说 Cookie")
+	return out
 }
 
 func (f *fanqieMode) Close() { _ = f.svc.Close() }

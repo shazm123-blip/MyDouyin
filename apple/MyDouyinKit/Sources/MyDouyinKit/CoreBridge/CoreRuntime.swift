@@ -1,5 +1,8 @@
 import CFNetwork
 import Foundation
+#if os(macOS)
+import SystemConfiguration
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -27,6 +30,9 @@ public actor CoreRuntime {
     private let externalEndpoint: CoreEndpoint?
     public private(set) var state: CoreRuntimeState = .stopped
     private var memoryWarningObserver: (any NSObjectProtocol)?
+    #if os(macOS)
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    #endif
 
     public init(externalEndpoint: CoreEndpoint? = nil) {
         self.externalEndpoint = externalEndpoint
@@ -81,6 +87,12 @@ public actor CoreRuntime {
             NotificationCenter.default.removeObserver(observer)
             memoryWarningObserver = nil
         }
+        #if os(macOS)
+        if let source = memoryPressureSource {
+            source.cancel()
+            memoryPressureSource = nil
+        }
+        #endif
         guard case .running = state else { return }
         #if canImport(MyDouyinCore)
         if externalEndpoint == nil {
@@ -112,6 +124,17 @@ public actor CoreRuntime {
                 await self?.trim(level: 15)
             }
         }
+        #elseif os(macOS)
+        guard memoryPressureSource == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        source.setEventHandler { [weak self] in
+            Task {
+                await ImagePipeline.shared.clearMemory()
+                await self?.trim(level: 15)
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
         #endif
     }
 
@@ -148,7 +171,7 @@ public actor CoreRuntime {
             defaults.set(deviceID, forKey: deviceIDKey)
         }
         #if os(macOS)
-        let deviceName = Host.current().localizedName ?? "Mac"
+        let deviceName = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? ProcessInfo.processInfo.hostName
         let platformSuffix = "-macos"
         #elseif canImport(UIKit)
         let deviceName = await MainActor.run { UIDevice.current.name }

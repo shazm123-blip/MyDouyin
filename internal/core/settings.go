@@ -11,6 +11,45 @@ import (
 	"douyin/internal/bili"
 )
 
+// qualityRank orders the definitions internal/dy and internal/tiktok name a
+// video's qualities in; the names are also Settings.PreferredQuality's values.
+var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
+
+var dyChannels = []ChannelTab{
+	{ID: "recommend", Title: "推荐", Kind: "short_feed"},
+	{ID: "picks", Title: "精选", Kind: "grid"},
+	{ID: "follow", Title: "关注", Kind: "grid"},
+	{ID: "follow_live", Title: "关注直播", Kind: "live"},
+	{ID: "live", Title: "直播", Kind: "live"},
+	{ID: "history", Title: "历史", Kind: "grid"},
+	{ID: "mine", Title: "我的", Kind: "mine"},
+}
+
+// dyHiddenChannels is hidden as dyChannels IDs, once each, in their order. It
+// fails on an ID dyChannels lacks or on hiding them all (#753).
+func dyHiddenChannels(hidden []string) ([]string, error) {
+	var out []string
+	for _, ch := range dyChannels {
+		if slices.Contains(hidden, ch.ID) {
+			out = append(out, ch.ID)
+		}
+	}
+	var err error
+	for _, id := range hidden {
+		if !slices.ContainsFunc(dyChannels, func(ch ChannelTab) bool { return ch.ID == id }) {
+			err = errBadRequest("未知抖音栏目：" + id)
+			break
+		}
+	}
+	if len(out) == len(dyChannels) {
+		out = out[1:]
+		if err == nil {
+			err = errBadRequest("至少保留一个抖音栏目")
+		}
+	}
+	return out, err
+}
+
 // Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
 const (
 	VideoScaleFitCenter   = "fit_center"

@@ -17,7 +17,7 @@ import (
 
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
-	"douyin/internal/tiktok"
+	"douyin/internal/subutil"
 )
 
 const (
@@ -1151,7 +1151,7 @@ func (c *Client) tryFetchSubtitleURL(ctx context.Context, baseURL, ua string) []
 				return cues
 			}
 		} else {
-			vttCues := tiktok.ParseWebVTT(string(body))
+			vttCues := subutil.ParseWebVTT(string(body))
 			if len(vttCues) > 0 {
 				out := make([]SubtitleCue, len(vttCues))
 				for i, vc := range vttCues {

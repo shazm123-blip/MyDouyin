@@ -43,10 +43,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.decorView.setBackgroundColor(Color.BLACK)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WatchNextManager.parseDeepLink(intent)?.let(vm::openWatchNext)
         setContent {
-            val keepScreenOn = shouldKeepScreenOn(vm.sleepTimer.state)
+            val keepScreenOn = !vm.sleepTimer.isExpired &&
+                isPlayerRemoteState(vm.remote) &&
+                (vm.playback.isPlaying || vm.playback.buffering)
             LaunchedEffect(keepScreenOn) {
                 if (keepScreenOn) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

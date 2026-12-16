@@ -169,7 +169,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     val isTv = LocalIsTv.current
     val remote = vm.remote
     val base = baseOf(remote)
-    val sleepExpired = vm.sleepTimer.state.isExpired
+    val sleepExpired = vm.sleepTimer.isExpired
     val holder = rememberSaveableStateHolder()
     val railFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }

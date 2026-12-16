@@ -315,6 +315,9 @@ func (p *pluginMode) Trim() {
 	p.mu.Lock()
 	clear(p.activePlays)
 	p.mu.Unlock()
+	if tr, ok := p.inst.(interface{ Trim() }); ok {
+		tr.Trim()
+	}
 }
 
 func (p *pluginMode) Close() {

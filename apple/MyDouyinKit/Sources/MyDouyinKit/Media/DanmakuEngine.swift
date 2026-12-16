@@ -13,15 +13,19 @@ public struct ActiveDanmakuFrame: Sendable, Hashable {
 /// Allocates zero view nodes and computes active visible items purely from `(currentTime, preferences)`.
 public struct DanmakuEngine: Sendable {
     public private(set) var items: [CoreDanmakuItem] = []
+    private var parsedColors: [UInt32] = []
 
     public init(items: [CoreDanmakuItem] = []) {
-        self.items = items.sorted { $0.timeSec < $1.timeSec }
+        let sorted = items.sorted { $0.timeSec < $1.timeSec }
+        self.items = sorted
+        self.parsedColors = sorted.map { Self.parseColorHex($0.color) }
     }
 
     public mutating func append(_ newItems: [CoreDanmakuItem]) {
         guard !newItems.isEmpty else { return }
         items.append(contentsOf: newItems)
         items.sort { $0.timeSec < $1.timeSec }
+        parsedColors = items.map { Self.parseColorHex($0.color) }
     }
 
     public func activeFrames(at timeSec: Double, prefs: DanmakuPreferences, maxLanes: Int) -> [ActiveDanmakuFrame] {
@@ -50,7 +54,7 @@ public struct DanmakuEngine: Sendable {
             if item.timeSec > timeSec { break }
             let isPinned = item.mode == 4 || item.mode == 5
             if prefs.blockTopBottom && isPinned { continue }
-            let color = parseColorHex(item.color)
+            let color = parsedColors[idx]
             if prefs.blockColored && color != 0xFFFFFF { continue }
 
             let elapsed = timeSec - item.timeSec
@@ -82,7 +86,7 @@ public struct DanmakuEngine: Sendable {
         return frames
     }
 
-    private func parseColorHex(_ raw: String) -> UInt32 {
+    private static func parseColorHex(_ raw: String) -> UInt32 {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
         guard !trimmed.isEmpty, let value = UInt32(trimmed, radix: 16) else { return 0xFFFFFF }
         return value & 0xFFFFFF

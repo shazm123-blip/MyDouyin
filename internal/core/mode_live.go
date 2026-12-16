@@ -1,3 +1,5 @@
+//go:build !applecore && !tvcore
+
 package core
 
 import (

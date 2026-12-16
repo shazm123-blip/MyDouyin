@@ -41,14 +41,21 @@ public actor OfflineBookCache {
         return try? CoreJSON.decoder().decode(CoreReadChapter.self, from: data)
     }
 
-    public func saveChapter(_ chapter: CoreReadChapter, author: String = "", cover: String = "") {
+    public func saveChapter(_ chapter: CoreReadChapter, author: String = "", cover: String = "", deferMeta: Bool = false) {
         guard !chapter.bookId.isEmpty, !chapter.itemId.isEmpty else { return }
         let dir = bookDirectory(bookId: chapter.bookId)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let data = try? CoreJSON.encoder().encode(chapter) {
             try? data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
         }
-        updateMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: chapter.total)
+        if !deferMeta {
+            updateMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: chapter.total)
+        }
+    }
+
+    public func refreshMeta(bookId: String, title: String = "", author: String = "", cover: String = "", totalChapters: Int = 0) {
+        guard !bookId.isEmpty else { return }
+        updateMeta(bookId: bookId, title: title, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: totalChapters)
     }
 
     public func cachedItemIDs(bookId: String) -> Set<String> {

@@ -1001,6 +1001,7 @@ class AppViewModel internal constructor(
             webdav = view
             if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return@launch
             runCatching { c.webdavRestore() }.onSuccess {
+                webDavDirty = false
                 refreshHistory()
                 refreshAuth()
                 loadModes()
@@ -1009,10 +1010,13 @@ class AppViewModel internal constructor(
     }
 
     private fun silentWebDavPush() {
+        if (!webDavDirty) return
         val c = client ?: return
         val view = webdav
         if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return
-        viewModelScope.launch { runCatching { c.webdavUpload() } }
+        viewModelScope.launch {
+            runCatching { c.webdavUpload() }.onSuccess { webDavDirty = false }
+        }
     }
 
     val playback = PlaybackController(
@@ -1047,6 +1051,9 @@ class AppViewModel internal constructor(
     private val pendingDislikes = mutableSetOf<String>()
     private val prefetched = LinkedHashMap<String, PlaySession>()
     private val prefetchInFlight = mutableMapOf<String, Deferred<PlaySession>>()
+    private val feedAccessOrder = ArrayDeque<String>()
+    private var webDavDirty = false
+    private var authInitialized = false
     var comments by mutableStateOf<CommentsState?>(null)
         private set
     private var commentsJob: Job? = null
@@ -1140,18 +1147,23 @@ class AppViewModel internal constructor(
                 is CoreStart.Ready -> {
                     val c = CoreClient(r.endpoint)
                     client = c
+                    imageLoader?.shutdown()
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
                     bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
                     core = CoreUi.Ready
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
-                    settings = runCatching { c.settings() }.getOrDefault(TvSettings())
-                    bridge?.setLocalT3(settings.tvboxLocalT3)
-                    loadModes()
+                    val settingsDeferred = async { runCatching { c.settings() }.getOrDefault(TvSettings()) }
+                    val modesJob = launch { loadModes() }
                     page = Page.HUB
                     refreshHistory()
+                    settings = settingsDeferred.await()
+                    bridge?.setLocalT3(settings.tvboxLocalT3)
+                    modesJob.join()
                     silentWebDavPull()
-                    refreshRemoteUrl()
+                    if (r.endpoint.remoteWebUrl.isBlank() || r.endpoint.remoteWebUrl.contains("127.0.0.1") || r.endpoint.remoteWebUrl.contains("localhost")) {
+                        refreshRemoteUrl()
+                    }
                     pendingWatchNext?.let { openWatchNext(it) }
                 }
             }
@@ -1381,6 +1393,7 @@ class AppViewModel internal constructor(
                 if (page == Page.COMPANION) viewModelScope.launch { refreshCompanion() }
             }
             is CoreEvent.AuthUpdated -> {
+                webDavDirty = true
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
                 if (login?.mode == event.mode && event.signedIn) closeLogin()
@@ -1640,11 +1653,27 @@ class AppViewModel internal constructor(
         val pending = FeedState(Load.Loading, filter)
         if (feeds[key] == pending) return
         feeds[key] = pending
+        touchFeedLru(key)
         viewModelScope.launch {
             val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
                 feeds[key] = FeedState(r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }), filter)
             }
+        }
+    }
+
+    private fun touchFeedLru(key: String) {
+        feedAccessOrder.remove(key)
+        feedAccessOrder.addLast(key)
+        if (feeds.size <= MAX_CACHED_FEEDS) return
+        val activeKey = channelId?.let { feedKey(mode, it) }
+        val playingKey = playbackQueue?.feedKey
+        val iter = feedAccessOrder.iterator()
+        while (feeds.size > MAX_CACHED_FEEDS && iter.hasNext()) {
+            val candidate = iter.next()
+            if (candidate == key || candidate == activeKey || candidate == playingKey) continue
+            feeds.remove(candidate)
+            iter.remove()
         }
     }
 
@@ -3572,7 +3601,11 @@ class AppViewModel internal constructor(
 
     private suspend fun refreshAuth() {
         val c = client ?: return
-        runCatching { c.authStatus() }.onSuccess { auth = it }
+        runCatching { c.authStatus() }.onSuccess {
+            if (authInitialized && it != auth) webDavDirty = true
+            authInitialized = true
+            auth = it
+        }
     }
 
     fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
@@ -3833,9 +3866,10 @@ class AppViewModel internal constructor(
                 webdav = c.saveWebDav(patch)
                 when (action) {
                     "test" -> c.webdavTest().let { "WebDAV 连接正常" }
-                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）"
+                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）".also { webDavDirty = false }
                     else -> {
                         val n = c.webdavRestore().logins
+                        webDavDirty = false
                         refreshAuth()
                         loadModes()
                         invalidateAllModes()
@@ -4246,7 +4280,10 @@ class AppViewModel internal constructor(
     }
 
     fun trimMemory(level: Int) {
-        CoreRuntime.trimMemory(level)
+        viewModelScope.launch(Dispatchers.IO) { CoreRuntime.trimMemory(level) }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            bridge?.releaseSpiderNow()
+        }
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()
         when (plan.imageCache) {
@@ -4263,7 +4300,10 @@ class AppViewModel internal constructor(
                 playingFeedKey = playbackQueue?.feedKey,
                 evictInactiveChannels = plan.evictInactiveChannels,
             )
-            evict.forEach(feeds::remove)
+            evict.forEach { k ->
+                feeds.remove(k)
+                feedAccessOrder.remove(k)
+            }
         }
     }
 
@@ -4271,12 +4311,15 @@ class AppViewModel internal constructor(
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()
+        imageLoader?.shutdown()
+        imageLoader = null
         bridge?.stop()
         CoreRuntime.stop()
     }
 
     companion object {
         internal const val HONGGUO_CLOUD_SYNC_DEBOUNCE_MS = 45_000L
+        private const val MAX_CACHED_FEEDS = 16
     }
 }
 

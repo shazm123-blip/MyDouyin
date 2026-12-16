@@ -217,6 +217,8 @@ fun HeroBackdrop(vm: AppViewModel) {
                 Modifier.fillMaxWidth(0.68f).fillMaxHeight(0.62f).align(Alignment.TopEnd),
                 alpha = if (TvColors.isDark) 0.55f else 0.28f,
                 alignment = Alignment.TopCenter,
+                maxDecodeWidthPx = 1280,
+                maxDecodeHeightPx = 720,
             )
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.25f to ground, 0.6f to ground.copy(alpha = 0.6f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.62f to ground)))

@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"douyin/internal/companion"
-	"douyin/internal/dy"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/plugin"
@@ -58,8 +57,6 @@ type WebResult struct {
 	Value   []byte
 	Cookies []webCookie
 }
-
-type webCookie = dy.Cookie
 
 // YTPrepare asks for YouTube's playback signing: with ServerABRURL and
 // PlayerJSURL the n parameter solved, with VideoID a poToken minted, with

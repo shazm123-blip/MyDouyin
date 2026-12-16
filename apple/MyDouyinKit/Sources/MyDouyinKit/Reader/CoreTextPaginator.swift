@@ -90,6 +90,7 @@ public enum CoreTextPaginator {
 
         var pages: [ReaderPageSlice] = []
         var cursor = 0
+        var paraCursor = 0
         var guardIterations = 0
         while cursor < fullText.length && guardIterations < 2000 {
             guardIterations += 1
@@ -98,9 +99,25 @@ public enum CoreTextPaginator {
             guard visible.length > 0 else { break }
 
             let nsRange = NSRange(location: visible.location, length: visible.length)
+            let pageEnd = visible.location + visible.length
             let sliceText = nsFull.substring(with: nsRange).trimmingCharacters(in: .newlines)
-            let hitIndices = paragraphRanges.compactMap { entry -> Int? in
-                NSIntersectionRange(entry.range, nsRange).length > 0 ? entry.index : nil
+            while paraCursor < paragraphRanges.count {
+                let r = paragraphRanges[paraCursor].range
+                if r.location + r.length <= visible.location {
+                    paraCursor += 1
+                } else {
+                    break
+                }
+            }
+            var hitIndices: [Int] = []
+            var scan = paraCursor
+            while scan < paragraphRanges.count {
+                let entry = paragraphRanges[scan]
+                if entry.range.location >= pageEnd { break }
+                if NSIntersectionRange(entry.range, nsRange).length > 0 {
+                    hitIndices.append(entry.index)
+                }
+                scan += 1
             }
             pages.append(ReaderPageSlice(
                 id: pages.count,

@@ -33,7 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -620,12 +620,13 @@ var localProxy = &streamProxy{
 	client: &http.Client{
 		Transport: &http.Transport{
 			Proxy: func(r *http.Request) (*url.URL, error) {
-				return httpproxy.FromEnvironment().ProxyFunc()(r.URL)
+				return netproxy.EnvProxy(r.URL)
 			},
 			DialContext: (&net.Dialer{
 				Timeout:   15 * time.Second,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
+			ForceAttemptHTTP2: true,
 			TLSClientConfig: &tls.Config{
 				CipherSuites: mediaCipherSuites(),
 			},
@@ -3092,6 +3093,7 @@ func (p *streamProxy) serveVODCached(
 	}
 	streamAndCache := func(src io.Reader, pos *int64, limitEnd int64, counter *int64) bool {
 		fl, canFlush := w.(http.Flusher)
+		flushedFirst := false
 		for *pos <= limitEnd {
 			want := min(int64(len(buf)), limitEnd-*pos+1)
 			n, err := src.Read(buf[:want])
@@ -3102,16 +3104,23 @@ func (p *streamProxy) serveVODCached(
 				if _, werr := out.Write(chunk); werr != nil {
 					return false
 				}
-				if canFlush {
+				if canFlush && !flushedFirst {
 					fl.Flush()
+					flushedFirst = true
 				}
 				*pos += int64(n)
 				*counter += int64(n)
 			}
 			if err != nil {
 				// A body may hand back its last bytes with io.EOF.
+				if canFlush && flushedFirst {
+					fl.Flush()
+				}
 				return *pos > limitEnd
 			}
+		}
+		if canFlush && flushedFirst {
+			fl.Flush()
 		}
 		return true
 	}
