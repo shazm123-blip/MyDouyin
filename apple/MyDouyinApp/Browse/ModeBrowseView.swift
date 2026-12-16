@@ -1,0 +1,205 @@
+import MyDouyinKit
+import SwiftUI
+
+public struct ModeBrowseView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    public let mode: AppleMode
+    public let onOpenDetail: (CoreMediaCard) -> Void
+    public var onOpenNewWindow: ((CoreMediaCard) -> Void)? = nil
+
+    public init(
+        mode: AppleMode,
+        onOpenDetail: @escaping (CoreMediaCard) -> Void,
+        onOpenNewWindow: ((CoreMediaCard) -> Void)? = nil
+    ) {
+        self.mode = mode
+        self.onOpenDetail = onOpenDetail
+        self.onOpenNewWindow = onOpenNewWindow
+    }
+
+    private var channels: [CoreChannelTab] {
+        store.channelsByMode[mode] ?? []
+    }
+
+    private var activeChannelID: String {
+        store.activeChannelByMode[mode] ?? channels.first?.id ?? ""
+    }
+
+    private var feedKey: String {
+        store.feedKey(mode: mode, channel: activeChannelID)
+    }
+
+    private var currentFeed: CoreFeedPage? {
+        store.feedByModeChannel[feedKey]
+    }
+
+    private var isLoading: Bool {
+        store.loadingFeedKeys.contains(feedKey)
+    }
+
+    private var minCardWidth: CGFloat {
+        switch mode {
+        case .bili, .youtube: 244
+        case .hongguo, .fanqie: 128
+        case .ximalaya: 148
+        }
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if !channels.isEmpty {
+                channelBar
+                Divider()
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let page = currentFeed {
+                        if !page.shelves.isEmpty {
+                            ForEach(page.shelves) { shelf in
+                                shelfSection(shelf)
+                            }
+                        }
+
+                        if !page.items.isEmpty {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16)], spacing: 20) {
+                                ForEach(page.items, id: \.stableKey) { card in
+                                    MediaCardView(
+                                        card: card,
+                                        onSelect: { onOpenDetail(card) },
+                                        onPlayDirect: {
+                                            Task { await store.openCardForPlayback(card) }
+                                        },
+                                        onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
+                                    )
+                                }
+                            }
+
+                            if page.hasMore {
+                                HStack {
+                                    Spacer()
+                                    if isLoading {
+                                        ProgressView()
+                                    } else {
+                                        Button("加载更多") {
+                                            Task { await store.loadMoreFeed(mode: mode, channel: activeChannelID) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .clipShape(Capsule())
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.vertical, 12)
+                            }
+                        }
+
+                        if page.shelves.isEmpty && page.items.isEmpty && !isLoading {
+                            ContentUnavailableView(
+                                "暂无内容",
+                                systemImage: mode.sfSymbol,
+                                description: Text("下拉或点击刷新重新获取 \(mode.displayName) 内容")
+                            )
+                            .padding(.top, 60)
+                        }
+                    } else if isLoading {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("正在加载 \(mode.displayName)…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 90)
+                    } else {
+                        ContentUnavailableView(
+                            mode.displayName,
+                            systemImage: mode.sfSymbol,
+                            description: Text("正在准备频道列表…")
+                        )
+                        .padding(.top, 80)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+            }
+            .refreshable {
+                await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true)
+            }
+        }
+        .background(Color.appCanvasPrimary)
+        .navigationTitle(mode.displayName)
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    Task { await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true) }
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+        .task(id: "\(mode.rawValue)-\(store.client != nil)") {
+            await store.ensureChannelsLoaded(for: mode)
+        }
+    }
+
+    private var channelBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(channels) { ch in
+                    let active = ch.id == activeChannelID
+                    Button {
+                        Task { await store.selectChannel(mode: mode, channelID: ch.id) }
+                    } label: {
+                        Text(ch.title)
+                            .font(.subheadline.weight(active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.white : Color.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(
+                                active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+        }
+        .background(Color.appCanvasPrimary)
+    }
+
+    private func shelfSection(_ shelf: CoreShelf) -> some View {
+        let ratio: Double = switch shelf.aspect {
+        case "16:9": 16.0 / 9.0
+        case "2:3": 2.0 / 3.0
+        case "1:1": 1.0
+        default: mode.defaultAspectRatio
+        }
+        let cardWidth: CGFloat = ratio >= 1.3 ? 248 : (ratio == 1.0 ? 156 : 136)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(shelf.title)
+                .font(.title3.weight(.semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(shelf.items, id: \.stableKey) { card in
+                        MediaCardView(
+                            card: card,
+                            aspectRatio: ratio,
+                            onSelect: { onOpenDetail(card) },
+                            onPlayDirect: {
+                                Task { await store.openCardForPlayback(card) }
+                            },
+                            onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
+                        )
+                        .frame(width: cardWidth)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+}

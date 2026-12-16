@@ -1,0 +1,226 @@
+#if os(iOS)
+import MyDouyinKit
+import SwiftUI
+
+/// Adaptive iPadOS 18+ & iOS 18+ shell:
+/// - iPadOS Regular: `TabView` with `.tabViewStyle(.sidebarAdaptable)` (top floating Tab Bar <-> full 5-platform Sidebar)
+/// - iPhone / iPad Compact Split View: strict 5-tab bar (继续 / 影视 / 阅读 / 听书 / 搜索, ZERO `More` overflow!)
+/// - Floating cross-mode `MiniAudioBar` when Ximalaya or Fanqie TTS is active.
+public struct IPadShellView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var selectedTab: MobileTab = .home
+    @State private var selectedVideoSubMode: AppleMode = .bili
+    @State private var homePath: [CoreMediaCard] = []
+    @State private var videoHubPath: [CoreMediaCard] = []
+    @State private var showSettingsSheet = false
+    @State private var showDownloadsSheet = false
+
+    private enum MobileTab: Hashable {
+        case home
+        case videoHub
+        case mode(AppleMode)
+        case downloads
+        case search
+    }
+
+    public init() {}
+
+    public var body: some View {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $selectedTab) {
+                Tab("继续", systemImage: "play.house.fill", value: MobileTab.home) {
+                    NavigationStack(path: $homePath) {
+                        HubHomeView(
+                            onSelectMode: { mode in
+                                if sizeClass == .compact && mode.isVideoMode {
+                                    selectedVideoSubMode = mode
+                                    selectedTab = .videoHub
+                                } else {
+                                    selectedTab = .mode(mode)
+                                }
+                            },
+                            onOpenDetail: { card in homePath.append(card) },
+                            onOpenDownloads: { showDownloadsSheet = true },
+                            onOpenSettings: { showSettingsSheet = true }
+                        )
+                        .navigationDestination(for: CoreMediaCard.self) { card in
+                            MediaDetailView(card: card) { related in
+                                homePath.append(related)
+                            }
+                        }
+                        .toolbar {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                Button {
+                                    showDownloadsSheet = true
+                                } label: {
+                                    Image(systemName: "arrow.down.circle")
+                                }
+                                Button {
+                                    showSettingsSheet = true
+                                } label: {
+                                    Image(systemName: "gearshape")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Tab("影视", systemImage: "play.tv.fill", value: MobileTab.videoHub) {
+                    NavigationStack(path: $videoHubPath) {
+                        VStack(spacing: 0) {
+                            Picker("视频平台", selection: $selectedVideoSubMode) {
+                                Text("哔哩哔哩").tag(AppleMode.bili)
+                                Text("YouTube").tag(AppleMode.youtube)
+                                Text("红果短剧").tag(AppleMode.hongguo)
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+
+                            ModeBrowseView(mode: selectedVideoSubMode, onOpenDetail: { card in
+                                videoHubPath.append(card)
+                            })
+                        }
+                        .navigationDestination(for: CoreMediaCard.self) { card in
+                            MediaDetailView(card: card) { related in
+                                videoHubPath.append(related)
+                            }
+                        }
+                    }
+                }
+
+                Tab("阅读", systemImage: "book.closed.fill", value: MobileTab.mode(.fanqie)) {
+                    ModeNavigationContainer(mode: .fanqie)
+                }
+
+                Tab("听书", systemImage: "headphones", value: MobileTab.mode(.ximalaya)) {
+                    ModeNavigationContainer(mode: .ximalaya)
+                }
+
+                Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search, role: .search) {
+                    SearchNavigationContainer()
+                }
+
+                // Sidebar-only expanded platform & library sections on iPadOS Regular
+                // (omitted in compact iPhone width to strictly guarantee 5 tabs and zero `More` overflow).
+                if sizeClass != .compact {
+                    TabSection("平台") {
+                        Tab("哔哩哔哩", systemImage: AppleMode.bili.sfSymbol, value: MobileTab.mode(.bili)) {
+                            ModeNavigationContainer(mode: .bili)
+                        }
+                        Tab("YouTube", systemImage: AppleMode.youtube.sfSymbol, value: MobileTab.mode(.youtube)) {
+                            ModeNavigationContainer(mode: .youtube)
+                        }
+                        Tab("红果短剧", systemImage: AppleMode.hongguo.sfSymbol, value: MobileTab.mode(.hongguo)) {
+                            ModeNavigationContainer(mode: .hongguo)
+                        }
+                    }
+                    .defaultVisibility(.hidden, for: .tabBar)
+
+                    TabSection("媒体库") {
+                        Tab("离线缓存", systemImage: "arrow.down.circle.fill", value: MobileTab.downloads) {
+                            NavigationStack { DownloadsView() }
+                        }
+                    }
+                    .defaultVisibility(.hidden, for: .tabBar)
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+
+            VStack(spacing: 4) {
+                MiniAudioBar {
+                    store.activeAudioExpanded = true
+                }
+                .padding(.bottom, sizeClass == .compact ? 54 : 8)
+
+                ToastOverlay(message: store.toastMessage)
+            }
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            NavigationStack {
+                NativeSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showSettingsSheet = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showDownloadsSheet) {
+            NavigationStack {
+                DownloadsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showDownloadsSheet = false }
+                        }
+                    }
+            }
+        }
+        .onChange(of: store.showDownloadsDestination) { _, open in
+            if open {
+                showDownloadsSheet = true
+                store.showDownloadsDestination = false
+            }
+        }
+        .sheet(isPresented: Bindable(store).activeAudioExpanded) {
+            XimalayaPlayerView {
+                store.activeAudioExpanded = false
+            }
+        }
+        .fullScreenCover(item: Bindable(store).activeVideoSession) { session in
+            if session.appleMode == .hongguo {
+                HongguoSplitPlayerView(session: session) {
+                    Task { await store.closeVideoPlayer() }
+                }
+            } else {
+                VideoPlayerView(session: session) {
+                    Task { await store.closeVideoPlayer() }
+                }
+            }
+        }
+        .fullScreenCover(item: Bindable(store).activeReaderCard) { book in
+            FanqieReaderView(book: book) {
+                store.activeReaderCard = nil
+            }
+        }
+    }
+}
+
+private struct ModeNavigationContainer: View {
+    let mode: AppleMode
+    @State private var path: [CoreMediaCard] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ModeBrowseView(mode: mode) { card in
+                path.append(card)
+            }
+            .navigationDestination(for: CoreMediaCard.self) { card in
+                MediaDetailView(card: card) { related in
+                    path.append(related)
+                }
+            }
+        }
+    }
+}
+
+private struct SearchNavigationContainer: View {
+    @State private var path: [CoreMediaCard] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            GlobalSearchView { card in
+                path.append(card)
+            }
+            .navigationDestination(for: CoreMediaCard.self) { card in
+                MediaDetailView(card: card) { related in
+                    path.append(related)
+                }
+            }
+        }
+    }
+}
+#endif

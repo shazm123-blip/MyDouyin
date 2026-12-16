@@ -1,0 +1,17 @@
+# Go Core xcframework produced by scripts/build-apple-core.sh
+MyDouyinCore.xcframework/
+
+# SwiftPM build & Xcode workspace caches
+MyDouyinKit/.build/
+MyDouyinKit/.swiftpm/
+
+# XcodeGen generated project and plists (source of truth: project.yml)
+MyDouyinApple.xcodeproj/
+MyDouyinApp/App/Info-macOS.plist
+MyDouyinApp/App/Info-iOS.plist
+MyDouyinLiveActivity/Info.plist
+
+# Xcode user state & macOS metadata
+*.xcuserstate
+xcuserdata/
+.DS_Store

@@ -1,0 +1,640 @@
+import MyDouyinKit
+import SwiftUI
+
+/// Apple Books-caliber native Fanqie Novel Reader:
+/// - Zero idle render loop (ProMotion LTPO naturally drops refresh rate when still)
+/// - Full user customization: 4 page-turn modes, 5 paper/OLED themes, 4 fonts, font size, line/paragraph spacing, margins, auto dual-column
+/// - Auto-read (characters/min), inline paragraph comment badge toggle, chapter comments drawer
+/// - Dual-engine TTS (Apple offline `AVSpeechSynthesizer` + OpenAI-compatible `/audio/speech` with fallback)
+/// - Seamless offline reading from `OfflineBookCache`.
+public struct FanqieReaderView: View {
+    @Environment(AppStore.self) private var store
+
+    public let book: CoreMediaCard
+    public let onClose: () -> Void
+
+    @State private var chapter: CoreReadChapter?
+    @State private var toc: [CoreEpisode] = []
+    @State private var pages: [ReaderPageSlice] = []
+    @State private var currentPageIndex: Int = 0
+    @State private var showHUD = false
+    @State private var showTypographySheet = false
+    @State private var showTOCSheet = false
+    @State private var showCommentsSheet = false
+    @State private var chapterComments: [CoreComment] = []
+    @State private var isAutoReading = false
+    @State private var autoReadTask: Task<Void, Never>?
+    @State private var isLoading = true
+    @State private var containerSize: CGSize = .zero
+
+    public init(book: CoreMediaCard, onClose: @escaping () -> Void) {
+        self.book = book
+        self.onClose = onClose
+    }
+
+    private var settings: ReaderSettings { store.preferences.reader }
+    private var theme: ReaderPaperTheme { settings.paperTheme }
+
+    private func isDualColumn(for width: CGFloat) -> Bool {
+        switch settings.columnMode {
+        case .single: false
+        case .dual: width >= 620
+        case .automatic: width >= 820
+        }
+    }
+
+    public var body: some View {
+        GeometryReader { geo in
+            let dual = isDualColumn(for: geo.size.width)
+            ZStack {
+                theme.backgroundColor.ignoresSafeArea()
+
+                if isLoading && chapter == nil {
+                    ProgressView("正在载入章节…")
+                        .tint(theme.textColor)
+                        .foregroundStyle(theme.textColor)
+                } else if let chapter {
+                    if settings.pageTurnMode == .verticalScroll {
+                        verticalScrollReader(chapter: chapter)
+                    } else {
+                        pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
+                    }
+                } else {
+                    ContentUnavailableView("章节加载失败", systemImage: "book.closed")
+                }
+
+                // Minimal persistent footer (chapter + progress)
+                VStack {
+                    Spacer()
+                    HStack {
+                        Text(chapter?.title ?? book.title)
+                            .font(.caption2)
+                            .foregroundStyle(theme.secondaryColor)
+                            .lineLimit(1)
+                        Spacer()
+                        if store.ttsEngine.isSpeaking {
+                            Label(store.ttsEngine.activeEngineLabel, systemImage: "waveform")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.orange)
+                        }
+                        if let ch = chapter, ch.total > 0 {
+                            Text("第 \(ch.index + 1)/\(ch.total) 章")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(theme.secondaryColor)
+                        }
+                    }
+                    .padding(.horizontal, max(20, settings.horizontalMargin))
+                    .padding(.bottom, 10)
+                }
+                .allowsHitTesting(false)
+
+                if showHUD {
+                    readerHUDOverlay
+                        .transition(.opacity)
+                }
+            }
+            .onChange(of: geo.size, initial: true) { _, newSize in
+                containerSize = newSize
+                repaginate(for: newSize)
+            }
+            .onChange(of: store.preferences.reader) { _, _ in
+                repaginate(for: containerSize)
+            }
+        }
+        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .sheet(isPresented: $showTypographySheet) { typographySheet }
+        .sheet(isPresented: $showTOCSheet) { tocSheet }
+        .sheet(isPresented: $showCommentsSheet) { commentsSheet }
+        .task(id: book.id) {
+            await loadBookAndChapter(itemID: "")
+        }
+        .onDisappear {
+            autoReadTask?.cancel()
+            Task { await persistProgress() }
+        }
+        .focusable()
+        .onKeyPress(.leftArrow) {
+            turnPage(forward: false)
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            turnPage(forward: true)
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            onClose()
+            return .handled
+        }
+    }
+
+    private func pagedReader(chapter: CoreReadChapter, size: CGSize, dualColumn: Bool) -> some View {
+        let step = dualColumn ? 2 : 1
+        let leftIndex = min(currentPageIndex, max(0, pages.count - 1))
+        let rightIndex = leftIndex + 1
+
+        return ZStack {
+            HStack(spacing: 36) {
+                if leftIndex < pages.count {
+                    pageTextView(pages[leftIndex])
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                if dualColumn {
+                    Divider().background(theme.secondaryColor.opacity(0.25))
+                    if rightIndex < pages.count {
+                        pageTextView(pages[rightIndex])
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else {
+                        Spacer().frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .padding(.horizontal, settings.horizontalMargin)
+            .padding(.top, 28)
+            .padding(.bottom, 38)
+            .id("\(chapter.itemId)-\(leftIndex)-\(dualColumn)")
+            .transition(pageTransition)
+
+            // Three-zone tap targets: left (prev), center (HUD), right (next)
+            HStack(spacing: 0) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { turnPage(forward: false, step: step) }
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
+                    }
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { turnPage(forward: true, step: step) }
+            }
+        }
+    }
+
+    private func verticalScrollReader(chapter: CoreReadChapter) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                Text(chapter.title)
+                    .font(readerFont(size: settings.fontSize + 5, weight: .bold))
+                    .foregroundStyle(theme.textColor)
+                    .padding(.bottom, 8)
+
+                ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { idx, para in
+                    let speakingThis = store.ttsEngine.isSpeaking && store.ttsEngine.currentParagraphIndex == idx
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("　　\(para)")
+                            .font(readerFont(size: settings.fontSize, weight: .regular))
+                            .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
+                            .foregroundStyle(speakingThis ? Color.orange : theme.textColor)
+                        if settings.showParagraphCommentBadges {
+                            Button {
+                                showCommentsSheet = true
+                            } label: {
+                                Image(systemName: "text.bubble")
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.secondaryColor.opacity(0.65))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(spacing: 14) {
+                    if !chapter.prevId.isEmpty {
+                        Button("上一章") { Task { await loadChapter(itemID: chapter.prevId) } }
+                            .buttonStyle(.bordered)
+                    }
+                    Spacer()
+                    Button("本章评论") { showCommentsSheet = true }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                    if !chapter.nextId.isEmpty {
+                        Button("下一章") { Task { await loadChapter(itemID: chapter.nextId) } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .padding(.top, 28)
+                .padding(.bottom, 60)
+            }
+            .padding(.horizontal, settings.horizontalMargin)
+            .padding(.top, 28)
+        }
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
+        }
+    }
+
+    private func pageTextView(_ slice: ReaderPageSlice) -> some View {
+        Text(slice.text)
+            .font(readerFont(size: settings.fontSize, weight: .regular))
+            .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
+            .foregroundStyle(theme.textColor)
+            .multilineTextAlignment(.leading)
+    }
+
+    private var pageTransition: AnyTransition {
+        switch settings.pageTurnMode {
+        case .instant, .verticalScroll: .identity
+        case .slide: .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
+        case .cover: .move(edge: .trailing)
+        }
+    }
+
+    private var readerHUDOverlay: some View {
+        VStack {
+            // Top bar
+            HStack(spacing: 12) {
+                Button {
+                    onClose()
+                } label: {
+                    Label("返回", systemImage: "chevron.backward")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .clipShape(Capsule())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if let ch = chapter {
+                        Text(ch.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    store.preferences.reader.showParagraphCommentBadges.toggle()
+                } label: {
+                    Label(settings.showParagraphCommentBadges ? "段评开" : "段评隐", systemImage: settings.showParagraphCommentBadges ? "text.bubble.fill" : "text.bubble")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .clipShape(Capsule())
+
+                Button {
+                    showCommentsSheet = true
+                } label: {
+                    Label("章评", systemImage: "bubble.left.and.bubble.right")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .clipShape(Capsule())
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.regularMaterial)
+
+            Spacer()
+
+            // Bottom reader toolbar
+            VStack(spacing: 12) {
+                if let ch = chapter {
+                    HStack {
+                        Button("上一章") { Task { await loadChapter(itemID: ch.prevId) } }
+                            .disabled(ch.prevId.isEmpty)
+                        Spacer()
+                        Text("第 \(ch.index + 1) / \(max(ch.total, 1)) 章")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("下一章") { Task { await loadChapter(itemID: ch.nextId) } }
+                            .disabled(ch.nextId.isEmpty)
+                    }
+                }
+
+                HStack(spacing: 18) {
+                    Button { showTOCSheet = true } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: "list.bullet")
+                            Text("目录").font(.caption2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button { toggleTTS() } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: store.ttsEngine.isSpeaking ? "stop.circle.fill" : "headphones")
+                                .foregroundStyle(store.ttsEngine.isSpeaking ? .orange : .primary)
+                            Text(store.ttsEngine.isSpeaking ? "停听书" : "双引擎听书").font(.caption2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button { toggleAutoRead() } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
+                                .foregroundStyle(isAutoReading ? Color.accentColor : .primary)
+                            Text(isAutoReading ? "停自动翻" : "自动阅读").font(.caption2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button { showTypographySheet = true } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: "textformat.size")
+                            Text("排版与主题").font(.caption2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(.regularMaterial)
+        }
+    }
+
+    private var typographySheet: some View {
+        NavigationStack {
+            Form {
+                Section("纸张与 OLED 主题") {
+                    HStack(spacing: 10) {
+                        ForEach(ReaderPaperTheme.allCases) { item in
+                            Button {
+                                store.preferences.reader.paperTheme = item
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Circle()
+                                        .fill(item.backgroundColor)
+                                        .frame(width: 34, height: 34)
+                                        .overlay(
+                                            Circle().strokeBorder(
+                                                settings.paperTheme == item ? Color.accentColor : Color.primary.opacity(0.2),
+                                                lineWidth: settings.paperTheme == item ? 2.5 : 1
+                                            )
+                                        )
+                                    Text(item.displayName)
+                                        .font(.caption2)
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("翻页与分栏") {
+                    Picker("翻页方式", selection: Binding(
+                        get: { store.preferences.reader.pageTurnMode },
+                        set: { store.preferences.reader.pageTurnMode = $0 }
+                    )) {
+                        ForEach(ReaderPageTurnMode.allCases) { m in Text(m.displayName).tag(m) }
+                    }
+                    Picker("大屏分栏（iPad / Mac）", selection: Binding(
+                        get: { store.preferences.reader.columnMode },
+                        set: { store.preferences.reader.columnMode = $0 }
+                    )) {
+                        ForEach(ReaderColumnMode.allCases) { c in Text(c.displayName).tag(c) }
+                    }
+                }
+
+                Section("字体、字号与间距") {
+                    Picker("正文字体", selection: Binding(
+                        get: { store.preferences.reader.fontFamily },
+                        set: { store.preferences.reader.fontFamily = $0 }
+                    )) {
+                        ForEach(ReaderFontFamily.allCases) { f in Text(f.displayName).tag(f) }
+                    }
+                    Stepper("字号：\(Int(settings.fontSize)) pt", value: Binding(
+                        get: { store.preferences.reader.fontSize },
+                        set: { store.preferences.reader.fontSize = $0 }
+                    ), in: 14...32, step: 1)
+                    Slider(value: Binding(
+                        get: { store.preferences.reader.lineSpacingMultiplier },
+                        set: { store.preferences.reader.lineSpacingMultiplier = $0 }
+                    ), in: 1.2...2.2, step: 0.05) {
+                        Text("行距 \(String(format: "%.2fx", settings.lineSpacingMultiplier))")
+                    }
+                    Stepper("段距：\(Int(settings.paragraphSpacing)) pt", value: Binding(
+                        get: { store.preferences.reader.paragraphSpacing },
+                        set: { store.preferences.reader.paragraphSpacing = $0 }
+                    ), in: 4...28, step: 2)
+                    Stepper("左右边距：\(Int(settings.horizontalMargin)) pt", value: Binding(
+                        get: { store.preferences.reader.horizontalMargin },
+                        set: { store.preferences.reader.horizontalMargin = $0 }
+                    ), in: 12...48, step: 4)
+                }
+
+                Section("自动阅读与双引擎听书") {
+                    Stepper("自动翻页速度：\(settings.autoReadCPM) 字/分", value: Binding(
+                        get: { store.preferences.reader.autoReadCPM },
+                        set: { store.preferences.reader.autoReadCPM = $0 }
+                    ), in: 200...900, step: 30)
+
+                    Picker("听书引擎", selection: Binding(
+                        get: { store.preferences.reader.ttsEngine },
+                        set: { store.preferences.reader.ttsEngine = $0 }
+                    )) {
+                        ForEach(ReaderTTSEngine.allCases) { e in Text(e.displayName).tag(e) }
+                    }
+
+                    Toggle("显示行尾段评气泡", isOn: Binding(
+                        get: { store.preferences.reader.showParagraphCommentBadges },
+                        set: { store.preferences.reader.showParagraphCommentBadges = $0 }
+                    ))
+                }
+            }
+            .navigationTitle("阅读排版与听书设置")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showTypographySheet = false }
+                }
+            }
+        }
+        .frame(minWidth: 420, minHeight: 520)
+    }
+
+    private var tocSheet: some View {
+        NavigationStack {
+            List(toc) { ep in
+                Button {
+                    showTOCSheet = false
+                    Task { await loadChapter(itemID: ep.id) }
+                } label: {
+                    HStack {
+                        Text(ep.title)
+                            .fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
+                            .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                        Spacer()
+                    }
+                }
+            }
+            .navigationTitle("目录（共 \(toc.count) 章）")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { showTOCSheet = false }
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 480)
+    }
+
+    private var commentsSheet: some View {
+        NavigationStack {
+            Group {
+                if chapterComments.isEmpty {
+                    ContentUnavailableView("暂无章评/段评", systemImage: "text.bubble")
+                } else {
+                    List(chapterComments) { c in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(c.author).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text(c.timeText).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(c.text).font(.body)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("章节与段落评论")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { showCommentsSheet = false }
+                }
+            }
+        }
+        .frame(minWidth: 400, minHeight: 460)
+    }
+
+    private func readerFont(size: Double, weight: Font.Weight) -> Font {
+        switch settings.fontFamily {
+        case .systemSans: .system(size: size, weight: weight, design: .default)
+        case .serif: .system(size: size, weight: weight, design: .serif)
+        case .rounded: .system(size: size, weight: weight, design: .rounded)
+        case .kaiti: .custom("STKaiti", size: size)
+        }
+    }
+
+    private func repaginate(for size: CGSize) {
+        guard let chapter, size.width >= 100, size.height >= 160 else { return }
+        let dual = isDualColumn(for: size.width)
+        let horizontalPad = settings.horizontalMargin * 2 + (dual ? 37 : 0)
+        let colWidth = dual ? (size.width - horizontalPad) / 2.0 : (size.width - horizontalPad)
+        let colHeight = max(120, size.height - 80)
+
+        pages = CoreTextPaginator.paginate(
+            chapterTitle: chapter.title,
+            paragraphs: chapter.paragraphs,
+            pageSize: CGSize(width: colWidth, height: colHeight),
+            fontSize: settings.fontSize,
+            lineSpacingMultiplier: settings.lineSpacingMultiplier,
+            paragraphSpacing: settings.paragraphSpacing
+        )
+        currentPageIndex = min(currentPageIndex, max(0, pages.count - 1))
+    }
+
+    private func turnPage(forward: Bool, step: Int = 1) {
+        guard let chapter else { return }
+        let anim: Animation? = settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
+        withAnimation(anim) {
+            if forward {
+                if currentPageIndex + step < pages.count {
+                    currentPageIndex += step
+                } else if !chapter.nextId.isEmpty {
+                    Task { await loadChapter(itemID: chapter.nextId) }
+                }
+            } else {
+                if currentPageIndex - step >= 0 {
+                    currentPageIndex -= step
+                } else if !chapter.prevId.isEmpty {
+                    Task { await loadChapter(itemID: chapter.prevId) }
+                }
+            }
+        }
+    }
+
+    private func toggleAutoRead() {
+        isAutoReading.toggle()
+        autoReadTask?.cancel()
+        autoReadTask = nil
+        guard isAutoReading else { return }
+        autoReadTask = Task { @MainActor in
+            while isAutoReading && !Task.isCancelled {
+                let chars = pages.indices.contains(currentPageIndex) ? max(80, pages[currentPageIndex].text.count) : 200
+                let cpm = max(150, Double(settings.autoReadCPM))
+                let seconds = max(3.0, (Double(chars) / cpm) * 60.0)
+                try? await Task.sleep(for: .seconds(seconds))
+                guard isAutoReading && !Task.isCancelled else { break }
+                turnPage(forward: true, step: isDualColumn(for: containerSize.width) ? 2 : 1)
+            }
+        }
+    }
+
+    private func toggleTTS() {
+        if store.ttsEngine.isSpeaking {
+            store.ttsEngine.stop()
+            return
+        }
+        guard let chapter else { return }
+        let startPara = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        store.audioEngine.pause()
+        store.ttsEngine.onChapterFinished = { [weak store] in
+            guard let store, !chapter.nextId.isEmpty else { return }
+            Task {
+                await loadChapter(itemID: chapter.nextId)
+                if let next = self.chapter {
+                    store.ttsEngine.start(paragraphs: next.paragraphs, fromParagraph: 0, settings: store.preferences.reader)
+                }
+            }
+        }
+        store.ttsEngine.start(paragraphs: chapter.paragraphs, fromParagraph: startPara, settings: settings)
+    }
+
+    private func loadBookAndChapter(itemID: String) async {
+        if let client = store.client, let det = try? await client.detail(card: book) {
+            toc = det.routes.first?.episodes ?? []
+        }
+        await loadChapter(itemID: itemID)
+    }
+
+    private func loadChapter(itemID: String) async {
+        isLoading = true
+        defer { isLoading = false }
+
+        // 1) Try local offline cache first for instant zero-network reading!
+        if !itemID.isEmpty, let cached = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: itemID) {
+            chapter = cached
+            currentPageIndex = 0
+            repaginate(for: containerSize)
+            return
+        }
+
+        guard let client = store.client else { return }
+        do {
+            let loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
+            chapter = loaded
+            currentPageIndex = 0
+            repaginate(for: containerSize)
+            if !loaded.paragraphs.isEmpty {
+                await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
+            }
+            if let page = try? await client.comments(mode: .fanqie, id: book.id) {
+                chapterComments = page.items
+            }
+        } catch {
+            store.showToast(error.localizedDescription)
+        }
+    }
+
+    private func persistProgress() async {
+        guard let client = store.client, let chapter else { return }
+        let para = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        try? await client.saveFanqieProgress(CoreReadProgress(bookId: chapter.bookId, itemId: chapter.itemId, paragraph: para))
+    }
+}

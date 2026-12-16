@@ -1,0 +1,195 @@
+import CFNetwork
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(MyDouyinCore)
+import MyDouyinCore
+#endif
+
+public enum CoreRuntimeState: Sendable, Equatable {
+    case stopped
+    case running(CoreEndpoint)
+    case unavailable
+    case failed(String)
+
+    public var endpoint: CoreEndpoint? {
+        if case .running(let ep) = self { return ep }
+        return nil
+    }
+}
+
+/// Manages the embedded Go Core (`MyDouyinCore.xcframework`) across macOS 15+, iPadOS 18+, and iOS 18+.
+/// Strictly configures the 5-mode Apple profile with `disablePlugins = true` and `disableWebView = true`.
+public actor CoreRuntime {
+    public static let shared = CoreRuntime()
+
+    private let externalEndpoint: CoreEndpoint?
+    public private(set) var state: CoreRuntimeState = .stopped
+    private var memoryWarningObserver: (any NSObjectProtocol)?
+
+    public init(externalEndpoint: CoreEndpoint? = nil) {
+        self.externalEndpoint = externalEndpoint
+    }
+
+    @discardableResult
+    public func start() async -> CoreRuntimeState {
+        if case .running = state { return state }
+        if let externalEndpoint {
+            state = .running(externalEndpoint)
+            await ImagePipeline.shared.configure(endpoint: externalEndpoint)
+            return state
+        }
+        #if canImport(MyDouyinCore)
+        do {
+            let paths = try Self.directories()
+            let config = await Self.startConfig()
+            let configJSON = String(decoding: try CoreJSON.encoder().encode(config), as: UTF8.self)
+            let raw = paths.data.withCString { dataPtr in
+                paths.cache.withCString { cachePtr in
+                    configJSON.withCString { cfgPtr in
+                        MyDouyinCoreStart(dataPtr, cachePtr, cfgPtr)
+                    }
+                }
+            }
+            guard let raw else {
+                state = .failed("Go 内核未返回启动信息")
+                return state
+            }
+            let infoJSON = String(cString: raw)
+            MyDouyinCoreFreeString(raw)
+            let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(infoJSON.utf8))
+            if !endpoint.error.isEmpty {
+                state = .failed(endpoint.error)
+            } else {
+                state = .running(endpoint)
+                await ImagePipeline.shared.configure(endpoint: endpoint)
+                observeMemoryPressure()
+            }
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+        return state
+        #else
+        state = .unavailable
+        return state
+        #endif
+    }
+
+    public func stop() async {
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+            memoryWarningObserver = nil
+        }
+        guard case .running = state else { return }
+        #if canImport(MyDouyinCore)
+        if externalEndpoint == nil {
+            MyDouyinCoreStop()
+        }
+        #endif
+        state = .stopped
+        await ImagePipeline.shared.configure(endpoint: nil)
+    }
+
+    /// Triggers Go Core cache eviction & OS memory release (called on background / memory warning).
+    public func trim(level: Int = 15) {
+        guard case .running = state, externalEndpoint == nil else { return }
+        #if canImport(MyDouyinCore)
+        MyDouyinCoreTrim(Int32(clamping: level))
+        #endif
+    }
+
+    private func observeMemoryPressure() {
+        #if canImport(UIKit)
+        guard memoryWarningObserver == nil else { return }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task {
+                await ImagePipeline.shared.clearMemory()
+                await self?.trim(level: 15)
+            }
+        }
+        #endif
+    }
+
+    // MARK: - Private storage & config
+
+    /// Application Support (0700 private directory, zero Keychain prompts) + Caches/MyDouyinCore.
+    /// On iOS/iPadOS, Go Core's `checkIOSDataDir` requires the sandbox's `Library/Application Support` root itself.
+    public static func directories() throws -> (data: String, cache: String) {
+        let fm = FileManager.default
+        let supportRoot = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        #if os(macOS)
+        let appData = supportRoot.appending(path: "MyDouyinApple", directoryHint: .isDirectory)
+        try fm.createDirectory(at: appData, withIntermediateDirectories: true)
+        #else
+        let appData = supportRoot
+        #endif
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: appData.path)
+
+        let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appending(path: "MyDouyinCore", directoryHint: .isDirectory)
+        try fm.createDirectory(at: caches, withIntermediateDirectories: true)
+        return (appData.path, caches.path)
+    }
+
+    private static let deviceIDKey = "MyDouyinApple.deviceId"
+
+    private static func startConfig() async -> CoreStartConfig {
+        let defaults = UserDefaults.standard
+        let deviceID: String
+        if let saved = defaults.string(forKey: deviceIDKey), !saved.isEmpty {
+            deviceID = saved
+        } else {
+            deviceID = UUID().uuidString.lowercased()
+            defaults.set(deviceID, forKey: deviceIDKey)
+        }
+        #if os(macOS)
+        let deviceName = Host.current().localizedName ?? "Mac"
+        let platformSuffix = "-macos"
+        #elseif canImport(UIKit)
+        let deviceName = await MainActor.run { UIDevice.current.name }
+        let isPad = await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad }
+        let platformSuffix = isPad ? "-ipados" : "-ios"
+        #else
+        let deviceName = "Apple"
+        let platformSuffix = "-apple"
+        #endif
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0") + platformSuffix
+        return CoreStartConfig(
+            deviceId: deviceID,
+            deviceName: deviceName,
+            appVersion: version,
+            systemProxy: currentSystemProxyURL(),
+            enabledModes: AppleMode.allCoreModeIDs
+        )
+    }
+
+    public nonisolated static func currentSystemProxyURL() -> String {
+        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
+            return ""
+        }
+        return proxyURL(fromSystemSettings: settings)
+    }
+
+    public nonisolated static func proxyURL(fromSystemSettings settings: [String: Any]) -> String {
+        let httpEnabled = (settings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber)?.boolValue ?? false
+        if httpEnabled,
+           let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String, !host.isEmpty,
+           let port = (settings[kCFNetworkProxiesHTTPPort as String] as? NSNumber)?.intValue, port > 0 {
+            return "http://\(host):\(port)"
+        }
+        #if os(macOS)
+        let socksEnabled = (settings[kCFNetworkProxiesSOCKSEnable as String] as? NSNumber)?.boolValue ?? false
+        if socksEnabled,
+           let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String, !host.isEmpty,
+           let port = (settings[kCFNetworkProxiesSOCKSPort as String] as? NSNumber)?.intValue, port > 0 {
+            return "socks5://\(host):\(port)"
+        }
+        #endif
+        return ""
+    }
+}

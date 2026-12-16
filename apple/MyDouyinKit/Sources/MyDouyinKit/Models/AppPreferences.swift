@@ -1,0 +1,233 @@
+import Foundation
+
+// MARK: - Fanqie Reader Preferences (Apple Books caliber, 100% user-configurable)
+
+public enum ReaderPaperTheme: String, CaseIterable, Codable, Sendable, Identifiable {
+    case paper
+    case sepia
+    case mistGreen
+    case charcoal
+    case oledBlack
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .paper: "素纸白"
+        case .sepia: "暖羊皮"
+        case .mistGreen: "护眼青"
+        case .charcoal: "深炭灰"
+        case .oledBlack: "纯黑 OLED"
+        }
+    }
+
+    public var isDark: Bool {
+        self == .charcoal || self == .oledBlack
+    }
+
+    public var backgroundHex: UInt32 {
+        switch self {
+        case .paper: 0xFAF9F6
+        case .sepia: 0xF4ECD8
+        case .mistGreen: 0xE6F0E6
+        case .charcoal: 0x1C1C1E
+        case .oledBlack: 0x000000
+        }
+    }
+
+    public var textHex: UInt32 {
+        switch self {
+        case .paper: 0x1C1C1E
+        case .sepia: 0x3B2E1E
+        case .mistGreen: 0x1D2B22
+        case .charcoal: 0xD1D1D6
+        case .oledBlack: 0xB8B8BE
+        }
+    }
+
+    public var secondaryHex: UInt32 {
+        switch self {
+        case .paper: 0x6E6E73
+        case .sepia: 0x7A6A56
+        case .mistGreen: 0x556B5C
+        case .charcoal: 0x8E8E93
+        case .oledBlack: 0x6E6E73
+        }
+    }
+}
+
+public enum ReaderPageTurnMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case slide
+    case cover
+    case instant
+    case verticalScroll
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .slide: "左右平移"
+        case .cover: "覆盖翻页"
+        case .instant: "无动画极速"
+        case .verticalScroll: "上下连续滚动"
+        }
+    }
+}
+
+public enum ReaderFontFamily: String, CaseIterable, Codable, Sendable, Identifiable {
+    case systemSans
+    case serif
+    case kaiti
+    case rounded
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .systemSans: "苹方默认"
+        case .serif: "雅致宋体"
+        case .kaiti: "手写楷体"
+        case .rounded: "柔和圆体"
+        }
+    }
+}
+
+public enum ReaderColumnMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case automatic
+    case single
+    case dual
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .automatic: "宽屏自动双栏"
+        case .single: "始终单栏"
+        case .dual: "始终双栏"
+        }
+    }
+}
+
+public enum ReaderTTSEngine: String, CaseIterable, Codable, Sendable, Identifiable {
+    case appleSystem
+    case openAI
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .appleSystem: "Apple 离线语音"
+        case .openAI: "OpenAI 兼容 TTS"
+        }
+    }
+}
+
+public struct OpenAITTSConfig: Codable, Sendable, Hashable {
+    public var baseURL: String = "https://api.openai.com/v1"
+    public var apiKey: String = ""
+    public var model: String = "tts-1"
+    public var voice: String = "alloy"
+    public var speed: Double = 1.0
+
+    public init() {}
+
+    public var isConfigured: Bool {
+        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+public struct ReaderSettings: Codable, Sendable, Hashable {
+    public var paperTheme: ReaderPaperTheme = .sepia
+    public var autoNightDarkTheme: Bool = true
+    public var pageTurnMode: ReaderPageTurnMode = .slide
+    public var fontFamily: ReaderFontFamily = .systemSans
+    public var fontSize: Double = 19
+    public var lineSpacingMultiplier: Double = 1.55
+    public var paragraphSpacing: Double = 14
+    public var horizontalMargin: Double = 24
+    public var columnMode: ReaderColumnMode = .automatic
+    public var showParagraphCommentBadges: Bool = true
+    /// Auto-read pace in Chinese characters per minute (0 = off when not active; default target 420 cpm).
+    public var autoReadCPM: Int = 420
+    public var ttsEngine: ReaderTTSEngine = .appleSystem
+    public var systemTTSVoiceIdentifier: String = ""
+    public var systemTTSRate: Double = 0.52
+    public var openAITTS: OpenAITTSConfig = OpenAITTSConfig()
+
+    public init() {}
+}
+
+// MARK: - Playback, Audio, Download & macOS Preferences
+
+public enum HongguoLandscapeLayout: String, CaseIterable, Codable, Sendable, Identifiable {
+    case splitPane
+    case centeredPureBlack
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .splitPane: "左右分栏（选集/简介）"
+        case .centeredPureBlack: "纯黑居中"
+        }
+    }
+}
+
+public enum MenuBarExtraVisibility: String, CaseIterable, Codable, Sendable, Identifiable {
+    case whenPlaying
+    case always
+    case hidden
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .whenPlaying: "听书播放时显示"
+        case .always: "始终显示"
+        case .hidden: "关闭"
+        }
+    }
+}
+
+public struct DanmakuPreferences: Codable, Sendable, Hashable {
+    /// Danmaku is strictly OFF by default per user & design specification.
+    public var enabled: Bool = false
+    public var fontSize: Double = 18
+    public var opacity: Double = 0.82
+    public var speedMultiplier: Double = 1.0
+    /// Fraction of player height occupied by danmaku tracks (0.30 or 0.50).
+    public var areaFraction: Double = 0.35
+    public var blockTopBottom: Bool = false
+    public var blockColored: Bool = false
+
+    public init() {}
+}
+
+public struct AlbumAudioRule: Codable, Sendable, Hashable {
+    public var skipIntroSec: Int = 0
+    public var skipOutroSec: Int = 0
+    public var playbackRate: Double = 1.0
+
+    public init(skipIntroSec: Int = 0, skipOutroSec: Int = 0, playbackRate: Double = 1.0) {
+        self.skipIntroSec = skipIntroSec
+        self.skipOutroSec = skipOutroSec
+        self.playbackRate = playbackRate
+    }
+}
+
+public struct AppLocalPreferences: Codable, Sendable, Hashable {
+    public var defaultPlaybackSpeed: Double = 1.0
+    public var seekStepSeconds: Int = 10
+    public var youtubeBilingualSubtitles: Bool = true
+    public var hongguoLandscapeLayout: HongguoLandscapeLayout = .splitPane
+    public var menuBarVisibility: MenuBarExtraVisibility = .whenPlaying
+    public var wifiOnlyDownloads: Bool = true
+    public var preferredBiliDownloadQuality: String = ""
+    public var customMacDownloadDirectory: String = ""
+    public var danmaku: DanmakuPreferences = DanmakuPreferences()
+    public var reader: ReaderSettings = ReaderSettings()
+    public var ximalayaAlbumRules: [String: AlbumAudioRule] = [:]
+
+    public init() {}
+}

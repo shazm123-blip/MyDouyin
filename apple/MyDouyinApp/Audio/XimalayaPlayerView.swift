@@ -1,0 +1,231 @@
+import MyDouyinKit
+import SwiftUI
+
+/// Fullscreen Apple Music / Podcasts style audio player for Ximalaya audiobooks.
+public struct XimalayaPlayerView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    public let onClose: () -> Void
+
+    @State private var showTranscript = false
+    @State private var showEpisodes = false
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
+
+    public init(onClose: @escaping () -> Void) {
+        self.onClose = onClose
+    }
+
+    private var engine: AudioPlaybackEngine { store.audioEngine }
+    private var session: CorePlaySession? { engine.session }
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 22) {
+                if let session {
+                    Spacer(minLength: 8)
+
+                    AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 680)
+                        .frame(width: 240, height: 240)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: .black.opacity(engine.isPlaying ? 0.25 : 0.12), radius: engine.isPlaying ? 24 : 10, y: 10)
+                        .scaleEffect(engine.isPlaying ? 1.03 : 0.95)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.78), value: engine.isPlaying)
+
+                    VStack(spacing: 6) {
+                        Text(session.subtitle.isEmpty ? session.title : session.subtitle)
+                            .font(.title3.weight(.bold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Text([session.title, session.author].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 24)
+
+                    // Scrubber
+                    VStack(spacing: 6) {
+                        Slider(
+                            value: Binding(
+                                get: { isScrubbing ? scrubTime : engine.currentTimeSec },
+                                set: { scrubTime = $0 }
+                            ),
+                            in: 0...max(engine.durationSec, 1),
+                            onEditingChanged: { editing in
+                                isScrubbing = editing
+                                if !editing { engine.seek(to: scrubTime) }
+                            }
+                        )
+                        .tint(AppleMode.ximalaya.accentColor(for: scheme))
+
+                        HStack {
+                            Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let rem = engine.sleepTimerRemainingSec {
+                                Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.orange)
+                            }
+                            Spacer()
+                            Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 28)
+
+                    // Transport controls
+                    HStack(spacing: 28) {
+                        Button { engine.skip(by: -15) } label: {
+                            Image(systemName: "gobackward.15").font(.title2)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { engine.onPreviousTrackRequested?() } label: {
+                            Image(systemName: "backward.end.fill").font(.title2)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { engine.togglePlayPause() } label: {
+                            Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 56))
+                                .foregroundStyle(AppleMode.ximalaya.accentColor(for: scheme))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { engine.onNextTrackRequested?() } label: {
+                            Image(systemName: "forward.end.fill").font(.title2)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { engine.skip(by: 30) } label: {
+                            Image(systemName: "goforward.30").font(.title2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Bottom utility bar: Speed, Sleep Timer, Transcript, Episodes, AirPlay 2
+                    HStack(spacing: 22) {
+                        Menu {
+                            ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
+                                Button(String(format: "%.2gx", rate)) {
+                                    engine.setRate(rate)
+                                    var rule = store.preferences.ximalayaAlbumRules[session.id] ?? AlbumAudioRule()
+                                    rule.playbackRate = rate
+                                    store.updateXimalayaAlbumRule(albumID: session.id, rule: rule)
+                                }
+                            }
+                        } label: {
+                            Text(String(format: "%.2gx", engine.playbackRate))
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                        }
+
+                        Menu {
+                            Button("关闭定时") { engine.setSleepTimer(minutes: 0) }
+                            Button("15 分钟后停止") { engine.setSleepTimer(minutes: 15) }
+                            Button("30 分钟后停止") { engine.setSleepTimer(minutes: 30) }
+                            Button("60 分钟后停止") { engine.setSleepTimer(minutes: 60) }
+                            Button("播完本集后停止") { engine.setSleepTimer(minutes: -1) }
+                        } label: {
+                            Image(systemName: "moon.zzz")
+                                .font(.title3)
+                        }
+
+                        Button { showTranscript = true } label: {
+                            Image(systemName: "quote.bubble")
+                                .font(.title3)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.transcriptCues.isEmpty)
+
+                        Button { showEpisodes = true } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.title3)
+                        }
+                        .buttonStyle(.plain)
+
+                        AirPlayRouteButton()
+                    }
+                    .padding(.top, 4)
+
+                    Spacer(minLength: 12)
+                } else {
+                    ContentUnavailableView("当前没有正在收听的有声书", systemImage: "headphones")
+                }
+            }
+            .navigationTitle("正在收听")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("收起") { onClose() }
+                }
+            }
+            .sheet(isPresented: $showTranscript) {
+                transcriptSheet
+            }
+            .sheet(isPresented: $showEpisodes) {
+                episodesSheet
+            }
+        }
+        .frame(minWidth: 420, minHeight: 580)
+    }
+
+    private var transcriptSheet: some View {
+        NavigationStack {
+            List(Array(engine.transcriptCues.enumerated()), id: \.offset) { idx, cue in
+                Button {
+                    engine.seek(to: cue.startSec)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(MediaFormatting.duration(Int(cue.startSec)))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(cue.primaryText)
+                            .font(.body)
+                            .fontWeight(idx == engine.activeCueIndex ? .semibold : .regular)
+                            .foregroundStyle(idx == engine.activeCueIndex ? Color.accentColor : .primary)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle("音频文稿")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { showTranscript = false }
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 460)
+    }
+
+    private var episodesSheet: some View {
+        NavigationStack {
+            List(session?.episodes ?? []) { ep in
+                Button {
+                    showEpisodes = false
+                    if let session {
+                        Task { await store.playXimalaya(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id) }
+                    }
+                } label: {
+                    HStack {
+                        Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
+                            .fontWeight(ep.index == session?.currentEpisodeIndex ? .bold : .regular)
+                            .foregroundStyle(ep.index == session?.currentEpisodeIndex ? Color.accentColor : .primary)
+                        Spacer()
+                    }
+                }
+            }
+            .navigationTitle("专辑选集")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { showEpisodes = false }
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 460)
+    }
+}
