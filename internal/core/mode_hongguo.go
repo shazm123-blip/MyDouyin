@@ -84,7 +84,9 @@ type hongguoMode struct {
 }
 
 func newHongguoMode(e *env) (adapter, error) {
-	svc, err := newHGService(hg.Config{ProfileDir: e.profileDir})
+	// Domestic Hongguo API & ByteDance CDNs must bypass overseas proxies by default,
+	// matching desktop Hongguo (hgDirect := true) and Bili/Renren/Ximalaya/TVBox.
+	svc, err := newHGService(hg.Config{ProfileDir: e.profileDir, Direct: true})
 	if err != nil {
 		return nil, err
 	}
@@ -798,10 +800,29 @@ func (h *hongguoMode) listEpisodes(ctx context.Context, id string) ([]hg.Episode
 	return eps, nil
 }
 
-// seriesAndEpisodes reads both at once.
+// seriesAndEpisodes reads both at once, collapsing into a single batch RPC
+// when both caches miss so cold opens don't pay two identical video_detail calls.
 func (h *hongguoMode) seriesAndEpisodes(ctx context.Context, id string) (hg.Series, []hg.Episode, error) {
 	if id == "" {
 		return hg.Series{}, nil, errBadRequest("缺少 id")
+	}
+	sCached, sOK := h.series.get(id)
+	eCached, eOK := h.episodes.get(id)
+	if sOK && eOK {
+		return sCached, eCached, nil
+	}
+	if !sOK && !eOK {
+		if combined, ok := h.svc.(interface {
+			GetSeriesWithEpisodes(context.Context, string) (hg.Series, []hg.Episode, error)
+		}); ok {
+			s, eps, err := combined.GetSeriesWithEpisodes(ctx, id)
+			if err != nil {
+				return s, nil, hgError(err)
+			}
+			h.series.put(id, s)
+			h.episodes.put(id, eps)
+			return s, eps, nil
+		}
 	}
 	var (
 		s    hg.Series
@@ -842,14 +863,30 @@ func hgEpisodes(eps []hg.Episode, hist hg.WatchEntry) []Episode {
 
 const hgRoute = "route-0"
 
+func (h *hongguoMode) needsInitialCloudSync() bool {
+	if !h.signedIn() {
+		return false
+	}
+	h.mu.Lock()
+	neverSynced := h.cloudSyncedAt.IsZero()
+	h.mu.Unlock()
+	return neverSynced
+}
+
+func (h *hongguoMode) triggerCloudHistorySync() {
+	if !h.signedIn() {
+		return
+	}
+	go func() {
+		hctx, cancel := context.WithTimeout(context.Background(), hgCloudHydrateBudget)
+		defer cancel()
+		_ = h.syncCloudHistory(hctx, false)
+	}()
+}
+
 func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
-	var (
-		s   hg.Series
-		eps []hg.Episode
-		err error
-		wg  sync.WaitGroup
-	)
-	if h.signedIn() {
+	var wg sync.WaitGroup
+	if h.needsInitialCloudSync() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -857,8 +894,12 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 			defer cancel()
 			_ = h.syncCloudHistory(hctx, false)
 		}()
+	} else {
+		// Periodic refreshes after initial hydration run in the background so
+		// opening detail never stalls up to 3s every 45s.
+		h.triggerCloudHistorySync()
 	}
-	s, eps, err = h.seriesAndEpisodes(ctx, q.ID)
+	s, eps, err := h.seriesAndEpisodes(ctx, q.ID)
 	wg.Wait()
 	if err != nil {
 		return Detail{}, err
@@ -1090,7 +1131,7 @@ const hgPreferH264 = true
 
 func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (PlaySession, error) {
 	var syncWG sync.WaitGroup
-	if h.signedIn() {
+	if req.EpisodeID == "" && h.needsInitialCloudSync() {
 		syncWG.Add(1)
 		go func() {
 			defer syncWG.Done()
@@ -1098,6 +1139,10 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 			defer cancel()
 			_ = h.syncCloudHistory(hctx, false)
 		}()
+	} else {
+		// After initial hydration (or on explicit episode switches/prefetch),
+		// never stall Play() up to 3s waiting on periodic cloud history sync.
+		h.triggerCloudHistorySync()
 	}
 	s, eps, err := h.seriesAndEpisodes(ctx, req.ID)
 	if err != nil {
@@ -1116,6 +1161,20 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		if i := slices.IndexFunc(eps, func(ep hg.Episode) bool { return ep.ID == req.EpisodeID }); i >= 0 {
 			idx = i
 		}
+	}
+	// On a season's final episode, resolve next-season metadata in parallel with
+	// ResolvePlayback + CDN preflight so it adds ~0ms to startup latency.
+	type nextSeasonRes struct {
+		card MediaCard
+		ok   bool
+	}
+	var nextSeasonCh chan nextSeasonRes
+	if idx+1 >= len(eps) {
+		nextSeasonCh = make(chan nextSeasonRes, 1)
+		go func(seriesID string) {
+			card, ok := h.nextSeasonCard(ctx, seriesID)
+			nextSeasonCh <- nextSeasonRes{card: card, ok: ok}
+		}(s.ID)
 	}
 	ep := eps[idx]
 	pb, err := h.svc.ResolvePlayback(ctx, ep.ID)
@@ -1172,14 +1231,16 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		next := h.card(s)
 		next.Episode, next.Subtitle = idx+2, out.Episodes[idx+1].Title
 		out.NextCard = &next
-	} else if next, ok := h.nextSeasonCard(ctx, s.ID); ok {
-		out.NextCard = &next
+	} else if nextSeasonCh != nil {
+		if res := <-nextSeasonCh; res.ok {
+			out.NextCard = &res.card
+		}
 	}
 	return out, nil
 }
 
 // hgNextSeasonTimeout bounds the best-effort season lookup on a season's final episode.
-const hgNextSeasonTimeout = 3 * time.Second
+const hgNextSeasonTimeout = 1500 * time.Millisecond
 
 func (h *hongguoMode) listSeasons(ctx context.Context, id string) ([]hg.Season, bool) {
 	if id == "" {
@@ -1337,7 +1398,11 @@ func (h *hongguoMode) openStream(ctx context.Context, scope *PlayScope, pb hg.Pl
 	if len(cands) == 0 {
 		return hg.Stream{}, ErrUpstream(errors.New("没有可用的播放流地址"))
 	}
-	u, err := scope.Stream(ctx, cands[0], media.StreamOptions{Client: h.svc.MediaClient(), DecryptKey: key}, true)
+	u, err := scope.Stream(ctx, cands[0], media.StreamOptions{
+		Client:          h.svc.MediaClient(),
+		DecryptKey:      key,
+		FallbackSources: cands[1:],
+	}, true)
 	if err != nil {
 		return hg.Stream{}, err
 	}

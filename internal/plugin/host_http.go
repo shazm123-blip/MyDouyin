@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -429,6 +430,7 @@ type pluginNetHost struct {
 	manifest    Manifest
 	sessions    *sessionStore
 	tr          *http.Transport
+	mediaTr     *http.Transport
 	client      *http.Client
 	mediaClient *http.Client
 
@@ -440,6 +442,19 @@ type pluginNetHost struct {
 	allowFn  func(*http.Request) error
 }
 
+func pluginMediaCipherSuites() []uint16 {
+	base := tls.CipherSuites()
+	out := make([]uint16, 0, len(base)+2)
+	for _, cs := range base {
+		out = append(out, cs.ID)
+	}
+	out = append(out,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+	return out
+}
+
 func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*pluginNetHost, error) {
 	h := &pluginNetHost{
 		manifest: m,
@@ -449,12 +464,19 @@ func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*p
 		return nil, err
 	}
 	h.tr = netproxy.NewTransport(h.proxyFor)
+	h.mediaTr = netproxy.NewTransport(h.proxyFor)
+	h.mediaTr.ForceAttemptHTTP2 = false
+	h.mediaTr.MaxIdleConnsPerHost = 32
+	h.mediaTr.MaxConnsPerHost = 32
+	h.mediaTr.TLSClientConfig = &tls.Config{
+		CipherSuites: pluginMediaCipherSuites(),
+	}
 	h.client = &http.Client{
 		Transport: &pluginRoundTripper{host: h},
 		Timeout:   2 * time.Minute,
 	}
 	h.mediaClient = &http.Client{
-		Transport: h.tr,
+		Transport: h.mediaTr,
 	}
 	return h, nil
 }
@@ -507,12 +529,18 @@ func (h *pluginNetHost) applyConfig(cfg RuntimeConfig) error {
 	if h.tr != nil {
 		h.tr.CloseIdleConnections()
 	}
+	if h.mediaTr != nil {
+		h.mediaTr.CloseIdleConnections()
+	}
 	return nil
 }
 
 func (h *pluginNetHost) close() {
 	if h.tr != nil {
 		h.tr.CloseIdleConnections()
+	}
+	if h.mediaTr != nil {
+		h.mediaTr.CloseIdleConnections()
 	}
 }
 

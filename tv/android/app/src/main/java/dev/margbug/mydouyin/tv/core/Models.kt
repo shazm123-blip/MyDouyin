@@ -459,17 +459,15 @@ data class PlaySession(
     val videoCodec: String = "",
 ) {
     val streamKind: StreamType
-        get() = when (streamType.lowercase()) {
-            "hls", "m3u8" -> StreamType.HLS
-            "dash", "mpd" -> StreamType.DASH
-            "mp4", "progressive", "flv", "mkv", "ts", "m4a", "mp3", "aac" -> StreamType.PROGRESSIVE
-            else -> {
-                val path = streamUrl.substringBefore('?').lowercase()
-                when {
-                    path.endsWith(".m3u8") -> StreamType.HLS
-                    path.endsWith(".mpd") -> StreamType.DASH
-                    else -> StreamType.PROGRESSIVE
-                }
+        get() {
+            val path = streamUrl.substringBefore('?').lowercase()
+            if (path.endsWith(".m3u8")) return StreamType.HLS
+            if (path.endsWith(".mpd")) return StreamType.DASH
+            return when (streamType.lowercase()) {
+                "hls", "m3u8" -> StreamType.HLS
+                "dash", "mpd" -> StreamType.DASH
+                "mp4", "progressive", "flv", "mkv", "ts", "m4a", "mp3", "aac" -> StreamType.PROGRESSIVE
+                else -> StreamType.PROGRESSIVE
             }
         }
 }

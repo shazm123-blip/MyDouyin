@@ -1025,8 +1025,12 @@ class AppViewModel internal constructor(
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
+        onVodStreamError = ::onVodStreamError,
+        onFirstFrame = ::onPlayerFirstFrame,
         cinemaPrefs = { cinemaPrefs },
     )
+    private var vodRecoveredSessionId: String? = null
+    private var deferredPostFrameJob: Job? = null
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
@@ -2168,9 +2172,79 @@ class AppViewModel internal constructor(
         }
     }
 
+    /**
+     * Auto-recovers once per VOD session on IO/parsing failures:
+     * - If alternate routes or Dongpian lines exist, switches to the next healthy candidate.
+     * - If the stream already rendered frames (e.g. mid-playback expired signed URL or CDN drop),
+     *   re-resolves the same request to obtain a fresh URL.
+     */
+    internal fun onVodStreamError(e: PlaybackException, manualRetry: Boolean = false): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        if (s.isLive) return false
+        val sessionKey = s.sessionId.ifBlank { "${s.source.id}:${s.id}:${s.currentEpisodeIndex}:${s.streamUrl}" }
+        if (!manualRetry && vodRecoveredSessionId == sessionKey) return false
+        val resumeSec = (playback.positionMs() / 1000).toInt().coerceAtLeast(0)
+        val activeRouteIdx = s.routes.indexOfFirst { it.active }
+        val nextRoute = if (s.routes.size > 1) {
+            s.routes.getOrNull(if (activeRouteIdx >= 0) (activeRouteIdx + 1) % s.routes.size else 1)
+                ?.takeIf { it.id != r.routeId }
+        } else null
+        val nextQuality = if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
+            val activeQ = s.qualities.indexOfFirst { it.active }
+            s.qualities.getOrNull(if (activeQ >= 0) (activeQ + 1) % s.qualities.size else 1)
+                ?.takeIf { it.id != r.quality }
+        } else null
+        val retryReq = when {
+            nextQuality != null -> {
+                showToast("播放线路异常，已自动切换至 ${nextQuality.label}")
+                r.copy(quality = nextQuality.id)
+            }
+            nextRoute != null -> {
+                showToast("当前线路异常，已自动切换至 ${nextRoute.name}")
+                r.copy(routeId = nextRoute.id, quality = "")
+            }
+            manualRetry || playback.renderedFirstFrame -> {
+                showToast("视频流中断，正在重新获取地址…")
+                r
+            }
+            else -> return false
+        }
+        vodRecoveredSessionId = sessionKey
+        playback.prepareSwitch(playOrigin)
+        resolve(retryReq, startAtSec = resumeSec)
+        return true
+    }
+
+    /** Loads non-critical Hongguo related works only after the first video frame renders so startup bandwidth is uncontested. */
+    private fun onPlayerFirstFrame() {
+        val s = playback.session ?: return
+        if (remote is RemoteState.ShortFeed && s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+            deferredPostFrameJob?.cancel()
+            deferredPostFrameJob = viewModelScope.launch(Dispatchers.Default) {
+                delay(1_200)
+                withContext(Dispatchers.Main) {
+                    if (playback.session?.sessionId == s.sessionId && relatedWorksForId != s.id) {
+                        loadRelatedWorks()
+                    }
+                }
+            }
+        }
+    }
+
     private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
-            playback.open(s, request, startAtSec, playOrigin)
+            deferredPostFrameJob?.cancel()
+            val effectiveReq = if (s.source == Mode.TVBOX && request.id.startsWith("search:") && s.id.isNotBlank()) {
+                val activeRouteId = s.routes.firstOrNull { it.active }?.id
+                request.copy(
+                    id = s.id,
+                    routeId = activeRouteId?.takeIf { it.isNotBlank() } ?: request.routeId,
+                )
+            } else {
+                request
+            }
+            playback.open(s, effectiveReq, startAtSec, playOrigin)
             resetComments()
             if (remote is RemoteState.ShortFeed) {
                 if (relatedWorksForId != s.id) {
@@ -2179,9 +2253,11 @@ class AppViewModel internal constructor(
                     relatedWorksForId = null
                     shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
                 }
-                if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
-                    loadRelatedWorks()
+                if (playback.renderedFirstFrame) {
+                    onPlayerFirstFrame()
                 }
+                prefetchNext()
+            } else if (s.source == Mode.HONGGUO) {
                 prefetchNext()
             }
         } else {
@@ -2222,7 +2298,7 @@ class AppViewModel internal constructor(
                 r.copy(routeId = id, episodeId = current.id)
             s.source == Mode.BILI && current != null && r.routeId == "season" && id != r.routeId ->
                 r.copy(id = current.id, routeId = id, episodeIndex = 0, episodeId = current.ref.toString())
-            else -> r.copy(routeId = id)
+            else -> r.copy(routeId = id, quality = "")
         }
         resolve(request, resumeSec)
     }
@@ -2485,6 +2561,8 @@ class AppViewModel internal constructor(
     }
 
     private fun clearPrefetched() {
+        deferredPostFrameJob?.cancel()
+        deferredPostFrameJob = null
         val flights = prefetchInFlight.values.toList()
         prefetchInFlight.clear()
         flights.forEach { flight ->
@@ -2875,6 +2953,18 @@ class AppViewModel internal constructor(
             playback.prepareSwitch(playOrigin)
             resolve(r.copy(quality = next.id), startAtSec = null)
             return true
+        }
+        if (s.routes.size > 1 && liveAutoDowngradeCount < MAX_LIVE_AUTO_DOWNGRADES) {
+            val activeIdx = s.routes.indexOfFirst { it.active }
+            val nextIdx = if (activeIdx >= 0) (activeIdx + 1) % s.routes.size else 1
+            val nextRoute = s.routes.getOrNull(nextIdx)
+            if (nextRoute != null && nextRoute.id != r.routeId) {
+                liveAutoDowngradeCount++
+                showToast("直播线路中断，已自动切换至${nextRoute.name}")
+                playback.prepareSwitch(playOrigin)
+                resolve(r.copy(routeId = nextRoute.id, quality = ""), startAtSec = null)
+                return true
+            }
         }
         if (!liveFreshReconnectAttempted) {
             liveFreshReconnectAttempted = true

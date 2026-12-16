@@ -20,6 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -70,6 +72,18 @@ class CoreClient(
                 chain.proceed(req)
             }
         }
+        .build()
+
+    /** Dedicated OkHttp client for ExoPlayer media streaming so API and cover traffic never starve playback. */
+    val mediaHttp: OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 16
+        })
+        .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val authImportHttp by lazy {
@@ -360,8 +374,13 @@ class CoreClient(
         private val EMPTY = ByteArray(0).toRequestBody(null)
 
         fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 32
+            })
+            .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
 

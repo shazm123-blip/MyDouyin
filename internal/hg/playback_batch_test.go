@@ -182,3 +182,20 @@ func TestPlaybackBatchRejectsUnsafeNeighbours(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaybackBatchAllowsZeroContentType(t *testing.T) {
+	c := &Client{contentTypes: map[string]int{}}
+	eps := []Episode{
+		{ID: "ep1", Index: 1, ContentType: 0},
+		{ID: "ep2", Index: 2, ContentType: 0},
+		{ID: "ep3", Index: 3, ContentType: 0},
+		{ID: "ep4", Index: 4, ContentType: 0},
+		{ID: "ep5", Index: 5, ContentType: 0},
+	}
+	c.rememberEpisodes(eps)
+	got := c.playbackIDs("ep1", "1004")
+	want := []string{"ep1", "ep2", "ep3", "ep4", "ep5"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("playbackIDs with zero contentType = %v, want %v", got, want)
+	}
+}

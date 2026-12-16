@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ const (
 	pluginShortPageSize       = 12
 	pluginAISearchTimeout     = 6 * time.Second
 	pluginCoreLiveOpenTimeout = 12 * time.Second
+	pluginCoreVodOpenTimeout  = 15 * time.Second
 
 	// Aspect1x1 is the square card shape used by audio / radio stations.
 	Aspect1x1 = "1:1"
@@ -37,18 +39,35 @@ var (
 	pluginCoreDirectInst *http.Client
 )
 
+func pluginCoreCipherSuites() []uint16 {
+	base := tls.CipherSuites()
+	out := make([]uint16, 0, len(base)+2)
+	for _, cs := range base {
+		out = append(out, cs.ID)
+	}
+	out = append(out,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+	return out
+}
+
 func pluginCoreDirectClient() *http.Client {
 	pluginCoreDirectOnce.Do(func() {
 		pluginCoreDirectInst = &http.Client{
 			Transport: &http.Transport{
 				Proxy: nil,
 				DialContext: (&net.Dialer{
-					Timeout:   2500 * time.Millisecond,
+					Timeout:   5 * time.Second,
 					KeepAlive: 30 * time.Second,
 				}).DialContext,
-				ResponseHeaderTimeout: 5 * time.Second,
+				TLSClientConfig: &tls.Config{
+					CipherSuites: pluginCoreCipherSuites(),
+				},
+				ResponseHeaderTimeout: 10 * time.Second,
 				MaxIdleConns:          32,
-				MaxIdleConnsPerHost:   16,
+				MaxIdleConnsPerHost:   32,
+				MaxConnsPerHost:       32,
 				IdleConnTimeout:       60 * time.Second,
 			},
 		}
@@ -79,6 +98,17 @@ func isDomesticPluginMediaHost(rawURL string) bool {
 		"ximalaya.com",
 		"fm891.net",
 		"alicdn.com",
+		"byteimg.com",
+		"bytetos.com",
+		"bytevcloudapi.com",
+		"volccdn.com",
+		"toutiaovod.com",
+		"snssdk.com",
+		"zjcdn.com",
+		"qcloudcdn.com",
+		"myqcloud.com",
+		"hdslb.com",
+		"bilivideo.com",
 	} {
 		if host == suf || strings.HasSuffix(host, "."+suf) {
 			return true
@@ -103,8 +133,9 @@ func isLoopbackPluginMediaURL(rawURL string) bool {
 }
 
 func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool) (string, error) {
-	if seekable || isLoopbackPluginMediaURL(rawURL) {
-		return scope.Stream(ctx, rawURL, media.StreamOptions{Headers: headers, Client: base}, seekable)
+	opts := media.StreamOptions{Headers: headers, Client: base, FilterAds: seekable}
+	if isLoopbackPluginMediaURL(rawURL) {
+		return scope.Stream(ctx, rawURL, opts, seekable)
 	}
 	direct := pluginCoreDirectClient()
 	var clients []*http.Client
@@ -119,13 +150,21 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 			clients = append(clients, direct)
 		}
 	}
+	timeout := pluginCoreLiveOpenTimeout
+	if seekable {
+		timeout = pluginCoreVodOpenTimeout
+	}
 	var lastErr error
-	for _, cl := range clients {
+	for i, cl := range clients {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, pluginCoreLiveOpenTimeout)
-		su, err := scope.Stream(attemptCtx, rawURL, media.StreamOptions{Headers: headers, Client: cl}, false)
+		attemptCtx, cancel := ctx, context.CancelFunc(func() {})
+		if i < len(clients)-1 || !seekable {
+			attemptCtx, cancel = context.WithTimeout(ctx, timeout)
+		}
+		opts.Client = cl
+		su, err := scope.Stream(attemptCtx, rawURL, opts, seekable)
 		cancel()
 		if err == nil {
 			return su, nil
@@ -935,6 +974,24 @@ func pluginStreamType(urlKind, streamURL string) string {
 	}
 }
 
+// resolvedPluginStreamType prefers the loopback proxy's container-sniffed type
+// when it detected HLS/DASH or normalized a mislabeled VOD MP4, preventing
+// ExoPlayer from feeding an M3U8 playlist into ProgressiveMediaSource.
+func resolvedPluginStreamType(urlKind, rawURL, proxiedURL string) string {
+	switch pluginURLStreamType(proxiedURL) {
+	case "hls":
+		return "hls"
+	case "dash":
+		return "dash"
+	case "mp4":
+		k := strings.ToLower(strings.TrimSpace(urlKind))
+		if k == "m3u8" || k == "hls" || k == "mp4" || k == "" {
+			return "mp4"
+		}
+	}
+	return pluginStreamType(urlKind, rawURL)
+}
+
 func pluginQualities(res plugin.ResolvedStream) []Quality {
 	seen := map[string]bool{}
 	var out []Quality
@@ -1036,19 +1093,44 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 	mc := p.inst.MediaClient()
 	seekable := !res.IsLiveStream()
 	streamURL, err := openPluginCoreStream(ctx, scope, res.StreamURL, res.Headers, mc, seekable)
-	if err == nil || preferredProvider != "" || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil {
 		return res, streamURL, err
 	}
 
 	triedURL := strings.TrimSpace(res.StreamURL)
 	triedProvider := strings.TrimSpace(res.ProviderID)
 	triedLabel := strings.TrimSpace(res.Label)
-	maxAttempts := 3
+	triedDirect := isPluginDirectLine(triedProvider, res.Lines)
+
+	// Order fallback candidates so that if the initial failure was already a
+	// direct line (meaning official lines were skipped/exhausted in the plugin)
+	// or preferredProvider == "direct", we try the remaining direct lines first
+	// instead of burning attempts re-resolving dead official tickets.
+	var directCands, officialCands []plugin.LineOption
+	for _, ln := range res.Lines {
+		if ln.ResolveRequired {
+			officialCands = append(officialCands, ln)
+		} else {
+			directCands = append(directCands, ln)
+		}
+	}
+	var ordered []plugin.LineOption
+	if triedDirect || strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
+		ordered = append(ordered, directCands...)
+		if !strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
+			ordered = append(ordered, officialCands...)
+		}
+	} else {
+		ordered = append(ordered, officialCands...)
+		ordered = append(ordered, directCands...)
+	}
+
+	maxAttempts := 4
 	if !seekable {
 		maxAttempts = 5
 	}
 	attempts := 0
-	for _, ln := range res.Lines {
+	for _, ln := range ordered {
 		if ctx.Err() != nil || attempts >= maxAttempts {
 			break
 		}
@@ -1209,7 +1291,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			IsVertical:        true,
 			AspectRatio:       9.0 / 16.0,
 			StreamURL:         streamURL,
-			StreamType:        pluginStreamType(res.URLKind, res.StreamURL),
+			StreamType:        resolvedPluginStreamType(res.URLKind, res.StreamURL, streamURL),
 			ResumePositionSec: resumePos,
 			Qualities:         pluginQualities(res),
 			Routes:            p.routeRefs(routeSpec.ID),
@@ -1309,7 +1391,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		IsVertical:          isVert,
 		AspectRatio:         aspectRatio,
 		StreamURL:           streamURL,
-		StreamType:          pluginStreamType(res.URLKind, res.StreamURL),
+		StreamType:          resolvedPluginStreamType(res.URLKind, res.StreamURL, streamURL),
 		ResumePositionSec:   resumePos,
 		Qualities:           pluginQualities(res),
 		Routes:              p.routeRefs(routeSpec.ID),

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -221,16 +222,17 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		newPlaybackConfigHTTPClient(),
 	)
 
+	sharedAPITr := newHTTPTransport(cfg.Direct)
 	return clientRuntime{
 		profilePath:       localPath,
 		remoteProfilePath: remotePath,
 		profiles:          localStore,
 		sdk:               localSC,
 		remoteSDK:         remoteSC,
-		imgClient:         newImageHTTPClient(cfg.Direct),
-		commentClient:     newCommentHTTPClient(cfg.Direct),
+		imgClient:         &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
+		commentClient:     &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
 		mediaClient:       newMediaHTTPClient(cfg.Direct),
-		fallbackClient:    newFallbackHTTPClient(cfg.Direct),
+		fallbackClient:    &http.Client{Timeout: 12 * time.Second, Transport: sharedAPITr},
 		playbackCfg:       playbackCfg,
 	}, nil
 }
@@ -248,23 +250,68 @@ func resolveProfilePaths(cfg Config) (localPath, remotePath string) {
 }
 
 type resilientProfileStore struct {
-	inner *filestore.Store
+	path    string
+	inner   *filestore.Store
+	mu      sync.Mutex
+	loaded  bool
+	modTime time.Time
+	size    int64
+	cached  *sdk.DeviceProfile
 }
 
 func newProfileStore(path string) sdk.ProfileStore {
 	if path == "" {
 		return memstore.New()
 	}
-	return &resilientProfileStore{inner: filestore.New(path)}
+	return &resilientProfileStore{path: path, inner: filestore.New(path)}
+}
+
+func cloneDeviceProfile(p *sdk.DeviceProfile) *sdk.DeviceProfile {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
 }
 
 func (s *resilientProfileStore) Load(ctx context.Context) (*sdk.DeviceProfile, error) {
+	fi, statErr := os.Stat(s.path)
+	if statErr == nil {
+		s.mu.Lock()
+		if s.loaded && s.cached != nil && fi.ModTime().Equal(s.modTime) && fi.Size() == s.size {
+			p := cloneDeviceProfile(s.cached)
+			s.mu.Unlock()
+			return p, nil
+		}
+		s.mu.Unlock()
+	} else if os.IsNotExist(statErr) {
+		s.mu.Lock()
+		s.cached = nil
+		s.loaded = false
+		s.mu.Unlock()
+	}
+
 	p, err := s.inner.Load(ctx)
-	if err == nil || errors.Is(err, sdk.ErrProfileNotFound) || ctx.Err() != nil {
+	if err == nil {
+		if fi2, serr := os.Stat(s.path); serr == nil {
+			s.mu.Lock()
+			s.cached = cloneDeviceProfile(p)
+			s.modTime = fi2.ModTime()
+			s.size = fi2.Size()
+			s.loaded = true
+			s.mu.Unlock()
+		}
+		return p, nil
+	}
+	if errors.Is(err, sdk.ErrProfileNotFound) || ctx.Err() != nil {
 		return p, err
 	}
 	if isCorruptJSONError(err) {
 		if rerr := s.inner.Reset(ctx); rerr == nil {
+			s.mu.Lock()
+			s.cached = nil
+			s.loaded = false
+			s.mu.Unlock()
 			return nil, sdk.ErrProfileNotFound
 		}
 	}
@@ -272,11 +319,29 @@ func (s *resilientProfileStore) Load(ctx context.Context) (*sdk.DeviceProfile, e
 }
 
 func (s *resilientProfileStore) Save(ctx context.Context, p *sdk.DeviceProfile) error {
-	return s.inner.Save(ctx, p)
+	if err := s.inner.Save(ctx, p); err != nil {
+		return err
+	}
+	if fi, serr := os.Stat(s.path); serr == nil {
+		s.mu.Lock()
+		s.cached = cloneDeviceProfile(p)
+		s.modTime = fi.ModTime()
+		s.size = fi.Size()
+		s.loaded = true
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 func (s *resilientProfileStore) Reset(ctx context.Context) error {
-	return s.inner.Reset(ctx)
+	if err := s.inner.Reset(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cached = nil
+	s.loaded = false
+	s.mu.Unlock()
+	return nil
 }
 
 func isCorruptJSONError(err error) bool {
@@ -587,6 +652,68 @@ func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error)
 	s := mapSeriesDetail(series)
 	c.noteContentType(s.ID, s.ContentType)
 	return s, nil
+}
+
+// GetSeriesWithEpisodes fetches both series metadata and its episode list in a
+// single /novel/player/video_detail RPC instead of issuing two identical POSTs
+// (and avoids the GetSeries/ListEpisodes contentType race that broke V5 batching).
+func (c *Client) GetSeriesWithEpisodes(ctx context.Context, seriesID string) (Series, []Episode, error) {
+	id := strings.TrimSpace(seriesID)
+	if isValidSeriesID(id) {
+		details, err := c.sdkClient().GetSeriesBatch(ctx, []string{id})
+		if err == nil && len(details) > 0 && details[0].Series != nil {
+			d := details[0]
+			s := mapSeriesDetail(d.Series)
+			c.noteContentType(s.ID, s.ContentType)
+			if len(d.Episodes) > 0 || s.EpisodeCount == 0 {
+				seen := make(map[string]struct{}, len(d.Episodes))
+				out := make([]Episode, 0, len(d.Episodes))
+				for _, ep := range d.Episodes {
+					if ep.ID != "" {
+						if _, ok := seen[ep.ID]; ok {
+							continue
+						}
+						seen[ep.ID] = struct{}{}
+					}
+					idx := ep.Number
+					if idx <= 0 {
+						idx = len(out) + 1
+					}
+					title := strings.TrimSpace(ep.Title)
+					if title == "" {
+						title = fmt.Sprintf("第%d集", idx)
+					}
+					ct := cmp.Or(int(ep.ContentType), s.ContentType)
+					c.noteContentType(ep.ID, ct)
+					out = append(out, Episode{
+						ID:          ep.ID,
+						Index:       idx,
+						Title:       title,
+						Duration:    ep.Duration,
+						CoverURL:    ep.CoverURL,
+						ContentType: ct,
+					})
+				}
+				// If the series has more episodes than returned in the single batch response,
+				// fall back to full paginated ListEpisodes so no episodes are truncated.
+				if s.EpisodeCount <= 0 || len(out) >= s.EpisodeCount {
+					sort.SliceStable(out, func(i, j int) bool {
+						return out[i].Index < out[j].Index
+					})
+					c.rememberEpisodes(out)
+					return s, out, nil
+				}
+			}
+			eps, eerr := c.ListEpisodes(ctx, seriesID)
+			return s, eps, eerr
+		}
+	}
+	s, err := c.GetSeries(ctx, seriesID)
+	if err != nil {
+		return Series{}, nil, err
+	}
+	eps, err := c.ListEpisodes(ctx, seriesID)
+	return s, eps, err
 }
 
 // GetSeriesBatch loads several series at once, those found in the order of

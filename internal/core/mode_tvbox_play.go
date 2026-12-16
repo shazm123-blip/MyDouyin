@@ -247,12 +247,26 @@ func (t *tvboxMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest)
 		return PlaySession{}, err
 	}
 	filterAds := t.store.LoadState().AdsFiltered()
-	src, qualities := tvboxStream(res, req.Quality)
-	opts := media.StreamOptions{Headers: res.Headers, Client: t.svc.MediaClient(), FilterAds: filterAds}
+	src, srcHeaders, qualities := tvboxStream(res, req.Quality)
+	opts := media.StreamOptions{Headers: srcHeaders, Client: t.svc.MediaClient(), FilterAds: filterAds}
 	u, err := scope.Stream(ctx, src, opts, true)
+	if err != nil && len(res.Streams) > 1 {
+		// Try alternate quality streams from the same play result before switching routes.
+		for i, st := range res.Streams {
+			if st.URL == "" || st.URL == src || ctx.Err() != nil {
+				continue
+			}
+			altSrc, altHdrs, altQuals := tvboxStream(res, strconv.Itoa(i))
+			altOpts := media.StreamOptions{Headers: altHdrs, Client: t.svc.MediaClient(), FilterAds: filterAds}
+			if altU, altErr := scope.Stream(ctx, altSrc, altOpts, true); altErr == nil {
+				u, src, qualities, err = altU, altSrc, altQuals, nil
+				break
+			}
+		}
+	}
 	if err != nil {
-		// Try other direct-media routes of the same video when the initial
-		// stream fails (e.g. a geo-blocked 403 or dead 404 CDN).
+		// Try other routes of the same video when the initial stream fails
+		// (e.g. a geo-blocked 403, dead 404 CDN, or broken T3/T4 line).
 		if altU, altRes, altRI, altQuals, ok := t.tryFallbackStream(ctx, scope, site, d.Routes, ri, ei, src, filterAds); ok {
 			u, res, ri, qualities, err = altU, altRes, altRI, altQuals, nil
 		} else {
@@ -267,7 +281,7 @@ func (t *tvboxMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest)
 	v := d.Vod
 	s := PlaySession{
 		ID: tvboxID(site.Key, vodID), Title: v.Title, Subtitle: tvJoin(ep.Name, route.Flag), Author: site.Name,
-		Cover: t.e.ImageURL(ModeTVBox, v.CoverURL), AspectRatio: 16.0 / 9, StreamURL: u, StreamType: tvboxStreamType(u),
+		Cover: t.e.ImageURL(ModeTVBox, v.CoverURL), AspectRatio: 16.0 / 9, StreamURL: u, StreamType: tvboxStreamType(u, res.Format),
 		Headers: map[string]string{}, Qualities: qualities, Episodes: tvboxRoutes([]tvbox.PlayRoute{route})[0].Episodes,
 		CurrentEpisodeIndex: ei, Subtitles: t.subtitles(scope, res), Danmaku: DanmakuInfo{Mode: "vod"},
 		Actions: PlayActions{CanCollect: true, Collected: t.store.IsFavorite(site.Key, vodID)},
@@ -333,22 +347,37 @@ func tvboxRouteIndex(routes []tvbox.PlayRoute, id, lastFlag string) int {
 	return tvbox.PickDefaultRoute(routes, lastFlag)
 }
 
-// resolve asks site for episode ei of route ri. A route whose address needs
-// a web parse gives way, as on the desktop, to one with direct addresses.
+// resolve asks site for episode ei of route ri. A route that fails or needs
+// a web parse gives way, as on the desktop, to another playable route.
 func (t *tvboxMode) resolve(ctx context.Context, site tvbox.Site, routes []tvbox.PlayRoute, ri, ei int) (*tvbox.PlayResult, int, error) {
 	res, err := t.play(ctx, site, routes[ri], ei)
-	if err != nil {
-		return nil, ri, err
-	}
-	if res.URL != "" && (!res.Parse || tvbox.IsDirectMediaURL(res.URL)) {
+	if err == nil && res.URL != "" && (!res.Parse || tvbox.IsDirectMediaURL(res.URL)) {
 		return res, ri, nil
 	}
+	// Try direct-media routes first, then remaining T3/T4/CMS routes (capped so we stay responsive).
+	var order []int
 	for i, r := range routes {
 		if i != ri && len(r.Episodes) > 0 && tvbox.IsDirectMediaURL(r.Episodes[0].URL) {
-			if alt, err := t.play(ctx, site, r, min(ei, len(r.Episodes)-1)); err == nil && alt.URL != "" {
-				return alt, i, nil
-			}
+			order = append(order, i)
 		}
+	}
+	for i, r := range routes {
+		if i != ri && len(r.Episodes) > 0 && !tvbox.IsDirectMediaURL(r.Episodes[0].URL) {
+			order = append(order, i)
+		}
+	}
+	const maxRouteTries = 4
+	for tries, i := range order {
+		if tries >= maxRouteTries || ctx.Err() != nil {
+			break
+		}
+		r := routes[i]
+		if alt, aerr := t.play(ctx, site, r, min(ei, len(r.Episodes)-1)); aerr == nil && alt.URL != "" && (!alt.Parse || tvbox.IsDirectMediaURL(alt.URL)) {
+			return alt, i, nil
+		}
+	}
+	if err != nil {
+		return nil, ri, err
 	}
 	if res.URL == "" {
 		return nil, ri, tvboxErr(tvbox.ErrNoPlayableURL)
@@ -356,8 +385,8 @@ func (t *tvboxMode) resolve(ctx context.Context, site tvbox.Site, routes []tvbox
 	return nil, ri, tvboxErr(tvbox.ErrNeedWebSniff)
 }
 
-// tryFallbackStream attempts remaining direct-media routes on the same item
-// when the chosen route's stream fails to open (such as a 403/404 CDN).
+// tryFallbackStream attempts remaining routes on the same item when the chosen
+// route's stream fails to open (such as a 403/404 CDN or broken T3/T4 line).
 func (t *tvboxMode) tryFallbackStream(
 	ctx context.Context,
 	scope *PlayScope,
@@ -368,24 +397,44 @@ func (t *tvboxMode) tryFallbackStream(
 	filterAds bool,
 ) (string, *tvbox.PlayResult, int, []Quality, bool) {
 	tried := map[string]bool{failedSrc: true}
+	var order []int
+	for i, r := range routes {
+		if i == failedRI || len(r.Episodes) == 0 {
+			continue
+		}
+		epIdx := min(ei, len(r.Episodes)-1)
+		if tvbox.IsDirectMediaURL(r.Episodes[epIdx].URL) {
+			order = append(order, i)
+		}
+	}
 	for i, r := range routes {
 		if i == failedRI || len(r.Episodes) == 0 {
 			continue
 		}
 		epIdx := min(ei, len(r.Episodes)-1)
 		if !tvbox.IsDirectMediaURL(r.Episodes[epIdx].URL) {
-			continue
+			order = append(order, i)
 		}
+	}
+	const maxFallbackRoutes = 4
+	attempts := 0
+	for _, i := range order {
+		if attempts >= maxFallbackRoutes || ctx.Err() != nil {
+			break
+		}
+		r := routes[i]
+		epIdx := min(ei, len(r.Episodes)-1)
+		attempts++
 		alt, err := t.play(ctx, site, r, epIdx)
 		if err != nil || alt.URL == "" || (alt.Parse && !tvbox.IsDirectMediaURL(alt.URL)) {
 			continue
 		}
-		altSrc, altQuals := tvboxStream(alt, "")
+		altSrc, altHdrs, altQuals := tvboxStream(alt, "")
 		if tried[altSrc] {
 			continue
 		}
 		tried[altSrc] = true
-		opts := media.StreamOptions{Headers: alt.Headers, Client: t.svc.MediaClient(), FilterAds: filterAds}
+		opts := media.StreamOptions{Headers: altHdrs, Client: t.svc.MediaClient(), FilterAds: filterAds}
 		if u, err := scope.Stream(ctx, altSrc, opts, true); err == nil {
 			return u, alt, i, altQuals, true
 		}
@@ -406,9 +455,9 @@ func (t *tvboxMode) play(ctx context.Context, site tvbox.Site, route tvbox.PlayR
 	return res, nil
 }
 
-// tvboxStream is the address to open, the quality picked by its index in
-// res.Streams, and the qualities to pick from.
-func tvboxStream(res *tvbox.PlayResult, quality string) (string, []Quality) {
+// tvboxStream is the address to open, the merged request headers for that
+// quality, and the qualities to pick from.
+func tvboxStream(res *tvbox.PlayResult, quality string) (string, map[string]string, []Quality) {
 	pick := 0
 	if n, err := strconv.Atoi(quality); err == nil && n >= 0 && n < len(res.Streams) && res.Streams[n].URL != "" {
 		pick = n
@@ -417,15 +466,26 @@ func tvboxStream(res *tvbox.PlayResult, quality string) (string, []Quality) {
 	for i, st := range res.Streams {
 		qs = append(qs, Quality{ID: strconv.Itoa(i), Label: tvFirst(st.Label, fmt.Sprintf("画质 %d", i+1)), Active: i == pick})
 	}
+	hdrs := res.Headers
 	if pick < len(res.Streams) && res.Streams[pick].URL != "" {
-		return res.Streams[pick].URL, qs
+		if extra := res.StreamHeaders[res.Streams[pick].URL]; len(extra) > 0 {
+			merged := make(map[string]string, len(res.Headers)+len(extra))
+			for k, v := range res.Headers {
+				merged[k] = v
+			}
+			for k, v := range extra {
+				merged[k] = v
+			}
+			hdrs = merged
+		}
+		return res.Streams[pick].URL, hdrs, qs
 	}
-	return res.URL, qs
+	return res.URL, hdrs, qs
 }
 
 // tvboxStreamType is what the proxy serves, which its address's extension
-// tells.
-func tvboxStreamType(proxied string) string {
+// tells (falling back to TVBox's declared MIME format hint when extensionless).
+func tvboxStreamType(proxied string, formatHint ...string) string {
 	p := proxied
 	if u, err := url.Parse(proxied); err == nil {
 		p = u.Path
@@ -435,6 +495,15 @@ func tvboxStreamType(proxied string) string {
 		return "hls"
 	case ".mpd":
 		return "dash"
+	}
+	if len(formatHint) > 0 {
+		f := strings.ToLower(strings.TrimSpace(formatHint[0]))
+		switch {
+		case strings.Contains(f, "mpegurl") || strings.Contains(f, "m3u8") || f == "hls":
+			return "hls"
+		case strings.Contains(f, "dash") || strings.Contains(f, "mpd"):
+			return "dash"
+		}
 	}
 	return "progressive"
 }

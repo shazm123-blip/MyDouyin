@@ -76,6 +76,10 @@ object CoverImages {
             runCatching { oldDir.deleteRecursively() }
         }
         val http = client.http.newBuilder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 16
+                maxRequestsPerHost = 6
+            })
             .addInterceptor { chain ->
                 val req = chain.request()
                 if (client.isCoreUrl(req.url)) {

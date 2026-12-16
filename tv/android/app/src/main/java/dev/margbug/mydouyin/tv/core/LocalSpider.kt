@@ -85,9 +85,11 @@ internal class LocalSpider(
             "/spider/cancel" -> { calls[id]?.cancel(true); success() }
             "/spider/call" -> {
                 require(id.isNotBlank())
-                val timeout = params["timeoutMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: LIMIT_MS
+                val method = params["method"]?.jsonPrimitive?.content.orEmpty()
+                val cap = if (method == "playerContent" || method == "homeContent" || method == "detailContent") PLAY_LIMIT_MS else LIMIT_MS
+                val timeout = params["timeoutMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: cap
                 val state = session
-                withTimeoutOrNull(timeout.coerceIn(1, LIMIT_MS)) {
+                withTimeoutOrNull(timeout.coerceIn(1, cap)) {
                     suspendCancellableCoroutine { cont ->
                         val task = object : FutureTask<JsonObject>({ invoke(state, params) }) {
                             fun reject() = set(failure("busy"))
@@ -226,6 +228,7 @@ internal class LocalSpider(
 
     private companion object {
         const val LIMIT_MS = 15_000L
+        const val PLAY_LIMIT_MS = 30_000L
         val CLASS_NAME = Regex("[a-zA-Z_$][a-zA-Z0-9_$]*")
         val PROXY_URL = Regex("""^(proxy://|https?://(127\.0\.0\.1|localhost|\[::1])(:\d+)?/proxy\b)""", RegexOption.IGNORE_CASE)
     }

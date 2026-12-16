@@ -384,7 +384,7 @@ func (r *proxyRoute) fetchRoot(ctx context.Context, method string, extra http.He
 		if err != nil {
 			return nil, err
 		}
-		r.applyHeaders(upReq.Header, upReq.URL)
+		r.applyRequestHeaders(upReq)
 		for k, vals := range extra {
 			if dropValidators && (strings.EqualFold(k, "If-Range") || strings.EqualFold(k, "If-None-Match") || strings.EqualFold(k, "If-Modified-Since")) {
 				continue
@@ -667,8 +667,8 @@ const proxyRetryMax = 2
 
 var (
 	proxyRetryDelay       = 300 * time.Millisecond
-	redirectHopTimeout    = 3 * time.Second
-	redirectBadTTL        = 3 * time.Minute
+	redirectHopTimeout    = 8 * time.Second
+	redirectBadTTL        = 45 * time.Second
 	maxBadRedirectRetries = 6
 )
 
@@ -997,6 +997,11 @@ func validateHTTPHeaders(headers map[string]string) (map[string]string, error) {
 	for k, v := range headers {
 		if k == "" || strings.ContainsAny(k, "\r\n:") || strings.ContainsAny(v, "\r\n") {
 			return nil, errors.New("media: invalid HTTP header")
+		}
+		// Never forward caller-supplied Accept-Encoding: setting it disables Go's
+		// transparent gzip decompression and breaks M3U8/segment sniffing.
+		if strings.EqualFold(k, "Accept-Encoding") {
+			continue
 		}
 		out[k] = v
 	}
@@ -1333,14 +1338,22 @@ func isNonMediaTextHead(contentType string, head []byte) bool {
 		return false
 	}
 	ct := strings.ToLower(contentType)
+	s := strings.TrimSpace(string(bytes.TrimPrefix(head[:min(256, len(head))], []byte("\xef\xbb\xbf"))))
+	lower := strings.ToLower(s)
+	if strings.Contains(ct, "application/json") && (strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")) {
+		return true
+	}
+	if strings.Contains(ct, "xml") && (strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(lower, "<error")) && !strings.Contains(lower, "<mpd") {
+		return true
+	}
 	if !strings.Contains(ct, "text/plain") && !strings.Contains(ct, "text/html") {
 		return false
 	}
-	s := strings.TrimSpace(string(head[:min(256, len(head))]))
-	lower := strings.ToLower(s)
 	return strings.HasPrefix(s, "@Headers=") ||
 		strings.HasPrefix(lower, "<!doctype html") ||
-		strings.HasPrefix(lower, "<html")
+		strings.HasPrefix(lower, "<html") ||
+		strings.HasPrefix(lower, "<script") ||
+		strings.HasPrefix(s, "{")
 }
 
 // singleLineHTTPURL returns s when a spider proxy answers a playlist request
@@ -1515,11 +1528,13 @@ func ExposePlaylist(titles []string, start int, at time.Duration, open func(cont
 }
 
 // ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
-// Android TV Media3. VOD streams delegate to ExposeProxy passthrough, while
-// live streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
+// Android TV Media3 and Apple AVFoundation. VOD streams stay in passthrough mode
+// (split fMP4 HLS for DASH without external-player muxing overhead), while live
+// streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
 func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
 	if vod {
-		return ExposeProxy(ctx, source, opts, true)
+		opts.passthrough = true
+		return localProxy.registerOptions(ctx, source, opts, true)
 	}
 	opts.passthrough = false
 	return localProxy.registerOptions(ctx, source, opts, false)
@@ -1830,20 +1845,46 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				continue
 			}
 			for k, v := range hdrs {
+				if strings.EqualFold(k, "Host") {
+					req.Host = v
+					continue
+				}
 				req.Header.Set(k, v)
 			}
 			// Native live playback sniffs this response and keeps reading it
 			// after detecting TS or FLV. A one-byte range prevents both.
+			sentRange := false
 			if !candWantManifest {
 				if vod && opts.preloadHead {
 					req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", vodHeadCacheSize-1))
+					sentRange = true
 				} else if vod {
 					req.Header.Set("Range", "bytes=0-")
+					sentRange = true
 				} else if route.passthrough {
 					req.Header.Set("Range", "bytes=0-0")
+					sentRange = true
 				}
 			}
 			r, ferr := fetch(probeClient, req)
+			// Some dynamic extensionless playlist endpoints reject Range requests
+			// with 400/416. Retry once without Range before failing preflight
+			// (never retry 403 so expired signed URLs fail fast and refresh).
+			if ferr == nil && sentRange && urlExt(cand, "") == "" &&
+				(r.StatusCode == http.StatusBadRequest || r.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+				r.Body.Close()
+				reqNoRange, nrErr := http.NewRequestWithContext(rCtx, http.MethodGet, cand, nil)
+				if nrErr == nil {
+					for k, v := range hdrs {
+						if strings.EqualFold(k, "Host") {
+							reqNoRange.Host = v
+							continue
+						}
+						reqNoRange.Header.Set(k, v)
+					}
+					r, ferr = fetch(probeClient, reqNoRange)
+				}
+			}
 			if ferr != nil {
 				lastErr = pDL.mapErr(ferr)
 				rDetach()
@@ -1961,19 +2002,23 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 				return "", nil, errors.New("media: playlist too large")
 			}
-			trimmed := strings.TrimSpace(string(body))
+			trimmed := strings.TrimSpace(strings.TrimPrefix(string(body), "\xef\xbb\xbf"))
 			if !strings.HasPrefix(trimmed, "#EXTM3U") {
 				if nextURL := singleLineHTTPURL(trimmed); nextURL != "" {
 					req2, err2 := http.NewRequestWithContext(probeCtx, http.MethodGet, nextURL, nil)
 					if err2 == nil {
 						for k, v := range hdrs {
+							if strings.EqualFold(k, "Host") {
+								req2.Host = v
+								continue
+							}
 							req2.Header.Set(k, v)
 						}
 						if resp2, err2 := fetch(client, req2); err2 == nil {
 							if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
 								if body2, rerr2 := io.ReadAll(io.LimitReader(resp2.Body, maxPlaylistBytes+1)); rerr2 == nil && len(body2) <= maxPlaylistBytes {
 									body = body2
-									trimmed = strings.TrimSpace(string(body2))
+									trimmed = strings.TrimSpace(strings.TrimPrefix(string(body2), "\xef\xbb\xbf"))
 									playlistURL = resp2.Request.URL
 									route.setSource(resp2.Request.URL.String())
 								}
@@ -1987,7 +2032,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 				return "", nil, errors.New("media: invalid HLS playlist")
 			}
-			playlistText := string(body)
+			playlistText := strings.TrimPrefix(string(body), "\xef\xbb\xbf")
 			if route.filterAds {
 				playlistText, _ = filterM3U8Ads(playlistText)
 			}
@@ -2080,9 +2125,23 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					route.headRanges = probeRange || strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes")
 				}
 			} else {
+				// Even when preflight does not cache a 200 OK body (e.g. remote host ignoring
+				// Range with Content-Length > vodHeadCacheSize), still normalize camouflaged
+				// image/jpeg MP4 MIME types so players do not treat the stream as a picture.
+				if shouldNormalizeMP4MIME(source, ct, ext, peek64) {
+					ct = "video/mp4"
+					ext = ".mp4"
+					route.headType = ct
+				}
 				resp.Body.Close()
 			}
-			if isNonMediaTextHead(route.headType, route.headData) {
+			checkHead := route.headData
+			checkType := route.headType
+			if len(checkHead) == 0 {
+				checkHead = peek64
+				checkType = ct
+			}
+			if isNonMediaTextHead(checkType, checkHead) {
 				route.dropHeadRest()
 				routeCancel()
 				return "", nil, errors.New("media: upstream returned non-media text instead of video")
@@ -2411,7 +2470,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		route.applyHeaders(upReq.Header, upReq.URL)
+		route.applyRequestHeaders(upReq)
 		if segByteRange != "" {
 			upReq.Header.Set("Range", "bytes="+segByteRange)
 		}
@@ -2520,7 +2579,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		route.applyHeaders(upReq.Header, upReq.URL)
+		route.applyRequestHeaders(upReq)
 		for _, h := range []string{"Range", "If-Range", "If-Modified-Since", "If-None-Match"} {
 			if v := r.Header.Get(h); v != "" {
 				upReq.Header.Set(h, v)
@@ -2536,9 +2595,27 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ct := resp.Header.Get("Content-Type")
 	body := io.Reader(resp.Body)
+	var peekPlaylist []byte
+	serveRewrittenPlaylist := func(raw []byte) {
+		playlistText := strings.TrimPrefix(string(raw), "\xef\xbb\xbf")
+		if route.filterAds {
+			playlistText, _ = filterM3U8Ads(playlistText)
+		}
+		if route.split != nil {
+			playlistText = route.split.master(playlistText)
+			route.split.observe(playlistText, resp.Request.URL)
+		}
+		rewritten := route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, route.addr, token)
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Content-Length", strconv.Itoa(len(rewritten)))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, rewritten)
+	}
 	if method == http.MethodGet && leaf == "seg.ts" && wholeResponse(resp) && !route.hasByteRange.Load() && !route.hasEncryption.Load() {
 		br := bufio.NewReaderSize(resp.Body, tsDisguisePeek)
 		head, _ := br.Peek(tsDisguisePeek)
+		peekPlaylist = head
 		// Cloudflare in front of such a CDN at times gzips the segment
 		// even for a Range request that did not ask for it (2026-12-01).
 		gz := bytes.HasPrefix(head, []byte{0x1f, 0x8b, 0x08})
@@ -2559,6 +2636,10 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if off < 0 {
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 && isM3U8Magic(data[:min(len(data), 64)]) {
+					serveRewrittenPlaylist(data)
+					return
+				}
 				serveBytesWithRange(w, r, ct, data)
 				return
 			}
@@ -2567,30 +2648,23 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body = br
+	} else if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && !isPlaylistResponse(resp.Request.URL.String(), ct) && (isRoot || leaf == "seg.ts" || strings.HasSuffix(leaf, ".m3u8")) {
+		// Sniff magic bytes so extensionless / redirected variant playlists and
+		// refetched disguised root playlists are still rewritten.
+		br := bufio.NewReaderSize(body, 64)
+		peekPlaylist, _ = br.Peek(64)
+		body = br
 	}
 	if kind := segmentAudioKind(leaf); kind != "" && method == http.MethodGet && wholeResponse(resp) && !route.hasEncryption.Load() && route.claimSegmentAudio() {
 		body = &segmentTee{r: body, buf: make([]byte, 0, segmentAudioMax), kind: kind, done: route.segmentAudio}
 	}
-	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && isPlaylistResponse(resp.Request.URL.String(), ct) {
-		body, rerr := io.ReadAll(io.LimitReader(body, maxPlaylistBytes+1))
-		if rerr != nil || len(body) > maxPlaylistBytes {
+	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && (isPlaylistResponse(resp.Request.URL.String(), ct) || isM3U8Magic(peekPlaylist)) {
+		rawBody, rerr := io.ReadAll(io.LimitReader(body, maxPlaylistBytes+1))
+		if rerr != nil || len(rawBody) > maxPlaylistBytes {
 			http.Error(w, "playlist read failed", http.StatusBadGateway)
 			return
 		}
-		playlistText := string(body)
-		if route.filterAds {
-			playlistText, _ = filterM3U8Ads(playlistText)
-		}
-		if route.split != nil {
-			playlistText = route.split.master(playlistText)
-			route.split.observe(playlistText, resp.Request.URL)
-		}
-		rewritten := route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, route.addr, token)
-		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-		w.Header().Set("Content-Length", strconv.Itoa(len(rewritten)))
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, rewritten)
+		serveRewrittenPlaylist(rawBody)
 		return
 	}
 
@@ -3237,11 +3311,25 @@ func (r *proxyRoute) applyHeaders(dst http.Header, target *url.URL) {
 		if !sameHost && isSensitiveHeader(k) {
 			continue
 		}
+		if strings.EqualFold(k, "Host") {
+			continue
+		}
 		dst.Set(k, v)
 	}
 }
 
+func (r *proxyRoute) applyRequestHeaders(req *http.Request) {
+	r.applyHeaders(req.Header, req.URL)
+	for k, v := range r.headers {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
+			break
+		}
+	}
+}
+
 func (r *proxyRoute) rewriteM3U8(body string, base *url.URL, proxyAddr, token string) string {
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
 	rewriteURL := func(raw string) string {
 		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
