@@ -218,11 +218,11 @@ func TestLivePlayInfoTones(t *testing.T) {
 			continue
 		}
 		var arr []struct {
-			MainURL      string `json:"main_url"`
-			IsEncrypt    bool   `json:"is_encrypt"`
+			MainURL       string `json:"main_url"`
+			IsEncrypt     bool   `json:"is_encrypt"`
 			EncryptionKey string `json:"encryption_key"`
-			CanStreamTts bool   `json:"can_stream_tts"`
-			Vid          string `json:"vid"`
+			CanStreamTts  bool   `json:"can_stream_tts"`
+			Vid           string `json:"vid"`
 		}
 		_ = json.Unmarshal(out, &arr)
 		if len(arr) == 0 {
@@ -265,7 +265,12 @@ func TestLiveAudioDownloadDecrypt(t *testing.T) {
 	t.Logf("status=%d bytes=%d head=%x", resp.StatusCode, n, head[:minInt(n, 64)])
 }
 
-func minInt(a, b int) int { if a < b { return a }; return b }
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
 
 // GET /reading/reader/audio/timepoint/：音频-文字对齐数据（跟读字幕）
 func TestLiveAudioTimePoint(t *testing.T) {
