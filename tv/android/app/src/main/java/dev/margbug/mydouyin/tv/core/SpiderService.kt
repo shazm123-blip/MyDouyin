@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
@@ -19,6 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -103,13 +106,30 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
                 }
             }
             val fd = client.fileDescriptor
-            val timeout = StructTimeval.fromMillis(16_000)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
-            FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
-            val result = FileInputStream(fd).bufferedReader().readLine()
-            if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
-            else CoreJson.decodeFromString<JsonObject>(result)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val timeout = StructTimeval.fromMillis(16_000)
+                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
+                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
+                FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
+                val result = FileInputStream(fd).bufferedReader().readLine()
+                if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
+                else CoreJson.decodeFromString<JsonObject>(result)
+            } else {
+                coroutineScope {
+                    val watchdog = launch(Dispatchers.IO) {
+                        delay(16_000)
+                        runCatching { client.close() }
+                    }
+                    try {
+                        FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
+                        val result = FileInputStream(fd).bufferedReader().readLine()
+                        if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
+                        else CoreJson.decodeFromString<JsonObject>(result)
+                    } finally {
+                        watchdog.cancel()
+                    }
+                }
+            }
         }
     }
 }

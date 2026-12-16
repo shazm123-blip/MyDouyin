@@ -42,6 +42,13 @@ public struct XimalayaPlayerView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                        if let errMsg = engine.errorMessage, !errMsg.isEmpty {
+                            Label(errMsg, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 4)
+                        }
                     }
                     .padding(.horizontal, 24)
 

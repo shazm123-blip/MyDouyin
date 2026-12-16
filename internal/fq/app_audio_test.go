@@ -595,3 +595,28 @@ func TestServiceAudioBoundaryValidation(t *testing.T) {
 		t.Fatalf("AudioTimePoints disabled app = %v, want ErrUnavailable", err)
 	}
 }
+
+func TestServiceMediaClientNoTimeout(t *testing.T) {
+	cfg := DefaultConfig("")
+	cfg.DisableOHG = true
+	cfg.DisableAppChannel = true
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	mc := svc.MediaClient()
+	if mc == nil {
+		t.Fatal("MediaClient() = nil")
+	}
+	if mc.Timeout != 0 {
+		t.Fatalf("MediaClient().Timeout = %v, want 0 (no whole-request timeout for audio streams)", mc.Timeout)
+	}
+	if mc == svc.httpClient {
+		t.Fatal("MediaClient() must be a distinct client from API httpClient")
+	}
+	if mc.Transport != svc.httpClient.Transport {
+		t.Fatal("MediaClient() should share Transport (including proxy config) with httpClient")
+	}
+}

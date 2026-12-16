@@ -145,8 +145,6 @@ if [[ $with_android_tv -eq 1 ]]; then
   cat "$tv_log"
   [[ $desk_rc -eq 0 && $tv_rc -eq 0 ]] || exit 1
   "$repo/scripts/build-android-tv.sh" --skip-core --release-dir "$output" release
-  # The Android 5.1 package (#144) after it: one Gradle build of the project at a time.
-  "$repo/scripts/build-android-tv.sh" --api22 --release-dir "$output" release
 else
   (
     cd "$snapshot"

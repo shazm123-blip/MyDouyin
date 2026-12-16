@@ -55,7 +55,14 @@ public struct FanqieReaderView: View {
                         .tint(theme.textColor)
                         .foregroundStyle(theme.textColor)
                 } else if let chapter {
-                    if settings.pageTurnMode == .verticalScroll {
+                    if chapter.locked && chapter.paragraphs.isEmpty {
+                        ContentUnavailableView(
+                            chapter.title.isEmpty ? "章节已锁定" : chapter.title,
+                            systemImage: "lock.fill",
+                            description: Text(chapter.notice.isEmpty ? "当前章节需要登录或订阅后阅读" : chapter.notice)
+                        )
+                        .foregroundStyle(theme.textColor)
+                    } else if settings.pageTurnMode == .verticalScroll {
                         verticalScrollReader(chapter: chapter)
                     } else {
                         pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
@@ -107,7 +114,19 @@ public struct FanqieReaderView: View {
         .sheet(isPresented: $showTOCSheet) { tocSheet }
         .sheet(isPresented: $showCommentsSheet) { commentsSheet }
         .task(id: book.id) {
-            await loadBookAndChapter(itemID: "")
+            let initial = store.activeReaderInitialItemID
+            store.activeReaderInitialItemID = ""
+            await loadBookAndChapter(itemID: initial)
+        }
+        .onChange(of: store.activeReaderSyncedChapter?.itemId) { _, newItemID in
+            guard let synced = store.activeReaderSyncedChapter,
+                  let newItemID,
+                  !newItemID.isEmpty,
+                  store.activeTTSBookID == (chapter?.bookId.isEmpty == false ? chapter?.bookId : book.id),
+                  synced.itemId != chapter?.itemId else { return }
+            chapter = synced
+            currentPageIndex = 0
+            repaginate(for: containerSize)
         }
         .onDisappear {
             autoReadTask?.cancel()
@@ -457,7 +476,10 @@ public struct FanqieReaderView: View {
                         }
                         Slider(value: Binding(
                             get: { store.preferences.reader.fanqiePlaybackRate },
-                            set: { store.preferences.reader.fanqiePlaybackRate = $0 }
+                            set: {
+                                store.preferences.reader.fanqiePlaybackRate = $0
+                                store.ttsEngine.updatePlaybackRate($0)
+                            }
                         ), in: 0.75...2.5, step: 0.05) {
                             Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
                         }
@@ -574,7 +596,7 @@ public struct FanqieReaderView: View {
                 if currentPageIndex - step >= 0 {
                     currentPageIndex -= step
                 } else if !chapter.prevId.isEmpty {
-                    Task { await loadChapter(itemID: chapter.prevId) }
+                    Task { await loadChapter(itemID: chapter.prevId, landAtEnd: true) }
                 }
             }
         }
@@ -605,32 +627,7 @@ public struct FanqieReaderView: View {
         guard let chapter else { return }
         let startPara = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
         let activeBookId = chapter.bookId.isEmpty ? book.id : chapter.bookId
-        store.audioEngine.pause()
-        store.ttsEngine.onChapterFinished = { [weak store] in
-            guard let store, !chapter.nextId.isEmpty else { return }
-            Task {
-                await loadChapter(itemID: chapter.nextId)
-                if let next = self.chapter {
-                    let nextBookId = next.bookId.isEmpty ? book.id : next.bookId
-                    store.ttsEngine.start(
-                        paragraphs: next.paragraphs,
-                        fromParagraph: 0,
-                        settings: store.preferences.reader,
-                        client: store.client,
-                        bookId: nextBookId,
-                        itemId: next.itemId
-                    )
-                }
-            }
-        }
-        store.ttsEngine.start(
-            paragraphs: chapter.paragraphs,
-            fromParagraph: startPara,
-            settings: settings,
-            client: store.client,
-            bookId: activeBookId,
-            itemId: chapter.itemId
-        )
+        store.startFanqieTTS(bookID: activeBookId, chapter: chapter, fromParagraph: startPara)
     }
 
     private func loadBookAndChapter(itemID: String) async {
@@ -647,15 +644,19 @@ public struct FanqieReaderView: View {
         await loadChapter(itemID: itemID)
     }
 
-    private func loadChapter(itemID: String) async {
+    private func loadChapter(itemID: String, landAtEnd: Bool = false) async {
         isLoading = true
         defer { isLoading = false }
 
         // 1) Try local offline cache first for instant zero-network reading!
         if !itemID.isEmpty, let cached = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: itemID) {
             chapter = cached
-            currentPageIndex = 0
             repaginate(for: containerSize)
+            if landAtEnd {
+                currentPageIndex = max(0, pages.count - 1)
+            } else {
+                currentPageIndex = pageIndex(forParagraph: cached.paragraph)
+            }
             return
         }
 
@@ -663,8 +664,12 @@ public struct FanqieReaderView: View {
         do {
             let loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
             chapter = loaded
-            currentPageIndex = 0
             repaginate(for: containerSize)
+            if landAtEnd {
+                currentPageIndex = max(0, pages.count - 1)
+            } else {
+                currentPageIndex = pageIndex(forParagraph: loaded.paragraph)
+            }
             if !loaded.paragraphs.isEmpty {
                 await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
             }
@@ -674,6 +679,14 @@ public struct FanqieReaderView: View {
         } catch {
             store.showToast(error.localizedDescription)
         }
+    }
+
+    private func pageIndex(forParagraph targetParagraph: Int) -> Int {
+        guard targetParagraph > 0, !pages.isEmpty else { return 0 }
+        if let match = pages.lastIndex(where: { $0.firstParagraphIndex <= targetParagraph }) {
+            return match
+        }
+        return 0
     }
 
     private func persistProgress() async {

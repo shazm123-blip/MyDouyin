@@ -62,6 +62,39 @@ public struct HongguoSplitPlayerView: View {
                         currentTimeSec: engine.currentTimeSec,
                         preferences: store.preferences.danmaku
                     )
+                    .task(id: "\(session.sessionId)-\(store.preferences.danmaku.enabled)-\(engine.currentDanmakuSegment)") {
+                        if let client = store.client {
+                            await engine.loadDanmakuIfNeeded(client: client, enabled: store.preferences.danmaku.enabled)
+                        }
+                    }
+
+                    if let errMsg = engine.errorMessage, !errMsg.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.title)
+                                .foregroundStyle(.yellow)
+                            Text(errMsg)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 260)
+                            Button("重试") {
+                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                                let resumeSec = Int(engine.currentTimeSec)
+                                Task {
+                                    await store.playVideo(
+                                        card: session.asCard,
+                                        episodeIndex: session.currentEpisodeIndex,
+                                        episodeId: activeEp?.id ?? "",
+                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
+                                    )
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(18)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
 
                     // Minimal top/bottom overlay inside video pane
                     VStack {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"douyin/internal/davsync"
@@ -118,7 +119,7 @@ func (c *Core) webdavUpload(r *http.Request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), webdavTimeout)
 	defer cancel()
-	n, err := cfg.client().UploadAccounts(ctx, c.accountFiles(), "android", cfg.Passphrase, time.Now())
+	n, err := cfg.client().UploadAccounts(ctx, c.accountFiles(), runtime.GOOS, cfg.Passphrase, time.Now())
 	if err == nil && n == 0 {
 		err = errBadRequest("这台设备还没有登录任何账号")
 	}

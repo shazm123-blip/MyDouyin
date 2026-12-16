@@ -193,8 +193,8 @@ public struct MacAuxiliaryPlayerWindow: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task {
-            guard let client = store.client else { return }
+        .task(id: store.client != nil) {
+            guard localSession == nil, let client = store.client else { return }
             do {
                 let s = try await client.play(request: CorePlayRequest(source: card.source, id: card.id, extra: card.extra))
                 localSession = s
@@ -209,7 +209,29 @@ public struct MacAuxiliaryPlayerWindow: View {
             }
         }
         .onDisappear {
+            let closingSession = localSession
+            let pos = Int(engine.currentTimeSec)
+            let dur = Int(engine.durationSec)
             engine.teardown()
+            if let client = store.client, let s = closingSession, !s.sessionId.isEmpty {
+                let currentEp = s.episodes.first { $0.index == s.currentEpisodeIndex }
+                Task {
+                    try? await client.reportProgress(CoreProgressReport(
+                        sessionId: s.sessionId,
+                        source: s.source,
+                        id: s.id,
+                        episodeIndex: s.currentEpisodeIndex,
+                        episodeId: currentEp?.id ?? "",
+                        ref: currentEp?.ref ?? 0,
+                        positionSec: max(0, pos),
+                        durationSec: max(0, dur),
+                        finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
+                        flush: true,
+                        card: s.asCard
+                    ))
+                    try? await client.closePlay(sessionId: s.sessionId)
+                }
+            }
         }
     }
 }

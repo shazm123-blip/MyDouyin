@@ -532,8 +532,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			}
 		}
 		if ws.NeedSignIn {
-			reason := strings.ToLower(ws.PlayabilityErr)
-			if strings.Contains(reason, "bot") || strings.Contains(reason, "机器人") || strings.Contains(reason, "機器人") {
+			if yt.IsBotCheckReason(ws.PlayabilityErr) {
 				return PlaySession{}, &Error{Status: http.StatusForbidden, Code: "youtube_verification", Action: ActionProxy,
 					Message: "YouTube 要求验证当前网络。请换一个代理节点后重试，重复扫码登录无法完成此验证。"}
 			}
@@ -695,33 +694,40 @@ func (m *ytMode) playDirectSession(
 	}
 	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
 	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && wantH > 1080)
+	var dashErr error
 	if vf != nil {
-		dashSrc := &media.DASHSource{
+		dashOpts := opts
+		dashOpts.DASH = &media.DASHSource{
 			Video:    ytDASHTrack(*vf),
 			Audio:    ytDASHTrackPtr(af),
 			Duration: time.Duration(d.DurationSec) * time.Second,
 		}
-		opts.DASH = dashSrc
-		u, err := scope.Stream(ctx, vf.URL, opts, !isLive)
-		if err != nil {
-			return PlaySession{}, m.err(err)
+		u, err := scope.Stream(ctx, vf.URL, dashOpts, !isLive)
+		if err == nil {
+			s.StreamURL, s.StreamType = u, "hls"
+			if vf.Width > 0 && vf.Height > 0 {
+				s.AspectRatio = float64(vf.Width) / float64(vf.Height)
+				s.IsVertical = vf.Height > vf.Width
+			}
+			for _, h := range yt.AvailableHeights(directFormats, m.allowAV1) {
+				s.Qualities = append(s.Qualities, Quality{ID: strconv.Itoa(h), Label: yt.QualityLabel(h, 0), Active: h == vf.Res()})
+			}
+			s.AudioTracks = ytAudioTracks(directFormats, af)
+		} else {
+			dashErr = err
 		}
-		s.StreamURL, s.StreamType = u, "hls"
-		if vf.Width > 0 && vf.Height > 0 {
-			s.AspectRatio = float64(vf.Width) / float64(vf.Height)
-			s.IsVertical = vf.Height > vf.Width
-		}
-		for _, h := range yt.AvailableHeights(directFormats, m.allowAV1) {
-			s.Qualities = append(s.Qualities, Quality{ID: strconv.Itoa(h), Label: yt.QualityLabel(h, 0), Active: h == vf.Res()})
-		}
-		s.AudioTracks = ytAudioTracks(directFormats, af)
-	} else if dws.HLSManifestURL != "" {
+	}
+	if s.StreamURL == "" && dws.HLSManifestURL != "" {
 		u, err := scope.Stream(ctx, dws.HLSManifestURL, opts, !isLive)
 		if err != nil {
 			return PlaySession{}, m.err(err)
 		}
 		s.StreamURL, s.StreamType = u, "hls"
-	} else {
+	}
+	if s.StreamURL == "" {
+		if dashErr != nil {
+			return PlaySession{}, m.err(dashErr)
+		}
 		return PlaySession{}, ErrUnsupported("没拿到 YouTube 的直连播放流（可能是受 DRM 保护或受限的视频）")
 	}
 

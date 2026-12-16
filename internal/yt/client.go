@@ -548,6 +548,20 @@ func playability(player map[string]any) string {
 	return asString(getPath(player, "playabilityStatus", "status"))
 }
 
+// IsBotCheckReason reports whether a YouTube playability error reason indicates
+// an IP/network bot check (where changing proxy helps, not repeated QR sign-in).
+func IsBotCheckReason(reason string) bool {
+	lower := strings.ToLower(reason)
+	return strings.Contains(lower, "not a bot") ||
+		strings.Contains(lower, "not a robot") ||
+		strings.Contains(lower, "bot") ||
+		strings.Contains(lower, "needs to be reloaded") ||
+		strings.Contains(lower, "机器人") ||
+		strings.Contains(lower, "機器人") ||
+		strings.Contains(lower, "重新加载") ||
+		strings.Contains(lower, "重新整理")
+}
+
 // wantsSignIn reports whether this playability status is YouTube's bot check:
 // LOGIN_REQUIRED outright, or the same challenge returned as UNPLAYABLE ("The
 // page needs to be reloaded." is what a bot-checked signed-in session gets),
@@ -559,13 +573,7 @@ func wantsSignIn(player map[string]any) bool {
 	case "LOGIN_REQUIRED":
 		return true
 	case "UNPLAYABLE":
-		reason := strings.ToLower(asString(getPath(player, "playabilityStatus", "reason")))
-		return strings.Contains(reason, "not a bot") ||
-			strings.Contains(reason, "not a robot") ||
-			strings.Contains(reason, "needs to be reloaded") ||
-			strings.Contains(reason, "机器人") ||
-			strings.Contains(reason, "重新加载") ||
-			strings.Contains(reason, "重新整理")
+		return IsBotCheckReason(asString(getPath(player, "playabilityStatus", "reason")))
 	}
 	return false
 }
@@ -1089,11 +1097,14 @@ func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession
 		populateWatchFromPlayer(sess, doc)
 		hasDirect := sess.HLSManifestURL != ""
 		if !hasDirect {
+			var directFormats []Format
 			for _, f := range sess.Formats {
 				if f.URL != "" {
-					hasDirect = true
-					break
+					directFormats = append(directFormats, f)
 				}
+			}
+			if vf, _ := PickFormatsWithAudio(directFormats, 1080, "", false, true); vf != nil {
+				hasDirect = true
 			}
 		}
 		if sess.PlayabilityErr == "" && hasDirect {

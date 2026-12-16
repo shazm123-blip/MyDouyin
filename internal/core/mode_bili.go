@@ -903,6 +903,24 @@ func (b *biliMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
+	if v.EPID > 0 {
+		pgcTarget := biliTarget{ep: v.EPID}
+		s, serr := b.season(ctx, pgcTarget)
+		if serr == nil {
+			card := b.seasonCard(s)
+			d := Detail{
+				Card: card, Description: s.Evaluate, Area: s.Areas,
+				Routes:        []Route{{ID: biliRouteParts, Name: "正片", Episodes: b.pgcEpisodes(s)}},
+				ResumeRouteID: biliRouteParts,
+			}
+			for i, ep := range s.Episodes {
+				if ep.EPID == v.EPID {
+					d.ResumeEpisodeIndex = i
+				}
+			}
+			return d, nil
+		}
+	}
 	d := Detail{
 		Card: b.videoCard(v.Video), Description: v.Desc,
 		Routes:        []Route{{ID: biliRouteParts, Name: "选集", Episodes: biliPartEpisodes(v)}},
@@ -1250,6 +1268,9 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 	d, err := b.detail(ctx, bvid)
 	if err != nil {
 		return PlaySession{}, err
+	}
+	if d.EPID > 0 {
+		return b.playPGC(ctx, scope, biliTarget{ep: d.EPID}, req)
 	}
 	routes := []RouteRef{{ID: biliRouteParts, Name: "选集", Active: true}}
 	hasSeason := d.Season != nil && len(d.Season.Episodes) > 1

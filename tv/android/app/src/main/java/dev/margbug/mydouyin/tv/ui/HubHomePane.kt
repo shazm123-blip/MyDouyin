@@ -164,12 +164,19 @@ fun HubHomePane(vm: AppViewModel) {
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             items(historyItems.take(20), key = { "${it.source.id}:${it.id}" }) { card ->
+                                val focusKey = "hub:${card.source.id}:${card.id}"
                                 MediaCardView(
                                     card = card,
                                     aspect = Aspect.LANDSCAPE,
                                     width = 224.dp,
                                     onClick = { vm.openCard(card, historyItems) },
-                                    onFocused = { focusedHero = card },
+                                    onLongClick = { vm.openCardMenu(card, focusKey, historyItems, null) },
+                                    onFocused = {
+                                        focusedHero = card
+                                        vm.onCardFocused(card, focusKey, historyItems, null)
+                                    },
+                                    restoreFocus = vm.restoreFocusKey == focusKey,
+                                    onRestored = { vm.restoreFocusKey = null },
                                 )
                             }
                         }
@@ -189,7 +196,7 @@ fun HubHomePane(vm: AppViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     ) {
-                        items(Mode.TV_PROFILE_MODES, key = { it.id }) { m ->
+                        items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
                             val info = vm.modeInfo(m)
                             PlatformEntryCard(
                                 mode = m,
@@ -304,8 +311,8 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
             color = TvColors.textDim,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusRestorer(primaryFocus)) {
-            PillButton("同步 WebDAV 账号与历史", {
-                vm.settingsCategory = SettingsCategory.GENERAL
+            PillButton("同步 WebDAV 登录账号", {
+                vm.settingsCategory = SettingsCategory.PLATFORM_ACCOUNTS
                 vm.showPage(Page.SETTINGS)
                 vm.intent(UiIntent.EnterContent)
             }, Modifier.focusRequester(primaryFocus), selected = true)

@@ -946,7 +946,7 @@ class AppViewModel internal constructor(
         cinemaPrefs = next
         TvCinemaPrefs.save(getApplication(), next)
         if (prev.earcPassthrough != next.earcPassthrough || prev.frameRateMatch != next.frameRateMatch) {
-            playback.applyCinemaPrefsChanged()
+            playback.applyCinemaPrefsChanged(reconfigureAudio = prev.earcPassthrough != next.earcPassthrough)
         }
     }
 
@@ -970,7 +970,20 @@ class AppViewModel internal constructor(
             episode = launch.episodeIndex + 1,
             progressSec = launch.positionSec,
         )
-        openCard(card, listOf(card))
+        val req = PlayRequest(
+            source = launch.source,
+            id = launch.id,
+            episodeIndex = launch.episodeIndex,
+        )
+        val startAt = launch.positionSec.takeIf { it > 0 }
+        playOrigin = card
+        playbackQueue = PlaybackQueue(listOf(card), 0, null)
+        if (launch.source == Mode.HONGGUO || launch.source == Mode.DOUYIN || launch.source == Mode.TIKTOK) {
+            intent(UiIntent.PlayShort)
+            resolve(req, startAtSec = startAt)
+        } else {
+            play(req, live = false, startAtSec = startAt)
+        }
     }
 
     fun onAppBackgrounded() {
@@ -1913,7 +1926,7 @@ class AppViewModel internal constructor(
         when {
             remote == RemoteState.DetailSheet -> detail?.card?.let(::fetchDetail)
             remote == RemoteState.CreatorSheet -> reloadCreator()
-            page == Page.HISTORY -> refreshHistory()
+            page == Page.HISTORY || page == Page.HUB -> refreshHistory()
             page == Page.SEARCH -> if (search.submission != null) retrySearch() else loadSuggest(immediate = true)
             page == Page.COMPANION -> viewModelScope.launch { refreshCompanion() }
             page == Page.FEED -> when (val tab = currentChannel()) {

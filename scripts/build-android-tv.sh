@@ -1,26 +1,23 @@
 #!/usr/bin/env bash
-# Build the Android TV APKs (tv/android): split arm64-v8a and armeabi-v7a APKs
-# plus a universal one. Unless --skip-core is given, first build the Go core
-# (libmydouyin_core.so) with scripts/build-android-tv-core.sh, which copies it
-# into tv/android/app/src/main/jniLibs/.
+# Build the Android TV APK (tv/android): arm64-v8a pure Android TV (minSdk 28).
+# Unless --skip-core is given, first build the Go core (libmydouyin_core.so)
+# with scripts/build-android-tv-core.sh, which copies it into
+# tv/android/app/src/main/jniLibs/.
 #
 # Usage:
-#   ./scripts/build-android-tv.sh [--api22] [--skip-core] [--test] [--release-dir DIR] [debug|release]
+#   ./scripts/build-android-tv.sh [--skip-core] [--test] [--release-dir DIR] [debug|release]
 #
-#   --api22        build the Android 5.1 (API 22) APKs instead: package
-#                  dev.margbug.mydouyin.tv.legacy, its own Go core built for
-#                  API 22, output under tv/android/app/build/api22, released
-#                  as mydouyin-tv-api22-<version>-<abi>.apk (#144)
 #   --skip-core    keep whatever .so is already in jniLibs (an APK without one
 #                  starts, then shows "内核缺失" instead of the app)
 #   --test         run the JVM unit tests (testDebugUnitTest) before assembling
-#   --release-dir  copy the signed release APKs into DIR/android-tv as
-#                  mydouyin-tv-<version>-<abi>.apk, where publish-release.sh
-#                  uploads them with the desktop release built into DIR
+#   --release-dir  copy the signed release APK into DIR/android-tv as
+#                  mydouyin-tv-<version>-arm64-v8a.apk, where publish-release.sh
+#                  uploads it with the desktop release built into DIR
 #
-# Environment: JAVA_HOME (default: Homebrew OpenJDK 21), ANDROID_HOME (default:
-# /opt/homebrew/share/android-commandlinetools). A release build is signed when
-# tv/android/keystore.properties names a key, and left unsigned otherwise.
+# Environment: JAVA_HOME (default: Homebrew OpenJDK 17 or 21), ANDROID_HOME
+# (default: ~/Library/Android/sdk or /opt/homebrew/share/android-commandlinetools).
+# A release build is signed when tv/android/keystore.properties names a key, and
+# left unsigned otherwise.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,15 +27,13 @@ VARIANT=debug
 SKIP_CORE=0
 RUN_TESTS=0
 RELEASE_DIR=""
-API22=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-	--api22) API22=1; shift ;;
 	--skip-core) SKIP_CORE=1; shift ;;
 	--test) RUN_TESTS=1; shift ;;
 	debug|release) VARIANT="$1"; shift ;;
 	--release-dir) RELEASE_DIR="$2"; shift 2 ;;
-	-h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+	-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
@@ -46,7 +41,25 @@ if [[ -n $RELEASE_DIR && $RELEASE_DIR != /* ]]; then
 	RELEASE_DIR="$PWD/$RELEASE_DIR"
 fi
 
+if [[ -z "${JAVA_HOME:-}" ]]; then
+	for candidate in \
+		/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+		/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home; do
+		if [[ -x "$candidate/bin/java" ]]; then
+			JAVA_HOME="$candidate"
+			break
+		fi
+	done
+fi
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+	for candidate in "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools; do
+		if [[ -d "$candidate/platforms" ]]; then
+			ANDROID_HOME="$candidate"
+			break
+		fi
+	done
+fi
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 [[ -x "$JAVA_HOME/bin/java" ]] || { echo "JDK not found at JAVA_HOME=$JAVA_HOME" >&2; exit 1; }
@@ -56,28 +69,14 @@ gradle=(./gradlew --console=plain)
 app_build="$APP/app/build"
 core_libs="$APP/app/src/main/jniLibs"
 asset_prefix=mydouyin-tv
-if [[ $API22 -eq 1 ]]; then
-	gradle+=(-Papi22=true)
-	app_build="$APP/app/build/api22"
-	core_libs="$APP/app/build/api22-jni"
-	asset_prefix=mydouyin-tv-api22
-fi
 
 if [[ $SKIP_CORE -eq 0 ]]; then
 	echo "==> Go core (scripts/build-android-tv-core.sh)"
-	if [[ $API22 -eq 1 ]]; then
-		ANDROID_API=22 "$ROOT/scripts/build-android-tv-core.sh" --no-copy --out "$core_libs"
-	else
-		"$ROOT/scripts/build-android-tv-core.sh"
-	fi
+	"$ROOT/scripts/build-android-tv-core.sh"
 fi
 
-missing=()
-for abi in arm64-v8a armeabi-v7a; do
-	[[ -f "$core_libs/$abi/libmydouyin_core.so" ]] || missing+=("$abi")
-done
-if [[ ${#missing[@]} -gt 0 ]]; then
-	echo "warning: no libmydouyin_core.so for: ${missing[*]} — the app will show the missing-core screen there" >&2
+if [[ ! -f "$core_libs/arm64-v8a/libmydouyin_core.so" ]]; then
+	echo "warning: no libmydouyin_core.so for arm64-v8a — the app will show the missing-core screen" >&2
 fi
 
 cd "$APP"
@@ -109,7 +108,7 @@ if [[ -n $RELEASE_DIR ]]; then
 	fi
 	version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/mygo.json")
 	mkdir -p "$RELEASE_DIR/android-tv"
-	for abi in arm64-v8a armeabi-v7a universal; do
+	for abi in arm64-v8a; do
 		apk="$out/app-$abi-release.apk"
 		[[ -f $apk ]] || { echo "missing $apk" >&2; exit 1; }
 		name="$asset_prefix-$version-$abi.apk"

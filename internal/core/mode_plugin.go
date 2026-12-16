@@ -1775,7 +1775,7 @@ func (c *Core) listPlugins(*http.Request) (any, error) {
 
 // installPlugin serves POST /api/v1/plugins.
 func (c *Core) installPlugin(r *http.Request) (any, error) {
-	if c.plugins == nil {
+	if c.plugins == nil || c.cfg.DisablePlugins {
 		return nil, ErrUnsupported("插件注册表未启用")
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
@@ -1807,7 +1807,7 @@ func (c *Core) installBundle(bundle plugin.Bundle) (PluginInfo, error) {
 
 // removePlugin serves DELETE /api/v1/plugins/{id}.
 func (c *Core) removePlugin(r *http.Request) (any, error) {
-	if c.plugins == nil {
+	if c.plugins == nil || c.cfg.DisablePlugins {
 		return nil, ErrUnsupported("插件注册表未启用")
 	}
 	id := strings.TrimSpace(r.PathValue("id"))

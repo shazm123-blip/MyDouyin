@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"net/http"
 	"net/url"
 	"sync"
 
@@ -136,9 +137,25 @@ func (s *PlayScope) isLive() bool {
 	return s.live
 }
 
+var errScopeReleased = &Error{
+	Status:  http.StatusGone,
+	Code:    "session_closed",
+	Message: "播放会话已关闭",
+	Action:  ActionRetry,
+}
+
+func (s *PlayScope) isReleased() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.released
+}
+
 // Stream exposes source through the loopback media proxy for as long as
 // the session lives, and returns the URL the player opens.
 func (s *PlayScope) Stream(ctx context.Context, source string, opts media.StreamOptions, vod bool) (string, error) {
+	if s.isReleased() {
+		return "", errScopeReleased
+	}
 	if s.muxed {
 		if opts.DASH != nil {
 			d := *opts.DASH
@@ -158,7 +175,9 @@ func (s *PlayScope) Stream(ctx context.Context, source string, opts media.Stream
 	if !vod {
 		s.markLive()
 	}
-	s.onRelease(release)
+	if !s.onRelease(release) {
+		return "", errScopeReleased
+	}
 	return u, nil
 }
 
@@ -166,32 +185,36 @@ func (s *PlayScope) Stream(ctx context.Context, source string, opts media.Stream
 // within the same PlayScope so cumulative stream polls do not allocate
 // duplicate proxy routes or alter segment URLs across polls.
 func (s *PlayScope) CachedStream(ctx context.Context, cacheKey, source string, opts media.StreamOptions, vod bool) (string, error) {
-	if cacheKey != "" {
-		s.mu.Lock()
-		if !s.released && s.streams != nil {
-			if existing, ok := s.streams[cacheKey]; ok {
-				s.mu.Unlock()
-				return existing, nil
-			}
-		}
+	s.mu.Lock()
+	if s.released {
 		s.mu.Unlock()
+		return "", errScopeReleased
 	}
+	if cacheKey != "" && s.streams != nil {
+		if existing, ok := s.streams[cacheKey]; ok {
+			s.mu.Unlock()
+			return existing, nil
+		}
+	}
+	s.mu.Unlock()
 	u, err := s.Stream(ctx, source, opts, vod)
 	if err != nil {
 		return "", err
 	}
 	if cacheKey != "" {
 		s.mu.Lock()
-		if !s.released {
-			if s.streams == nil {
-				s.streams = make(map[string]string)
-			}
-			if existing, ok := s.streams[cacheKey]; ok {
-				s.mu.Unlock()
-				return existing, nil
-			}
-			s.streams[cacheKey] = u
+		if s.released {
+			s.mu.Unlock()
+			return "", errScopeReleased
 		}
+		if s.streams == nil {
+			s.streams = make(map[string]string)
+		}
+		if existing, ok := s.streams[cacheKey]; ok {
+			s.mu.Unlock()
+			return existing, nil
+		}
+		s.streams[cacheKey] = u
 		s.mu.Unlock()
 	}
 	return u, nil
@@ -216,21 +239,23 @@ func (s *PlayScope) Subtitle(format string, fetch func(ctx context.Context) (str
 	return s.e.apiBase + "/api/v1/subtitle?" + q.Encode()
 }
 
-// OnRelease runs f when the session ends (a live room's poller, a
-// download's cancel).
-func (s *PlayScope) onRelease(f func()) {
+// onRelease runs f when the session ends (a live room's poller, a
+// download's cancel). Returns false if the scope was already released
+// (in which case f is called immediately).
+func (s *PlayScope) onRelease(f func()) bool {
 	s.mu.Lock()
 	if s.released {
 		s.mu.Unlock()
 		f()
-		return
+		return false
 	}
 	s.releases = append(s.releases, f)
 	s.mu.Unlock()
+	return true
 }
 
 // OnRelease is onRelease for the modes.
-func (s *PlayScope) OnRelease(f func()) { s.onRelease(f) }
+func (s *PlayScope) OnRelease(f func()) { _ = s.onRelease(f) }
 
 func (s *PlayScope) release() {
 	s.mu.Lock()

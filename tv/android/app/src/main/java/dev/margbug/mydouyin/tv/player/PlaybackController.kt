@@ -25,6 +25,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -56,6 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
@@ -230,6 +232,13 @@ class PlaybackController(
 
     fun startAudioCapabilitiesMonitor() {
         audioCapsMonitor.start()
+    }
+
+    fun refreshAudioCapabilities(): AudioCapabilitiesSnapshot {
+        val fresh = audioCapsMonitor.start()
+        audioCapabilities = fresh
+        refreshAudioAndVideoBadges()
+        return fresh
     }
 
     fun stopAudioCapabilitiesMonitor() {
@@ -676,13 +685,27 @@ class PlaybackController(
 
     fun setPlaybackSpeed(value: Float) {
         if (session?.isLive == true) return
+        val wasNormal = abs(rate - 1.0f) < 0.01f
         speedOverride = value
-        player?.setPlaybackSpeed(rate)
+        applyPlaybackSpeedChange(wasNormal)
     }
 
     fun boost(on: Boolean) {
+        val wasNormal = abs(rate - 1.0f) < 0.01f
         boosted = on && session?.isLive != true
-        player?.setPlaybackSpeed(rate)
+        applyPlaybackSpeedChange(wasNormal)
+    }
+
+    private fun applyPlaybackSpeedChange(wasNormalSpeed: Boolean) {
+        val isNormalSpeed = abs(rate - 1.0f) < 0.01f
+        val s = session
+        val isBitstreamTrack = PassthroughPolicy.encodingForMime(player?.audioFormat?.sampleMimeType) != null
+        refreshAudioAndVideoBadges()
+        if (s != null && !s.isLive && player != null && cinemaPrefs().earcPassthrough && isBitstreamTrack && wasNormalSpeed != isNormalSpeed) {
+            rebuildPlayer(s, "speed_passthrough_fallback")
+        } else {
+            player?.setPlaybackSpeed(rate)
+        }
     }
 
     fun positionMs(): Long = player?.currentPosition ?: resumeAtMs
@@ -703,14 +726,18 @@ class PlaybackController(
     private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
             val cinema = cinemaPrefs()
+            val allowPassthrough = cinema.earcPassthrough && abs(rate - 1.0f) < 0.01f
             val processor = LoudnessAudioProcessor().apply {
-                bypassed = cinema.earcPassthrough
+                bypassed = allowPassthrough
             }
             loudnessProcessor = processor
-            return DefaultAudioSink.Builder(context)
+            val builder = DefaultAudioSink.Builder(context)
                 .setEnableAudioTrackPlaybackParams(enablePlaybackParams)
                 .setAudioProcessors(arrayOf(processor))
-                .build()
+            if (!allowPassthrough) {
+                builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+            }
+            return builder.build()
         }
     }.setEnableDecoderFallback(true)
 
@@ -737,12 +764,12 @@ class PlaybackController(
     }
 
     /** Re-applies HDMI eARC passthrough or frame rate matching changes on an active player. */
-    fun applyCinemaPrefsChanged() {
+    fun applyCinemaPrefsChanged(reconfigureAudio: Boolean = true) {
         val cinema = cinemaPrefs()
         player?.setVideoChangeFrameRateStrategy(cinema.frameRateMatch.toMedia3Strategy())
         refreshAudioAndVideoBadges()
         val s = session
-        if (s != null && player != null && !s.isLive) {
+        if (reconfigureAudio && s != null && player != null && !s.isLive) {
             rebuildPlayer(s, "cinema_audio_reconfigure")
         }
     }
@@ -903,6 +930,7 @@ class PlaybackController(
             launch {
                 snapshotFlow { settings() }.collect { prefs ->
                     val s = session ?: return@collect
+                    refreshAudioAndVideoBadges()
                     syncAudioGain(s, prefs)
                     val p = player ?: return@collect
                     if (p.playbackParameters.speed != rate) p.setPlaybackSpeed(rate)
@@ -1014,7 +1042,7 @@ class PlaybackController(
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
-            val poster = card.cover.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val poster = WatchNextManager.sanitizePosterUri(card.cover)
             WatchNextManager.sync(context, report, poster)
         }
         if (s.source == Mode.HONGGUO) hongguoReport = saved

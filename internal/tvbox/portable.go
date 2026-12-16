@@ -72,6 +72,9 @@ func PortableState(profileDir string, stateJSON []byte) ([]byte, []PortableFile,
 
 // isSyncedSub reports whether src names a file under SyncedSubsDir.
 func isSyncedSub(src string) bool {
+	if strings.Contains(src, "\\") {
+		return false
+	}
 	clean := path.Clean(src)
 	return clean == src && path.Dir(clean) == SyncedSubsDir
 }

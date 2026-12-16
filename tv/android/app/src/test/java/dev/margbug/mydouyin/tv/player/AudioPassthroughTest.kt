@@ -2,8 +2,10 @@ package dev.margbug.mydouyin.tv.player
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +89,36 @@ class AudioPassthroughTest {
         assertTrue(WatchNextManager.shouldPublish(600, 3600, finished = false))
         assertFalse(WatchNextManager.shouldPublish(3500, 3600, finished = false))
         assertFalse(WatchNextManager.shouldPublish(600, 3600, finished = true))
+    }
+
+    @Test
+    fun watchNextPolicyPublishesMultiEpisodeShortDramas() {
+        // Episode 1 of 80 (90s episode): published after 10s
+        assertFalse(WatchNextManager.shouldPublish(5, 90, finished = false, episodeIndex = 0, totalEpisodes = 80))
+        assertTrue(WatchNextManager.shouldPublish(20, 90, finished = false, episodeIndex = 0, totalEpisodes = 80))
+        // Episode 12 of 80: published even at start or end of episode
+        assertTrue(WatchNextManager.shouldPublish(0, 90, finished = false, episodeIndex = 11, totalEpisodes = 80))
+        assertTrue(WatchNextManager.shouldPublish(90, 90, finished = true, episodeIndex = 11, totalEpisodes = 80))
+        // Final episode finished: removed from Watch Next
+        assertFalse(WatchNextManager.shouldPublish(90, 90, finished = true, episodeIndex = 79, totalEpisodes = 80))
+    }
+
+    @Test
+    fun watchNextSanitizePosterUriUnwrapsLoopbackProxyAndDropsTokens() {
+        val proxy = "http://127.0.0.1:41234/api/v1/image?source=bili&token=secret-token&url=https%3A%2F%2Fi0.hdslb.com%2Fcover.jpg"
+        assertEquals("https://i0.hdslb.com/cover.jpg", WatchNextManager.sanitizePosterUri(proxy))
+        assertEquals("https://cdn.example.com/poster.png", WatchNextManager.sanitizePosterUri("https://cdn.example.com/poster.png"))
+        assertNull(WatchNextManager.sanitizePosterUri("http://127.0.0.1:41234/api/v1/stream?token=secret"))
+        assertNull(WatchNextManager.sanitizePosterUri("https://cdn.example.com/poster.png?token=leaked"))
+        assertNull(WatchNextManager.sanitizePosterUri("file:///data/local/cover.jpg"))
+    }
+
+    @Test
+    fun loudnessProcessorStaysConfiguredWhenInitiallyBypassed() {
+        val processor = LoudnessAudioProcessor().apply { bypassed = true }
+        val format = AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
+        val configured = processor.configure(format)
+        assertEquals(format, configured)
+        assertTrue(processor.isActive)
     }
 }

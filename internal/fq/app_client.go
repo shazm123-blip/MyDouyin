@@ -657,14 +657,6 @@ func (c *appClient) ensureContentKeyWithAuth(ctx context.Context, userID string,
 		return key, nil
 	}
 
-	c.mu.Lock()
-	if isAnon {
-		c.keyTried[version] = true
-	} else if c.authKeyScope == scope {
-		c.authKeyTried[version] = true
-	}
-	c.mu.Unlock()
-
 	key, err := c.registerContentKeyWithAuth(ctx, uid, 0, userCookie)
 	if err != nil && version != 0 {
 		key, err = c.registerContentKeyWithAuth(ctx, uid, version, userCookie)
@@ -672,6 +664,13 @@ func (c *appClient) ensureContentKeyWithAuth(ctx context.Context, userID string,
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
+	if isAnon {
+		c.keyTried[version] = true
+	} else if c.authKeyScope == scope {
+		c.authKeyTried[version] = true
+	}
+	c.mu.Unlock()
 	return key, nil
 }
 

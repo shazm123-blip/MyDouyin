@@ -840,6 +840,14 @@ func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playbac
 	case <-ctx.Done():
 		return Playback{}, ctx.Err()
 	}
+	gateHeld := true
+	releaseGate := func() {
+		if gateHeld {
+			gateHeld = false
+			<-c.playbackGate
+		}
+	}
+	defer releaseGate()
 	c.mu.RLock()
 	localSC, remoteSC := c.sdk, c.remoteSDK
 	cfgStore := c.playbackCfg
@@ -879,7 +887,7 @@ func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playbac
 		c.routeHealth.reset()
 		pb, err = c.resolveLocalPlayback(localCtx, episodeID, ct, cfg)
 	}
-	<-c.playbackGate
+	releaseGate()
 	if localCancel != nil {
 		localCancel()
 	}
