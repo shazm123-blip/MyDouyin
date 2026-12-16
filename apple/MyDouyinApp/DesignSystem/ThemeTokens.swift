@@ -1,0 +1,93 @@
+import MyDouyinKit
+import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+public extension Color {
+    init(hex: UInt32, alpha: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    static var appCanvasPrimary: Color {
+        #if os(macOS)
+        Color(nsColor: .windowBackgroundColor)
+        #else
+        Color(uiColor: .systemBackground)
+        #endif
+    }
+
+    static var appCanvasGrouped: Color {
+        #if os(macOS)
+        Color(nsColor: .underPageBackgroundColor)
+        #else
+        Color(uiColor: .systemGroupedBackground)
+        #endif
+    }
+
+    static var appSurfaceCard: Color {
+        #if os(macOS)
+        Color(nsColor: .controlBackgroundColor)
+        #else
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #endif
+    }
+
+    static var appSurfaceControl: Color {
+        #if os(macOS)
+        Color.primary.opacity(0.08)
+        #else
+        Color(uiColor: .tertiarySystemFill)
+        #endif
+    }
+
+    static var appHairline: Color {
+        #if os(macOS)
+        Color(nsColor: .separatorColor)
+        #else
+        Color(uiColor: .separator)
+        #endif
+    }
+
+    static let theaterCanvas = Color.black
+    static let theaterSidePane = Color(hex: 0x111216)
+    static let theaterInkPrimary = Color(hex: 0xF5F5F7)
+    static let theaterInkSecondary = Color(hex: 0xAEAEB2)
+    static let badgeHdrGold = Color(hex: 0xF5B742)
+    static let badgeTechBlue = Color(hex: 0x5AC8FA)
+}
+
+public extension AppleMode {
+    func accentColor(for scheme: ColorScheme) -> Color {
+        Color(hex: scheme == .dark ? darkAccentHex : lightAccentHex)
+    }
+}
+
+public extension ReaderPaperTheme {
+    var backgroundColor: Color { Color(hex: backgroundHex) }
+    var textColor: Color { Color(hex: textHex) }
+    var secondaryColor: Color { Color(hex: secondaryHex) }
+}
+
+public enum MediaFormatting {
+    public static func duration(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let h = clamped / 3600
+        let m = (clamped % 3600) / 60
+        let s = clamped % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    public static func byteCount(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
+    }
+}

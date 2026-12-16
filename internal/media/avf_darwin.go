@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin && !ios && !coreheadless
 
 // Package media decodes a local mp4 (H.264 + AAC) into frames and samples for
 // MyGo's ui.VideoPlayer and audio.Player. On macOS it asks AVFoundation to

@@ -58,7 +58,7 @@ import org.robolectric.shadows.ShadowLooper
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class HongguoSeamlessSwitchUiTest {
 
     @get:Rule
@@ -228,98 +228,6 @@ class HongguoSeamlessSwitchUiTest {
         currentEpisodeIndex = epIndex,
         actions = PlayActions(canCollect = true),
     )
-
-    @Test
-    fun touchShortFeedInSeriesEpisodeSwitchSkipsPosterCoverWhileCardSwitchShowsCover() {
-        val vm = createReadyVm()
-        val fakePlayer = FakePlayerState(positionMs = 45_000L, durationMs = 120_000L)
-
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
-                Box(Modifier.size(412.dp, 915.dp)) {
-                    AppRoot(vm)
-                }
-            }
-        }
-
-        // Cold open of Episode 1 before first frame: poster cover + loading pill are shown (#265).
-        composeRule.runOnIdle {
-            attachPlayer(vm.playback, fakePlayer.asExoPlayer())
-            vm.intent(UiIntent.PlayShort)
-            vm.playback.applyOpenedState(
-                episodeSession(epIndex = 0, durationSec = 120),
-                PlayRequest(Mode.HONGGUO, dramaCard.id, episodeIndex = 0, episodeId = "ep-1"),
-                startAtSec = 45,
-                origin = dramaCard,
-            )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertExists()
-        composeRule.onNodeWithText("加载中…").assertExists()
-
-        // First frame renders: cover lifts, episode label and progress appear.
-        composeRule.runOnIdle { vm.playback.onFirstFrameRendered() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText("第 1 / 3 集").assertExists()
-        composeRule.onNodeWithText("00:45 / 02:00").assertExists()
-
-        // Pause auto-advance so we can verify immediate (pre-stall) vs stalled seamless loading pill.
-        composeRule.mainClock.autoAdvance = false
-
-        // In-series Episode 2 handoff (prefetch-hit path): no cover flash, no immediate loading pill, metadata & progress update immediately.
-        composeRule.runOnUiThread {
-            fakePlayer.positionMs = 0L
-            fakePlayer.durationMs = 150_000L
-            vm.playback.applyOpenedState(
-                episodeSession(epIndex = 1, durationSec = 150),
-                PlayRequest(Mode.HONGGUO, dramaCard.id, episodeIndex = 1, episodeId = "ep-2"),
-                startAtSec = 0,
-                origin = dramaCard,
-            )
-        }
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText("加载中…").assertDoesNotExist()
-        composeRule.onNodeWithText("第 2 / 3 集").assertExists()
-        composeRule.onNodeWithText("00:00 / 02:30").assertExists()
-
-        // If buffering stalls past grace delay, compact loading pill appears without flashing the poster cover.
-        composeRule.mainClock.advanceTimeBy(SEAMLESS_LOADING_PILL_DELAY_MS + 50L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText("加载中…").assertExists()
-
-        // Once Ep 2 renders its first frame, the stall pill disappears.
-        composeRule.runOnUiThread { vm.playback.onFirstFrameRendered() }
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("加载中…").assertDoesNotExist()
-
-        // In-series Episode 3 miss path (prepareEpisodeSwitch): holds frame without calling stop/clearMediaItems or flashing cover.
-        composeRule.runOnUiThread { vm.playback.prepareEpisodeSwitch() }
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertEquals(0, fakePlayer.stopCalls)
-        assertEquals(0, fakePlayer.clearMediaItemsCalls)
-        assertFalse(fakePlayer.playing)
-        assertTrue(vm.playback.preserveSeriesFrame)
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertDoesNotExist()
-
-        // Switching to a DIFFERENT drama card restores the #265 opaque poster cover and clears ExoPlayer.
-        composeRule.runOnUiThread { vm.playback.prepareSwitch(otherDramaCard) }
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertEquals(1, fakePlayer.stopCalls)
-        assertEquals(1, fakePlayer.clearMediaItemsCalls)
-        composeRule.onNodeWithTag(SHORT_STAGE_COVER_TAG).assertExists()
-        composeRule.onNodeWithText("加载中…").assertExists()
-    }
 
     @Test
     fun tvShortFeedInSeriesEpisodeSwitchSkipsPosterCoverWhileCardSwitchShowsCover() {

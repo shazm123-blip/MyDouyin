@@ -113,13 +113,35 @@ fun SourcesPane(vm: AppViewModel) {
             is Load.Failed -> ErrorPane(vm, s.error, retry = vm::refreshSources)
             is Load.Ready -> LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(top = 16.dp, bottom = 120.dp)) {
                 item {
+                    val hasBuiltin = s.value.subscriptions.any { it.url.equals("builtin://cineflow", ignoreCase = true) }
                     Row(
                         modifier = if (isTv) Modifier else Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        PillButton("用手机添加订阅 / 网盘 / 直播", vm::openPhoneRemote, selected = true, leading = "📱")
+                        if (!hasBuiltin) {
+                            PillButton(
+                                text = if (submitting) "接入中…" else "一键接入内置源（CineFlow 11 站）",
+                                onClick = {
+                                    if (submitting) return@PillButton
+                                    submitting = true
+                                    vm.addSource(
+                                        kind = "sub",
+                                        name = "CineFlow 内置源",
+                                        url = "builtin://cineflow",
+                                        onError = { msg ->
+                                            submitting = false
+                                            vm.showToast(msg)
+                                        },
+                                        onDone = { submitting = false },
+                                    )
+                                },
+                                selected = true,
+                                leading = "⚡",
+                            )
+                        }
+                        PillButton("用手机添加订阅 / 网盘", vm::openPhoneRemote, selected = hasBuiltin, leading = "📱")
                         PillButton(
-                            if (addFormOpen) "收起添加表单" else "添加直播 / 订阅",
+                            if (addFormOpen) "收起添加表单" else "手动添加订阅",
                             {
                                 addFormOpen = !addFormOpen
                                 addError = ""

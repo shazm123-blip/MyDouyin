@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class HongguoCloudSyncTest {
 
     private lateinit var server: MockWebServer

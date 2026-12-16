@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
 /** Behavioral focus-frame and D-pad promotion tests for #489. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 35], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28, 35], qualifiers = "w960dp-h540dp-land-xhdpi")
 class TvFocusVisibilityTest {
 
     @get:Rule
@@ -146,41 +146,6 @@ class TvFocusVisibilityTest {
         composeRule.onNodeWithText("选项二").performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         assertEquals("two", clicked)
-    }
-
-    @Test
-    fun mainActivityPromotesAospBoxWithTouchscreenOnFirstDpadKey() {
-        val app = RuntimeEnvironment.getApplication()
-        if (app.applicationInfo.nativeLibraryDir == null) {
-            app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
-        }
-        val pm = Shadows.shadowOf(app.packageManager)
-        pm.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true)
-        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, false)
-        @Suppress("DEPRECATION")
-        pm.setSystemFeature(PackageManager.FEATURE_TELEVISION, false)
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
-        val activity = controller.get()
-        try {
-            val isTvField = MainActivity::class.java.getDeclaredField("isTv\$delegate").apply {
-                isAccessible = true
-            }
-            @Suppress("UNCHECKED_CAST")
-            fun readIsTv(): Boolean = (isTvField.get(activity) as androidx.compose.runtime.State<Boolean>).value
-
-            assertFalse("AOSP box claiming touchscreen starts with isTv=false on non-api22 build", readIsTv())
-
-            // Non-remote key (volume) must not falsely promote touch devices.
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP))
-            assertFalse(readIsTv())
-
-            // First D-pad press promotes the activity into full TV mode.
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
-            assertTrue("D-pad key must promote undetected AOSP box to TV mode", readIsTv())
-        } finally {
-            controller.destroy()
-        }
     }
 
     private fun hasBorderModifier(label: String): Boolean {

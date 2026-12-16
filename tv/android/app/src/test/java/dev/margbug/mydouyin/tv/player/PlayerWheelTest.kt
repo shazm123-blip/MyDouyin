@@ -153,8 +153,6 @@ class PlayerWheelTest {
         assertIndex(1)
     }
 
-    @Test fun touchShortSeekBlocksWheel() = checkSeek(Mode.DOUYIN, false)
-    @Test fun touchLongSeekBlocksWheel() = checkSeek(Mode.BILI, false)
     @Test fun tvShortSeekBlocksWheel() = checkSeek(Mode.DOUYIN, true)
 
     private fun checkSeek(source: Mode, tv: Boolean) {
@@ -198,24 +196,6 @@ class PlayerWheelTest {
         }
         assertWheelPassesThrough()
         compose.runOnIdle { vm.sleepTimer.dismissExpired() }
-        wheel(-1f)
-        assertIndex(2)
-    }
-
-    @Test fun touchBottomDrawerAndLockBlockVideoSwitching() {
-        open(Mode.BILI, false)
-        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.RIGHT)) }
-        assertWheelPassesThrough()
-        compose.runOnIdle {
-            vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP))
-            vm.onKey(KeyInput(RemoteKey.MENU))
-        }
-        assertEquals(LongPhase.BottomDrawer, (vm.remote as RemoteState.LongPlayer).phase)
-        assertWheelPassesThrough()
-        compose.runOnIdle { vm.intent(UiIntent.PickedFromList) }
-        compose.onNodeWithContentDescription("锁定屏幕").performClick()
-        assertWheelPassesThrough()
-        compose.onNodeWithContentDescription("解锁屏幕").performClick()
         wheel(-1f)
         assertIndex(2)
     }

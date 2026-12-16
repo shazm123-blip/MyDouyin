@@ -30,6 +30,12 @@ const (
 // builtinModes are the 10 compiled-in Go modes before dynamic plugins.
 var builtinModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
 
+// TVProfileModes are the 6 zero-WebView modes enabled on Android TV (5 Go built-ins + embedded dongpian).
+var TVProfileModes = []Mode{ModeBili, ModeYouTube, ModeTVBox, ModeRenren, ModeDongpian, ModeHongguo}
+
+// AppleProfileModes are the 5 pure-Go modes enabled on macOS, iPadOS and iOS.
+var AppleProfileModes = []Mode{ModeBili, ModeYouTube, ModeHongguo, ModeFanqie, ModeXimalaya}
+
 // AllModes is the default mode order (built-ins plus built-in dongpian plugin).
 var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeDongpian}
 

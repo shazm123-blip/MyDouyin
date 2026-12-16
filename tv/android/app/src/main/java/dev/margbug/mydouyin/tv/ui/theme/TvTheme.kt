@@ -46,18 +46,33 @@ enum class AppThemeMode(val id: String, val label: String) {
     }
 }
 
-/** 10-foot layout constants: a 960x540dp canvas (1920x1080) with a 5% overscan safe area. */
+/** 10-foot layout constants: 960x540dp logical canvas with Sony BRAVIA 7 overscan safe area. */
 object TvDims {
     val overscanH = 48.dp
-    val overscanV = 27.dp
-    val railCollapsed = 64.dp
-    val railExpanded = 210.dp
-    val focusBorder = 3.dp
-    const val FOCUS_SCALE = 1.06f
+    val overscanV = 28.dp
+    val railCollapsed = 68.dp
+    val railExpanded = 220.dp
+    val focusBorder = 2.5.dp
+    val focusGap = 1.5.dp
+    const val FOCUS_SCALE = 1.05f
     const val FOCUS_ANIM_MS = 160
     const val MARQUEE_DELAY_MS = 600
-    const val HERO_DEBOUNCE_MS = 400L
+    const val HERO_DEBOUNCE_MS = 250L
     val gap = 16.dp
+}
+
+/** Semantic tech badge colors for Sony BRAVIA 7 HDR / Dolby Vision & HDMI eARC passthrough HUD. */
+object TvCinemaBadgeColors {
+    val passthroughInk = Color(0xFFF5B742)
+    val passthroughBg = Color(0x29F5B742)
+    val dolbyVisionInk = Color(0xFFE5C158)
+    val dolbyVisionBg = Color(0x26E5C158)
+    val hdrInk = Color(0xFF5AC8FA)
+    val hdrBg = Color(0x245AC8FA)
+    val fallbackInk = Color(0xFFFF9F0A)
+    val fallbackBg = Color(0x29FF9F0A)
+    val pcmInk = Color(0xB8FFFFFF)
+    val pcmBg = Color(0x1FFFFFFF)
 }
 
 @Immutable
@@ -112,7 +127,7 @@ val DarkTvPalette = TvPalette(
     focusInnerScrim = Color(0xCC000000),
     scrim = Color(0xEB000000),
     keycapBg = Color(0x33FFFFFF),
-    railGradientExpanded = listOf(Color(0xF7000000), Color(0xF0000000), Color(0xCC000000)),
+    railGradientExpanded = listOf(Color(0xFA000000), Color(0xF0000000), Color(0xA6000000), Color.Transparent),
     railGradientCollapsed = listOf(Color(0xCC000000), Color.Transparent),
     readerPaper = Color(0xFF12110E),
     readerInk = Color(0xFFD9D3C3),
@@ -139,7 +154,7 @@ val LightTvPalette = TvPalette(
     focusInnerScrim = Color(0xCCFFFFFF),
     scrim = PorcelainLightTokens.scrim,
     keycapBg = Color(0x1A11141E),
-    railGradientExpanded = listOf(Color(0xFCFFFFFF), Color(0xF5F5F7FB), Color(0xE0F5F7FB)),
+    railGradientExpanded = listOf(Color(0xFCFFFFFF), Color(0xF5F5F7FB), Color(0xA6F5F7FB), Color.Transparent),
     railGradientCollapsed = listOf(Color(0xE6F5F7FB), Color.Transparent),
     readerPaper = Color(0xFFF7F4EC),
     readerInk = Color(0xFF22201B),

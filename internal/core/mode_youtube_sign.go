@@ -34,6 +34,10 @@ func newYTSigner(e *env, svc yt.Service) *ytSigner {
 	return &ytSigner{e: e, local: &ytLocalSigner{e: e, svc: svc}}
 }
 
+func (s *ytSigner) canSign() bool {
+	return s.e.companion() != nil || s.e.bridge.WebViewConnected()
+}
+
 func errNoYTSigner() *Error {
 	return ErrNeedCompanion("YouTube 播放需要网页签名：请在电脑上打开 MyDouyin 的「客厅伴侣服务」并配对，或使用带 WebView 的电视系统后重试")
 }
@@ -58,11 +62,11 @@ func (s *ytSigner) prepare(ctx context.Context, ws *yt.WatchSession) (string, []
 			}
 			return u, r.PoToken, nil
 		}
-		if !s.e.bridge.Connected() {
+		if !s.e.bridge.WebViewConnected() {
 			return "", nil, err
 		}
 	}
-	if s.e.bridge.Connected() {
+	if s.e.bridge.WebViewConnected() {
 		return s.local.prepare(ctx, ws)
 	}
 	return "", nil, errNoYTSigner()
@@ -78,11 +82,11 @@ func (s *ytSigner) mintPo(ctx context.Context, videoID string) ([]byte, error) {
 		if err == nil {
 			err = errors.New("伴侣没有返回播放凭据")
 		}
-		if !s.e.bridge.Connected() {
+		if !s.e.bridge.WebViewConnected() {
 			return nil, err
 		}
 	}
-	if s.e.bridge.Connected() {
+	if s.e.bridge.WebViewConnected() {
 		return s.local.mintPo(ctx, videoID)
 	}
 	return nil, errNoYTSigner()

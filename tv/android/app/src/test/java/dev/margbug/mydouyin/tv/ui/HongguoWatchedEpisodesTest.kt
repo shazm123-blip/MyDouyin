@@ -3,7 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
@@ -35,7 +35,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /** #773: 红果's 选集 marks the episodes played through, and one played through here at once. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w412dp-h844dp-port-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class HongguoWatchedEpisodesTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -107,11 +107,11 @@ class HongguoWatchedEpisodesTest {
     @Test
     fun episodesPlayedThroughShowWatchedOnTheDetailPage() {
         val vm = createReadyVm()
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
         composeRule.runOnIdle { vm.openDetail(card) }
         waitFor { vm.detail?.load is Load.Ready }
-        composeRule.onNode(hasContentDescription("第1集") and watchedTile).assertExists()
-        composeRule.onNode(hasContentDescription("第2集") and watchedTile).assertDoesNotExist()
+        composeRule.onNode(hasText("第1集") and watchedTile).assertExists()
+        composeRule.onNode(hasText("第2集") and watchedTile).assertDoesNotExist()
 
         // Episode 2 plays to its end; episode 3, resolved before that, comes without it.
         composeRule.runOnIdle {
@@ -124,7 +124,7 @@ class HongguoWatchedEpisodesTest {
 
         composeRule.runOnIdle { vm.intent(UiIntent.ClosePlayer) }
         waitFor { vm.playback.session == null }
-        composeRule.onNode(hasContentDescription("第2集") and watchedTile).assertExists()
-        composeRule.onNode(hasContentDescription("第3集") and watchedTile).assertDoesNotExist()
+        composeRule.onNode(hasText("第2集") and watchedTile).assertExists()
+        composeRule.onNode(hasText("第3集") and watchedTile).assertDoesNotExist()
     }
 }

@@ -101,6 +101,9 @@ class Mode private constructor(
             TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, DONGPIAN,
         )
 
+        /** Pure 6-mode zero-WebView Android TV profile (5 Go built-ins + embedded 懂片帝). */
+        val TV_PROFILE_MODES: List<Mode> = listOf(BILI, YOUTUBE, TVBOX, RENREN, DONGPIAN, HONGGUO)
+
         /** Interns and returns a [Mode] for any built-in or runtime plugin [id]. */
         fun of(id: String): Mode {
             val key = id.trim().lowercase()
@@ -185,6 +188,16 @@ data class MediaCard(
     val isCollection: Boolean get() =
         (source == Mode.DOUYIN && id.startsWith("mix:")) ||
             (source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:")))
+
+    /** For Hongguo Detail.related: true only for genuine same-work seasons or same-novel/same-title adaptations (not generic recommends). */
+    val isHongguoSameWork: Boolean get() {
+        val kind = extra["adaptationKind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (kind.isNotEmpty()) {
+            return kind == "season" || kind == "same_novel" || kind == "same_title"
+        }
+        return badge == "同系列" || badge == "待上线" || badge == "同原著不同版" || badge == "同名不同版" ||
+            (badge.startsWith("第") && badge.endsWith("季"))
+    }
 }
 
 @Serializable
@@ -773,14 +786,14 @@ data class TvSettings(
     val shortVideoScale: VideoScaleMode = VideoScaleMode.FIT_CENTER,
     val proxyUrl: String = "",
     val tvboxUseProxy: Boolean = false,
-    val tvboxLocalT3: Boolean = false,
+    val tvboxLocalT3: Boolean = true,
     val skipLive: Boolean = false,
     /** 抖音 tabs, by channel id, left out of its top bar; one always stays (#753). */
     val hiddenDouyinChannels: List<String> = emptyList(),
     /** 抖音's search shows no 热搜 (#753). */
     val hideDouyinHot: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
-    @SerialName("danmaku") val danmakuEnabled: Boolean = true,
+    @SerialName("danmaku") val danmakuEnabled: Boolean = false,
     val danmakuDensity: Float = 0.6f,
     @SerialName("danmakuSize") val danmakuFontScale: Float = 1.0f,
     val danmakuOpacity: Float = 0.85f,
@@ -954,6 +967,9 @@ data class CoreStartConfig(
     val enableRemoteWeb: Boolean = true,
     val apiPort: Int = 0,
     val remotePort: Int = 0,
+    val enabledModes: List<Mode> = Mode.TV_PROFILE_MODES,
+    val disablePlugins: Boolean = true,
+    val disableWebView: Boolean = true,
 )
 
 /** `startCore` output (contract §3). */

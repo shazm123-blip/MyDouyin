@@ -941,9 +941,152 @@ func findAll(node any, key string) []map[string]any {
 }
 
 const (
-	iosClientVersion = "20.10.4"
-	iosUA            = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+	iosClientVersion       = "20.10.4"
+	iosUA                  = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+	androidVRClientVersion = "1.62.27"
+	androidVRUA            = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 )
+
+func (c *Client) ensureVisitorData(ctx context.Context) string {
+	c.mu.RLock()
+	vis := c.visitorData
+	c.mu.RUnlock()
+	if vis != "" {
+		return vis
+	}
+	if doc, err := c.postInnerTube(ctx, "visitor_id", map[string]any{}); err == nil {
+		if v := asString(getPath(doc, "responseContext", "visitorData")); v != "" {
+			return v
+		}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.visitorData
+}
+
+// WatchDirect fetches direct adaptive MP4/HLS streams via pure-Go mobile
+// InnerTube clients (IOS first, ANDROID_VR fallback) without requiring a
+// WebView or BotGuard poToken.
+func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error) {
+	id := ExtractVideoID(videoID)
+	if id == "" {
+		return nil, nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
+	}
+	vis := c.ensureVisitorData(ctx)
+	type directClient struct {
+		name    string
+		id      string
+		version string
+		ua      string
+		client  map[string]any
+	}
+	candidates := []directClient{
+		{
+			name: "IOS", id: "5", version: iosClientVersion, ua: iosUA,
+			client: map[string]any{
+				"clientName":    "IOS",
+				"clientVersion": iosClientVersion,
+				"deviceMake":    "Apple",
+				"deviceModel":   "iPhone16,2",
+				"osName":        "iPhone",
+				"osVersion":     "18.3.2.22D82",
+				"hl":            "zh-CN",
+				"gl":            "US",
+			},
+		},
+		{
+			name: "ANDROID_VR", id: "28", version: androidVRClientVersion, ua: androidVRUA,
+			client: map[string]any{
+				"clientName":        "ANDROID_VR",
+				"clientVersion":     androidVRClientVersion,
+				"deviceMake":        "Oculus",
+				"deviceModel":       "Quest 3",
+				"androidSdkVersion": 32,
+				"osName":            "Android",
+				"osVersion":         "12L",
+				"hl":                "zh-CN",
+				"gl":                "US",
+			},
+		},
+	}
+	var lastSess *WatchSession
+	var lastErr error
+	for _, cand := range candidates {
+		cl := make(map[string]any, len(cand.client)+1)
+		for k, v := range cand.client {
+			cl[k] = v
+		}
+		if vis != "" {
+			cl["visitorData"] = vis
+		}
+		payload := map[string]any{
+			"videoId":        id,
+			"context":        map[string]any{"client": cl},
+			"contentCheckOk": true,
+			"racyCheckOk":    true,
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		u := c.baseURL + "/youtubei/v1/player?prettyPrint=false"
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", cand.ua)
+		req.Header.Set("X-YouTube-Client-Name", cand.id)
+		req.Header.Set("X-YouTube-Client-Version", cand.version)
+		if vis != "" {
+			req.Header.Set("X-Goog-Visitor-Id", vis)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+		resp.Body.Close()
+		if rerr != nil {
+			lastErr = rerr
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("yt: %s player HTTP %d", cand.name, resp.StatusCode)
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(data, &doc); err != nil {
+			lastErr = err
+			continue
+		}
+		sess := &WatchSession{VideoID: id, ClientVersion: cand.version, VisitorData: vis}
+		populateWatchFromPlayer(sess, doc)
+		hasDirect := sess.HLSManifestURL != ""
+		if !hasDirect {
+			for _, f := range sess.Formats {
+				if f.URL != "" {
+					hasDirect = true
+					break
+				}
+			}
+		}
+		if sess.PlayabilityErr == "" && hasDirect {
+			return sess, map[string]string{"User-Agent": cand.ua}, nil
+		}
+		lastSess = sess
+	}
+	if lastSess != nil && lastSess.PlayabilityErr != "" {
+		return lastSess, nil, nil
+	}
+	if lastErr != nil {
+		return nil, nil, lastErr
+	}
+	return nil, nil, errors.New("yt: 无法获取免 WebView 直连播放流")
+}
 
 func (c *Client) tryFetchSubtitleURL(ctx context.Context, baseURL, ua string) []SubtitleCue {
 	if strings.TrimSpace(baseURL) == "" {

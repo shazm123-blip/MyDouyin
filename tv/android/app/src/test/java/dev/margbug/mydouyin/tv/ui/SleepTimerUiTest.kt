@@ -49,7 +49,7 @@ import org.robolectric.shadows.ShadowLooper
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w960dp-h540dp-land-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class SleepTimerUiTest {
 
     @get:Rule
@@ -176,116 +176,6 @@ class SleepTimerUiTest {
 
         assertEquals(SleepTimerState.Off, vm.sleepTimer.state)
         composeRule.onNodeWithText("已关闭").assertExists()
-    }
-
-    @Test
-    fun tabletHongguoShortDramaEndOfEpisodePausesWithoutAdvancingAndShowsOverlay() {
-        val sleepScope = TestScope(StandardTestDispatcher())
-        val vm = createReadyVm(sleepScope)
-        val session = hongguoSession()
-        val card = MediaCard(source = Mode.HONGGUO, id = "7701", title = "好一个乖乖女", isVertical = true)
-
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
-                Box(Modifier.size(800.dp, 1280.dp)) {
-                    AppRoot(vm)
-                }
-            }
-        }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayShort)
-            vm.playback.applyOpenedState(session, PlayRequest(Mode.HONGGUO, "7701"), startAtSec = 0, origin = card)
-        }
-        composeRule.waitForIdle()
-
-        // Tablet short-drama overlay exposes 定时 pill.
-        composeRule.onNodeWithText("定时").performClick()
-        composeRule.waitForIdle()
-        assertEquals(ModalKind.SLEEP_TIMER, (vm.remote as? RemoteState.Modal)?.kind)
-
-        composeRule.onNodeWithText("播完本集").performClick()
-        composeRule.waitForIdle()
-        assertEquals(SleepTimerState.EndOfEpisode, vm.sleepTimer.state)
-        composeRule.onNodeWithText("定时 · 播完本集").assertExists()
-
-        // Episode ends: sleep timer intercepts auto-next (zero /api/v1/play calls for ep2) and pauses.
-        val beforeCalls = playRequests.get()
-        composeRule.runOnIdle { vm.onPlaybackEnded() }
-        composeRule.waitForIdle()
-
-        assertEquals("must not auto-advance to next episode", beforeCalls, playRequests.get())
-        assertEquals(0, vm.playback.session?.currentEpisodeIndex)
-        assertFalse(vm.playback.isPlaying)
-        assertEquals(SleepTimerState.Expired, vm.sleepTimer.state)
-        assertFalse(vm.sleepTimer.state.isActive)
-        assertFalse(shouldKeepScreenOn(vm.sleepTimer.state))
-
-        composeRule.onNodeWithText("定时关闭时间已到，已暂停播放").assertExists()
-        composeRule.onNodeWithText("继续观看").assertExists()
-        composeRule.onNodeWithText("退出应用").assertExists()
-
-        // Continue watching dismisses the dark overlay and restores keep-screen-on.
-        composeRule.onNodeWithText("继续观看").performClick()
-        composeRule.waitForIdle()
-        assertEquals(SleepTimerState.Off, vm.sleepTimer.state)
-        assertTrue(shouldKeepScreenOn(vm.sleepTimer.state))
-        composeRule.onNodeWithText("定时关闭时间已到，已暂停播放").assertDoesNotExist()
-    }
-
-    @Test
-    fun tabletVodCountdownExpirationPausesBlocksAutoNextAndSupportsExitAction() {
-        val sleepScope = TestScope(StandardTestDispatcher())
-        val vm = createReadyVm(sleepScope)
-        val session = vodSession()
-        var exited = false
-
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
-                Box(Modifier.size(960.dp, 600.dp)) {
-                    AppRoot(vm, onExit = {
-                        exited = true
-                        vm.exitForSleep()
-                    })
-                }
-            }
-        }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayLong(live = false))
-            vm.playback.applyOpenedState(session, PlayRequest(Mode.TVBOX, "movie-1"), startAtSec = 0)
-        }
-        composeRule.waitForIdle()
-
-        // TouchLongControls exposes 定时 pill -> opens BottomDrawer on 定时 tab.
-        composeRule.onNodeWithText("定时").performClick()
-        composeRule.waitForIdle()
-        assertEquals(LongPhase.BottomDrawer, (vm.remote as? RemoteState.LongPlayer)?.phase)
-
-        composeRule.onNodeWithText("15 分钟").performClick()
-        composeRule.runOnIdle { sleepScope.testScheduler.runCurrent() }
-        composeRule.waitForIdle()
-        assertEquals(SleepTimerPreset.MIN_15, vm.sleepTimer.state.activePreset)
-        composeRule.onNodeWithText("定时 · 15:00").assertExists()
-
-        // Advance virtual clock 15 minutes -> expires cleanly and blocks subsequent episode end auto-next.
-        val beforeCalls = playRequests.get()
-        composeRule.runOnIdle {
-            sleepScope.testScheduler.advanceTimeBy(15 * 60_000L)
-            sleepScope.testScheduler.runCurrent()
-            vm.onPlaybackEnded()
-        }
-        composeRule.waitForIdle()
-
-        assertEquals("expired state must block auto-next", beforeCalls, playRequests.get())
-        assertEquals(SleepTimerState.Expired, vm.sleepTimer.state)
-        assertFalse(vm.playback.isPlaying)
-        assertFalse(shouldKeepScreenOn(vm.sleepTimer.state))
-        composeRule.onNodeWithText("定时关闭时间已到，已暂停播放").assertExists()
-
-        composeRule.onNodeWithText("退出应用").performClick()
-        composeRule.waitForIdle()
-        assertTrue(exited)
-        assertNull(vm.playback.session)
-        assertEquals(SleepTimerState.Off, vm.sleepTimer.state)
     }
 
     @Test

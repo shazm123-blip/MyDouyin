@@ -1,0 +1,682 @@
+import Foundation
+import Observation
+
+public enum AppDestination: Hashable, Sendable {
+    case home
+    case search
+    case mode(AppleMode)
+    case downloads
+    case favorites
+}
+
+/// Root @Observable application store shared across macOS 15+, iPadOS 18+, and iOS 18+.
+///
+/// Design invariants enforced here:
+/// 1. Cold start reads ONLY local Hub history & offline cache (0 outbound site requests).
+/// 2. Starting video playback automatically pauses Ximalaya audio & Fanqie TTS (zero mixed audio).
+/// 3. Entering Fanqie reader or Ximalaya audio immediately tears down the video decoder pipeline.
+/// 4. Backgrounding with no active audio/downloads trims Go Core & image caches after 10s.
+@Observable
+@MainActor
+public final class AppStore {
+    public private(set) var runtimeState: CoreRuntimeState = .stopped
+    public private(set) var client: CoreClient?
+
+    // Hub (0-network local state)
+    public private(set) var history: [CoreMediaCard] = []
+    public private(set) var downloads: [CoreDownloadItem] = []
+    public private(set) var offlineBooks: [CachedBookSummary] = []
+
+    // Mode browsing state (lazy per mode)
+    public private(set) var channelsByMode: [AppleMode: [CoreChannelTab]] = [:]
+    public private(set) var activeChannelByMode: [AppleMode: String] = [:]
+    public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
+    public private(set) var loadingFeedKeys: Set<String> = []
+
+    // Auth, Settings & WebDAV
+    public private(set) var authStatus: CoreAuthStatus = CoreAuthStatus()
+    public private(set) var coreSettings: CoreSettings = CoreSettings()
+    public private(set) var webdavView: CoreWebDAVView = CoreWebDAVView()
+    public private(set) var lastSyncNotice: String = ""
+
+    // Local preferences (Reader, Danmaku, Playback, Album rules, macOS options)
+    public var preferences: AppLocalPreferences {
+        didSet { savePreferences() }
+    }
+
+    // Active media engines
+    public let videoEngine = VideoPlaybackEngine()
+    public let audioEngine = AudioPlaybackEngine()
+    public let ttsEngine = DualEngineTTS()
+
+    // Active full-screen presentations
+    public var activeVideoSession: CorePlaySession?
+    public var activeReaderCard: CoreMediaCard?
+    public var activeAudioExpanded: Bool = false
+    public var showDownloadsDestination: Bool = false
+    public var toastMessage: String?
+
+    private var eventTask: Task<Void, Never>?
+    private var backgroundTrimTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+
+    private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
+
+    public init() {
+        if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
+           let decoded = try? CoreJSON.decoder().decode(AppLocalPreferences.self, from: data) {
+            self.preferences = decoded
+        } else {
+            self.preferences = AppLocalPreferences()
+        }
+        wireEngineCallbacks()
+    }
+
+    // MARK: - Cold start (0 outbound network requests)
+
+    public func bootstrap() async {
+        guard client == nil else { return }
+        let state = await CoreRuntime.shared.start()
+        runtimeState = state
+        guard case .running(let endpoint) = state,
+              let coreClient = try? CoreClient(endpoint: endpoint) else {
+            if case .failed(let msg) = state {
+                showToast("内核启动失败：\(msg)")
+            }
+            return
+        }
+        self.client = coreClient
+
+        // Local-only reads from Go Core loopback (0 external HTTP calls).
+        async let h = try? coreClient.history(limit: 40)
+        async let d = try? coreClient.downloads()
+        async let s = try? coreClient.settings()
+        async let a = try? coreClient.authStatus()
+        async let w = try? coreClient.webdav()
+        async let books = OfflineBookCache.shared.listBooks()
+
+        history = await h ?? []
+        downloads = await d ?? []
+        if let loadedSettings = await s {
+            coreSettings = loadedSettings
+        }
+        if let loadedAuth = await a {
+            authStatus = loadedAuth
+        }
+        if let loadedDAV = await w {
+            webdavView = loadedDAV
+        }
+        offlineBooks = await books
+
+        startEventStream(client: coreClient)
+        await silentWebDAVRestoreIfConfigured()
+    }
+
+    public func shutdown() async {
+        eventTask?.cancel()
+        eventTask = nil
+        videoEngine.teardown()
+        audioEngine.stop()
+        ttsEngine.stop()
+        await silentWebDAVUploadIfConfigured()
+        await CoreRuntime.shared.stop()
+    }
+
+    /// Called when the app moves to background: trims memory aggressively when idle.
+    public func handleEnterBackground() {
+        backgroundTrimTask?.cancel()
+        Task { await silentWebDAVUploadIfConfigured() }
+
+        let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
+        let hasActiveDownloads = downloads.contains { $0.phase == .active }
+        guard !hasActiveAudio && !hasActiveDownloads else { return }
+
+        backgroundTrimTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            await ImagePipeline.shared.clearMemory()
+            await CoreRuntime.shared.trim(level: 15)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if self.activeVideoSession == nil {
+                    self.videoEngine.teardown()
+                }
+            }
+        }
+    }
+
+    public func handleEnterForeground() {
+        backgroundTrimTask?.cancel()
+        backgroundTrimTask = nil
+    }
+
+    // MARK: - Hub & History
+
+    public func refreshHistory() async {
+        guard let client else { return }
+        if let items = try? await client.history(limit: 40) {
+            history = items
+        }
+        offlineBooks = await OfflineBookCache.shared.listBooks()
+    }
+
+    public func removeHistoryItem(_ card: CoreMediaCard) async {
+        guard let client else { return }
+        try? await client.deleteHistory(source: card.source, id: card.id)
+        history.removeAll { $0.source == card.source && $0.id == card.id }
+    }
+
+    // MARK: - Mode Browsing (lazy on-demand)
+
+    public func ensureChannelsLoaded(for mode: AppleMode) async {
+        guard let client else { return }
+        if let existing = channelsByMode[mode], !existing.isEmpty {
+            if let active = activeChannelByMode[mode] {
+                await ensureFeedLoaded(mode: mode, channel: active)
+            }
+            return
+        }
+        do {
+            let channels = try await client.channels(mode: mode)
+            channelsByMode[mode] = channels
+            if let first = channels.first {
+                activeChannelByMode[mode] = first.id
+                await ensureFeedLoaded(mode: mode, channel: first.id)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func selectChannel(mode: AppleMode, channelID: String) async {
+        activeChannelByMode[mode] = channelID
+        await ensureFeedLoaded(mode: mode, channel: channelID)
+    }
+
+    public func feedKey(mode: AppleMode, channel: String) -> String {
+        "\(mode.rawValue)::\(channel)"
+    }
+
+    public func ensureFeedLoaded(mode: AppleMode, channel: String, forceRefresh: Bool = false) async {
+        guard let client else { return }
+        let key = feedKey(mode: mode, channel: channel)
+        if !forceRefresh, feedByModeChannel[key] != nil { return }
+        guard !loadingFeedKeys.contains(key) else { return }
+
+        loadingFeedKeys.insert(key)
+        defer { loadingFeedKeys.remove(key) }
+
+        do {
+            let page = try await client.feed(mode: mode, channel: channel)
+            feedByModeChannel[key] = page
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func loadMoreFeed(mode: AppleMode, channel: String) async {
+        guard let client else { return }
+        let key = feedKey(mode: mode, channel: channel)
+        guard let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty else { return }
+        guard !loadingFeedKeys.contains(key) else { return }
+
+        loadingFeedKeys.insert(key)
+        defer { loadingFeedKeys.remove(key) }
+
+        do {
+            let next = try await client.feed(mode: mode, channel: channel, cursor: current.nextCursor)
+            var merged = current
+            var seen = Set(current.items.map(\.stableKey))
+            for item in next.items where seen.insert(item.stableKey).inserted {
+                merged.items.append(item)
+            }
+            merged.nextCursor = next.nextCursor
+            merged.hasMore = next.hasMore
+            feedByModeChannel[key] = merged
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Playback orchestration (strict decoder & audio isolation)
+
+    /// Opens a media card in the right native stage:
+    /// - Fanqie -> Reader (tears down video decoder)
+    /// - Ximalaya -> Audio player (tears down video decoder)
+    /// - Bilibili / YouTube / Hongguo -> Video player (auto-pauses Ximalaya & TTS)
+    public func openCardForPlayback(
+        _ card: CoreMediaCard,
+        episodeIndex: Int = 0,
+        episodeId: String = "",
+        routeId: String = "",
+        quality: String = ""
+    ) async {
+        guard let mode = card.appleMode else { return }
+        switch mode {
+        case .fanqie:
+            videoEngine.teardown()
+            activeVideoSession = nil
+            activeReaderCard = card
+            HandoffCoordinator.shared.publish(HandoffPayload(
+                kind: .read, source: mode.rawValue, id: card.id, title: card.title
+            ))
+        case .ximalaya:
+            videoEngine.teardown()
+            activeVideoSession = nil
+            ttsEngine.stop()
+            await playXimalaya(card: card, episodeIndex: episodeIndex, episodeId: episodeId)
+        case .bili, .youtube, .hongguo:
+            // Auto-pause background audio/TTS before starting video (zero mixed audio).
+            audioEngine.pause()
+            ttsEngine.stop()
+            await playVideo(card: card, episodeIndex: episodeIndex, episodeId: episodeId, routeId: routeId, quality: quality)
+        }
+    }
+
+    public func playVideo(
+        card: CoreMediaCard,
+        episodeIndex: Int = 0,
+        episodeId: String = "",
+        routeId: String = "",
+        quality: String = "",
+        audioTrack: String = ""
+    ) async {
+        guard let client else { return }
+        audioEngine.pause()
+        ttsEngine.stop()
+
+        // Check offline completed download first for zero-network playback.
+        if let completed = downloads.first(where: {
+            $0.source == card.source && $0.id == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
+        }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
+            let offlineSession = CorePlaySession(
+                sessionId: "offline-\(completed.jobId)",
+                source: card.source,
+                id: card.id,
+                title: card.title,
+                subtitle: completed.subtitle,
+                author: card.author,
+                cover: card.cover,
+                streamUrl: offlineURL.absoluteString,
+                streamType: completed.streamType
+            )
+            activeVideoSession = offlineSession
+            await videoEngine.load(
+                session: offlineSession,
+                client: client,
+                defaultSpeed: preferences.defaultPlaybackSpeed,
+                preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
+                offlineURL: offlineURL
+            )
+            return
+        }
+
+        do {
+            let req = CorePlayRequest(
+                source: card.source,
+                id: card.id,
+                routeId: routeId,
+                episodeIndex: episodeIndex,
+                episodeId: episodeId,
+                quality: quality.isEmpty ? coreSettings.preferredQuality : quality,
+                audioQuality: coreSettings.biliAudioQuality,
+                audioTrack: audioTrack,
+                extra: card.extra
+            )
+            let session = try await client.play(request: req)
+            activeVideoSession = session
+            await videoEngine.load(
+                session: session,
+                client: client,
+                defaultSpeed: preferences.defaultPlaybackSpeed,
+                preferBilingualSubtitles: preferences.youtubeBilingualSubtitles
+            )
+            HandoffCoordinator.shared.publish(HandoffPayload(
+                kind: .watch,
+                source: session.source,
+                id: session.id,
+                title: session.title,
+                episodeIndex: session.currentEpisodeIndex,
+                positionSec: session.resumePositionSec
+            ))
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func closeVideoPlayer() async {
+        let session = videoEngine.session
+        let pos = Int(videoEngine.currentTimeSec)
+        let dur = Int(videoEngine.durationSec)
+        videoEngine.teardown()
+        activeVideoSession = nil
+        HandoffCoordinator.shared.clear()
+
+        if let client, let session, !session.sessionId.hasPrefix("offline-") {
+            let report = CoreProgressReport(
+                sessionId: session.sessionId,
+                source: session.source,
+                id: session.id,
+                episodeIndex: session.currentEpisodeIndex,
+                positionSec: pos,
+                durationSec: dur,
+                finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
+                flush: true,
+                card: session.asCard
+            )
+            try? await client.reportProgress(report)
+            try? await client.closePlay(sessionId: session.sessionId)
+            await refreshHistory()
+        }
+    }
+
+    public func playXimalaya(card: CoreMediaCard, episodeIndex: Int = 0, episodeId: String = "") async {
+        guard let client else { return }
+        do {
+            let req = CorePlayRequest(
+                source: AppleMode.ximalaya.rawValue,
+                id: card.id,
+                episodeIndex: episodeIndex,
+                episodeId: episodeId,
+                extra: card.extra
+            )
+            let session = try await client.play(request: req)
+            let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
+            await audioEngine.load(session: session, client: client, albumRule: rule)
+            HandoffCoordinator.shared.publish(HandoffPayload(
+                kind: .listen,
+                source: AppleMode.ximalaya.rawValue,
+                id: card.id,
+                title: session.title,
+                episodeIndex: session.currentEpisodeIndex,
+                positionSec: session.resumePositionSec
+            ))
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func updateXimalayaAlbumRule(albumID: String, rule: AlbumAudioRule) {
+        preferences.ximalayaAlbumRules[albumID] = rule
+        if audioEngine.session?.id == albumID {
+            audioEngine.setRate(rule.playbackRate)
+        }
+    }
+
+    /// Jumps directly from a Hongguo drama to its associated Fanqie original novel in the native reader.
+    public func openFanqieOriginalNovel(bookId: String, title: String) {
+        videoEngine.teardown()
+        activeVideoSession = nil
+        activeReaderCard = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: bookId, title: title)
+    }
+
+    // MARK: - Downloads & Offline Fanqie Cache
+
+    public func refreshDownloads() async {
+        guard let client else { return }
+        if let items = try? await client.downloads() {
+            downloads = items
+        }
+        offlineBooks = await OfflineBookCache.shared.listBooks()
+    }
+
+    public func enqueueBiliDownload(card: CoreMediaCard, episode: CoreEpisode, quality: String = "") async {
+        guard let client else { return }
+        do {
+            let req = CoreDownloadRequest(
+                source: card.source,
+                id: card.id,
+                title: card.title,
+                subtitle: episode.title,
+                author: card.author,
+                cover: card.cover,
+                aspect: card.aspect,
+                episodeIndex: episode.index,
+                episodeId: episode.id,
+                quality: quality.isEmpty ? preferences.preferredBiliDownloadQuality : quality
+            )
+            let item = try await client.enqueueDownload(req)
+            upsertDownload(item)
+            showToast("已加入离线下载：\(episode.title.isEmpty ? card.title : episode.title)")
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func cacheFanqieChapters(book: CoreMediaCard, chapters: [CoreEpisode], startIndex: Int, count: Int?) async {
+        guard let client else { return }
+        let slice: ArraySlice<CoreEpisode>
+        if let count {
+            let end = min(chapters.count, max(0, startIndex) + count)
+            slice = chapters[min(startIndex, chapters.count)..<end]
+        } else {
+            slice = chapters[min(startIndex, chapters.count)...]
+        }
+        guard !slice.isEmpty else { return }
+        showToast("开始缓存 \(slice.count) 章到本地…")
+        var cachedCount = 0
+        for ep in slice {
+            if let existing = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: ep.id), !existing.paragraphs.isEmpty {
+                cachedCount += 1
+                continue
+            }
+            if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
+                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover)
+                cachedCount += 1
+            }
+        }
+        offlineBooks = await OfflineBookCache.shared.listBooks()
+        showToast("已离线缓存《\(book.title)》\(cachedCount) 章")
+    }
+
+    // MARK: - WebDAV Sync & Auth
+
+    public func refreshAuthAndSettings() async {
+        guard let client else { return }
+        if let a = try? await client.authStatus() { authStatus = a }
+        if let s = try? await client.settings() { coreSettings = s }
+        if let w = try? await client.webdav() { webdavView = w }
+    }
+
+    public func syncWebDAVNow(upload: Bool) async {
+        guard let client else { return }
+        do {
+            if upload {
+                let res = try await client.uploadWebDAV()
+                lastSyncNotice = "已加密上传 \(res.logins) 份登录与同步数据"
+            } else {
+                let res = try await client.restoreWebDAV()
+                lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
+                await refreshAuthAndSettings()
+                await refreshHistory()
+            }
+            showToast(lastSyncNotice)
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    private func silentWebDAVRestoreIfConfigured() async {
+        guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
+        if let res = try? await client.restoreWebDAV() {
+            lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
+            await refreshAuthAndSettings()
+            await refreshHistory()
+        }
+    }
+
+    private func silentWebDAVUploadIfConfigured() async {
+        guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
+        _ = try? await client.uploadWebDAV()
+    }
+
+    // MARK: - Helpers
+
+    public func showToast(_ message: String) {
+        toastMessage = message
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
+    }
+
+    public func handleHandoff(_ activity: NSUserActivity) async {
+        guard let payload = HandoffCoordinator.parse(activity) else { return }
+        let card = CoreMediaCard(source: payload.source, id: payload.id, title: payload.title)
+        await openCardForPlayback(card, episodeIndex: payload.episodeIndex)
+    }
+
+    /// Handles zero-App-Groups Live Activity & Handoff deep links (`mydouyin://...`).
+    public func handleDeepLink(_ url: URL) async {
+        guard url.scheme?.lowercased() == "mydouyin" else { return }
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        switch host {
+        case "audio":
+            if path.contains("toggle") {
+                if audioEngine.hasActiveSession {
+                    audioEngine.togglePlayPause()
+                } else if ttsEngine.isSpeaking {
+                    ttsEngine.togglePause()
+                }
+            } else {
+                if audioEngine.hasActiveSession {
+                    activeAudioExpanded = true
+                }
+            }
+        case "downloads":
+            showDownloadsDestination = true
+        case "play":
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let source = comps.queryItems?.first(where: { $0.name == "source" })?.value,
+               let id = comps.queryItems?.first(where: { $0.name == "id" })?.value,
+               !source.isEmpty, !id.isEmpty {
+                let ep = Int(comps.queryItems?.first(where: { $0.name == "ep" })?.value ?? "0") ?? 0
+                let title = comps.queryItems?.first(where: { $0.name == "title" })?.value ?? ""
+                let card = CoreMediaCard(source: source, id: id, title: title)
+                await openCardForPlayback(card, episodeIndex: ep)
+            }
+        default:
+            break
+        }
+    }
+
+    private func savePreferences() {
+        if let data = try? CoreJSON.encoder().encode(preferences) {
+            UserDefaults.standard.set(data, forKey: Self.preferencesKey)
+        }
+    }
+
+    private func upsertDownload(_ item: CoreDownloadItem) {
+        if let idx = downloads.firstIndex(where: { $0.jobId == item.jobId }) {
+            downloads[idx] = item
+        } else {
+            downloads.insert(item, at: 0)
+        }
+        syncDownloadLiveActivity(latest: item)
+    }
+
+    private func syncDownloadLiveActivity(latest: CoreDownloadItem) {
+        let active = downloads.filter { $0.phase == .active }
+        if let first = active.first {
+            let pct = Int(round(first.progress * 100))
+            LiveActivityBridge.shared.updateDownload(
+                title: first.title.isEmpty ? "离线下载" : first.title,
+                activeCount: active.count,
+                progress: first.progress,
+                trailingText: "\(pct)%"
+            )
+        } else if latest.phase == .completed {
+            LiveActivityBridge.shared.endDownload(completedTitle: latest.title)
+        } else {
+            LiveActivityBridge.shared.endDownload(completedTitle: nil)
+        }
+    }
+
+    private func startEventStream(client: CoreClient) {
+        eventTask?.cancel()
+        eventTask = Task { [weak self] in
+            guard let ws = try? client.eventsWebSocket() else { return }
+            defer { ws.cancel(with: .goingAway, reason: nil) }
+            while !Task.isCancelled {
+                do {
+                    let message = try await ws.receive()
+                    let data: Data?
+                    switch message {
+                    case .string(let s): data = Data(s.utf8)
+                    case .data(let d): data = d
+                    @unknown default: data = nil
+                    }
+                    guard let data, let event = try? CoreJSON.decoder().decode(CoreEvent.self, from: data) else {
+                        continue
+                    }
+                    await self?.handleCoreEvent(event)
+                } catch {
+                    try? await Task.sleep(for: .seconds(2))
+                    break
+                }
+            }
+        }
+    }
+
+    private func handleCoreEvent(_ event: CoreEvent) async {
+        switch event.type {
+        case CoreEvent.downloadUpdated:
+            if let data = try? CoreJSON.encoder().encode(event.payload),
+               let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) {
+                upsertDownload(item)
+            }
+        case CoreEvent.authUpdated:
+            await refreshAuthAndSettings()
+        case CoreEvent.toast:
+            if let msg = event.payload["message"]?.stringValue, !msg.isEmpty {
+                showToast(msg)
+            }
+        default:
+            break
+        }
+    }
+
+    private func wireEngineCallbacks() {
+        videoEngine.onEpisodeFinished = { [weak self] in
+            guard let self, let session = self.videoEngine.session else { return }
+            let nextIdx = session.currentEpisodeIndex + 1
+            if nextIdx < session.episodes.count {
+                let nextEp = session.episodes[nextIdx]
+                Task {
+                    await self.playVideo(card: session.asCard, episodeIndex: nextEp.index, episodeId: nextEp.id)
+                }
+            } else if let nextCard = session.nextCard {
+                // Hongguo automatic next-season seamless playback!
+                self.showToast("即将连播：\(nextCard.title)")
+                Task {
+                    await self.playVideo(card: nextCard, episodeIndex: 0)
+                }
+            }
+        }
+
+        audioEngine.onNextTrackRequested = { [weak self] in
+            guard let self, let session = self.audioEngine.session else { return }
+            let nextIdx = session.currentEpisodeIndex + 1
+            if nextIdx < session.episodes.count {
+                let nextEp = session.episodes[nextIdx]
+                Task {
+                    await self.playXimalaya(card: session.asCard, episodeIndex: nextEp.index, episodeId: nextEp.id)
+                }
+            }
+        }
+
+        audioEngine.onPreviousTrackRequested = { [weak self] in
+            guard let self, let session = self.audioEngine.session else { return }
+            let prevIdx = session.currentEpisodeIndex - 1
+            if prevIdx >= 0 && prevIdx < session.episodes.count {
+                let prevEp = session.episodes[prevIdx]
+                Task {
+                    await self.playXimalaya(card: session.asCard, episodeIndex: prevEp.index, episodeId: prevEp.id)
+                }
+            }
+        }
+    }
+}

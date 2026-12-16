@@ -1,0 +1,214 @@
+import MyDouyinKit
+import SwiftUI
+
+public struct GlobalSearchView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    public let onOpenDetail: (CoreMediaCard) -> Void
+
+    @State private var query: String = ""
+    @State private var selectedMode: AppleMode? = nil
+    @State private var sections: [CoreSearchSection] = []
+    @State private var recentQueries: [String] = []
+    @State private var hotQueries: [String] = []
+    @State private var isSearching: Bool = false
+
+    public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
+        self.onOpenDetail = onOpenDetail
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            modeFilterBar
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if isSearching {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在搜索「\(query)」…")
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
+                    } else if !sections.isEmpty {
+                        ForEach(sections) { section in
+                            if !section.items.isEmpty {
+                                searchSectionRow(section)
+                            }
+                        }
+                    } else {
+                        suggestionsView
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+            }
+        }
+        .background(Color.appCanvasPrimary)
+        .navigationTitle("全局搜索")
+        .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
+        .onSubmit(of: .search) {
+            Task { await performSearch() }
+        }
+        .task {
+            await loadSuggestions()
+        }
+    }
+
+    private var modeFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterPill(title: "全部 5 平台", active: selectedMode == nil, accent: .accentColor) {
+                    selectedMode = nil
+                    if !query.isEmpty { Task { await performSearch() } }
+                }
+                ForEach(AppleMode.allCases) { mode in
+                    filterPill(title: mode.displayName, active: selectedMode == mode, accent: mode.accentColor(for: scheme)) {
+                        selectedMode = mode
+                        if !query.isEmpty { Task { await performSearch() } }
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func filterPill(title: String, active: Bool, accent: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(active ? .semibold : .regular))
+                .foregroundStyle(active ? .white : .primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(active ? accent : Color.appSurfaceControl, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func searchSectionRow(_ section: CoreSearchSection) -> some View {
+        let mode = AppleMode(rawValue: section.source)
+        let cardWidth: CGFloat = (mode == .bili || mode == .youtube) ? 248 : 138
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if let mode {
+                    ModeBadgePill(mode: mode)
+                }
+                Text(section.label.isEmpty ? (mode?.displayName ?? section.source) : section.label)
+                    .font(.title3.weight(.semibold))
+                Text("\(section.items.count) 条")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(section.items, id: \.stableKey) { card in
+                        MediaCardView(
+                            card: card,
+                            onSelect: { onOpenDetail(card) },
+                            onPlayDirect: { Task { await store.openCardForPlayback(card) } }
+                        )
+                        .frame(width: cardWidth)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var suggestionsView: some View {
+        if !recentQueries.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("最近搜索")
+                        .font(.headline)
+                    Spacer()
+                    Button("清空") {
+                        Task {
+                            try? await store.client?.deleteRecent()
+                            recentQueries = []
+                        }
+                    }
+                    .font(.subheadline)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                    ForEach(recentQueries, id: \.self) { term in
+                        Button {
+                            query = term
+                            Task { await performSearch() }
+                        } label: {
+                            Text(term)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.appSurfaceControl, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+
+        if !hotQueries.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("热门搜索")
+                    .font(.headline)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                    ForEach(hotQueries.prefix(16), id: \.self) { term in
+                        Button {
+                            query = term
+                            Task { await performSearch() }
+                        } label: {
+                            Text(term)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.appSurfaceCard, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.appHairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+
+        if recentQueries.isEmpty && hotQueries.isEmpty {
+            ContentUnavailableView(
+                "聚合搜索 5 大平台",
+                systemImage: "magnifyingglass",
+                description: Text("输入剧名、UP 主、小说名或有声书关键词，按回车即可搜索")
+            )
+            .padding(.top, 60)
+        }
+    }
+
+    private func loadSuggestions() async {
+        guard let client = store.client else { return }
+        if let res = try? await client.suggest(query: "", mode: selectedMode ?? .bili) {
+            recentQueries = res.recent
+            hotQueries = res.hot
+        }
+    }
+
+    private func performSearch() async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client = store.client else { return }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            let res = try await client.search(query: trimmed, mode: selectedMode)
+            sections = res.sections
+        } catch {
+            store.showToast(error.localizedDescription)
+        }
+    }
+}

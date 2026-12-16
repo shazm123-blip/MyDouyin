@@ -1,10 +1,13 @@
 package dev.margbug.mydouyin.tv.player
 
 import dev.margbug.mydouyin.tv.core.Episode
+import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayActions
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,5 +60,18 @@ class HongguoRelatedWorksTest {
             emptyList<ShortDrawerTab>(),
             shortDrawerTabs(douyinSession(), hasCues = false, hasRelated = false),
         )
+    }
+
+    @Test
+    fun hongguoSameWorkExcludesUnrelatedRecommends() {
+        val season = MediaCard(Mode.HONGGUO, "s2", badge = "第2季", extra = JsonObject(mapOf("adaptationKind" to JsonPrimitive("season"))))
+        val sameNovel = MediaCard(Mode.HONGGUO, "v2", badge = "同原著不同版", extra = JsonObject(mapOf("adaptationKind" to JsonPrimitive("same_novel"))))
+        val rec = MediaCard(Mode.HONGGUO, "r1", badge = "全80集", extra = JsonObject(mapOf("adaptationKind" to JsonPrimitive("recommend"))))
+        val legacyRec = MediaCard(Mode.HONGGUO, "r2", badge = "全60集")
+
+        assertTrue(season.isHongguoSameWork)
+        assertTrue(sameNovel.isHongguoSameWork)
+        assertFalse(rec.isHongguoSameWork)
+        assertFalse(legacyRec.isHongguoSameWork)
     }
 }

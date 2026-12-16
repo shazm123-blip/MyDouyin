@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,7 +56,6 @@ import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
-import dev.margbug.mydouyin.tv.ui.phone.PhoneDetailScreen
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -97,30 +97,7 @@ internal fun buildDetailEpisodeGroups(
 @Composable
 fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
     val ui = vm.detail ?: return
-    val isTv = LocalIsTv.current
     var episodesReversed by rememberSaveable(ui.card.source.id, ui.card.id, ui.routeId) { mutableStateOf(false) }
-    if (!isTv) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth < CompactTouchWidth) {
-                PhoneDetailScreen(
-                    vm = vm,
-                    ui = ui,
-                    blocked = blocked,
-                    episodesReversed = episodesReversed,
-                    onToggleEpisodeOrder = {
-                        episodesReversed = !episodesReversed
-                        vm.selectEpisodeGroup(0)
-                    },
-                )
-                return@BoxWithConstraints
-            }
-            WideDetailScreen(vm, ui, blocked, isTv = false, episodesReversed) {
-                episodesReversed = !episodesReversed
-                vm.selectEpisodeGroup(0)
-            }
-        }
-        return
-    }
     WideDetailScreen(vm, ui, blocked, isTv = true, episodesReversed) {
         episodesReversed = !episodesReversed
         vm.selectEpisodeGroup(0)
@@ -148,7 +125,12 @@ private fun WideDetailScreen(
             .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
             .focusGroup(),
     ) {
-        Cover(LocalCoverUrl.current(card), Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd), alpha = if (TvColors.isDark) 0.5f else 0.26f)
+        Cover(
+            LocalCoverUrl.current(card),
+            Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd),
+            alpha = if (TvColors.isDark) 0.5f else 0.26f,
+            alignment = Alignment.TopCenter,
+        )
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.3f to ground, 0.75f to ground.copy(alpha = 0.5f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.8f to ground)))
         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
@@ -162,22 +144,40 @@ private fun WideDetailScreen(
                     PillButton("返回", { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }, leading = "‹")
                 }
                 item("head") {
-                    Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.width(620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val meta = listOfNotNull(
-                            card.author.takeIf { (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) && it.isNotEmpty() },
-                            card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" },
-                            det?.year?.takeIf { it.isNotEmpty() },
-                            det?.area?.takeIf { it.isNotEmpty() },
-                            card.badge.takeIf { it.isNotEmpty() },
-                        ) + det?.tags.orEmpty().take(4)
-                        if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+                        val metaPills = buildList {
+                            card.score.takeIf { it.isNotEmpty() }?.let { add("★ $it" to Color(0xFFF5B742)) }
+                            det?.year?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.text) }
+                            det?.area?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
+                            card.badge.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
+                            det?.tags.orEmpty().take(4).forEach { add(it to TvColors.textDim) }
+                        }
+                        if (metaPills.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                metaPills.forEach { (label, ink) ->
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ink,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .background(TvColors.surface.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
                         if (det != null && det.description.isNotEmpty()) {
-                            Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                         if (det != null && det.actors.isNotEmpty()) {
                             val roleLabel = if (card.source == Mode.XIMALAYA) "主播：" else "主演："
-                            Text(roleLabel + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1)
+                            Text(roleLabel + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -320,24 +320,32 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                     }
                 }
                 if (isTv || !book) {
-                    val episodeRowState = rememberLazyListState()
-                    LaunchedEffect(safeGroup, episodesReversed, ui.routeId) {
-                        episodeRowState.scrollToItem(0)
-                    }
-                    LazyRow(
-                        state = episodeRowState,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(4.dp),
-                        modifier = Modifier.focusRestorer(),
+                    // Infuse cinema 8-column episode grid (replaces tedious single-line horizontal scroll).
+                    val epCols = if (isTv) 8 else 4
+                    val rows = shown.chunked(epCols)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusRestorer(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        itemsIndexed(shown, key = { i, e -> "${e.index}:${e.id}:$i" }) { _, ep ->
-                            val here = canResume && ep.index == det.resumeEpisodeIndex
-                            PillButton(
-                                ep.title.ifEmpty { "第${ep.index + 1}集" },
-                                { vm.playFromDetail(ep.index, resume = here) },
-                                selected = here,
-                                watched = ep.watched,
-                            )
+                        rows.forEach { rowEps ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                rowEps.forEach { ep ->
+                                    val here = canResume && ep.index == det.resumeEpisodeIndex
+                                    PillButton(
+                                        text = ep.title.ifEmpty { "第${ep.index + 1}集" },
+                                        onClick = { vm.playFromDetail(ep.index, resume = here) },
+                                        modifier = Modifier.weight(1f),
+                                        selected = here,
+                                        watched = ep.watched,
+                                    )
+                                }
+                                repeat(epCols - rowEps.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
@@ -388,26 +396,59 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
         }
     }
     if (det.related.isNotEmpty()) {
-        item("related") {
-            Column {
-                SectionTitle(if (source == Mode.HONGGUO) "相关作品" else "相关推荐")
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
-                    modifier = Modifier.onFocusChanged {
-                        if (!it.hasFocus && (vm.focusedTarget as? FocusedTarget.Card)?.list === det.related) {
-                            vm.onNonCardContentFocused()
+        val (sameWork, recommends) = if (source == Mode.HONGGUO) {
+            det.related.partition { it.isHongguoSameWork }
+        } else {
+            det.related to emptyList()
+        }
+        if (sameWork.isNotEmpty()) {
+            item("related") {
+                Column {
+                    SectionTitle(if (source == Mode.HONGGUO) "同系列与同原著版本" else "相关推荐")
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
+                        modifier = Modifier.onFocusChanged {
+                            if (!it.hasFocus && (vm.focusedTarget as? FocusedTarget.Card)?.list === sameWork) {
+                                vm.onNonCardContentFocused()
+                            }
+                        }.focusRestorer(),
+                    ) {
+                        itemsIndexed(sameWork, key = { i, c -> "same:${c.source.id}:${c.id}:$i" }) { i, c ->
+                            val key = "related/${c.id}/$i"
+                            MediaCardView(
+                                c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER,
+                                onClick = { vm.openDetail(c) },
+                                onLongClick = { vm.openCardMenu(c, key, sameWork, null) },
+                                onFocused = { vm.onCardFocused(c, key, sameWork) },
+                            )
                         }
-                    }.focusRestorer(),
-                ) {
-                    itemsIndexed(det.related, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, c ->
-                        val key = "related/${c.id}/$i"
-                        MediaCardView(
-                            c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER,
-                            onClick = { vm.openDetail(c) },
-                            onLongClick = { vm.openCardMenu(c, key, det.related, null) },
-                            onFocused = { vm.onCardFocused(c, key, det.related) },
-                        )
+                    }
+                }
+            }
+        }
+        if (recommends.isNotEmpty()) {
+            item("related_recommends") {
+                Column {
+                    SectionTitle("同类猜你喜欢")
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
+                        modifier = Modifier.onFocusChanged {
+                            if (!it.hasFocus && (vm.focusedTarget as? FocusedTarget.Card)?.list === recommends) {
+                                vm.onNonCardContentFocused()
+                            }
+                        }.focusRestorer(),
+                    ) {
+                        itemsIndexed(recommends.take(20), key = { i, c -> "rec:${c.source.id}:${c.id}:$i" }) { i, c ->
+                            val key = "related-rec/${c.id}/$i"
+                            MediaCardView(
+                                c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER,
+                                onClick = { vm.openDetail(c) },
+                                onLongClick = { vm.openCardMenu(c, key, recommends, null) },
+                                onFocused = { vm.onCardFocused(c, key, recommends) },
+                            )
+                        }
                     }
                 }
             }

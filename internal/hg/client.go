@@ -32,9 +32,11 @@ import (
 const (
 	defaultProfileFile = "hongguo-device.json"
 	remoteProfileFile  = "hongguo-device-remote.json"
-	maxResponseBytes   = 8 << 20
-	maxImageBytes      = 16 << 20
-	maxEpisodePages    = 30
+	// ByteDance decommissioned log5-applog-lq.fqnovel.com (NXDOMAIN); register devices on log-lq.snssdk.com.
+	defaultRegisterOrigin = "https://log-lq.snssdk.com"
+	maxResponseBytes      = 8 << 20
+	maxImageBytes         = 16 << 20
+	maxEpisodePages       = 30
 	// maxContentTypes bounds the episode content-type hints; the map is
 	// dropped whole when it fills, as a lost hint only costs a retry.
 	maxContentTypes = 4096
@@ -178,9 +180,10 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 	transport := newSDKTransport(cfg.Direct)
 
 	localSC, err := sdk.NewClient(sdk.Options{
-		Transport:     transport,
-		ProfileStore:  localStore,
-		RetryAttempts: 2,
+		Transport:      transport,
+		ProfileStore:   localStore,
+		RegisterOrigin: defaultRegisterOrigin,
+		RetryAttempts:  2,
 	})
 	if err != nil {
 		return clientRuntime{}, err
@@ -189,11 +192,12 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 	var remoteSC *sdk.Client
 	if signerURL != "" {
 		remoteSC, err = sdk.NewClient(sdk.Options{
-			Transport:     transport,
-			ProfileStore:  newProfileStore(remotePath),
-			SignerURL:     signerURL,
-			SignerToken:   signerToken,
-			RetryAttempts: 2,
+			Transport:      transport,
+			ProfileStore:   newProfileStore(remotePath),
+			RegisterOrigin: defaultRegisterOrigin,
+			SignerURL:      signerURL,
+			SignerToken:    signerToken,
+			RetryAttempts:  2,
 		})
 		if err != nil {
 			return clientRuntime{}, err

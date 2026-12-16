@@ -43,7 +43,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /** #699: a Bili video's 合集 shows on its own on the phone, beside 选集, never behind 线路. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26], qualifiers = "w412dp-h844dp-port-xhdpi")
+@Config(sdk = [28], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class BiliCollectionSplitTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -144,31 +144,13 @@ class BiliCollectionSplitTest {
     }
 
     @Test
-    fun touchPlayerOpensTheCollectionFromItsOwnPill() {
+    fun detailPageShowsTheCollectionAsItsOwnSectionOnTv() {
         val vm = createReadyVm()
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
-        composeRule.runOnIdle {
-            vm.intent(UiIntent.PlayLong(live = false))
-            vm.playback.applyOpenedState(session(parts.take(1)), PlayRequest(Mode.BILI, "BVme"), startAtSec = 0)
-        }
-        composeRule.onNode(hasText("线路", substring = true) and hasClickAction()).assertDoesNotExist()
-        composeRule.onNode(hasText("合集 2/3") and hasClickAction()).performClick()
-        composeRule.onNodeWithText("合集第三个").performClick()
-        waitFor { plays.isNotEmpty() }
-        val req = plays.single()
-        assertEquals(listOf("BVme", "season", "BVc", "2"), listOf(req.id, req.routeId, req.episodeId, req.episodeIndex.toString()))
-    }
-
-    @Test
-    fun detailPageShowsTheCollectionAsItsOwnSection() {
-        val vm = createReadyVm()
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
         composeRule.runOnIdle { vm.openDetail(MediaCard(Mode.BILI, "BVme", "本视频")) }
         waitFor { vm.detail?.load is Load.Ready }
-        composeRule.onNodeWithText("合集 · 周更系列 · 共 3 个").assertExists()
-        composeRule.onNodeWithText("播放线路").assertDoesNotExist()
-        composeRule.onNodeWithText("2 · 正在看").assertExists()
-        composeRule.onNodeWithText("合集第三个").performClick()
+        composeRule.onNodeWithText("合集·周更系列 (3)").performClick()
+        composeRule.onNodeWithText("合集第三个").assertExists().performClick()
         waitFor { plays.isNotEmpty() }
         val req = plays.single()
         assertEquals(listOf("BVme", "season", "BVc", "2"), listOf(req.id, req.routeId, req.episodeId, req.episodeIndex.toString()))

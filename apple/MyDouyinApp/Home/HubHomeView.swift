@@ -1,0 +1,350 @@
+import MyDouyinKit
+import SwiftUI
+
+/// Default launch screen: zero outbound site network requests on cold start.
+/// Reads only local Hub history, WebDAV cached state, and offline books/downloads.
+public struct HubHomeView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    public let onSelectMode: (AppleMode) -> Void
+    public let onOpenDetail: (CoreMediaCard) -> Void
+    public let onOpenDownloads: () -> Void
+    public let onOpenSettings: () -> Void
+
+    public init(
+        onSelectMode: @escaping (AppleMode) -> Void,
+        onOpenDetail: @escaping (CoreMediaCard) -> Void,
+        onOpenDownloads: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void
+    ) {
+        self.onSelectMode = onSelectMode
+        self.onOpenDetail = onOpenDetail
+        self.onOpenDownloads = onOpenDownloads
+        self.onOpenSettings = onOpenSettings
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                if let hero = store.history.first {
+                    heroContinueCard(hero)
+                } else {
+                    welcomeCard
+                }
+
+                if store.history.count > 1 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("继续看与读听")
+                            .font(.title3.weight(.semibold))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(store.history.dropFirst().prefix(20), id: \.stableKey) { card in
+                                    MediaCardView(
+                                        card: card,
+                                        aspectRatio: 16.0 / 9.0,
+                                        showModeBadge: true,
+                                        onSelect: { onOpenDetail(card) },
+                                        onPlayDirect: {
+                                            Task { await store.openCardForPlayback(card) }
+                                        },
+                                        onRemoveHistory: {
+                                            Task { await store.removeHistoryItem(card) }
+                                        }
+                                    )
+                                    .frame(width: 244)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                // 5 Native Apple Platforms Grid
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("进入平台")
+                        .font(.title3.weight(.semibold))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 12)], spacing: 12) {
+                        ForEach(AppleMode.allCases) { mode in
+                            platformEntryTile(mode)
+                        }
+                    }
+                }
+
+                // Offline Quick Access (shown only when offline books or downloads exist)
+                if !store.offlineBooks.isEmpty || !store.downloads.isEmpty {
+                    offlineSummarySection
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+        }
+        .background(Color.appCanvasGrouped)
+        .navigationTitle("继续看与读听")
+    }
+
+    @ViewBuilder
+    private func heroContinueCard(_ card: CoreMediaCard) -> some View {
+        let mode = card.appleMode ?? .bili
+        let actionLabel: String = switch mode {
+        case .fanqie: "继续阅读"
+        case .ximalaya: "继续收听"
+        default: "继续播放"
+        }
+
+        GeometryReader { geo in
+            let wide = geo.size.width >= 660
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.appSurfaceCard)
+
+                if wide {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        AsyncCoverImage(url: card.cover, source: card.source, maxPixels: 960, alignment: .top)
+                            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                            .frame(width: geo.size.width * 0.54, height: 248)
+                            .clipped()
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0),
+                                        .init(color: .black.opacity(0.75), location: 0.22),
+                                        .init(color: .black, location: 0.45),
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        ModeBadgePill(mode: mode)
+                        if card.episode > 0 && card.totalEpisodes > 1 {
+                            Text(mode == .fanqie ? "第 \(card.episode) / \(card.totalEpisodes) 章" : "第 \(card.episode) / \(card.totalEpisodes) 集")
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Text(card.title)
+                        .font(.title.weight(.bold))
+                        .lineLimit(2)
+                        .frame(maxWidth: wide ? geo.size.width * 0.5 : .infinity, alignment: .leading)
+
+                    let subtitleLine = buildHeroMeta(card)
+                    if !subtitleLine.isEmpty {
+                        Text(subtitleLine)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+
+                    if card.progressFraction > 0.01 {
+                        ProgressView(value: card.progressFraction)
+                            .tint(mode.accentColor(for: scheme))
+                            .frame(maxWidth: 320)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button {
+                            Task { await store.openCardForPlayback(card) }
+                        } label: {
+                            Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .clipShape(Capsule())
+
+                        Button {
+                            onOpenDetail(card)
+                        } label: {
+                            Text(mode == .fanqie ? "书籍详情" : "详情 / 选集")
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.bordered)
+                        .clipShape(Capsule())
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(24)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.appHairline, lineWidth: 0.5)
+            )
+        }
+        .frame(height: 248)
+    }
+
+    private var welcomeCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles.tv.fill")
+                    .font(.title2)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("安静、原生的私人媒体与阅读库")
+                        .font(.title3.weight(.bold))
+                    Text("冷启动零外网请求 · 纯原生 SwiftUI · 0 WebView")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    onSelectMode(.bili)
+                } label: {
+                    Label("立即浏览", systemImage: "play.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(Capsule())
+
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Label("账号与同步", systemImage: "person.crop.circle")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .clipShape(Capsule())
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.appHairline, lineWidth: 0.5)
+        )
+    }
+
+    private func platformEntryTile(_ mode: AppleMode) -> some View {
+        let signedIn = store.authStatus.modes[mode.rawValue]?.signedIn ?? false
+        return Button {
+            onSelectMode(mode)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: mode.sfSymbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(mode.accentColor(for: scheme))
+                    .frame(width: 38, height: 38)
+                    .background(mode.accentColor(for: scheme).opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    HStack(spacing: 4) {
+                        Text(mode.categoryLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if signedIn {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.appHairline, lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+        #if os(iOS)
+        .hoverEffect(.highlight)
+        #endif
+    }
+
+    private var offlineSummarySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("我的离线缓存")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Button("管理全部") { onOpenDownloads() }
+                    .font(.subheadline)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(store.offlineBooks.prefix(8)) { book in
+                        Button {
+                            let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
+                            Task { await store.openCardForPlayback(card) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, maxPixels: 200)
+                                    .frame(width: 44, height: 60)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(book.bookTitle)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Text("已缓存 \(book.cachedChapterCount) 章 · \(MediaFormatting.byteCount(book.sizeBytes))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .padding(10)
+                            .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
+                        Button {
+                            let card = CoreMediaCard(source: item.source, id: item.id, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                            Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 240)
+                                    .frame(width: 72, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Text("\(item.quality.isEmpty ? "离线视频" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .padding(10)
+                            .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func buildHeroMeta(_ card: CoreMediaCard) -> String {
+        var parts: [String] = []
+        if !card.author.isEmpty { parts.append(card.author) }
+        if card.progressSec > 0 && card.durationSec > 0 {
+            parts.append("已看 \(MediaFormatting.duration(card.progressSec)) / \(MediaFormatting.duration(card.durationSec))")
+        } else if !card.subtitle.isEmpty {
+            parts.append(card.subtitle)
+        }
+        return parts.joined(separator: " · ")
+    }
+}

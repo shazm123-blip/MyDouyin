@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -13,23 +14,35 @@ import (
 )
 
 // bridge is WS /api/v1/native/bridge: the Android app connects, and the core
-// asks it for what only Android has (its WebView), each request answered by
-// the reply of the same id. One app connects at a time; a new connection
-// replaces the old.
+// asks it for what only Android has (its WebView or local TVBox spider), each
+// request answered by the reply of the same id. One app connects at a time; a
+// new connection replaces the old.
 type bridge struct {
-	mu      sync.Mutex
-	conn    *websocket.Conn
-	pending map[string]chan bridgeReply
-	seq     atomic.Int64
+	disableWebView bool
+	mu             sync.Mutex
+	conn           *websocket.Conn
+	pending        map[string]chan bridgeReply
+	seq            atomic.Int64
 }
 
 var errNoBridge = errors.New("电视端原生能力未连接")
 
 // Connected tells whether the app's bridge is up.
 func (b *bridge) Connected() bool {
+	if b == nil {
+		return false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.conn != nil
+}
+
+// WebViewConnected tells whether the bridge is up and permitted to evaluate WebView requests.
+func (b *bridge) WebViewConnected() bool {
+	if b == nil || b.disableWebView {
+		return false
+	}
+	return b.Connected()
 }
 
 // serve runs one connection until it closes.
@@ -74,6 +87,12 @@ func (b *bridge) serve(ctx context.Context, c *websocket.Conn) {
 
 // Call sends method with params and waits for its reply's result.
 func (b *bridge) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if b == nil {
+		return nil, errNoBridge
+	}
+	if b.disableWebView && strings.HasPrefix(method, "webview.") {
+		return nil, ErrUnsupported("当前运行模式已禁用 WebView")
+	}
 	id := "req-" + strconv.FormatInt(b.seq.Add(1), 10)
 	ch := make(chan bridgeReply, 1)
 	b.mu.Lock()

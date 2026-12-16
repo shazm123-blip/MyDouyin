@@ -1,0 +1,504 @@
+import CoreImage.CIFilterBuiltins
+import MyDouyinKit
+import SwiftUI
+
+/// Native Apple Settings:
+/// - macOS: Fixed-toolbar 5-pane native `Settings` window (`⌘,`, per HIG `settings.md › Desktop`)
+/// - iPadOS / iOS: Grouped native SwiftUI `Form`
+/// Strictly 0 WebView login (100% pure Go QR / OAuth2 / Cookie paste) and NO upstream auto-updater.
+public struct NativeSettingsView: View {
+    @Environment(AppStore.self) private var store
+
+    @State private var qrLoginMode: AppleMode?
+    @State private var cookieImportMode: AppleMode?
+
+    public init() {}
+
+    public var body: some View {
+        #if os(macOS)
+        TabView {
+            generalAndSyncForm
+                .tabItem { Label("通用与同步", systemImage: "arrow.triangle.2.circlepath") }
+            playbackAndAudioForm
+                .tabItem { Label("播放与音频", systemImage: "play.circle") }
+            readerAndTTSForm
+                .tabItem { Label("阅读与听书", systemImage: "book.closed") }
+            accountsAndNetworkForm
+                .tabItem { Label("账号与网络", systemImage: "person.crop.circle") }
+            storageAndAboutForm
+                .tabItem { Label("存储与关于", systemImage: "internaldrive") }
+        }
+        .frame(width: 600, height: 480)
+        .sheet(item: $qrLoginMode) { mode in
+            PureGoQRLoginSheet(mode: mode)
+        }
+        .sheet(item: $cookieImportMode) { mode in
+            CookieImportSheet(mode: mode)
+        }
+        .task {
+            await store.refreshAuthAndSettings()
+        }
+        #else
+        Form {
+            accountsAndNetworkSections
+            webdavSyncSection
+            playbackAndAudioSections
+            readerAndTTSSections
+            storageAndAboutSections
+        }
+        .navigationTitle("设置")
+        .sheet(item: $qrLoginMode) { mode in
+            PureGoQRLoginSheet(mode: mode)
+        }
+        .sheet(item: $cookieImportMode) { mode in
+            CookieImportSheet(mode: mode)
+        }
+        .task {
+            await store.refreshAuthAndSettings()
+        }
+        #endif
+    }
+
+    // MARK: - macOS Panes
+
+    private var generalAndSyncForm: some View {
+        Form {
+            webdavSyncSection
+            #if os(macOS)
+            Section("macOS 菜单栏听书播控（MenuBarExtra）") {
+                Picker("显示策略", selection: Binding(
+                    get: { store.preferences.menuBarVisibility },
+                    set: { store.preferences.menuBarVisibility = $0 }
+                )) {
+                    ForEach(MenuBarExtraVisibility.allCases) { v in Text(v.displayName).tag(v) }
+                }
+            }
+            #endif
+        }
+        .formStyle(.grouped)
+    }
+
+    private var playbackAndAudioForm: some View {
+        Form { playbackAndAudioSections }.formStyle(.grouped)
+    }
+
+    private var readerAndTTSForm: some View {
+        Form { readerAndTTSSections }.formStyle(.grouped)
+    }
+
+    private var accountsAndNetworkForm: some View {
+        Form { accountsAndNetworkSections }.formStyle(.grouped)
+    }
+
+    private var storageAndAboutForm: some View {
+        Form { storageAndAboutSections }.formStyle(.grouped)
+    }
+
+    // MARK: - Shared Form Sections
+
+    @ViewBuilder
+    private var webdavSyncSection: some View {
+        Section("WebDAV 加密同步（零后台轮询耗电）") {
+            WebDAVConfigEditor()
+        }
+    }
+
+    @ViewBuilder
+    private var playbackAndAudioSections: some View {
+        Section("视频播放与快捷键") {
+            Picker("全局默认倍速", selection: Binding(
+                get: { store.preferences.defaultPlaybackSpeed },
+                set: { store.preferences.defaultPlaybackSpeed = $0 }
+            )) {
+                ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Text(String(format: "%.2gx", rate)).tag(rate)
+                }
+            }
+            Picker("方向键快进/快退步长", selection: Binding(
+                get: { store.preferences.seekStepSeconds },
+                set: { store.preferences.seekStepSeconds = $0 }
+            )) {
+                Text("5 秒").tag(5)
+                Text("10 秒").tag(10)
+                Text("15 秒").tag(15)
+            }
+            Toggle("YouTube 默认开启中英双语字幕", isOn: Binding(
+                get: { store.preferences.youtubeBilingualSubtitles },
+                set: { store.preferences.youtubeBilingualSubtitles = $0 }
+            ))
+            Picker("红果横屏默认布局", selection: Binding(
+                get: { store.preferences.hongguoLandscapeLayout },
+                set: { store.preferences.hongguoLandscapeLayout = $0 }
+            )) {
+                ForEach(HongguoLandscapeLayout.allCases) { l in Text(l.displayName).tag(l) }
+            }
+        }
+
+        Section("弹幕（默认关闭 · 单层 Canvas 绘制）") {
+            Toggle("默认开启弹幕", isOn: Binding(
+                get: { store.preferences.danmaku.enabled },
+                set: { store.preferences.danmaku.enabled = $0 }
+            ))
+            Toggle("屏蔽顶部/底部弹幕", isOn: Binding(
+                get: { store.preferences.danmaku.blockTopBottom },
+                set: { store.preferences.danmaku.blockTopBottom = $0 }
+            ))
+            Toggle("屏蔽彩色弹幕", isOn: Binding(
+                get: { store.preferences.danmaku.blockColored },
+                set: { store.preferences.danmaku.blockColored = $0 }
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var readerAndTTSSections: some View {
+        Section("番茄小说默认排版") {
+            Picker("默认纸张主题", selection: Binding(
+                get: { store.preferences.reader.paperTheme },
+                set: { store.preferences.reader.paperTheme = $0 }
+            )) {
+                ForEach(ReaderPaperTheme.allCases) { t in Text(t.displayName).tag(t) }
+            }
+            Picker("默认翻页方式", selection: Binding(
+                get: { store.preferences.reader.pageTurnMode },
+                set: { store.preferences.reader.pageTurnMode = $0 }
+            )) {
+                ForEach(ReaderPageTurnMode.allCases) { m in Text(m.displayName).tag(m) }
+            }
+            Picker("大屏分栏策略", selection: Binding(
+                get: { store.preferences.reader.columnMode },
+                set: { store.preferences.reader.columnMode = $0 }
+            )) {
+                ForEach(ReaderColumnMode.allCases) { c in Text(c.displayName).tag(c) }
+            }
+            Toggle("显示行尾段评气泡", isOn: Binding(
+                get: { store.preferences.reader.showParagraphCommentBadges },
+                set: { store.preferences.reader.showParagraphCommentBadges = $0 }
+            ))
+        }
+
+        Section("双引擎听书（Apple 离线语音 + OpenAI 兼容 TTS）") {
+            Picker("首选听书引擎", selection: Binding(
+                get: { store.preferences.reader.ttsEngine },
+                set: { store.preferences.reader.ttsEngine = $0 }
+            )) {
+                ForEach(ReaderTTSEngine.allCases) { e in Text(e.displayName).tag(e) }
+            }
+            TextField("OpenAI Base URL", text: Binding(
+                get: { store.preferences.reader.openAITTS.baseURL },
+                set: { store.preferences.reader.openAITTS.baseURL = $0 }
+            ))
+            SecureField("API Key", text: Binding(
+                get: { store.preferences.reader.openAITTS.apiKey },
+                set: { store.preferences.reader.openAITTS.apiKey = $0 }
+            ))
+            TextField("Model（如 tts-1 / kokoro）", text: Binding(
+                get: { store.preferences.reader.openAITTS.model },
+                set: { store.preferences.reader.openAITTS.model = $0 }
+            ))
+            TextField("Voice（如 alloy / nova）", text: Binding(
+                get: { store.preferences.reader.openAITTS.voice },
+                set: { store.preferences.reader.openAITTS.voice = $0 }
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var accountsAndNetworkSections: some View {
+        Section("5 平台纯 Go 登录（零 WebView · 零 Keychain 弹窗）") {
+            ForEach(AppleMode.allCases) { mode in
+                let st = store.authStatus.modes[mode.rawValue]
+                HStack {
+                    Label(mode.displayName, systemImage: mode.sfSymbol)
+                    Spacer()
+                    if let st, st.signedIn {
+                        Text(st.account.isEmpty ? "已登录" : st.account)
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Button("退出", role: .destructive) {
+                            Task {
+                                try? await store.client?.logout(mode: mode)
+                                await store.refreshAuthAndSettings()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        if mode != .fanqie {
+                            Button("扫码登录") { qrLoginMode = mode }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        if mode == .fanqie || (st?.canImport ?? false) {
+                            Button("导入 Cookie") { cookieImportMode = mode }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("YouTube 独立代理（默认跟随系统/透明代理）") {
+            ProxyConfigEditor()
+        }
+    }
+
+    @ViewBuilder
+    private var storageAndAboutSections: some View {
+        Section("缓存清理") {
+            Button("清空内存图片缓存并触发 Go Core Trim") {
+                Task {
+                    await ImagePipeline.shared.clearMemory()
+                    await CoreRuntime.shared.trim(level: 15)
+                    store.showToast("已释放图片与内核内存缓存")
+                }
+            }
+            Button("清空番茄离线书籍缓存", role: .destructive) {
+                Task {
+                    await OfflineBookCache.shared.clearAll()
+                    await store.refreshDownloads()
+                    store.showToast("已清空番茄离线缓存")
+                }
+            }
+        }
+
+        Section("关于 MyDouyin Apple 原生版") {
+            LabeledContent("架构", value: "Pure SwiftUI · Swift 6 · arm64")
+            LabeledContent("WebView 状态", value: "严格 0 WebView（未链接 WebKit）")
+            LabeledContent("启用模式", value: "B站 · YouTube · 红果 · 番茄 · 喜马拉雅")
+            LabeledContent("更新策略", value: "已关闭上游自动更新")
+        }
+    }
+}
+
+// MARK: - Sub-editors & Pure-Go QR Login Sheet
+
+private struct WebDAVConfigEditor: View {
+    @Environment(AppStore.self) private var store
+    @State private var url = ""
+    @State private var dir = "/MyDouyin"
+    @State private var user = ""
+    @State private var password = ""
+    @State private var passphrase = ""
+
+    var body: some View {
+        Group {
+            TextField("WebDAV 地址（如 坚果云 / NAS）", text: $url)
+            TextField("目录路径", text: $dir)
+            TextField("账号", text: $user)
+            SecureField(store.webdavView.passwordSet ? "密码（已保存，留空不变）" : "密码", text: $password)
+            SecureField(store.webdavView.passphraseSet ? "加密口令（已保存，至少 8 位）" : "加密口令（至少 8 位）", text: $passphrase)
+
+            HStack(spacing: 10) {
+                Button("保存并测试") {
+                    Task { await saveAndTest() }
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("立即上传") {
+                    Task { await store.syncWebDAVNow(upload: true) }
+                }
+                .buttonStyle(.bordered)
+
+                Button("云端拉取") {
+                    Task { await store.syncWebDAVNow(upload: false) }
+                }
+                .buttonStyle(.bordered)
+            }
+
+            if !store.lastSyncNotice.isEmpty {
+                Text(store.lastSyncNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            url = store.webdavView.url
+            dir = store.webdavView.dir.isEmpty ? "/MyDouyin" : store.webdavView.dir
+            user = store.webdavView.user
+        }
+    }
+
+    private func saveAndTest() async {
+        guard let client = store.client else { return }
+        do {
+            _ = try await client.updateWebDAV(CoreWebDAVPatch(
+                url: url.trimmingCharacters(in: .whitespacesAndNewlines),
+                dir: dir.trimmingCharacters(in: .whitespacesAndNewlines),
+                user: user.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password.isEmpty ? nil : password,
+                passphrase: passphrase.isEmpty ? nil : passphrase
+            ))
+            _ = try await client.testWebDAV()
+            await store.refreshAuthAndSettings()
+            store.showToast("WebDAV 连接测试通过")
+        } catch {
+            store.showToast(error.localizedDescription)
+        }
+    }
+}
+
+private struct ProxyConfigEditor: View {
+    @Environment(AppStore.self) private var store
+    @State private var proxyText = ""
+
+    var body: some View {
+        Group {
+            TextField("留空跟随系统代理（例如 http://127.0.0.1:7890）", text: $proxyText)
+            Button("应用代理（仅对 YouTube 生效）") {
+                Task {
+                    guard let client = store.client else { return }
+                    let trimmed = proxyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let updated = try? await client.updateSettings(["proxyUrl": .string(trimmed)]) {
+                        await store.refreshAuthAndSettings()
+                        store.showToast(updated.proxyUrl.isEmpty ? "已恢复跟随系统代理" : "已应用独立代理")
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+        }
+        .onAppear {
+            proxyText = store.coreSettings.proxyUrl
+        }
+    }
+}
+
+private struct PureGoQRLoginSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let mode: AppleMode
+
+    @State private var qrStart: CoreQRStart?
+    @State private var statusText = "正在向 Go 内核请求二维码…"
+    @State private var qrCGImage: CGImage?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                if let qrCGImage {
+                    Image(decorative: qrCGImage, scale: 1.0)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 200, height: 200)
+                        .padding(14)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else {
+                    ProgressView()
+                        .frame(width: 200, height: 200)
+                }
+
+                if let code = qrStart?.userCode, !code.isEmpty {
+                    Text("设备验证码：\(code)")
+                        .font(.title3.weight(.bold).monospaced())
+                        .textSelection(.enabled)
+                }
+
+                Text(statusText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            .padding(24)
+            .navigationTitle("\(mode.displayName) · 扫码登录")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .frame(minWidth: 360, minHeight: 380)
+        .task {
+            await runQRFlow()
+        }
+    }
+
+    private func runQRFlow() async {
+        guard let client = store.client else { return }
+        do {
+            let started = try await client.startQR(mode: mode)
+            qrStart = started
+            statusText = started.hint.isEmpty ? "请使用对应 App 扫描二维码完成登录" : started.hint
+            let qrTarget = started.qrUrl.isEmpty ? started.verificationUrl : started.qrUrl
+            qrCGImage = Self.generateQRCode(from: qrTarget)
+
+            let pollInterval = max(2, started.pollIntervalSec)
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(pollInterval))
+                let poll = try await client.pollQR(mode: mode, sessionId: started.sessionId)
+                switch poll.status {
+                case "confirmed":
+                    await store.refreshAuthAndSettings()
+                    store.showToast("\(mode.displayName) 登录成功")
+                    dismiss()
+                    return
+                case "scanned":
+                    statusText = "已扫码，请在手机上点击确认…"
+                case "expired", "failed":
+                    statusText = poll.message.isEmpty ? "二维码已过期，请关闭重试" : poll.message
+                    return
+                default:
+                    break
+                }
+            }
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    private static func generateQRCode(from string: String) -> CGImage? {
+        guard !string.isEmpty else { return nil }
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        return CIContext().createCGImage(scaled, from: scaled.extent)
+    }
+}
+
+private struct CookieImportSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let mode: AppleMode
+    @State private var cookieText = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("粘贴 \(mode.displayName) 的完整 Cookie 字符串（将加密存放在本地 0600 私有目录，零 WebView）。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $cookieText)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(minHeight: 140)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.appHairline))
+            }
+            .padding(20)
+            .navigationTitle("导入 Cookie")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("导入") {
+                        Task {
+                            guard let client = store.client else { return }
+                            do {
+                                _ = try await client.importAuth(mode: mode, cookieHeader: cookieText.trimmingCharacters(in: .whitespacesAndNewlines))
+                                await store.refreshAuthAndSettings()
+                                store.showToast("Cookie 导入成功")
+                                dismiss()
+                            } catch {
+                                store.showToast(error.localizedDescription)
+                            }
+                        }
+                    }
+                    .disabled(cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .frame(minWidth: 420, minHeight: 280)
+    }
+}

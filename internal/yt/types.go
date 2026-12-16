@@ -114,6 +114,8 @@ type Format struct {
 	IsVideo           bool
 	IsAudio           bool
 	URL               string
+	InitRange         string
+	IndexRange        string
 }
 
 // AudioTrack describes one selectable audio track advertised by streamingData.
@@ -296,6 +298,13 @@ type PageSigning struct {
 
 type PlaylistDetailer interface {
 	WatchDetailInPlaylist(ctx context.Context, videoID, channelID, playlistID string) (VideoDetail, error)
+}
+
+// DirectWatcher fetches direct adaptive MP4/HLS streams via non-WebView mobile
+// InnerTube clients (IOS / ANDROID_VR) when neither a WebView nor a desktop
+// companion is available to run WEB BotGuard.
+type DirectWatcher interface {
+	WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error)
 }
 
 // Service defines the full YouTube client surface consumed by internal/app.

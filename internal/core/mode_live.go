@@ -173,7 +173,7 @@ return (res && res["X-Bogus"]) ? String(res["X-Bogus"]) : "";`
 		}
 	}
 
-	if m.e.bridge == nil || !m.e.bridge.Connected() {
+	if !m.e.bridge.WebViewConnected() {
 		return "", errNoBridge
 	}
 	bridgeJS := `const loadScript = (src) => new Promise((resolve, reject) => {

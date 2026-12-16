@@ -924,7 +924,12 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) ([]MediaCar
 		}
 	}
 	for _, rec := range rel.Recommends {
-		out = append(out, h.card(rec))
+		rc := h.card(rec)
+		if rc.Extra == nil {
+			rc.Extra = map[string]any{}
+		}
+		rc.Extra["adaptationKind"] = "recommend"
+		out = append(out, rc)
 	}
 	return out, rel.Seasons
 }
@@ -954,10 +959,15 @@ func (h *hongguoMode) seasonAdaptationCard(ad hg.Adaptation) MediaCard {
 func (h *hongguoMode) versionAdaptationCard(ad hg.Adaptation) MediaCard {
 	s := ad.Series
 	c := h.card(s)
+	if c.Extra == nil {
+		c.Extra = map[string]any{}
+	}
 	if ad.Kind == hg.AdaptationSameNovel {
 		c.Badge = "同原著不同版"
+		c.Extra["adaptationKind"] = "same_novel"
 	} else {
 		c.Badge = "同名不同版"
+		c.Extra["adaptationKind"] = "same_title"
 	}
 	if len(s.Actors) > 0 {
 		actors := strings.Join(s.Actors[:min(3, len(s.Actors))], " / ")
