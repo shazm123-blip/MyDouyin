@@ -595,12 +595,26 @@ func (c *Core) progress(r *http.Request) (any, error) {
 		Live: p.Card.IsLive, Duration: time.Duration(p.DurationSec) * time.Second,
 		Progress: time.Duration(p.PositionSec) * time.Second, WatchedAt: time.Now(),
 	}
-	c.env.hub.Record(it)
 	c.profileMu.RLock()
 	var loadedAdapter adapter
 	if l := c.lazyModeOf(p.Source); l != nil {
 		loadedAdapter = l.loaded()
 	}
+	// A companion can record hub history without ever opening a player.
+	// Don't fetch a catalog for those sessionless, episode-less entries.
+	if p.Source == ModeHongguo && (p.SessionID != "" || p.EpisodeID != "" || loadedAdapter != nil) {
+		h, err := c.hongguo()
+		if err == nil {
+			err = h.report(r.Context(), p, true)
+		}
+		if err != nil {
+			c.profileMu.RUnlock()
+			return nil, err
+		}
+		it.TotalEpisodes = p.Card.TotalEpisodes
+		loadedAdapter = nil // Already recorded locally and queued for upload.
+	}
+	c.env.hub.Record(it)
 	if loadedAdapter != nil {
 		go func(a adapter) {
 			defer c.profileMu.RUnlock()
@@ -785,7 +799,7 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 		Source: m, ID: it.ID, Title: it.Title, Author: it.Author, AuthorID: it.UID,
 		Cover: c.env.ImageURL(m, it.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
 		DurationSec: int(it.Duration.Seconds()), ProgressSec: int(it.Progress.Seconds()),
-		Episode: it.Episode, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
+		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
 		Subtitle: meta.Label, Extra: map[string]any{},
 	}
 	if meta.IsVertical {

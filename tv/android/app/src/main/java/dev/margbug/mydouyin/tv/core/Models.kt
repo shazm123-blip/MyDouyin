@@ -490,6 +490,7 @@ data class ProgressReport(
     val finished: Boolean = false,
     val flush: Boolean = false,
     val card: MediaCard,
+    val episodeId: String = "",
 )
 
 internal val PlaySession.isDouyinShortVideo: Boolean
