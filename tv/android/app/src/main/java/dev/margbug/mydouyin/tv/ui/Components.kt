@@ -51,10 +51,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -213,7 +215,7 @@ fun TvSurface(
             border = if (hovered) Border(BorderStroke(2.dp, accent.copy(alpha = 0.75f)), shape = shape) else Border.None,
             focusedBorder = Border(BorderStroke(TvDims.focusBorder, TvColors.focusRing), inset = 0.dp, shape = shape),
         ),
-        glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow(TvColors.focusRing.copy(alpha = 0.4f), 10.dp)),
+        glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow.None),
         content = content,
     )
 }
@@ -553,8 +555,9 @@ private fun BoxScope.CardCoverOverlays(card: MediaCard) {
     }
     val progress = card.progressSec.toFloat() / card.durationSec.coerceAtLeast(1)
     if (card.progressSec > 0 && card.durationSec > 0) {
+        val barColor = accentOf(card.source, null, darkTheme = true)
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x55FFFFFF))) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(LocalAccent.current))
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(barColor))
         }
     }
 }
@@ -570,6 +573,7 @@ fun PillButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     leading: String? = null,
+    leadingIcon: ImageVector? = null,
     onFocus: ((Boolean) -> Unit)? = null,
     /** An episode played through: tinted and lettered in the accent, as desktop's 选集 (#773). */
     watched: Boolean = false,
@@ -577,6 +581,11 @@ fun PillButton(
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val labelStyle = MaterialTheme.typography.labelLarge
+    val ink = when {
+        focused -> TvColors.focusPillText
+        watched && !selected -> accent
+        else -> TvColors.text
+    }
     TvSurface(
         onClick = onClick,
         modifier = if (watched) modifier.semantics { stateDescription = WATCHED_LABEL } else modifier,
@@ -592,17 +601,26 @@ fun PillButton(
             onFocus?.invoke(it)
         },
     ) {
-        Text(
-            listOfNotNull(leading, text).joinToString(" "),
-            style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
-            color = when {
-                focused -> TvColors.focusPillText
-                watched && !selected -> accent
-                else -> TvColors.text
-            },
-            maxLines = 1,
+        Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingIcon != null) {
+                Image(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(ink),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                listOfNotNull(if (leadingIcon == null) leading else null, text).joinToString(" "),
+                style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
+                color = ink,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -650,14 +668,14 @@ fun KeyHint(keys: String, label: String, onClick: (() -> Unit)? = null) {
 
 @Composable
 private fun KeyHintLabel(keys: String, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             keys,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = TvColors.text,
-            modifier = Modifier.background(TvColors.keycapBg, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.background(TvColors.keycapBg, RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
         )
-        Text(" $label", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
     }
 }
 

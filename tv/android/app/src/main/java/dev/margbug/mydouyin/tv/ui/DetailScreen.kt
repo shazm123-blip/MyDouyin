@@ -151,8 +151,8 @@ private fun WideDetailScreen(
                             det?.year?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.text) }
                             det?.area?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
                             card.badge.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
-                            det?.tags.orEmpty().take(4).forEach { add(it to TvColors.textDim) }
-                        }
+                            det?.tags.orEmpty().distinct().take(4).forEach { add(it to TvColors.textDim) }
+                        }.distinctBy { it.first }
                         if (metaPills.isNotEmpty()) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -256,7 +256,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                 }
                 PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
             }
-            if (card.cover.isNotBlank()) {
+            if (!isTv && card.cover.isNotBlank()) {
                 PillButton("下载封面", { vm.downloadCover(vm.coverUrl(card)) }, leading = "↓")
             }
             if (det.canFollow) {

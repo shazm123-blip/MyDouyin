@@ -108,6 +108,21 @@ data class AudioCapabilitiesSnapshot(
 
     fun supportsEncoding(encoding: Int): Boolean = encoding in supportedEncodings
 
+    /** Compact one-line status for the Settings cinema dashboard card (never truncates). */
+    fun compactLabel(): String {
+        val top = when {
+            supportsAtmosJoc -> "Dolby Atmos 直通"
+            supportsTrueHd -> "TrueHD 直通"
+            supportsDtsX -> "DTS:X 直通"
+            supportsDtsHd -> "DTS-HD 直通"
+            supportsEac3 -> "DD+ 直通"
+            supportsDts -> "DTS 直通"
+            supportsAc3 -> "Dolby Digital 直通"
+            else -> "PCM ${maxChannelCount}ch 软解"
+        }
+        return top
+    }
+
     /** Human-readable capability summary for Settings & audio track sheet. */
     fun summaryLabel(): String {
         val names = buildList {

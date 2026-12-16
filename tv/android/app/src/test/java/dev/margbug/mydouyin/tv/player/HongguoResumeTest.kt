@@ -105,15 +105,15 @@ class HongguoResumeTest {
         condition()
     }
 
-    @Test fun swipeResumesEachEpisodeAndReportsTheOutgoingOne() {
+    @Test fun channelStepResumesEachEpisodeAndReportsTheOutgoingOne() {
         compose.runOnIdle { vm.openCard(card) }
         await { vm.playback.session?.currentEpisodeIndex == 0 }
         assertEquals(12_000L, vm.playback.positionMs())
-        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.DOWN)) }
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.CHANNEL_DOWN)) }
         await { vm.playback.session?.currentEpisodeIndex == 1 && reports.isNotEmpty() }
         assertEquals(12, reports.first().positionSec)
         assertEquals(28_000L, vm.playback.positionMs())
-        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.UP)) }
+        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.CHANNEL_UP)) }
         await { vm.playback.session?.currentEpisodeIndex == 0 }
         assertEquals(12_000L, vm.playback.positionMs())
     }

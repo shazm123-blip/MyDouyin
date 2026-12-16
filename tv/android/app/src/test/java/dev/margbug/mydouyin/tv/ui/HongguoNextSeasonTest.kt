@@ -486,10 +486,10 @@ class HongguoNextSeasonTest {
         }
         vm.onPlaybackEnded()
         checkEpisode(1, true)
-        vm.onKey(KeyInput(RemoteKey.UP))
+        vm.onKey(KeyInput(RemoteKey.CHANNEL_UP))
         checkEpisode(0, true)
         vm.playback.manualLandscape = false
-        vm.onKey(KeyInput(RemoteKey.DOWN))
+        vm.onKey(KeyInput(RemoteKey.CHANNEL_DOWN))
         checkEpisode(1, false)
         vm.playEpisode(3)
         checkEpisode(3, false)

@@ -34,13 +34,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -113,6 +117,7 @@ internal fun ModeSearchBar(
         .filterNot { vm.mode == Mode.TVBOX && it.kind == ChannelKind.LIVE }
     val channelRowState = rememberLazyListState()
     val selectedIndex = allChannels.indexOfFirst { it.id == tab.id }
+    val activeChannelFocus = remember(vm.mode, tab.id) { FocusRequester() }
     LaunchedEffect(vm.mode, selectedIndex) {
         if (selectedIndex >= 0) {
             runCatching { channelRowState.animateScrollToItem(selectedIndex) }
@@ -137,15 +142,17 @@ internal fun ModeSearchBar(
             Box(Modifier.width(1.dp).height(20.dp).background(TvColors.border))
             LazyRow(
                 state = channelRowState,
-                modifier = Modifier.weight(1f).focusRestorer(),
+                modifier = Modifier.weight(1f).focusRestorer(activeChannelFocus),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
             ) {
                 itemsIndexed(allChannels, key = { i, t -> "${t.id}:$i" }) { _, ch ->
+                    val isCurrent = ch.id == tab.id
                     PillButton(
                         text = ch.title,
                         onClick = { vm.selectChannel(ch) },
-                        selected = ch.id == tab.id,
+                        modifier = if (isCurrent) Modifier.focusRequester(activeChannelFocus) else Modifier,
+                        selected = isCurrent,
                         onFocus = { if (it) vm.onNonCardContentFocused() },
                     )
                 }
@@ -159,7 +166,7 @@ internal fun ModeSearchBar(
             PillButton(
                 text = modeSearchButtonLabel(info),
                 onClick = { vm.openModeSearch() },
-                leading = "⌕",
+                leadingIcon = TvIcons.Search,
                 onFocus = { if (it) vm.onNonCardContentFocused() },
             )
         }

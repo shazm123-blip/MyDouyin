@@ -14,7 +14,7 @@ class SettingsPaneTest {
     @Test
     fun settingsCategoriesCoverAllFourSections() {
         assertEquals(
-            listOf("通用与播放", "弹幕与字幕", "平台管理", "平台与账号"),
+            listOf("通用与播放", "弹幕与字幕", "平台显隐", "账号与同步"),
             SettingsCategory.entries.map { it.title },
         )
     }
