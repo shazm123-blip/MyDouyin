@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +91,7 @@ internal fun T3Diagnostics(local: List<String>, skipped: List<String>) {
 }
 
 /** Subscriptions, disks and live sources. Supports both phone push and inline adding with custom User-Agent. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SourcesPane(vm: AppViewModel) {
     val isTv = LocalIsTv.current
@@ -111,12 +116,17 @@ fun SourcesPane(vm: AppViewModel) {
         when (val s = vm.sources) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, s.error, retry = vm::refreshSources)
-            is Load.Ready -> LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(top = 16.dp, bottom = 120.dp)) {
+            is Load.Ready -> LazyColumn(
+                Modifier.fillMaxSize().focusRestorer(),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 120.dp),
+            ) {
                 item {
                     val hasBuiltin = s.value.subscriptions.any { it.url.equals("builtin://cineflow", ignoreCase = true) }
-                    Row(
-                        modifier = if (isTv) Modifier else Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (!hasBuiltin) {
                             PillButton(
@@ -370,12 +380,18 @@ private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, acti
             Text("还没有$title", style = MaterialTheme.typography.bodySmall, color = TvColors.textFaint)
             return@Column
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(6.dp), modifier = Modifier.focusRestorer()) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.focusRestorer(),
+        ) {
             itemsIndexed(list, key = { i, src -> "${src.id}:$i" }) { _, src ->
                 val active = src.active || src.id == activeId
+                var cardFocused by remember { mutableStateOf(false) }
                 TvSurface(
                     onClick = { onOpen(src) },
                     onLongClick = { vm.deleteSource(src.id, src.kind.ifEmpty { kind }) },
+                    onFocus = { cardFocused = it },
                     modifier = Modifier.size(width = 236.dp, height = 84.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
@@ -387,8 +403,9 @@ private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, acti
                             Text(
                                 (if (active) "✓ " else "") + src.name.ifEmpty { src.id },
                                 style = MaterialTheme.typography.titleSmall,
-                                color = TvColors.text,
+                                color = if (cardFocused) TvColors.focusText else TvColors.text,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
@@ -396,15 +413,26 @@ private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, acti
                                 Text(
                                     "自定义 UA",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = accent,
+                                    color = if (cardFocused) TvColors.focusText else accent,
                                     maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier
-                                        .background(accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (cardFocused) TvColors.focusText.copy(alpha = 0.14f) else accent.copy(alpha = 0.16f),
+                                            RoundedCornerShape(6.dp),
+                                        )
                                         .padding(horizontal = 6.dp, vertical = 1.dp),
                                 )
                             }
                         }
-                        Text(src.url, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            src.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (cardFocused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -424,7 +452,11 @@ fun DiskPane(vm: AppViewModel) {
             when {
                 vm.sources is Load.Loading -> StatusMessage("加载中…")
                 disks.isEmpty() -> StatusMessage("还没有网盘。用手机扫码助手添加 OpenList / WebDAV。", actionLabel = "打开手机扫码助手", onAction = vm::openPhoneRemote)
-                else -> LazyColumn(Modifier.focusRestorer(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(top = 16.dp)) {
+                else -> LazyColumn(
+                    Modifier.focusRestorer(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = if (LocalIsTv.current) 120.dp else 24.dp),
+                ) {
                     itemsIndexed(disks, key = { i, disk -> "${disk.id}:$i" }) { _, disk ->
                         ListRow("🗄", disk.name.ifEmpty { disk.id }, disk.url) { vm.openDisk(disk.id, disk.name) }
                     }
@@ -444,7 +476,11 @@ fun DiskPane(vm: AppViewModel) {
                 StatusMessage("空文件夹")
             } else {
                 CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-                    LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp, end = 120.dp)) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().focusRestorer(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = if (LocalIsTv.current) 120.dp else 24.dp),
+                    ) {
                         itemsIndexed(e.value, key = { i, entry -> "${entry.path}:$i" }) { _, entry ->
                             ListRow(
                                 if (entry.isDir) "📁" else if (entry.isVideo) "🎬" else "📄",
@@ -466,14 +502,17 @@ private fun ListRow(icon: String, title: String, meta: String, enabled: Boolean 
     val titleStyle = MaterialTheme.typography.bodyLarge
     TvSurface(
         onClick = { if (enabled) onClick() },
-        modifier = Modifier.fillMaxWidth().height(50.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
         shape = RoundedCornerShape(10.dp),
         onFocus = { focused = it },
         focusScale = 1.0f,
     ) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(icon, style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.width(12.dp))
             Text(
                 title,
                 style = if (focused && enabled) titleStyle.copy(fontWeight = FontWeight.SemiBold) else titleStyle,
@@ -483,11 +522,20 @@ private fun ListRow(icon: String, title: String, meta: String, enabled: Boolean 
                     else -> TvColors.text
                 },
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (meta.isNotEmpty()) {
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = if (focused) TvColors.text else TvColors.textDim, maxLines = 1)
+                Text(
+                    meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (focused) TvColors.focusText.copy(alpha = 0.8f) else TvColors.textDim,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 260.dp),
+                )
             }
         }
     }
@@ -527,9 +575,13 @@ fun LivePane(vm: AppViewModel) {
                 return
             }
             Row(Modifier.fillMaxSize().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                LazyColumn(Modifier.width(170.dp).fillMaxHeight().focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                LazyColumn(
+                    Modifier.width(176.dp).fillMaxHeight().focusRestorer(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 96.dp),
+                ) {
                     itemsIndexed(groups, key = { i, it -> "${it.name}#$i" }) { i, grp ->
-                        PillButton("${grp.name} ${grp.channels.size}", { selected = i }, Modifier.fillMaxWidth(), selected = i == selected, onFocus = { if (it) selected = i })
+                        PillButton("${grp.name} ${grp.channels.size}", { selected = i }, Modifier.fillMaxWidth(), selected = i == groupIndex, onFocus = { if (it) selected = i })
                     }
                 }
                 LiveChannelGrid(vm, groups, groupIndex, Modifier.weight(1f).fillMaxHeight())
@@ -544,24 +596,45 @@ private fun LiveChannelGrid(vm: AppViewModel, groups: List<LiveGroup>, group: In
     val isTv = LocalIsTv.current
     BoxWithConstraints(modifier) {
         val columns = if (isTv) 3 else tabletColumns(maxWidth - 8.dp, 164.dp, 12.dp)
-        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-            LazyVerticalGrid(
-                GridCells.Fixed(columns),
-                Modifier.fillMaxSize().focusRestorer(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = if (isTv) 120.dp else 20.dp),
-            ) {
-                itemsIndexed(groups[group].channels, key = { i, channel -> "${channel.id}#$i" }) { i, channel ->
-                    TvSurface(
-                        onClick = { vm.playTvboxLive(groups, group, i) },
-                        modifier = Modifier.fillMaxWidth().height(64.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (channel.logo.isNotEmpty()) Cover(vm.client?.imageUrl(channel.logo, Mode.TVBOX) ?: channel.logo, Modifier.size(width = 56.dp, height = 36.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-                            Spacer(Modifier.width(10.dp))
-                            Text(channel.name, style = MaterialTheme.typography.titleSmall, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        key(group) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
+                LazyVerticalGrid(
+                    GridCells.Fixed(columns),
+                    Modifier.fillMaxSize().focusRestorer(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = if (isTv) 120.dp else 20.dp),
+                ) {
+                    itemsIndexed(groups[group].channels, key = { i, channel -> "${channel.id}#$i" }) { i, channel ->
+                        var chFocused by remember { mutableStateOf(false) }
+                        TvSurface(
+                            onClick = { vm.playTvboxLive(groups, group, i) },
+                            onFocus = { chFocused = it },
+                            modifier = Modifier.fillMaxWidth().height(64.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (channel.logo.isNotEmpty()) {
+                                    Cover(
+                                        vm.client?.imageUrl(channel.logo, Mode.TVBOX) ?: channel.logo,
+                                        Modifier.size(width = 56.dp, height = 36.dp),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    )
+                                }
+                                Text(
+                                    channel.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (chFocused) TvColors.focusText else TvColors.text,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }

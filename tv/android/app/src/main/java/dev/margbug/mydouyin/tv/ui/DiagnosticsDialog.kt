@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,6 +43,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -180,7 +182,9 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
         val shape = RoundedCornerShape(10.dp)
         Column(
             Modifier.fillMaxWidth(if (isTv) .86f else .94f).fillMaxHeight(.86f)
-                .background(TvColors.surface, RoundedCornerShape(18.dp)).padding(if (isTv) 24.dp else 14.dp),
+                .background(TvColors.surface, RoundedCornerShape(18.dp))
+                .border(1.dp, TvColors.border, RoundedCornerShape(18.dp))
+                .padding(if (isTv) 24.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("诊断信息", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
@@ -214,7 +218,9 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                     )
                     Column(
                         Modifier.width(220.dp).fillMaxHeight()
-                            .background(TvColors.ground, shape).padding(14.dp),
+                            .background(TvColors.ground, shape)
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -231,6 +237,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TvColors.textFaint,
                                 maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         } else {
                             Text(
@@ -250,7 +257,10 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                 )
             }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 PillButton("复制诊断信息", {
                     val copied = copyDiagnosticsToClipboard(context, report)
                     Toast.makeText(context, if (copied) "已复制诊断信息" else "无法访问剪贴板", Toast.LENGTH_SHORT).show()
@@ -284,6 +294,11 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                 PillButton("关闭", vm::closeDiagnostics)
             }
         }
-        if (isTv) LaunchedEffect(Unit) { focus.requestFocus() }
+        if (isTv) LaunchedEffect(Unit) {
+            repeat(3) {
+                withFrameNanos { }
+                if (runCatching { focus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            }
+        }
     }
 }

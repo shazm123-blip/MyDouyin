@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
+import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -253,67 +254,69 @@ internal fun SleepExpiredOverlay(
     val isTv = LocalIsTv.current
     val continueFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
-    OverlayFrame(Color(0xF2060608), onContinue, dismissOnBackdropClick = false) {
-        Column(
-            Modifier
-                .widthIn(min = 280.dp, max = 500.dp)
-                .background(Color(0xFF141418), RoundedCornerShape(20.dp))
-                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
-                .padding(horizontal = if (isTv) 32.dp else 24.dp, vertical = if (isTv) 28.dp else 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text("定时关闭", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim)
-            Text(
-                "定时关闭时间已到，已暂停播放",
-                style = if (isTv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                color = Color(0xFFD8D8DE),
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "屏幕将按系统设定自动熄灭",
-                style = MaterialTheme.typography.bodySmall,
-                color = TvColors.textFaint,
-                textAlign = TextAlign.Center,
-            )
-            Row(
-                Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    MyDouyinTvTheme(LocalAccent.current, darkTheme = true) {
+        OverlayFrame(Color(0xF2060608), onContinue, dismissOnBackdropClick = false) {
+            Column(
+                Modifier
+                    .widthIn(min = 280.dp, max = 500.dp)
+                    .background(Color(0xFF141418), RoundedCornerShape(20.dp))
+                    .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
+                    .padding(horizontal = if (isTv) 32.dp else 24.dp, vertical = if (isTv) 28.dp else 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                PillButton(
-                    text = "继续观看",
-                    onClick = onContinue,
-                    modifier = if (isTv) {
-                        Modifier
-                            .focusRequester(continueFocus)
-                            .focusProperties {
-                                up = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
-                                left = FocusRequester.Cancel
-                                right = exitFocus
-                            }
-                    } else {
-                        Modifier
-                    },
-                    selected = true,
+                Text("定时关闭", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim)
+                Text(
+                    "定时关闭时间已到，已暂停播放",
+                    style = if (isTv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                    color = Color(0xFFD8D8DE),
+                    textAlign = TextAlign.Center,
                 )
-                PillButton(
-                    text = "退出应用",
-                    onClick = onExit,
-                    modifier = if (isTv) {
-                        Modifier
-                            .focusRequester(exitFocus)
-                            .focusProperties {
-                                up = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
-                                left = continueFocus
-                                right = FocusRequester.Cancel
-                            }
-                    } else {
-                        Modifier
-                    },
+                Text(
+                    "屏幕将按系统设定自动熄灭",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.textFaint,
+                    textAlign = TextAlign.Center,
                 )
+                Row(
+                    Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PillButton(
+                        text = "继续观看",
+                        onClick = onContinue,
+                        modifier = if (isTv) {
+                            Modifier
+                                .focusRequester(continueFocus)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = exitFocus
+                                }
+                        } else {
+                            Modifier
+                        },
+                        selected = true,
+                    )
+                    PillButton(
+                        text = "退出应用",
+                        onClick = onExit,
+                        modifier = if (isTv) {
+                            Modifier
+                                .focusRequester(exitFocus)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                    left = continueFocus
+                                    right = FocusRequester.Cancel
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
             }
         }
     }

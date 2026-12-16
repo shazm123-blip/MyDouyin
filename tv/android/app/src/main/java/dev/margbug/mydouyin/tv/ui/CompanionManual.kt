@@ -6,10 +6,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,6 +34,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -193,6 +197,7 @@ private val MANUAL_KEY_ROWS = listOf(
 )
 
 /** D-pad and touch friendly manual IP[:port] entry pad for Companion pairing. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ManualCompanionPad(
     value: String,
@@ -226,7 +231,7 @@ internal fun ManualCompanionPad(
         modifier = Modifier
             .fillMaxWidth()
             .background(TvColors.surface, RoundedCornerShape(14.dp))
-            .border(1.dp, TvColors.focusFill, RoundedCornerShape(14.dp))
+            .border(1.dp, TvColors.border, RoundedCornerShape(14.dp))
             .padding(18.dp)
             .focusRestorer()
             .onPreviewKeyEvent { e ->
@@ -259,6 +264,8 @@ internal fun ManualCompanionPad(
                 style = MaterialTheme.typography.titleMedium,
                 color = if (value.isEmpty()) TvColors.textFaint else TvColors.text,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(TvColors.ground, RoundedCornerShape(10.dp))
@@ -298,7 +305,11 @@ internal fun ManualCompanionPad(
         if (error.isNotEmpty()) {
             Text(error, color = TvColors.danger, style = MaterialTheme.typography.bodySmall)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("快捷填入", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
             prefixes.forEachIndexed { idx, prefix ->
                 PillButton(
@@ -314,14 +325,21 @@ internal fun ManualCompanionPad(
         MANUAL_KEY_ROWS.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { k ->
-                    PillButton(k, {
-                        onError("")
-                        onValueChange(applyManualKey(value, k))
-                    })
+                    PillButton(
+                        k,
+                        {
+                            onError("")
+                            onValueChange(applyManualKey(value, k))
+                        },
+                        modifier = Modifier.widthIn(min = 52.dp),
+                    )
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             PillButton("⌫", {
                 onError("")
                 onValueChange(applyManualKey(value, "⌫"))

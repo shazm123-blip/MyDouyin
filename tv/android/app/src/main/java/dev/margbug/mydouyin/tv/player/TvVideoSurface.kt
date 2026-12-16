@@ -22,12 +22,16 @@ internal fun shouldUseTextureViewForTv(sdkInt: Int = Build.VERSION.SDK_INT): Boo
 
 internal fun resolveMeasuredVideoAspect(size: VideoSize, session: PlaySession?): Float? {
     if (size.width <= 0 || size.height <= 0) return null
-    val rawRatio = size.width.toFloat() / size.height
+    val swapped = size.unappliedRotationDegrees % 180 != 0
+    val w = if (swapped) size.height else size.width
+    val h = if (swapped) size.width else size.height
+    val rawRatio = w.toFloat() / h
     val sar = size.pixelWidthHeightRatio
     // Some TV decoders report a wide SAR for HD portrait streams. Require both portrait signals.
-    val portrait = size.height > size.width && session?.isVertical == true && session.aspectRatio < 1f
+    val portrait = h > w && session?.isVertical == true && session.aspectRatio < 1f
     if (!sar.isFinite() || sar <= 0f || (portrait && sar > 1.05f)) return rawRatio
-    return (rawRatio * sar).takeIf { it.isFinite() && it > 0f }
+    val effectiveSar = if (swapped) 1f / sar else sar
+    return (rawRatio * effectiveSar).takeIf { it.isFinite() && it > 0f }
 }
 
 internal fun tvVideoSurfaceSize(width: Dp, height: Dp, aspect: Float, mode: VideoScaleMode): DpSize =

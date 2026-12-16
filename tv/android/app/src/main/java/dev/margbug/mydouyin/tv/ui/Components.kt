@@ -71,6 +71,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -170,8 +171,8 @@ fun TvSurface(
                 .background(if (focused) focusedContainer else container)
                 .then(if (focused) Modifier.border(TvDims.focusBorder, TvColors.focusRing, shape) else Modifier)
                 .onFocusChanged {
-                    focused = it.isFocused
-                    onFocus?.invoke(it.isFocused)
+                    focused = it.hasFocus
+                    onFocus?.invoke(it.hasFocus)
                 }
                 .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick),
             content = content,
@@ -199,8 +200,8 @@ fun TvSurface(
         modifier = modifier
             .focusRequester(focus)
             .onFocusChanged {
-                focused = it.isFocused
-                onFocus?.invoke(it.isFocused)
+                focused = it.hasFocus
+                onFocus?.invoke(it.hasFocus)
             }
             .hoverable(pointer)
             .tvPointerClick(
@@ -210,8 +211,11 @@ fun TvSurface(
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (hovered) hoverContainer else container,
+            contentColor = TvColors.text,
             focusedContainerColor = focusedContainer,
+            focusedContentColor = if (focusedContainer == TvColors.focusPillFill) TvColors.focusPillText else TvColors.focusText,
             pressedContainerColor = if (focused) focusedContainer else hoverContainer,
+            pressedContentColor = if (focused && focusedContainer == TvColors.focusPillFill) TvColors.focusPillText else TvColors.focusText,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         border = ClickableSurfaceDefaults.border(
@@ -271,8 +275,9 @@ fun Cover(
     maxDecodeHeightPx: Int = 0,
 ) {
     val loader = LocalImageLoader.current
+    val placeholderBg = TvColors.surfaceHigh.copy(alpha = alpha.coerceIn(0f, 1f))
     if (url.isBlank() || loader == null) {
-        Box(modifier.background(TvColors.surfaceHigh))
+        Box(modifier.background(placeholderBg))
         return
     }
     var activeUrl by remember(url) { mutableStateOf(url) }
@@ -301,8 +306,8 @@ fun Cover(
         alignment = alignment,
         contentScale = contentScale,
         alpha = alpha,
-        filterQuality = FilterQuality.Low,
-        modifier = if (loaded) modifier else modifier.background(TvColors.surfaceHigh),
+        filterQuality = FilterQuality.Medium,
+        modifier = if (loaded) modifier else modifier.background(placeholderBg),
     )
 }
 
@@ -325,7 +330,7 @@ fun ModeIcon(
         )
         return
     }
-    val accent = accentOf(mode, info)
+    val accent = accentOf(mode, info, TvColors.isDark)
     val monogram = info.label.trim().take(1).ifEmpty { mode.id.take(1).uppercase() }
     val resolvedUrl = remember(info.iconUrl, apiBaseUrl) {
         val raw = info.iconUrl.trim()
@@ -337,26 +342,32 @@ fun ModeIcon(
         }
     }
     val loader = LocalImageLoader.current
+    var iconLoaded by remember(resolvedUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(accent.copy(alpha = 0.28f)),
+            .background(if (iconLoaded) Color.Transparent else accent.copy(alpha = 0.28f)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = monogram,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = TvColors.text,
-            maxLines = 1,
-        )
+        if (!iconLoaded) {
+            Text(
+                text = monogram,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = TvColors.text,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
         if (resolvedUrl.isNotEmpty() && loader != null) {
             AsyncImage(
                 model = resolvedUrl,
                 imageLoader = loader,
+                onSuccess = { iconLoaded = true },
+                onError = { iconLoaded = false },
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.Low,
+                filterQuality = FilterQuality.Medium,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -441,7 +452,7 @@ fun MediaCardView(
                         .filter { it.isNotBlank() }.joinToString(" · ")
                     if (details.isNotEmpty()) {
                         Text(details, style = MaterialTheme.typography.bodySmall, color = if (focused) color else TvColors.textDim,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -471,7 +482,13 @@ fun MediaCardView(
                             maxLines = 3, overflow = TextOverflow.Ellipsis)
                         val meta = cardMeta(card)
                         if (meta.isNotEmpty()) {
-                            Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (focused) TvColors.focusText.copy(alpha = 0.88f) else TvColors.textDim,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -529,12 +546,20 @@ fun MediaCardView(
             color = if (focused) TvColors.focusText else TvColors.text,
             minLines = titleLines,
             maxLines = titleLines,
+            softWrap = titleLines > 1,
             overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
         )
         val meta = cardMeta(card)
-        if (meta.isNotEmpty()) {
-            Text(meta, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
-        }
+        Text(
+            meta.ifEmpty { " " },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (meta.isNotEmpty()) TvColors.textDim else Color.Transparent,
+            minLines = 1,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
     }
 }
 
@@ -549,7 +574,7 @@ internal const val MAX_MARQUEE_WIDTH_PX = 2048
 internal fun marqueeText(text: String, style: TextStyle, measurer: TextMeasurer): String {
     if (measurer.measure(text, style, softWrap = false, maxLines = 1).size.width <= MAX_MARQUEE_WIDTH_PX) return text
     val room = MAX_MARQUEE_WIDTH_PX - measurer.measure("…", style).size.width
-    val fit = measurer.measure(text, style, maxLines = 1, constraints = Constraints(maxWidth = room))
+    val fit = measurer.measure(text, style, maxLines = 1, overflow = TextOverflow.Clip, constraints = Constraints(maxWidth = room))
     return text.take(fit.getLineEnd(0, visibleEnd = true)).trimEnd() + "…"
 }
 
@@ -561,8 +586,11 @@ private fun BoxScope.CardCoverOverlays(card: MediaCard) {
             if (card.isLive) "● 直播" else card.badge,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                .background(if (card.isLive) TvColors.danger else Color(0xAA000000), RoundedCornerShape(4.dp))
+                .background(if (card.isLive) TvColors.danger else Color(0xB3000000), RoundedCornerShape(4.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -571,13 +599,18 @@ private fun BoxScope.CardCoverOverlays(card: MediaCard) {
             card.score,
             style = MaterialTheme.typography.labelMedium,
             color = Color(0xFFFFC53D),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                .background(Color(0xB3000000), RoundedCornerShape(4.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
         )
     }
     val progress = card.progressSec.toFloat() / card.durationSec.coerceAtLeast(1)
     if (card.progressSec > 0 && card.durationSec > 0) {
         val barColor = accentOf(card.source, null, darkTheme = true)
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x55FFFFFF))) {
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x88000000))) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0x33FFFFFF)))
             Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(barColor))
         }
     }
@@ -598,6 +631,8 @@ fun PillButton(
     onFocus: ((Boolean) -> Unit)? = null,
     /** An episode played through: tinted and lettered in the accent, as desktop's 选集 (#773). */
     watched: Boolean = false,
+    horizontalPadding: Dp = 14.dp,
+    marqueeOnFocus: Boolean = false,
 ) {
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
@@ -607,6 +642,8 @@ fun PillButton(
         watched && !selected -> accent
         else -> TvColors.text
     }
+    val label = listOfNotNull(if (leadingIcon == null) leading else null, text).joinToString(" ")
+    val runMarquee = marqueeOnFocus && focused && LocalIsTv.current
     TvSurface(
         onClick = onClick,
         modifier = if (watched) modifier.semantics { stateDescription = WATCHED_LABEL } else modifier,
@@ -623,9 +660,9 @@ fun PillButton(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = horizontalPadding, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
             if (leadingIcon != null) {
                 Image(
@@ -636,10 +673,17 @@ fun PillButton(
                 )
             }
             Text(
-                listOfNotNull(if (leadingIcon == null) leading else null, text).joinToString(" "),
-                style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
+                label,
+                style = labelStyle,
                 color = ink,
                 maxLines = 1,
+                softWrap = false,
+                overflow = if (runMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = if (runMarquee) {
+                    Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS)
+                } else {
+                    Modifier
+                },
             )
         }
     }
@@ -647,7 +691,15 @@ fun PillButton(
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.titleLarge, color = TvColors.text, modifier = modifier.padding(bottom = 10.dp))
+    Text(
+        text,
+        style = MaterialTheme.typography.titleLarge,
+        color = TvColors.text,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(bottom = 10.dp),
+    )
 }
 
 /** Loading / empty / error placeholder; errors may offer one action. */
@@ -663,13 +715,20 @@ fun StatusMessage(
 ) {
     val requester = remember { FocusRequester() }
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = TvColors.textDim)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (actionLabel != null) PillButton(actionLabel, onAction, Modifier.focusRequester(requester))
-            if (secondLabel != null) PillButton(secondLabel, onSecond)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = TvColors.textDim, textAlign = TextAlign.Center)
+        if (actionLabel != null || secondLabel != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (actionLabel != null) PillButton(actionLabel, onAction, Modifier.focusRequester(requester))
+                if (secondLabel != null) PillButton(secondLabel, onSecond)
+            }
         }
     }
-    if (actionLabel != null && focusAction) LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+    if (actionLabel != null && focusAction) {
+        LaunchedEffect(actionLabel, focusAction) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
 }
 
 @Composable
@@ -694,9 +753,11 @@ private fun KeyHintLabel(keys: String, label: String) {
             keys,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = TvColors.text,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.background(TvColors.keycapBg, RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
         )
-        Text(label, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, softWrap = false)
     }
 }
 

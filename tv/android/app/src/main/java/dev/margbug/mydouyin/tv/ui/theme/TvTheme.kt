@@ -122,7 +122,7 @@ val DarkTvPalette = TvPalette(
     focusRing = Color.White,
     focusFill = Color(0xFF555566),
     focusText = Color.White,
-    focusPillFill = Color(0xFFF5F5F7),
+    focusPillFill = Color(0xFFEBEBF0),
     focusPillText = Color(0xFF0B0B0E),
     focusInnerScrim = Color(0xCC000000),
     scrim = Color(0xEB000000),
@@ -213,20 +213,21 @@ fun parseHex(hex: String): Color? {
     }
 }
 
-/** Large-screen type scale: titles 24–28sp, sections 18–20sp, cards 15–16sp, meta never under 12sp. */
+/** Large-screen type scale: explicit CJK-safe line heights across all roles, meta never under 12sp. */
 private val TvType = Typography(
-    displaySmall = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold),
-    headlineMedium = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold),
-    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
-    titleSmall = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontSize = 16.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp),
-    bodySmall = TextStyle(fontSize = 13.sp),
-    labelLarge = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 12.sp),
+    displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold),
+    headlineLarge = TextStyle(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
+    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
+    headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
+    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
 )
 
 @Composable
@@ -248,6 +249,8 @@ fun MyDouyinTvTheme(
             onSurface = palette.text,
             surfaceVariant = palette.surfaceHigh,
             onSurfaceVariant = palette.textDim,
+            inverseSurface = palette.focusPillFill,
+            inverseOnSurface = palette.focusPillText,
             border = Color(0x33FFFFFF),
         )
     } else {
@@ -260,6 +263,8 @@ fun MyDouyinTvTheme(
             onSurface = palette.text,
             surfaceVariant = palette.surfaceHigh,
             onSurfaceVariant = palette.textDim,
+            inverseSurface = palette.focusPillFill,
+            inverseOnSurface = palette.focusPillText,
             border = palette.border,
         )
     }

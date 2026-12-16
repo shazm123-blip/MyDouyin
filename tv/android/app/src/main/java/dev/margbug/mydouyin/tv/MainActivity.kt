@@ -120,6 +120,10 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_UP && repeats.dropUp(code, event.eventTime)) return true
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
+                // Holding Back or Menu must never cascade-exit the app or flicker menus on key repeat.
+                if (event.repeatCount > 0 && (key == RemoteKey.BACK || key == RemoteKey.MENU)) {
+                    return true
+                }
                 val heldByStateMachine = event.repeatCount > 0 && code in swallowed
                 if (vm.onKey(KeyInput(key, KeyPhase.DOWN, event.repeatCount)) || heldByStateMachine) {
                     swallowed += code
