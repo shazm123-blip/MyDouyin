@@ -1,3 +1,5 @@
+//go:build !applecore && !tvcore
+
 package core
 
 import (
@@ -14,6 +16,8 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/tiktok"
 )
+
+type webCookie = dy.Cookie
 
 // Each platform's page, where a script gets the site's signing.
 var webHome = map[string]string{

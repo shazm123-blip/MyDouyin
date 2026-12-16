@@ -119,7 +119,7 @@ build() {
 		extld+=",--pack-dyn-relocs=android"
 	fi
 	CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$cc" \
-		"$GO" build -trimpath -buildmode=c-shared ${overlay[@]+"${overlay[@]}"} \
+		"$GO" build -tags coreheadless,tvcore -trimpath -buildmode=c-shared ${overlay[@]+"${overlay[@]}"} \
 		-ldflags "-s -w -extldflags=$extld" \
 		-o "$so" ./cmd/tvcore
 	rm -f "$dir/libmydouyin_core.h"

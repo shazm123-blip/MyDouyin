@@ -28,7 +28,6 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
-	"douyin/internal/tvbox"
 )
 
 // Config is startCore's configJson.
@@ -171,13 +170,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		settings.mu.Unlock()
 	}
 	if len(cfg.EnabledModes) > 0 && slices.Contains(baseModes, ModeTVBox) {
-		tvboxDir := filepath.Join(profileDir, "tvbox")
-		if _, err := os.Stat(filepath.Join(tvboxDir, "tvbox-state.json")); os.IsNotExist(err) {
-			st := tvbox.NewStore(tvboxDir)
-			if len(st.LoadState().Subscriptions) == 0 {
-				_, _, _ = st.AddSubscription(tvbox.BuiltinCineFlowName, tvbox.BuiltinCineFlowURL)
-			}
-		}
+		seedDefaultTVBoxSubscription(profileDir)
 	}
 	reg := cfg.Plugins
 	ownsPlugins := false
@@ -261,6 +254,25 @@ func (c *Core) listen() error {
 		c.info.RemoteWebURL = c.remoteWebURL()
 	}
 	return nil
+}
+
+// remoteAuthorized checks the remote's key, which the QR code's URL holds
+// and the page sends back with each request.
+func (c *Core) remoteAuthorized(r *http.Request) bool {
+	k := r.URL.Query().Get("k")
+	if h := r.Header.Get("X-Remote-Key"); h != "" {
+		k = h
+	}
+	return k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(c.remoteKey)) == 1
+}
+
+func firstNonEmptyString(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // remoteWebURL is the phone remote's address for the QR code, found again

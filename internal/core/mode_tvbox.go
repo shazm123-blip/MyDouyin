@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package core
 
 import (
@@ -6,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +25,16 @@ import (
 // so what a paired desktop exports reads as the desktop wrote it.
 
 func init() { constructors[ModeTVBox] = newTVBoxMode }
+
+func seedDefaultTVBoxSubscription(profileDir string) {
+	tvboxDir := filepath.Join(profileDir, "tvbox")
+	if _, err := os.Stat(filepath.Join(tvboxDir, "tvbox-state.json")); os.IsNotExist(err) {
+		st := tvbox.NewStore(tvboxDir)
+		if len(st.LoadState().Subscriptions) == 0 {
+			_, _, _ = st.AddSubscription(tvbox.BuiltinCineFlowName, tvbox.BuiltinCineFlowURL)
+		}
+	}
+}
 
 const (
 	tvboxRequestTimeout    = 20 * time.Second

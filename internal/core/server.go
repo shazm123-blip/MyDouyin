@@ -1074,16 +1074,21 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 			}
 		}
 	}
+	type tvboxSettingsTarget interface {
+		applyLocalT3()
+		applyProxySettings(Settings) error
+		Trim()
+	}
 	if old.TVBoxLocalT3 != cur.TVBoxLocalT3 {
 		if l := c.lazyModeOf(ModeTVBox); l != nil {
-			if tv, ok := l.loaded().(*tvboxMode); ok {
+			if tv, ok := l.loaded().(tvboxSettingsTarget); ok {
 				tv.applyLocalT3()
 			}
 		}
 	}
 	if old.ProxyURL != cur.ProxyURL || old.TVBoxUseProxy != cur.TVBoxUseProxy {
 		if l := c.lazyModeOf(ModeTVBox); l != nil {
-			if tv, ok := l.loaded().(*tvboxMode); ok {
+			if tv, ok := l.loaded().(tvboxSettingsTarget); ok {
 				_ = tv.applyProxySettings(cur)
 				if old.TVBoxUseProxy != cur.TVBoxUseProxy {
 					tv.Trim()
