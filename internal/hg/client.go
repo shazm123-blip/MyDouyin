@@ -30,13 +30,13 @@ import (
 )
 
 const (
-	defaultProfileFile    = "hongguo-device.json"
-	remoteProfileFile     = "hongguo-device-remote.json"
+	defaultProfileFile = "hongguo-device.json"
+	remoteProfileFile  = "hongguo-device-remote.json"
 	// ByteDance decommissioned log5-applog-lq.fqnovel.com (NXDOMAIN); register devices on log-lq.snssdk.com.
 	defaultRegisterOrigin = "https://log-lq.snssdk.com"
 	maxResponseBytes      = 8 << 20
-	maxImageBytes      = 16 << 20
-	maxEpisodePages    = 30
+	maxImageBytes         = 16 << 20
+	maxEpisodePages       = 30
 	// maxContentTypes bounds the episode content-type hints; the map is
 	// dropped whole when it fills, as a lost hint only costs a retry.
 	maxContentTypes = 4096
