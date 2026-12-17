@@ -12,10 +12,12 @@ final class BookLayout {
     private(set) var starts: [Int] = []
     let inset: CGFloat
     let paper: UIColor
+    let isDark: Bool
 
     init(chapter: CoreReadChapter, size: CGSize, settings: ReaderSettings, theme: ReaderPaperTheme, scale: CGFloat) {
         inset = min(settings.horizontalMargin, size.width / 4)
         paper = UIColor(theme.backgroundColor)
+        isDark = theme.isDark
         let width = floor(size.width - inset * 2)
         let height = floor(size.height - 68)
         let points = settings.fontSize * scale
@@ -80,18 +82,33 @@ private final class LeafView: UIView {
     let layout: BookLayout
     let index: Int
 
-    init(layout: BookLayout, index: Int) {
+    let isBack: Bool
+
+    init(layout: BookLayout, index: Int, isBack: Bool) {
+        self.isBack = isBack
         self.layout = layout
         self.index = index
         super.init(frame: .zero)
-        backgroundColor = layout.paper
-        isAccessibilityElement = true
-        accessibilityLabel = layout.pages[index].text
+        isOpaque = !isBack
+        backgroundColor = isBack ? UIColor.black.withAlphaComponent(0.84) : layout.paper
+        isAccessibilityElement = !isBack
+        accessibilityLabel = isBack ? nil : layout.pages[index].text
         accessibilityTraits = .staticText
         contentMode = .redraw
     }
     required init?(coder: NSCoder) { nil }
-    override func draw(_ rect: CGRect) { layout.draw(index) }
+    override func draw(_ rect: CGRect) {
+        guard isBack, let context = UIGraphicsGetCurrentContext() else {
+            layout.draw(index)
+            return
+        }
+        context.saveGState()
+        context.translateBy(x: bounds.width, y: 0)
+        context.scaleBy(x: -1, y: 1)
+        context.setAlpha(0.14)
+        layout.draw(index)
+        context.restoreGState()
+    }
 }
 
 struct BookPager: UIViewControllerRepresentable {
@@ -107,6 +124,8 @@ struct BookPager: UIViewControllerRepresentable {
         let pager = UIPageViewController(transitionStyle: mode == .curl ? .pageCurl : .scroll,
                                          navigationOrientation: .horizontal)
         let coordinator = context.coordinator
+        // UIKit composites single-sided curls over white, even on OLED paper.
+        if mode == .curl { pager.isDoubleSided = layout.isDark }
         pager.delegate = coordinator
         pager.dataSource = coordinator
         pager.view.backgroundColor = layout.paper
@@ -135,15 +154,20 @@ struct BookPager: UIViewControllerRepresentable {
         var moving = false
         init(_ parent: BookPager) { self.parent = parent }
 
-        func leaf(_ index: Int) -> UIViewController {
+        func leaf(_ index: Int, back: Bool = false) -> UIViewController {
             let controller = UIViewController()
-            controller.view = LeafView(layout: parent.layout, index: index)
-            controller.view.tag = index
+            controller.view = LeafView(layout: parent.layout, index: index, isBack: back)
             return controller
         }
 
+        // With the spine on the left, UIKit expects the destination first and
+        // the reverse of the turning sheet second, in either direction.
+        func faces(for index: Int, back: Int, in pager: UIPageViewController) -> [UIViewController] {
+            pager.isDoubleSided ? [leaf(index), leaf(back, back: true)] : [leaf(index)]
+        }
+
         func sync(_ pager: UIPageViewController) {
-            guard !moving, let current = pager.viewControllers?.first?.view.tag,
+            guard !moving, let current = (pager.viewControllers?.first?.view as? LeafView)?.index,
                   current != parent.index, parent.layout.pages.indices.contains(parent.index) else { return }
             moving = true
             let forward = parent.index > current
@@ -154,7 +178,8 @@ struct BookPager: UIViewControllerRepresentable {
                 transition.duration = 0.24
                 pager.view.layer.add(transition, forKey: "turn")
             }
-            pager.setViewControllers([leaf(parent.index)], direction: forward ? .forward : .reverse,
+            let pages = faces(for: parent.index, back: forward ? current : parent.index, in: pager)
+            pager.setViewControllers(pages, direction: forward ? .forward : .reverse,
                                      animated: parent.mode == .curl || parent.mode == .slide) { [weak self, weak pager] _ in
                 self?.moving = false
                 if let pager { self?.sync(pager) }
@@ -184,17 +209,23 @@ struct BookPager: UIViewControllerRepresentable {
         }
 
         func pageViewController(_ pager: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
-            vc.view.tag > 0 ? leaf(vc.view.tag - 1) : nil
+            guard let page = vc.view as? LeafView else { return nil }
+            if page.isBack { return leaf(page.index) }
+            guard page.index > 0 else { return nil }
+            return leaf(page.index - 1, back: pager.isDoubleSided)
         }
         func pageViewController(_ pager: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-            let next = vc.view.tag + 1
-            return next < parent.layout.pages.count ? leaf(next) : nil
+            guard let page = vc.view as? LeafView, page.index + 1 < parent.layout.pages.count else { return nil }
+            if pager.isDoubleSided && !page.isBack { return leaf(page.index, back: true) }
+            return leaf(page.index + 1)
         }
         func pageViewController(_ pager: UIPageViewController, willTransitionTo pending: [UIViewController]) { moving = true }
         func pageViewController(_ pager: UIPageViewController, didFinishAnimating finished: Bool,
                                 previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
             moving = false
-            if completed, let index = pager.viewControllers?.first?.view.tag { parent.index = index }
+            if completed, let page = pager.viewControllers?.first?.view as? LeafView, !page.isBack {
+                parent.index = page.index
+            }
             sync(pager)
         }
     }
