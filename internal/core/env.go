@@ -17,8 +17,9 @@ import (
 // env is what every mode shares: where data goes, the settings, the hub's
 // log, the streams of what plays, and the ways to a WebView.
 type env struct {
-	dataDir  string
-	cacheDir string
+	applePlayback, appleAV1 bool
+	dataDir                 string
+	cacheDir                string
 	// profileDir is the desktop's settings directory, laid out the same
 	// (os.UserConfigDir()/Douyin): the session files a companion exports
 	// land where the packages read them.

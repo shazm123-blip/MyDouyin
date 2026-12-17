@@ -63,7 +63,7 @@ targets:
       properties:
         CFBundleDisplayName: MyDouyin
         CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.entertainment
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -104,7 +104,7 @@ targets:
       properties:
         CFBundleDisplayName: MyDouyin
         CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSLocalNetworkUsageDescription: "用于连接局域网内的 WebDAV 服务器（NAS）与本地语音合成（TTS）服务。"
         NSSupportsLiveActivities: true
         UILaunchScreen: {}
@@ -153,6 +153,6 @@ targets:
       properties:
         CFBundleDisplayName: MyDouyin 灵动岛
         CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

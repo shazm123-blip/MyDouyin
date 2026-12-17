@@ -1,4 +1,5 @@
 import Foundation
+import VideoToolbox
 
 // Wire JSON types matching Go Core's loopback API (internal/core/model.go & server.go).
 // Uses @Lenient so Go's `null` slices/maps and omitted `omitempty` fields decode safely.
@@ -129,6 +130,8 @@ public struct CoreErrorEnvelope: Codable, Sendable, Hashable {
 }
 
 public struct CoreStartConfig: Codable, Sendable, Hashable {
+    public var applePlayback = true
+    public var appleAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
     public var deviceId: String
     public var deviceName: String
     public var appVersion: String

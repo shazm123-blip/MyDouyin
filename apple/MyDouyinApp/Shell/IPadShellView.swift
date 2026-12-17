@@ -108,7 +108,7 @@ public struct IPadShellView: View {
                                 Button {
                                     showDownloadsSheet = true
                                 } label: {
-                                    Label("离线缓存", systemImage: "arrow.down.circle")
+                                    Label("下载", systemImage: "arrow.down.circle")
                                 }
                             }
                             Button {
@@ -182,6 +182,15 @@ public struct IPadShellView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .safeAreaInset(edge: .top) {
+            if case .failed(let message) = store.runtimeState {
+                HStack {
+                    Label(message, systemImage: "exclamationmark.circle").font(.subheadline)
+                    Spacer()
+                    Button("重连") { Task { await store.checkConnection() } }
+                }.padding().background(.regularMaterial)
+            }
+        }
 
         if #available(iOS 26.1, *) {
             baseTabView

@@ -1,8 +1,7 @@
 import MyDouyinKit
 import SwiftUI
 
-/// Default launch screen: zero outbound site network requests on cold start.
-/// Reads only local Hub history, WebDAV cached state, and offline books/downloads.
+/// Home uses the local history, offline library and cover thumbnails.
 public struct HubHomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
@@ -27,14 +26,12 @@ public struct HubHomeView: View {
     }
 
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var widthClass
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
     #endif
 
     public var body: some View {
         #if os(iOS)
-        if widthClass == .compact {
+        if sizeClass == .compact {
             phoneHome
         } else {
             wideHome
@@ -54,7 +51,7 @@ public struct HubHomeView: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     Text("浏览").font(.title2.bold())
-                    let columns = typeSize.isAccessibilitySize ? 2 : 5
+                    let columns = dynamicTypeSize.isAccessibilitySize ? 2 : 5
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 12) {
                         ForEach(AppleMode.allCases) { mode in
                             Button { onSelectMode(mode) } label: {
@@ -141,7 +138,7 @@ public struct HubHomeView: View {
         let mode = card.appleMode ?? .bili
         let action = mode == .fanqie ? "继续阅读" : mode == .ximalaya ? "继续收听" : "继续播放"
         let icon = mode == .fanqie ? "book.fill" : mode == .ximalaya ? "headphones" : "play.fill"
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) :
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) :
             AnyLayout(HStackLayout(alignment: .center, spacing: 16))
         return layout {
             Button { onOpenDetail(card) } label: {
@@ -153,7 +150,7 @@ public struct HubHomeView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(card.title)
                             .font(.title3.bold())
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                             .fixedSize(horizontal: false, vertical: true)
                         let meta = buildHeroMeta(card)
                         Text(meta.isEmpty ? mode.displayName : meta)
@@ -240,7 +237,7 @@ public struct HubHomeView: View {
                 if store.history.count > 1 {
                     let cardSpacing: CGFloat = 16
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("最近记录")
+                        Text("继续观看与阅读")
                             .font(.title3.weight(.semibold))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: cardSpacing) {
@@ -272,7 +269,7 @@ public struct HubHomeView: View {
 
                 // 5 Native Apple Platforms Grid (collapses to 1 column at accessibility text sizes)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("进入平台")
+                    Text("浏览平台")
                         .font(.title3.weight(.semibold))
                     let platformColumns = dynamicTypeSize.isAccessibilitySize
                         ? [GridItem(.flexible())]
@@ -293,7 +290,7 @@ public struct HubHomeView: View {
             .padding(.vertical, 20)
         }
         .background(Color.appCanvasGrouped)
-        .navigationTitle("继续看与读听")
+        .navigationTitle("首页")
     }
 
     @ViewBuilder
@@ -378,7 +375,7 @@ public struct HubHomeView: View {
                     GeometryReader { geo in
                         HStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            AsyncCoverImage(url: card.cover, source: card.source, maxPixels: 960, alignment: .top)
+                            AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 960, alignment: .top)
                                 .aspectRatio(16.0 / 9.0, contentMode: .fill)
                                 .frame(width: geo.size.width * 0.54, height: geo.size.height)
                                 .clipped()
@@ -412,14 +409,14 @@ public struct HubHomeView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "sparkles.tv.fill")
+                Image(systemName: "books.vertical.fill")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("安静、原生的私人媒体与阅读库")
+                    Text("从这里开始")
                         .font(.title3.weight(.bold))
-                    Text("聚合你的影视、短剧、小说与有声书进度")
+                    Text("看过的视频、读过的书和收听进度会显示在这里。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

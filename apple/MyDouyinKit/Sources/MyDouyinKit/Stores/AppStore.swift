@@ -26,6 +26,7 @@ public final class AppStore {
     public private(set) var runtimeState: CoreRuntimeState = .stopped
     public private(set) var client: CoreClient?
 
+    public private(set) var browseErrors: [String: String] = [:]
     private var starting = false
     private var checkingConnection = false
 
@@ -64,6 +65,8 @@ public final class AppStore {
 
     // Active full-screen presentations
     public var activeVideoSession: CorePlaySession?
+    private var videoRequestID = UUID()
+    private var automaticVideoQuality = false
     public var activeReaderCard: CoreMediaCard?
     public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
@@ -272,15 +275,23 @@ public final class AppStore {
             }
             return
         }
+        let key = feedKey(mode: mode, channel: "")
+        browseErrors[key] = nil
         do {
             let channels = try await client.channels(mode: mode)
+            guard !channels.isEmpty else {
+                browseErrors[key] = "暂无可用频道，请稍后刷新。"
+                return
+            }
             channelsByMode[mode] = channels
             if let first = channels.first {
                 activeChannelByMode[mode] = first.id
                 await ensureFeedLoaded(mode: mode, channel: first.id)
             }
         } catch {
-            showToast(error.localizedDescription)
+            guard !Task.isCancelled, self.client === client else { return }
+            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
+                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
         }
     }
 
@@ -311,6 +322,7 @@ public final class AppStore {
         if !forceRefresh, feedByModeChannel[key] != nil { return }
         guard !loadingFeedKeys.contains(key) else { return }
 
+        browseErrors[key] = nil
         loadingFeedKeys.insert(key)
         defer { loadingFeedKeys.remove(key) }
 
@@ -320,7 +332,9 @@ public final class AppStore {
             feedByModeChannel[key] = page
             touchFeedLRU(key)
         } catch {
-            showToast(error.localizedDescription)
+            guard !Task.isCancelled, self.client === client else { return }
+            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
+                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
         }
     }
 
@@ -482,9 +496,12 @@ public final class AppStore {
         routeId: String = "",
         quality: String = "",
         audioTrack: String = "",
-        resumeAtSec: Int? = nil
+        resumeAtSec: Int? = nil,
+        recovering: Bool = false
     ) async {
         guard let client else { return }
+        let requestID = UUID()
+        videoRequestID = requestID
         let previousSession = videoEngine.session
         let previousPos = Int(videoEngine.currentTimeSec)
         let previousDur = Int(videoEngine.durationSec)
@@ -492,10 +509,11 @@ public final class AppStore {
         ttsEngine.stop()
 
         // Check offline completed download first for zero-network playback.
-        if let completed = downloads.first(where: {
+        if quality.isEmpty, audioTrack.isEmpty, let completed = downloads.first(where: {
             $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
             await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+            guard requestID == videoRequestID, !Task.isCancelled else { return }
             let offlineSession = CorePlaySession(
                 sessionId: "offline-\(completed.jobId)",
                 source: card.source,
@@ -526,17 +544,27 @@ public final class AppStore {
                 routeId: routeId,
                 episodeIndex: episodeIndex,
                 episodeId: episodeId,
-                quality: quality.isEmpty ? coreSettings.preferredQuality : quality,
+                quality: quality,
                 audioQuality: coreSettings.biliAudioQuality,
                 audioTrack: audioTrack,
                 extra: card.extra
             )
             let session = try await client.play(request: req)
+            guard requestID == videoRequestID, !Task.isCancelled else {
+                try? await client.closePlay(sessionId: session.sessionId)
+                return
+            }
+            if recovering, let actual = session.qualities.first(where: \.active) {
+                showToast("播放中断，已切换到 " + actual.label)
+            } else if !quality.isEmpty, let actual = session.qualities.first(where: \.active), actual.id != quality {
+                showToast("所选画质不可用，当前播放 " + actual.label)
+            }
             if previousSession?.sessionId != session.sessionId {
                 Task { [weak self] in
                     await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
                 }
             }
+            automaticVideoQuality = quality.isEmpty || recovering
             activeVideoSession = session
             await videoEngine.load(
                 session: session,
@@ -577,7 +605,20 @@ public final class AppStore {
         playerSidePaneToggleNonce &+= 1
     }
 
+    /// Only automatic playback steps down. Never silently override a manual choice.
+    public func recoverWebMIfNeeded(_ session: CorePlaySession) async {
+        guard automaticVideoQuality, session.sessionId == activeVideoSession?.sessionId,
+              session.streamType == "webm-vp9", videoEngine.errorMessage != nil,
+              let index = session.qualities.firstIndex(where: \.active),
+              session.qualities.indices.contains(index + 1) else { return }
+        automaticVideoQuality = false
+        await playVideo(card: session.asCard, quality: session.qualities[index + 1].id,
+                        audioTrack: session.audioTracks.first(where: \.active)?.id ?? "",
+                        resumeAtSec: Int(videoEngine.currentTimeSec), recovering: true)
+    }
+
     public func closeVideoPlayer() async {
+        videoRequestID = UUID()
         let session = videoEngine.session
         let pos = Int(videoEngine.currentTimeSec)
         let dur = Int(videoEngine.durationSec)

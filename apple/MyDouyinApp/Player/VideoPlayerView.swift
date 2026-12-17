@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import MyDouyinKit
 import SwiftUI
+import WebKit
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -274,7 +275,9 @@ private struct VideoTimelineRow: View {
                     in: 0...max(engine.durationSec, 1),
                     onEditingChanged: { editing in
                         isScrubbing = editing
-                        if !editing {
+                        if editing {
+                            scrubTimeSec = engine.currentTimeSec
+                        } else {
                             engine.seek(to: scrubTimeSec)
                             onSeekCommitted()
                         }
@@ -296,7 +299,8 @@ private struct VideoTimelineRow: View {
                     .allowsHitTesting(false)
                 }
             }
-            .frame(height: 22)
+            .frame(height: 36)
+            .disabled(engine.session?.isLive == true || engine.durationSec <= 0)
 
             Text(MediaFormatting.duration(Int(engine.durationSec)))
                 .font(.caption.weight(.medium).monospacedDigit())
@@ -318,6 +322,10 @@ private struct VideoTimelineRow: View {
 public struct VideoPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    #if os(macOS)
+    @Environment(MacVideoScreen.self) private var screen
+    #endif
 
     public let session: CorePlaySession
     public let onClose: () -> Void
@@ -427,7 +435,12 @@ public struct VideoPlayerView: View {
         GeometryReader { geo in
             // Only iPad Landscape / macOS wide windows use a side pane; iPhone Landscape (height ~375-430pt)
             // always stays full-frame + modal sheet so the video is never crushed.
-            let isWideCanvas = VideoPlaybackEngine.isWideSplitCanvas(width: Double(geo.size.width), height: Double(geo.size.height))
+            #if os(macOS)
+            let expanded = screen.expanded
+            #else
+            let expanded = false
+            #endif
+            let isWideCanvas = !expanded && VideoPlaybackEngine.isWideSplitCanvas(width: Double(geo.size.width), height: Double(geo.size.height))
             let autoSplitForPortrait = isWideCanvas && isPortraitVideo && hasCatalogPanel && !isCenteredPureBlackPreference
             let showSidePane = isWideCanvas && hasCatalogPanel && (isPortraitVideo ? !isCenteredPureBlackPreference : showLandscapeSidePane)
             let videoPaneWidth = showSidePane ? max(320, geo.size.width - 360) : geo.size.width
@@ -436,15 +449,34 @@ public struct VideoPlayerView: View {
                 ZStack {
                     Color.theaterCanvas.ignoresSafeArea()
 
-                    NativeVideoSurface(
-                        player: engine.player,
-                        videoGravity: isFilledAspect ? .resizeAspectFill : .resizeAspect,
-                        pipCoordinator: pipCoordinator
-                    )
+                    Group {
+                        if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
+                            WebMVideoSurface(engine: engine, videoURL: url, sessionID: session.sessionId, fill: isFilledAspect)
+                                .id(session.sessionId)
+                                .allowsHitTesting(false)
+                        } else {
+                            NativeVideoSurface(
+                                player: engine.player,
+                                videoGravity: isFilledAspect ? .resizeAspectFill : .resizeAspect,
+                                pipCoordinator: pipCoordinator
+                            )
+                        }
+                    }
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        engine.togglePlayPause()
+                    .onTapGesture(count: 2, coordinateSpace: .local) { location in
+                        #if os(macOS)
+                        screen.toggle()
+                        #else
+                        let fraction = location.x / max(1, videoPaneWidth)
+                        if !session.isLive && fraction < 0.33 {
+                            engine.skip(by: -Double(store.preferences.seekStepSeconds))
+                        } else if !session.isLive && fraction > 0.67 {
+                            engine.skip(by: Double(store.preferences.seekStepSeconds))
+                        } else {
+                            engine.togglePlayPause()
+                        }
+                        #endif
                         hapticImpactTrigger += 1
                         revealHUDTemporarily()
                     }
@@ -506,6 +538,13 @@ public struct VideoPlayerView: View {
                                 .foregroundStyle(.white.opacity(0.82))
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: 360)
+                            if session.qualities.count > 1 {
+                                Button("切换画质") { showControlsSheet = true }.buttonStyle(.bordered)
+                            }
+                            if session.source == "youtube",
+                               let link = URL(string: "https://www.youtube.com/watch?v=" + session.id + "&t=" + String(Int(engine.currentTimeSec))) {
+                                Link("用 YouTube 继续播放", destination: link).foregroundStyle(.white)
+                            }
                             Button("重试") {
                                 let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
                                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
@@ -518,7 +557,7 @@ public struct VideoPlayerView: View {
                                         episodeId: activeEp?.id ?? "",
                                         routeId: activeRoute,
                                         quality: activeQuality,
-                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
+                                        resumeAtSec: resumeSec
                                     )
                                 }
                             }
@@ -526,13 +565,13 @@ public struct VideoPlayerView: View {
                         }
                         .padding(24)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    } else if engine.isBuffering {
+                    } else if engine.isBuffering || engine.waitingForVideo {
                         ProgressView()
                             .controlSize(.large)
                             .tint(.white)
                     }
 
-                    if showHUD {
+                    if showHUD || engine.errorMessage != nil {
                         hudOverlay(
                             paneWidth: videoPaneWidth,
                             isWideCanvas: isWideCanvas,
@@ -566,6 +605,13 @@ public struct VideoPlayerView: View {
             }
         }
         .background(Color.theaterCanvas)
+        .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
+        .onChange(of: engine.errorMessage) { _, error in
+            if error != nil { Task { await store.recoverWebMIfNeeded(session) } }
+        }
+        .onChange(of: engine.isPlaying) { _, playing in
+            if playing { scheduleHUDAutoHide() } else { showHUD = true }
+        }
         .preferredColorScheme(.dark)
         .sensoryFeedback(.selection, trigger: hapticSelectionTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: hapticImpactTrigger)
@@ -657,6 +703,9 @@ public struct VideoPlayerView: View {
             return .handled
         }
         .onKeyPress(.escape) {
+            #if os(macOS)
+            if screen.expanded { screen.toggle(); return .handled }
+            #endif
             if showCatalogSheet {
                 showCatalogSheet = false
             } else if showLandscapeSidePane {
@@ -714,6 +763,7 @@ public struct VideoPlayerView: View {
                 let dy = value.translation.height
                 if activeGesture == .none {
                     if abs(dx) > abs(dy) * 1.15 {
+                        guard !session.isLive, engine.durationSec > 0 else { return }
                         activeGesture = .seek
                         gestureStartTime = engine.currentTimeSec
                         gesturePreviewTime = engine.currentTimeSec
@@ -887,6 +937,41 @@ public struct VideoPlayerView: View {
 
     // MARK: - HUD Overlay
 
+    private func skipButton(forward: Bool) -> some View {
+        let step = store.preferences.seekStepSeconds
+        return Button {
+            engine.skip(by: Double(forward ? step : -step))
+            revealHUDTemporarily()
+        } label: {
+            Image(systemName: forward ? "goforward" : "gobackward")
+                .font(.system(size: 32, weight: .medium))
+                .overlay(Text("\(step)").font(.caption2.bold()).offset(y: 2))
+                .frame(width: 52, height: 52)
+                .background(.black.opacity(0.45), in: Circle())
+        }
+        .accessibilityLabel(forward ? "快进 \(step) 秒" : "快退 \(step) 秒")
+    }
+
+    private var transportControls: some View {
+        HStack(spacing: 28) {
+            if !session.isLive { skipButton(forward: false) }
+            Button {
+                engine.togglePlayPause()
+                hapticImpactTrigger += 1
+                revealHUDTemporarily()
+            } label: {
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.largeTitle.weight(.semibold))
+                    .frame(width: 72, height: 72)
+                    .background(.black.opacity(0.55), in: Circle())
+            }
+            .accessibilityLabel(engine.isPlaying ? "暂停" : "播放")
+            if !session.isLive { skipButton(forward: true) }
+        }
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+    }
+
     private func hudOverlay(
         paneWidth: CGFloat,
         isWideCanvas: Bool,
@@ -931,15 +1016,6 @@ public struct VideoPlayerView: View {
 
                 Spacer(minLength: 4)
 
-                if !isCompactWidth, let activeQuality = session.qualities.first(where: \.active), !activeQuality.label.isEmpty {
-                    Text(activeQuality.label)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.badgeTechBlue)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.badgeTechBlue.opacity(0.18), in: Capsule())
-                }
-
                 if hasCatalogPanel {
                     Button {
                         toggleSidePane(isWideCanvas: isWideCanvas)
@@ -975,7 +1051,7 @@ public struct VideoPlayerView: View {
                 }
 
                 #if os(iOS)
-                if pipCoordinator.isSupported {
+                if session.streamType != "webm-vp9" && pipCoordinator.isSupported {
                     Button {
                         pipCoordinator.togglePiP()
                     } label: {
@@ -1002,6 +1078,7 @@ public struct VideoPlayerView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(isFloatingOnTop ? "取消窗口置顶" : "悬浮置顶小窗")
                 .help("悬浮置顶小窗 (⌥⌘F)")
+                .disabled(screen.expanded)
                 #endif
 
                 Button {
@@ -1017,8 +1094,8 @@ public struct VideoPlayerView: View {
                 .accessibilityLabel("播放设置")
             }
             .padding(.horizontal, isCompactWidth ? 14 : 22)
-            .padding(.top, 16)
-            .padding(.bottom, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
             .background(
                 LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom)
             )
@@ -1050,20 +1127,6 @@ public struct VideoPlayerView: View {
                         .accessibilityLabel("上一集")
                     }
 
-                    Button {
-                        engine.togglePlayPause()
-                        hapticImpactTrigger += 1
-                        revealHUDTemporarily()
-                    } label: {
-                        Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(engine.isPlaying ? "暂停播放" : "继续播放")
-
                     if hasMultipleEpisodes {
                         Button {
                             stepEpisode(1)
@@ -1078,32 +1141,15 @@ public struct VideoPlayerView: View {
                         .accessibilityLabel("下一集")
                     }
 
-                    if !hasMultipleEpisodes || !isCompactWidth {
-                        Button {
-                            engine.skip(by: -Double(store.preferences.seekStepSeconds))
-                            revealHUDTemporarily()
+                    if !session.qualities.isEmpty {
+                        Menu {
+                            qualityChoices
                         } label: {
-                            Image(systemName: "gobackward.10")
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                            Text(session.qualities.first(where: \.active)?.label ?? "画质")
+                                .font(.caption.bold()).lineLimit(1).frame(minHeight: 44)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("后退 \(store.preferences.seekStepSeconds) 秒")
-
-                        Button {
-                            engine.skip(by: Double(store.preferences.seekStepSeconds))
-                            revealHUDTemporarily()
-                        } label: {
-                            Image(systemName: "goforward.10")
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("前进 \(store.preferences.seekStepSeconds) 秒")
+                        .accessibilityLabel("切换画质")
                     }
-
                     Spacer(minLength: 4)
 
                     if !isCompactWidth {
@@ -1141,22 +1187,31 @@ public struct VideoPlayerView: View {
                         isFilledAspect.toggle()
                         hapticSelectionTrigger += 1
                     } label: {
-                        Image(systemName: isFilledAspect ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        Image(systemName: isFilledAspect ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.white.opacity(0.14), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isFilledAspect ? "适应屏幕比例" : "填满画面")
+                    .accessibilityLabel(isFilledAspect ? "适应窗口" : "填充画面")
+                    .help(isFilledAspect ? "适应窗口" : "填充画面")
+                    #if os(macOS)
+                    MacVideoScreenButton()
+                    #endif
                 }
             }
             .padding(.horizontal, isCompactWidth ? 14 : 22)
-            .padding(.bottom, 18)
-            .padding(.top, 24)
+            .padding(.bottom, 8)
+            .padding(.top, 12)
             .background(
                 LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
             )
+        }
+        .overlay {
+            if engine.errorMessage == nil && !engine.isBuffering && !engine.waitingForVideo && activeGesture == .none {
+                transportControls
+            }
         }
     }
 
@@ -1450,37 +1505,42 @@ public struct VideoPlayerView: View {
 
     // MARK: - Options Sheet
 
+    private var qualityChoices: some View {
+        ForEach(session.qualities) { q in
+            Button {
+                showControlsSheet = false
+                guard !q.active else { return }
+                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
+                let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
+                let resumeSec = Int(engine.currentTimeSec)
+                Task {
+                    await store.playVideo(
+                        card: session.asCard,
+                        episodeIndex: session.currentEpisodeIndex,
+                        episodeId: activeEp?.id ?? "",
+                        routeId: activeRoute,
+                        quality: q.id,
+                        audioTrack: activeAudio,
+                        resumeAtSec: resumeSec
+                    )
+                }
+            } label: {
+                HStack {
+                    Text(q.label)
+                    Spacer()
+                    if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                }
+            }
+        }
+    }
+
     private var playerOptionsSheet: some View {
         NavigationStack {
             Form {
                 if !session.qualities.isEmpty {
-                    Section("画质清晰度") {
-                        ForEach(session.qualities) { q in
-                            Button {
-                                showControlsSheet = false
-                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
-                                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
-                                let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
-                                let resumeSec = Int(engine.currentTimeSec)
-                                Task {
-                                    await store.playVideo(
-                                        card: session.asCard,
-                                        episodeIndex: session.currentEpisodeIndex,
-                                        episodeId: activeEp?.id ?? "",
-                                        routeId: activeRoute,
-                                        quality: q.id,
-                                        audioTrack: activeAudio,
-                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
-                                    )
-                                }
-                            } label: {
-                                HStack {
-                                    Text(q.label)
-                                    Spacer()
-                                    if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                                }
-                            }
-                        }
+                    Section("画质") {
+                        qualityChoices
                     }
                 }
 
@@ -1501,7 +1561,7 @@ public struct VideoPlayerView: View {
                                         routeId: activeRoute,
                                         quality: activeQuality,
                                         audioTrack: track.id,
-                                        resumeAtSec: resumeSec > 0 ? resumeSec : nil
+                                        resumeAtSec: resumeSec
                                     )
                                 }
                             } label: {
@@ -1614,7 +1674,7 @@ public struct VideoPlayerView: View {
         hudHideTask?.cancel()
         hudHideTask = Task {
             try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled, engine.isPlaying, !isScrubbing else { return }
+            guard !Task.isCancelled, engine.isPlaying, !isScrubbing, !voiceOver, engine.errorMessage == nil else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
         }
     }
@@ -1628,5 +1688,104 @@ public struct VideoPlayerView: View {
             }
         }
     }
+    #endif
+}
+
+// Only local media is loaded. AVPlayer supplies the audio clock, transport,
+// rate and seeking. Hold audio until the corresponding VP9 frame is ready.
+#if os(iOS)
+typealias PlatformWebMView = UIViewRepresentable
+#else
+typealias PlatformWebMView = NSViewRepresentable
+#endif
+struct WebMVideoSurface: PlatformWebMView {
+    let engine: VideoPlaybackEngine
+    let videoURL: URL
+    let sessionID: String
+    let fill: Bool
+
+    @MainActor final class Coordinator {
+        var clock: Task<Void, Never>?
+        var fill = false
+
+        func make(_ parent: WebMVideoSurface) -> WKWebView {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            config.mediaTypesRequiringUserActionForPlayback = []
+            #if os(iOS)
+            config.allowsInlineMediaPlayback = true
+            #endif
+            let view = WKWebView(frame: .zero, configuration: config)
+            #if os(iOS)
+            view.isOpaque = false
+            view.scrollView.isScrollEnabled = false
+            #endif
+            fill = parent.fill
+            let url = parent.videoURL
+            let engine = parent.engine
+            let id = parent.sessionID
+            guard url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1",
+                  let encoded = try? JSONEncoder().encode(url.absoluteString) else {
+                engine.webVideoState(sessionID: id, ready: false, failed: true)
+                return view
+            }
+            view.loadHTMLString("""
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <style>body{margin:0;background:black}video{width:100%;height:100%;object-fit:contain}</style>
+                <video muted playsinline preload="auto"></video>
+                <script>
+                const v=document.querySelector('video');
+                v.muted=true;
+                v.src=\(String(decoding: encoded, as: UTF8.self));
+                let failed=false;
+                v.play().catch(e=>{if(e.name!='AbortError')failed=true});
+                window.syncFrame=(t,rate,fill)=>{
+                  if(v.error || failed) return -1;
+                  v.style.objectFit=fill?'cover':'contain';
+                  if(v.readyState<1 || v.seeking) return 0;
+                  let delta=t-v.currentTime;
+                  if(Math.abs(delta)>0.45){v.currentTime=t;return 0;}
+                  if(v.readyState<2){if(v.paused && !v.ended) v.play().catch(()=>{});return 0;}
+                  if(rate<=0){v.pause();return 1;}
+                  v.playbackRate=Math.max(.25,rate+Math.max(-.08,Math.min(.08,delta*.6)));
+                  if(v.paused && !v.ended) v.play().catch(e=>{if(e.name!='AbortError')failed=true});
+                  return 1;
+                };
+                </script>
+                """, baseURL: url.deletingLastPathComponent())
+            clock = Task { @MainActor [weak view, weak self] in
+                var waiting = 0
+                while !Task.isCancelled, let view, let self, engine.session?.sessionId == id {
+                    let t = engine.player.currentTime().seconds
+                    let rate = engine.player.timeControlStatus == .playing ? engine.player.rate : 0
+                    let result = try? await view.evaluateJavaScript(
+                        "window.syncFrame?.(\(t.isFinite ? t : 0),\(rate),\(self.fill))") as? Int
+                    guard !Task.isCancelled else { break }
+                    waiting = result == 1 ? 0 : waiting + 1
+                    let failed = result == -1 || waiting > 160
+                    engine.webVideoState(sessionID: id, ready: result == 1, failed: failed)
+                    if failed { break }
+                    try? await Task.sleep(for: .milliseconds(125))
+                }
+            }
+            return view
+        }
+
+        func stop(_ view: WKWebView) {
+            clock?.cancel()
+            view.stopLoading()
+            view.loadHTMLString("", baseURL: nil)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    #if os(iOS)
+    func makeUIView(context: Context) -> WKWebView { context.coordinator.make(self) }
+    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.fill = fill }
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
+    #else
+    func makeNSView(context: Context) -> WKWebView { context.coordinator.make(self) }
+    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.fill = fill }
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
     #endif
 }

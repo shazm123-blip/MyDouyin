@@ -115,6 +115,7 @@ public struct MediaCardView: View {
                 AsyncCoverImage(
                     url: card.cover,
                     source: card.source,
+                    mediaID: card.id,
                     maxPixels: ratio >= 1.3 ? 640 : 480,
                     alignment: .top
                 )
