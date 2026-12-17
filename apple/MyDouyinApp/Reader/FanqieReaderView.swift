@@ -384,6 +384,7 @@ public struct FanqieReaderView: View {
                 }
                 .buttonStyle(.bordered)
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title)
