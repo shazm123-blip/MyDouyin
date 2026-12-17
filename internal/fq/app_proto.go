@@ -33,7 +33,7 @@ const (
 	appName         = "novelapp"
 	appDevicePlat   = "android"
 	appAPIHost      = "api5-normal-sinfonlinea.fqnovel.com"
-	appRegisterHost = "log5-applog-lq.fqnovel.com"
+	appRegisterHost = "log-lq.snssdk.com"
 	appRegisterPath = "/service/2/device_register/"
 
 	// registerContentKeyStatic wraps the key-exchange payload; from the app's

@@ -231,6 +231,51 @@ struct CoreContractTests {
         #expect(verifyResp.auth?.canSms == true)
         #expect(try #require(ContractMockURLProtocol.last).request.url?.path == "/api/v1/auth/fanqie/sms/verify")
     }
+
+    @Test("Resuming during Fanqie audio lookup waits for the official stream")
+    @MainActor
+    func fanqieResumeDuringLookup() throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        engine.start(paragraphs: ["第一段", "第二段"], fromParagraph: 1, settings: ReaderSettings(),
+                     client: client, bookId: "1", itemId: "2")
+        // Stay on the main actor so the chapter request cannot finish yet.
+        engine.pause()
+        engine.resume()
+        #expect(engine.activeEngineLabel == "番茄官方 AI 朗读")
+        #expect(engine.fallbackNotice == nil)
+        #expect(engine.currentParagraphIndex == 1)
+        #expect(engine.isSpeaking && !engine.isPaused)
+    }
+
+    @Test("An official audio error while paused must not advance the chapter")
+    @MainActor
+    func fanqiePausedFallback() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respond(status: 502, body: Data())
+        let engine = DualEngineTTS()
+        defer {
+            engine.stop()
+            ContractMockURLProtocol.reset()
+        }
+        // Speaking would skip the blank paragraph, so movement reveals a premature fallback.
+        engine.start(paragraphs: ["第一段", " ", "第三段"], fromParagraph: 1, settings: ReaderSettings(),
+                     client: client, bookId: "1", itemId: "2")
+        engine.pause()
+        for _ in 0..<100 {
+            if engine.fallbackNotice != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(engine.fallbackNotice != nil)
+        #expect(engine.activeEngineLabel.contains("Apple"))
+        #expect(engine.isSpeaking && engine.isPaused)
+        #expect(engine.currentParagraphIndex == 1)
+    }
 }
 
 private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {

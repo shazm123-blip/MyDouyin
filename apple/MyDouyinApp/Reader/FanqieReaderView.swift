@@ -198,6 +198,9 @@ public struct FanqieReaderView: View {
                 }
             }
         }
+        .onChange(of: store.ttsEngine.fallbackNotice) { _, notice in
+            if let notice, settings.ttsEngine == .fanqieOfficial { store.showToast(notice) }
+        }
         .onChange(of: showHUD) { _, visible in if visible { showTip = false } }
         .onChange(of: systemScheme) { _, _ in repaginate(for: containerSize) }
         .onChange(of: scale) { _, _ in repaginate(for: containerSize) }

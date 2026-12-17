@@ -109,6 +109,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     public func resume() {
         guard isSpeaking, isPaused else { return }
         isPaused = false
+        // The pending chapter request starts playback when it returns. Starting
+        // a paragraph here would run system speech alongside the official audio.
+        if settings.ttsEngine == .fanqieOfficial, cleanupBox.networkTask != nil { return }
         if synthesizer.isPaused {
             synthesizer.continueSpeaking()
         } else if let audioPlayer {
@@ -172,12 +175,13 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     private func startOfficialChapterAudio(client: CoreClient, bookId: String, itemId: String, toneId: Int64) {
         cleanupBox.networkTask?.cancel()
         cleanupBox.networkTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             do {
                 let play: CoreFanqieAudioPlay
                 do {
                     play = try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: toneId)
                 } catch CoreClientError.server(let status, _) where status == 404 && toneId != 0 {
+                    try Task.checkCancellation()
                     // Saved global tone may not exist on this book; retry once with book default tone.
                     play = try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: 0)
                 }
@@ -187,6 +191,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                     }
                     return
                 }
+                self.cleanupBox.networkTask = nil
                 if !play.sessionId.isEmpty {
                     self.cleanupBox.activeOfficialSessionId = play.sessionId
                 }
@@ -252,6 +257,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     }
 
     private func fallbackFromOfficial(_ notice: String) {
+        cleanupBox.networkTask = nil
         teardownStreamPlayer()
         if let sid = cleanupBox.activeOfficialSessionId, let client = cleanupBox.activeClient {
             cleanupBox.activeOfficialSessionId = nil
@@ -259,7 +265,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
         fallbackNotice = notice
         activeEngineLabel = "Apple 离线语音（自动回落）"
-        speakCurrentParagraph()
+        if !isPaused { speakCurrentParagraph() }
     }
 
     private func speakCurrentParagraph() {
