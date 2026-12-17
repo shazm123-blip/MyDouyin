@@ -723,12 +723,10 @@ EOF
 cat >"$mob_repo/scripts/build-android-tv.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-api22=0
 ver=""
 rel_dir=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --api22) api22=1 ;;
     --skip-core) ;;
     --version) ver=$2; shift ;;
     --release-dir) rel_dir=$2; shift ;;
@@ -737,12 +735,8 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-pfx="mydouyin-tv"
-[[ $api22 -eq 1 ]] && pfx="mydouyin-tv-api22"
 mkdir -p "$rel_dir/android-tv"
-for abi in arm64-v8a armeabi-v7a universal; do
-  printf 'mock-%s-%s-%s\n' "$pfx" "$ver" "$abi" >"$rel_dir/android-tv/${pfx}-${ver}-${abi}.apk"
-done
+printf 'mock-tv-%s\n' "$ver" >"$rel_dir/android-tv/mydouyin-tv-$ver-universal.apk"
 EOF
 cat >"$mob_repo/scripts/build-ios-ipa.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -789,7 +783,8 @@ EOF
 mob_capture="$tmp/mob-r2-capture"
 mob_out="$tmp/mob-out"
 mob_log="$tmp/mob-pub.log"
-mkdir -p "$mob_capture"
+mkdir -p "$mob_capture" "$mob_out/android-tv"
+printf 'stale split' >"$mob_out/android-tv/mydouyin-tv-0.4.0-arm64-v8a.apk"
 : >"$mob_log"
 
 PATH="$mob_gh_bin:$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" \
@@ -813,12 +808,7 @@ assert manifest["version"] == "0.4.0", manifest
 assert manifest["notes"] == "- Decoupled mobile release track\n- Added unsigned iOS IPA build", manifest["notes"]
 
 want_assets = {
-    "mydouyin-tv-0.4.0-arm64-v8a.apk",
-    "mydouyin-tv-0.4.0-armeabi-v7a.apk",
     "mydouyin-tv-0.4.0-universal.apk",
-    "mydouyin-tv-api22-0.4.0-arm64-v8a.apk",
-    "mydouyin-tv-api22-0.4.0-armeabi-v7a.apk",
-    "mydouyin-tv-api22-0.4.0-universal.apk",
     "mydouyin-ios-0.4.0-unsigned.ipa",
 }
 assert set(manifest["assets"].keys()) == want_assets, manifest["assets"]
@@ -829,7 +819,7 @@ for name, info in manifest["assets"].items():
 
 imm = [l for l in lines if "immutable" in l]
 mut = [l for l in lines if "no-cache" in l]
-assert len(imm) == 7, imm
+assert len(imm) == 2, imm
 assert len(mut) == 2, mut
 imm_ts = [float(l.split()[0]) for l in imm]
 mut_ts = [float(l.split()[0]) for l in mut]
@@ -883,10 +873,9 @@ m = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 sums = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 assert m["version"] == "0.4.1", m
 assert "mydouyin-ios-0.4.1-unsigned.ipa" in m["assets"], m["assets"]
-assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in m["assets"], m["assets"]
-assert "mydouyin-tv-api22-0.4.0-universal.apk" in m["assets"], m["assets"]
+assert "mydouyin-tv-0.4.0-universal.apk" in m["assets"], m["assets"]
 assert "mydouyin-ios-0.4.0-unsigned.ipa" not in m["assets"], m["assets"]
-assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in sums and "mydouyin-ios-0.4.1-unsigned.ipa" in sums, sums
+assert "mydouyin-tv-0.4.0-universal.apk" in sums and "mydouyin-ios-0.4.1-unsigned.ipa" in sums, sums
 PY
 
 echo "PASS: test-build-release.sh"

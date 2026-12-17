@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mobile (Android + iOS unsigned .ipa) release wrapper.
-# Builds Android TV/phone APKs (standard + API 22) and iOS unsigned .ipa,
+# Builds one universal ARM Android TV APK and iOS unsigned .ipa,
 # generates mobile-latest.json and track SHA256SUMS, uploads immutable assets
 # before mutable manifests to R2 (merging SHA256SUMS cleanly without wiping
 # Desktop hashes), prunes old mobile R2 objects, and publishes GitHub releases
@@ -148,17 +148,13 @@ prune_script="$script_dir/prune-r2.go"
 printf '==> Mobile release %s (version %s)\n' "$tag" "$version"
 
 if [[ $only != "ios" ]]; then
-  echo "==> Building Android standard APKs"
+  echo "==> Building universal Android TV APK"
   android_args=()
   [[ $skip_core -eq 1 ]] && android_args+=(--skip-core)
   android_args+=(--version "$version" --release-dir "$stage_dir" release)
   "$android_script" "${android_args[@]}"
 
-  echo "==> Building Android API 22 legacy APKs"
-  android_api22_args=(--api22)
-  [[ $skip_core -eq 1 ]] && android_api22_args+=(--skip-core)
-  android_api22_args+=(--version "$version" --release-dir "$stage_dir" release)
-  "$android_script" "${android_api22_args[@]}"
+  [[ -s "$stage_dir/android-tv/mydouyin-tv-$version-universal.apk" ]] || die "missing universal TV APK"
 fi
 
 if [[ $only != "android" ]]; then
@@ -171,6 +167,12 @@ fi
 asset_files=()
 while IFS= read -r -d '' f; do
   base=$(basename "$f")
+  # Reused staging directories can contain old split APKs and other versions.
+  if [[ $base == *.apk ]]; then
+    [[ $only != ios && $base == "mydouyin-tv-$version-universal.apk" ]] || continue
+  elif [[ $only == android ]]; then
+    continue
+  fi
   dup=0
   for seen in ${asset_files[@]+"${asset_files[@]}"}; do
     if [[ $(basename "$seen") == "$base" ]]; then
@@ -429,8 +431,8 @@ desktop_url = f"https://github.com/{gh_repo}/releases/latest"
 
 header = (
     "> [!TIP]\n"
-    f"> **选包速查**：Android 手机 / 平板 / TV 不确定位数请直接下载 `mydouyin-tv-{ver}-universal.apk`（Android 6.0+）；"
-    f"确认架构可选更小的 `arm64-v8a`（64 位）或 `armeabi-v7a`（32 位）；Android 5.1 老电视选 `api22`；iOS 侧载选 `mydouyin-ios-{ver}-unsigned.ipa`。\n"
+    f"> **选包速查**：Android TV 9+ 的 ARM 32 位和 64 位设备统一下载 `mydouyin-tv-{ver}-universal.apk`。"
+    f"iOS 侧载选 `mydouyin-ios-{ver}-unsigned.ipa`。\n"
     f"> 找 **macOS / Windows / Linux 桌面端**？**[点此前往桌面端最新版]({desktop_url})** · [官网全平台加速下载](https://mydouyin.pages.dev/#install)\n\n"
 )
 body = (m.get("notes") or "").strip() or f"MyDouyin Mobile v{ver}"

@@ -8,7 +8,7 @@
 
 ### 1. 平台与硬性约束
 - **保留平台**：
-  - **Android TV**：`arm64-v8a`，**Android 9+（API 28+）**，重点调优 **Sony BRAVIA 7（Google TV / Android 12+，Mini LED）+ 索尼音响（HDMI eARC）**。
+  - **Android TV**：`arm64-v8a` 和 `armeabi-v7a`，**Android 9+（API 28+）**，重点调优 **Sony BRAVIA 7（Google TV / Android 12+，Mini LED）+ 索尼音响（HDMI eARC）**。
   - **macOS**：**仅 Apple Silicon（`arm64`）**，**macOS 15+（Sequoia）**，纯原生 SwiftUI。
   - **iOS / iPadOS**：`arm64`，**iOS / iPadOS 18+**，纯原生 SwiftUI（含 iPad 深度适配）。
 - **硬性排除**：
@@ -41,7 +41,7 @@ MyDouyin/
 ├── internal/                  # 保留上游纯 Go 协议客户端与 core（最小侵入扩展）
 ├── cmd/
 │   ├── ioscore/               # 扩展为 darwin arm64 统一 C-archive（iOS + iPadOS + macOS）
-│   └── tvcore/                # Android TV JNI libmydouyin_core.so（arm64-v8a）
+│   └── tvcore/                # Android TV JNI libmydouyin_core.so（arm64-v8a 与 armeabi-v7a）
 ├── engineering/
 │   ├── native-rebuild-plan.md # 本总规划（跟踪各阶段进度）
 │   └── design-system/
@@ -56,7 +56,7 @@ MyDouyin/
 └── scripts/
     ├── build-apple-core.sh    # 仅编 ios-arm64 / ios-arm64-simulator / macos-arm64
     ├── build-ios-ipa.sh       # 免费签 / SideStore / AltStore 专用 .ipa 打包脚本
-    └── build-android-tv.sh    # 去 api22，主力快编 arm64-v8a
+    └── build-android-tv.sh    # ARM 32 位和 64 位统一打包
 ```
 
 ### 2. Go 内核改造要点
@@ -109,7 +109,7 @@ MyDouyin/
 
 ### 1. 瘦身与清理（`tv/android`）
 - 删除全部手机触屏 UI（`ui/phone/*`、`CompactTouchChrome.kt`、`TouchPlayback.kt` 等）、阅读器代码、`AudioPlaybackService.kt`、`WebLoginDialog.kt` 及所有 `WebView` 引用。
-- 删除 `build.gradle.kts` 的 `api22` 分支，升至 `minSdk = 28`，默认快速构建 `arm64-v8a`。
+- 删除 `build.gradle.kts` 的 `api22` 分支，升至 `minSdk = 28`，默认生成 ARM 双架构通用 APK。
 - 精简 `ModeGroups.kt`，左侧导航直接平铺 聚合首页 + 5 平台 + 搜索 + 片库 + 设置。
 
 ### 2. 索尼 BRAVIA 7 + 索尼音响（HDMI eARC）音画引擎

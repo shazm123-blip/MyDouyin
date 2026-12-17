@@ -4,6 +4,7 @@
 # exporting the three CoreBridge JNI functions, and copy them into
 # tv/android/app/src/main/jniLibs/<abi>/.
 #
+# Default: build both ARM libraries. --abi is for isolated native diagnostics.
 # Usage:
 #   ./scripts/build-android-tv-core.sh [--abi arm64-v8a|armeabi-v7a]... [--out DIR] [--no-copy]
 #
@@ -27,7 +28,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
-[[ ${#ABIS[@]} -gt 0 ]] || ABIS=(arm64-v8a)
+[[ ${#ABIS[@]} -gt 0 ]] || ABIS=(arm64-v8a armeabi-v7a)
 
 GO="${GO:-$(command -v go || true)}"
 [[ -n "$GO" ]] || GO="$HOME/.local/bin/go"

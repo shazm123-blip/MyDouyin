@@ -1,6 +1,6 @@
 # MyDouyin Android TV · 影院级 Design System 与交互规范
 
-> **目标设备**：Android TV 9+（API 28+，`arm64-v8a`），重点面向 **Sony BRAVIA 7（Google TV / Android 12+，4K Mini LED，Dolby Vision / HDR10）+ 索尼音响（HDMI eARC，Dolby Atmos / DTS:X）**。\
+> **目标设备**：Android TV 9+（API 28+，`arm64-v8a` 和 `armeabi-v7a`），重点面向 **Sony BRAVIA 7（Google TV / Android 12+，4K Mini LED，Dolby Vision / HDR10）+ 索尼音响（HDMI eARC，Dolby Atmos / DTS:X）**。\
 > **视觉标杆**：Apple TV / Infuse 级深色影院风。\
 > **技术红线**：纯原生 Kotlin + Jetpack Compose for TV（`androidx.tv:tv-material`）+ Media3 ExoPlayer，**0 WebView**，极致低内存、低 GPU 功耗与 60/120Hz 零掉帧。
 
@@ -308,7 +308,7 @@
 
 在完成 Phase 1B 代码改造后，使用局域网 `adb connect` 实机部署到索尼 7 系电视，逐项通过以下量化指标后方算验收完成：
 
-1. **包体与纯度**：APK 仅含 `arm64-v8a`，`minSdk = 28`，全局 `grep` 确认 **0 `android.webkit.WebView`**、0 手机触屏代码、0 阅读器代码。
+1. **包体与纯度**：单个 APK 同时包含 `arm64-v8a` 和 `armeabi-v7a`，`minSdk = 28`，全局 `grep` 确认 **0 `android.webkit.WebView`**、0 手机触屏代码、0 阅读器代码。
 2. **HDMI eARC 源码透传实测**：在 TVBox 播放 Dolby Atmos（E-AC-3 JOC / TrueHD）与 DTS:X 测试片源，通过索尼音响面板与 `adb shell dumpsys media.audio_flinger` 确认输出为 **DIRECT / OFFLOAD 比特流直通**（非 2.0 PCM）；切换 1.5x 倍速优雅回落 PCM，切回 1.0x 自动恢复透传。
 3. **索尼 7 系画质与帧率实测**：播放 4K Dolby Vision / HDR10 23.976fps 片源，电视右上角点亮杜比视界/HDR 标识，`SurfaceView` 无灰边；红果纯黑居中模式暗场无 Mini LED 光晕。
 4. **内存与流畅度实测**：

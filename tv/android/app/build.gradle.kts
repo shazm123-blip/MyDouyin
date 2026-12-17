@@ -12,7 +12,8 @@ val keystore = Properties().apply {
     rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
-// Pure Android TV build: Android 9+ (API 28+), arm64-v8a, 0 WebView.
+// Pure Android TV build: Android 9+ (API 28+), one APK for both ARM ABIs, 0 WebView.
+val tvAbis = listOf("arm64-v8a", "armeabi-v7a")
 
 android {
     namespace = "dev.margbug.mydouyin.tv"
@@ -25,30 +26,16 @@ android {
         applicationId = "dev.margbug.mydouyin.tv"
         minSdk = 28
         targetSdk = 35
-        // The desktop app's version (mygo.json), so a release names both alike:
-        // 0.2.73 is versionCode 273 (major*10000 + minor*100 + patch).
-        val desktop = Regex("\"version\"\\s*:\\s*\"(\\d+)\\.(\\d+)\\.(\\d+)\"")
-            .find(rootProject.file("../../mygo.json").readText())
+        ndk { abiFilters.addAll(tvAbis) }
+        // Mobile releases can override the desktop version, never the ABI list.
+        val version = providers.gradleProperty("tvVersion").orNull
+            ?: Regex(""""version"\s*:\s*"([0-9.]+)"""")
+                .find(rootProject.file("../../mygo.json").readText())?.groupValues?.get(1)
             ?: error("no version in mygo.json")
-        val (major, minor, patch) = desktop.destructured
+        val (major, minor, patch) = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(version)?.destructured
+            ?: error("invalid TV version: $version")
         versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
         versionName = "$major.$minor.$patch-tv"
-    }
-
-    val abiSplits = (findProperty("tvAbis") as String?)
-        ?.split(',')
-        ?.map { it.trim() }
-        ?.filter { it.isNotEmpty() }
-        ?.takeIf { it.isNotEmpty() }
-        ?: listOf("arm64-v8a")
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include(*abiSplits.toTypedArray())
-            isUniversalApk = false
-        }
     }
 
     signingConfigs {
@@ -67,7 +54,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = if (providers.gradleProperty("tvLocalSigning").orNull == "1") {
+                signingConfigs.getByName("debug")
+            } else {
+                signingConfigs.findByName("release")
+            }
         }
     }
 
@@ -87,7 +78,7 @@ android {
 
     packaging {
         // Sideloaded TV APKs ship directly without Play App Bundles: Deflate-compressing the
-        // 16 KB-aligned Go core keeps the arm64-v8a APK compact while extracting cleanly on Android 9+.
+        // 16 KB-aligned Go core keeps the universal APK compact while extracting cleanly on Android 9+.
         jniLibs.useLegacyPackaging = true
         resources.excludes += setOf(
             "DebugProbesKt.bin",
@@ -104,6 +95,19 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 }
+
+// A direct Gradle build must not silently produce a single-ABI APK.
+val verifyTvCores by tasks.registering {
+    val libraries = tvAbis.map { file("src/main/jniLibs/$it/libmydouyin_core.so") }
+    inputs.files(libraries)
+    doLast {
+        libraries.forEach {
+            check(it.isFile && it.length() > 0) { "Missing $it. Run scripts/build-android-tv-core.sh" }
+        }
+    }
+}
+tasks.matching { it.name == "mergeDebugNativeLibs" || it.name == "mergeReleaseNativeLibs" }
+    .configureEach { dependsOn(verifyTvCores) }
 
 dependencies {
     val composeBom = "2026.09.00"
