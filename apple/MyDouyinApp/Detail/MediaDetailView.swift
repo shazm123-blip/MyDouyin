@@ -8,6 +8,9 @@ public struct MediaDetailView: View {
     public let card: CoreMediaCard
     public let onOpenRelated: (CoreMediaCard) -> Void
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var expanded = false
+    @State private var loadError: String?
     @State private var detail: CoreDetail?
     @State private var selectedRouteID: String = ""
     @State private var comments: [CoreComment] = []
@@ -32,6 +35,8 @@ public struct MediaDetailView: View {
 
     private var mode: AppleMode { card.appleMode ?? .bili }
 
+    private var wideVideo: Bool { mode == .bili || mode == .youtube }
+
     private var activeRoute: CoreRoute? {
         guard let routes = detail?.routes else { return nil }
         return routes.first(where: { $0.id == selectedRouteID }) ?? routes.first
@@ -53,10 +58,19 @@ public struct MediaDetailView: View {
                         Spacer()
                     }
                     .padding(.vertical, 40)
+                } else if let loadError {
+                    ContentUnavailableView {
+                        Label("详情加载失败", systemImage: "exclamationmark.circle")
+                    } description: { Text(loadError) } actions: {
+                        Button("重试") { Task { await loadDetail() } }
+                    }
                 } else if let det = detail {
                     // Tab switcher
                     Picker("", selection: $selectedTab) {
-                        ForEach(DetailTab.allCases) { tab in
+                        ForEach(DetailTab.allCases.filter {
+                            if $0 == .related && mode == .fanqie { return !det.related.isEmpty }
+                            return $0 != .episodes || !wideVideo || det.routes.contains { $0.episodes.count > 1 }
+                        }) { tab in
                             Text(tabLabel(tab, det: det)).tag(tab)
                         }
                     }
@@ -69,14 +83,21 @@ public struct MediaDetailView: View {
                     case .related:
                         relatedSection(det)
                     case .comments:
-                        commentsSection
+                        if mode == .fanqie {
+                            FanqieReviews(bookID: det.card.id)
+                        } else {
+                            commentsSection
+                        }
                     }
                 }
             }
-            .padding(24)
+            .padding(sizeClass == .compact ? 16 : 24)
         }
         .background(Color.appCanvasPrimary)
-        .navigationTitle(card.title)
+        .navigationTitle(sizeClass == .compact ? mode.displayName : card.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .sheet(isPresented: $showAlbumRuleSheet) {
             ximalayaAlbumRuleSheet
         }
@@ -90,53 +111,67 @@ public struct MediaDetailView: View {
         let detCard = detail?.card ?? card
         let isPortrait = mode == .hongguo || mode == .fanqie
 
-        HStack(alignment: .top, spacing: 24) {
-            AsyncCoverImage(url: detCard.cover, source: detCard.source, maxPixels: 680, alignment: .top)
-                .aspectRatio(isPortrait ? 2.0 / 3.0 : (mode == .ximalaya ? 1.0 : 16.0 / 9.0), contentMode: .fit)
-                .frame(width: isPortrait ? 156 : (mode == .ximalaya ? 172 : 288))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
+        let compact = sizeClass == .compact
+        let stacked = compact && wideVideo
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) :
+            AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 14 : 24))
+        VStack(alignment: .leading, spacing: 14) {
+            layout {
+                AsyncCoverImage(url: detCard.cover, source: detCard.source, mediaID: card.id, previous: card.cover, maxPixels: 1200, alignment: .center)
+                    .aspectRatio(isPortrait ? 2.0 / 3.0 : (mode == .ximalaya ? 1.0 : 16.0 / 9.0), contentMode: .fit)
+                    .frame(width: stacked ? nil : (compact ? 104 : (isPortrait ? 156 : (mode == .ximalaya ? 172 : 288))))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    ModeBadgePill(mode: mode)
-                    if !detCard.score.isEmpty {
-                        Label(detCard.score, systemImage: "star.fill")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ModeBadgePill(mode: mode)
+                        if !detCard.score.isEmpty {
+                            Label(detCard.score, systemImage: "star.fill")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.orange)
+                        }
+                        if let year = detail?.year, !year.isEmpty {
+                            Text(year).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let area = detail?.area, !area.isEmpty {
+                            Text(area).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    if let year = detail?.year, !year.isEmpty {
-                        Text(year).font(.caption).foregroundStyle(.secondary)
+
+                    Text(detCard.title)
+                        .font(.title2.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !detCard.author.isEmpty {
+                        Text(mode == .ximalaya ? "主播：\(detCard.author)" : (mode == .fanqie ? "作者：\(detCard.author)" : detCard.author))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    if let area = detail?.area, !area.isEmpty {
-                        Text(area).font(.caption).foregroundStyle(.secondary)
+
+                    if mode == .fanqie, let tags = detail?.tags, !tags.isEmpty {
+                        Text(tags.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                     }
+                    if !compact { actionRow(detCard: detCard) }
                 }
-
-                Text(detCard.title)
-                    .font(.title2.weight(.bold))
-
-                if !detCard.author.isEmpty {
-                    Text(mode == .ximalaya ? "主播：\(detCard.author)" : (mode == .fanqie ? "作者：\(detCard.author)" : detCard.author))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let desc = detail?.description, !desc.isEmpty {
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if compact { actionRow(detCard: detCard) }
+            if let desc = detail?.description, !desc.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(desc)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(4)
+                        .lineLimit(expanded ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if desc.count > 42 || desc.contains("\n") {
+                        Button(expanded ? "收起简介" : "展开简介") { expanded.toggle() }
+                            .font(.subheadline)
+                    }
                 }
-
-                // Primary & Platform-Specific Action Buttons
-                actionRow(detCard: detCard)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(20)
-        .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
+        .padding(compact ? 0 : 20)
+        .background(compact ? Color.clear : Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func actionRow(detCard: CoreMediaCard) -> some View {
@@ -147,110 +182,119 @@ public struct MediaDetailView: View {
         default: resumeIdx > 0 ? "继续播放 第 \(resumeIdx + 1) 集" : "立即播放"
         }
 
-        return HStack(spacing: 10) {
+        let layout = sizeClass == .compact ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             Button {
-                let targetEp = episodes.first(where: { $0.index == resumeIdx }) ?? episodes.first
+                let route = detail?.routes.first { $0.id == detail?.resumeRouteId } ?? detail?.routes.first
+                let targetEp = route?.episodes.first(where: { $0.index == resumeIdx }) ?? route?.episodes.first
                 Task {
                     await store.openCardForPlayback(
                         detCard,
                         episodeIndex: targetEp?.index ?? resumeIdx,
                         episodeId: targetEp?.id ?? "",
-                        routeId: selectedRouteID
+                        routeId: route?.id ?? ""
                     )
                 }
             } label: {
                 Label(primaryLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .frame(maxWidth: sizeClass == .compact ? .infinity : nil)
+                    .frame(minHeight: 32)
             }
             .buttonStyle(.borderedProminent)
             .clipShape(Capsule())
 
-            if let det = detail, det.canCollect {
-                Button {
-                    Task { await toggleCollect(det) }
-                } label: {
-                    let text = mode == .fanqie ? (det.collected ? "已在书架" : "加入书架") : (det.collected ? "已收藏" : "收藏")
-                    Label(text, systemImage: det.collected ? "star.fill" : "star")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
-            }
-
-            // Hongguo -> Direct jump to native Fanqie original novel reader!
-            if mode == .hongguo, let bookID = detCard.fanqieOriginalBookID {
-                Button {
-                    store.openFanqieOriginalNovel(bookId: bookID, title: detCard.title)
-                } label: {
-                    Label("阅读番茄原著", systemImage: "book.closed.fill")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .tint(.orange)
-                .clipShape(Capsule())
-            }
-
-            // Fanqie offline cache menu (50 / 100 / All chapters)
-            if mode == .fanqie && !episodes.isEmpty {
-                Menu {
-                    Button("缓存后 50 章") {
-                        Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: resumeIdx, count: 50) }
+            HStack(spacing: 10) {
+                if let det = detail, det.canCollect {
+                    Button {
+                        Task { await toggleCollect(det) }
+                    } label: {
+                        let text = mode == .fanqie ? (det.collected ? "已在书架" : "加入书架") : (det.collected ? "已收藏" : "收藏")
+                        Label(text, systemImage: det.collected ? "star.fill" : "star")
+                            .font(.subheadline.weight(.medium))
                     }
-                    Button("缓存后 100 章") {
-                        Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: resumeIdx, count: 100) }
-                    }
-                    Button("缓存全本（\(episodes.count) 章）") {
-                        Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: 0, count: nil) }
-                    }
-                } label: {
-                    Label("离线缓存", systemImage: "arrow.down.circle")
-                        .font(.subheadline.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .clipShape(Capsule())
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
-            }
 
-            // Bilibili single / multi-P download
-            if mode == .bili {
-                Button {
-                    if episodes.count <= 1 {
-                        let ep = episodes.first ?? CoreEpisode(index: 0, id: detCard.id, title: detCard.title)
-                        Task { await store.enqueueBiliDownload(card: detCard, episode: ep) }
-                    } else {
-                        isBatchDownloadMode.toggle()
-                        selectedDownloadIndices.removeAll()
+                // Hongguo -> Direct jump to native Fanqie original novel reader!
+                if mode == .hongguo, let bookID = detCard.fanqieOriginalBookID {
+                    Button {
+                        store.openFanqieOriginalNovel(bookId: bookID, title: detCard.title)
+                    } label: {
+                        Label("阅读番茄原著", systemImage: "book.closed.fill")
+                            .font(.subheadline.weight(.medium))
                     }
-                } label: {
-                    Label(isBatchDownloadMode ? "取消批量选择" : (episodes.count > 1 ? "批量下载" : "离线下载"), systemImage: "arrow.down.circle")
-                        .font(.subheadline.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                    .clipShape(Capsule())
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
-            }
 
-            // Ximalaya album-level skip intro/outro & playback speed
-            if mode == .ximalaya {
-                Button {
-                    showAlbumRuleSheet = true
-                } label: {
-                    Label("专辑跳过与倍速", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(.medium))
+                // Fanqie offline cache menu (50 / 100 / All chapters)
+                if mode == .fanqie && !episodes.isEmpty {
+                    Menu {
+                        Button("缓存后 50 章") {
+                            Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: resumeIdx, count: 50) }
+                        }
+                        Button("缓存后 100 章") {
+                            Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: resumeIdx, count: 100) }
+                        }
+                        Button("缓存全本（\(episodes.count) 章）") {
+                            Task { await store.cacheFanqieChapters(book: detCard, chapters: episodes, startIndex: 0, count: nil) }
+                        }
+                    } label: {
+                        Label("离线缓存", systemImage: "arrow.down.circle")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .clipShape(Capsule())
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
+
+                // Bilibili single / multi-P download
+                if mode == .bili {
+                    Button {
+                        if episodes.count <= 1 {
+                            let ep = episodes.first ?? CoreEpisode(index: 0, id: detCard.id, title: detCard.title)
+                            Task { await store.enqueueBiliDownload(card: detCard, episode: ep) }
+                        } else {
+                            isBatchDownloadMode.toggle()
+                            selectedDownloadIndices.removeAll()
+                        }
+                    } label: {
+                        Label(isBatchDownloadMode ? "取消批量选择" : (episodes.count > 1 ? "批量下载" : "离线下载"), systemImage: "arrow.down.circle")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .clipShape(Capsule())
+                }
+
+                // Ximalaya album-level skip intro/outro & playback speed
+                if mode == .ximalaya {
+                    Button {
+                        showAlbumRuleSheet = true
+                    } label: {
+                        Label("专辑跳过与倍速", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .clipShape(Capsule())
+                }
             }
+            .controlSize(.regular)
         }
     }
 
     @ViewBuilder
     private func episodesSection(_ det: CoreDetail) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if det.routes.count > 1 {
+            let routes = det.routes.filter { !wideVideo || $0.episodes.count > 1 }
+            if routes.count == 1, wideVideo, let route = routes.first, route.name.contains("合集") {
+                Text(route.name).font(.headline)
+            }
+            if routes.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(det.routes) { rt in
+                        ForEach(routes) { rt in
                             let active = rt.id == activeRoute?.id
                             Button {
                                 selectedRouteID = rt.id
@@ -293,7 +337,7 @@ public struct MediaDetailView: View {
                 .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            let minColWidth: CGFloat = mode == .fanqie ? 220 : 124
+            let minColWidth: CGFloat = mode == .fanqie || wideVideo ? 220 : 124
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minColWidth), spacing: 10)], spacing: 10) {
                 ForEach(episodes) { ep in
                     let isResume = ep.index == det.resumeEpisodeIndex
@@ -315,7 +359,7 @@ public struct MediaDetailView: View {
                             }
                             Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
                                 .font(.subheadline.weight(isResume ? .semibold : .regular))
-                                .lineLimit(1)
+                                .lineLimit(wideVideo ? 2 : 1)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 12)
@@ -455,33 +499,44 @@ public struct MediaDetailView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 360, minHeight: 280)
+        #endif
     }
 
     private func tabLabel(_ tab: DetailTab, det: CoreDetail) -> String {
         switch tab {
         case .episodes:
-            mode == .fanqie ? "目录 (\(episodes.count))" : "选集 (\(episodes.count))"
+            mode == .fanqie ? "目录 (\(episodes.count))" : (wideVideo && det.routes.contains { $0.name.contains("合集") } ? "合集" : "选集")
         case .related:
             mode == .hongguo ? "相关作品 (\(det.related.filter(\.isHongguoSameWork).count))" : "相关推荐"
         case .comments:
-            "评论"
+            mode == .fanqie ? "书评" : "评论"
         }
     }
 
     private func loadDetail() async {
         guard let client = store.client else { return }
+        loadError = nil
         isLoading = true
         defer { isLoading = false }
         do {
-            let det = try await client.detail(card: card)
+            var det = try await client.detail(card: card)
+            if det.card.cover.isEmpty { det.card.cover = card.cover }
             detail = det
             selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
-            if let page = try? await client.comments(mode: mode, id: det.card.id) {
+            if wideVideo && episodes.count <= 1 {
+                if let collection = det.routes.first(where: { $0.episodes.count > 1 }) {
+                    selectedRouteID = collection.id
+                } else {
+                    selectedTab = .related
+                }
+            }
+            if mode != .fanqie, let page = try? await client.comments(mode: mode, id: det.card.id) {
                 comments = page.items
             }
         } catch {
-            store.showToast(error.localizedDescription)
+            if !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 

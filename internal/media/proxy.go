@@ -55,6 +55,10 @@ var ErrSourceForbidden = errors.New("media: HTTP 403")
 // environment's proxy), as TikTok's goes through its proxy and nothing else
 // does; a stream with one always goes through the loopback proxy.
 type StreamOptions struct {
+	// Bound sequential reads of separate audio/video tracks on CDNs that
+	// reject large ranges. Zero preserves ordinary streaming.
+	RangeChunk      int64
+	MediaDuration   time.Duration
 	Headers         map[string]string
 	FallbackSources []string // backup upstream URLs tried in order during preflight on failure/403/410/5xx
 	DecryptKey      []byte   // optional 16-byte AES-128-CTR (cenc) key
@@ -114,6 +118,8 @@ const (
 )
 
 type proxyRoute struct {
+	rangeChunk    int64
+	mediaDuration time.Duration
 	playlist      http.HandlerFunc
 	addr          string // host:port the route's player reaches the proxy at
 	requests      atomic.Int32
@@ -1636,6 +1642,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 	route := &proxyRoute{
 		addr:          addr,
 		originSource:  source,
+		rangeChunk:    opts.RangeChunk,
+		mediaDuration: opts.MediaDuration,
 		source:        source,
 		sourceHost:    sourceHost,
 		sourcePrivate: sourcePrivate,
@@ -1835,7 +1843,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			// Native live playback sniffs this response and keeps reading it
 			// after detecting TS or FLV. A one-byte range prevents both.
 			if !candWantManifest {
-				if vod && opts.preloadHead {
+				if vod && (opts.preloadHead || opts.RangeChunk > 0) {
 					req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", vodHeadCacheSize-1))
 				} else if vod {
 					req.Header.Set("Range", "bytes=0-")
@@ -1916,6 +1924,12 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			}
 		}
 		ct := resp.Header.Get("Content-Type")
+		if opts.RangeChunk > 0 && strings.HasPrefix(ct, "video/webm") {
+			ext = ".webm"
+		}
+		if opts.RangeChunk > 0 && strings.HasPrefix(ct, "audio/mp4") {
+			ext = ".m4a"
+		}
 		if route.flv != nil {
 			// newFLVPlan has the body.
 		} else if isDASHManifestResponse(resp.Request.URL.String(), ct) {
@@ -3084,6 +3098,24 @@ func (p *streamProxy) serveVODCached(
 		}
 
 		holeEnd := route.vodCache.nextHoleEnd(pos, end)
+		if route.rangeChunk > 0 {
+			holeEnd = min(holeEnd, pos+route.rangeChunk-1)
+			// WebKit otherwise reads an entire large VOD immediately. Let a
+			// seek start fresh, and keep a short lead for continuous reads.
+			if route.mediaDuration > 0 && route.headTotal > 0 {
+				elapsedMedia := time.Duration(float64(pos-start) / float64(route.headTotal) * float64(route.mediaDuration))
+				delay := (elapsedMedia-12*time.Second)/2 - time.Since(t0)
+				if delay > 0 {
+					select {
+					case <-r.Context().Done():
+						return true
+					case <-route.ctx.Done():
+						return true
+					case <-time.After(min(delay, 2*time.Second)):
+					}
+				}
+			}
+		}
 		// A bounded preload has no open response. Re-establish sequential
 		// reading when playback crosses its prefix, never for random seeks.
 		resume := route.slowMP4 && pos == headLen && holeEnd == end && end < route.headTotal-1
@@ -3105,7 +3137,7 @@ func (p *streamProxy) serveVODCached(
 			return true
 		}
 		*tailFirst = time.Since(t0)
-		if route.rangeProbed || resume {
+		if route.rangeProbed || resume || route.rangeChunk > 0 {
 			start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
 			VideoDiagf("proxy relay HTTP %d requested=%d-%d returned=%d-%d total=%d", resp.StatusCode, pos, holeEnd, start, end, total)
 			if resp.StatusCode != http.StatusPartialContent || !ok || start != pos || total != route.headTotal || end >= total || resp.Header.Get("Content-Encoding") != "" {

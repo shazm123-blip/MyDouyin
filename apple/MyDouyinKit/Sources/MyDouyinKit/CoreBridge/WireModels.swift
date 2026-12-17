@@ -1,4 +1,5 @@
 import Foundation
+import VideoToolbox
 
 // Wire JSON types matching Go Core's loopback API (internal/core/model.go & server.go).
 // Uses @Lenient so Go's `null` slices/maps and omitted `omitempty` fields decode safely.
@@ -129,6 +130,8 @@ public struct CoreErrorEnvelope: Codable, Sendable, Hashable {
 }
 
 public struct CoreStartConfig: Codable, Sendable, Hashable {
+    public var applePlayback = true
+    public var appleAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
     public var deviceId: String
     public var deviceName: String
     public var appVersion: String
@@ -1036,5 +1039,25 @@ public enum CoreJSON {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
+    }
+}
+
+public struct ReaderBookmark: Codable, Identifiable, Sendable {
+    public var id = ""
+    public var itemID: String
+    public var paragraph: Int
+    public var title: String?
+    public var snippet: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, snippet
+        case itemID = "item_id", paragraph = "paragraph_index", title = "chapter_title"
+    }
+
+    public init(itemID: String, paragraph: Int, title: String, snippet: String) {
+        self.itemID = itemID
+        self.paragraph = paragraph
+        self.title = title
+        self.snippet = snippet
     }
 }

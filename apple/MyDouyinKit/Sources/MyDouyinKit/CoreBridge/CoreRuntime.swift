@@ -63,7 +63,7 @@ public actor CoreRuntime {
                 state = .failed(endpoint.error)
             } else {
                 state = .running(endpoint)
-                await ImagePipeline.shared.configure(endpoint: endpoint)
+                await ImagePipeline.shared.configure(endpoint: endpoint, embedded: true)
                 observeMemoryPressure()
             }
         } catch {

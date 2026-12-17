@@ -31,7 +31,7 @@ public struct IPadShellView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
-                Tab("继续", systemImage: "play.house.fill", value: MobileTab.home) {
+                Tab("首页", systemImage: "house.fill", value: MobileTab.home) {
                     NavigationStack(path: $homePath) {
                         HubHomeView(
                             onSelectMode: { mode in
@@ -56,12 +56,12 @@ public struct IPadShellView: View {
                                 Button {
                                     showDownloadsSheet = true
                                 } label: {
-                                    Image(systemName: "arrow.down.circle")
+                                    Label("下载", systemImage: "arrow.down.circle")
                                 }
                                 Button {
                                     showSettingsSheet = true
                                 } label: {
-                                    Image(systemName: "gearshape")
+                                    Label("设置", systemImage: "gearshape")
                                 }
                             }
                         }
@@ -129,6 +129,15 @@ public struct IPadShellView: View {
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
+            .safeAreaInset(edge: .top) {
+                if case .failed(let message) = store.runtimeState {
+                    HStack {
+                        Label(message, systemImage: "exclamationmark.circle").font(.subheadline)
+                        Spacer()
+                        Button("重连") { Task { await store.checkConnection() } }
+                    }.padding().background(.regularMaterial)
+                }
+            }
 
             VStack(spacing: 4) {
                 MiniAudioBar {
@@ -195,8 +204,12 @@ private struct ModeNavigationContainer: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ModeBrowseView(mode: mode) { card in
-                path.append(card)
+            Group {
+                if mode == .fanqie {
+                    FanqieStoreView { path.append($0) }
+                } else {
+                    ModeBrowseView(mode: mode) { path.append($0) }
+                }
             }
             .navigationDestination(for: CoreMediaCard.self) { card in
                 MediaDetailView(card: card) { related in

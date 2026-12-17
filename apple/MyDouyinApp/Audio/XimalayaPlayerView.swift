@@ -177,7 +177,9 @@ public struct XimalayaPlayerView: View {
                 episodesSheet
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)
+        #endif
     }
 
     private var transcriptSheet: some View {
@@ -206,7 +208,9 @@ public struct XimalayaPlayerView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 380, minHeight: 460)
+        #endif
     }
 
     private var episodesSheet: some View {
@@ -233,6 +237,8 @@ public struct XimalayaPlayerView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 380, minHeight: 460)
+        #endif
     }
 }

@@ -237,6 +237,9 @@ func (f *fanqieMode) Channels(context.Context) ([]ChannelTab, error) {
 	// 推荐 first: a new reader's shelf is empty, and the TV remembers the channel last used.
 	return []ChannelTab{
 		{ID: fqChDiscover, Title: "推荐", Kind: "grid"},
+		{ID: "hot", Title: "热门", Kind: "grid"},
+		{ID: "publication", Title: "出版", Kind: "grid"},
+		{ID: "category", Title: "分类", Kind: "grid"},
 		{ID: fqChShelf, Title: "书架", Kind: "grid"},
 		{ID: fqChRecent, Title: "最近在读", Kind: "grid"},
 		{ID: fqChRank, Title: "排行", Kind: "shelves"},
@@ -245,6 +248,8 @@ func (f *fanqieMode) Channels(context.Context) ([]ChannelTab, error) {
 
 func (f *fanqieMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch q.Channel {
+	case "hot", "publication", "category", "charts":
+		return f.bookstore(ctx, q)
 	case fqChShelf:
 		filters := []FilterGroup{{
 			Key:   "kind",

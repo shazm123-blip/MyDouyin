@@ -5,7 +5,7 @@
 //go:debug x509usefallbackroots=1
 
 // Command ioscore is libmydouyin_core.a, the Apple apps' (iOS, iPadOS and
-// Apple Silicon macOS) Go core: four C functions start, stop and trim
+// Apple Silicon macOS) Go core: C functions start, stop and trim
 // internal/core in the app's process. Build it with scripts/build-apple-core.sh
 // (-buildmode=c-archive), which wraps it in MyDouyinCore.xcframework with the
 // header mydouyin_core.h.
@@ -33,7 +33,7 @@ import (
 )
 
 var (
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	running *core.Core
 )
 

@@ -246,4 +246,14 @@ struct MyDouyinKitTests {
         let text = String(decoding: encoded, as: UTF8.self)
         #expect(text.contains("\"episodeId\":\"ep-7003\""))
     }
+
+    @Test func youtubeDetailCoverFallback() {
+        let id = "LXb3EKWsInQ"
+        let listing = "https://i.ytimg.com/vi/LXb3EKWsInQ/hqdefault.jpg"
+        let small = "https://i.ytimg.com/vi/LXb3EKWsInQ/mqdefault.jpg"
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: id, previous: listing) == [listing, small])
+        #expect(ImagePipeline.coverCandidates("expired", source: "youtube", mediaID: id, previous: "feed") == ["expired", "feed", listing, small])
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: "../bad/path", previous: "").isEmpty)
+        #expect(ImagePipeline.coverCandidates("", source: "bili", mediaID: id, previous: "").isEmpty)
+    }
 }

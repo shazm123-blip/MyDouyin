@@ -32,6 +32,9 @@ import (
 
 // Config is startCore's configJson.
 type Config struct {
+	ApplePlayback bool `json:"applePlayback,omitempty"`
+	AppleAV1      bool `json:"appleAV1,omitempty"`
+
 	DeviceID        string           `json:"deviceId"`
 	DeviceName      string           `json:"deviceName"`
 	AppVersion      string           `json:"appVersion"`
@@ -208,15 +211,17 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		hidden:         openHidden(filepath.Join(dataDir, "hub-hidden.json")),
 	}
 	c.env = &env{
-		dataDir:    dataDir,
-		cacheDir:   cacheDir,
-		profileDir: profileDir,
-		token:      randHex(32),
-		settings:   settings,
-		plugins:    reg,
-		hub:        log,
-		events:     &events{},
-		bridge:     &bridge{disableWebView: cfg.DisableWebView},
+		applePlayback: cfg.ApplePlayback,
+		appleAV1:      cfg.AppleAV1,
+		dataDir:       dataDir,
+		cacheDir:      cacheDir,
+		profileDir:    profileDir,
+		token:         randHex(32),
+		settings:      settings,
+		plugins:       reg,
+		hub:           log,
+		events:        &events{},
+		bridge:        &bridge{disableWebView: cfg.DisableWebView},
 	}
 	for _, m := range baseModes {
 		c.modes[m] = &lazyMode{mode: m}

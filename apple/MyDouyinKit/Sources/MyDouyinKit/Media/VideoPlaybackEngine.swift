@@ -83,6 +83,7 @@ public final class VideoPlaybackEngine {
     ) async {
         teardown(keepSessionMetadata: false)
         self.session = session
+        waitingForVideo = session.streamType == "webm-vp9"
         self.durationSec = Double(max(session.durationSec, 0))
         let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
         self.currentTimeSec = Double(max(effectiveStart, 0))
@@ -95,7 +96,8 @@ public final class VideoPlaybackEngine {
         if let offlineURL {
             mediaURL = offlineURL
         } else {
-            mediaURL = client.tokenizedURL(session.streamUrl) ?? URL(string: session.streamUrl)
+            let path = waitingForVideo ? session.audioUrl : session.streamUrl
+            mediaURL = client.tokenizedURL(path) ?? URL(string: path)
         }
         guard let url = mediaURL else {
             self.errorMessage = "无法解析播放地址"
@@ -168,6 +170,7 @@ public final class VideoPlaybackEngine {
             let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
             await player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        guard self.session?.sessionId == session.sessionId, errorMessage == nil else { return }
         play()
 
         // Default bilingual subtitle selection (especially YouTube).
@@ -180,7 +183,24 @@ public final class VideoPlaybackEngine {
         }
     }
 
+    public private(set) var waitingForVideo = false
+
+    public func webVideoState(sessionID: String, ready: Bool, failed: Bool) {
+        guard session?.sessionId == sessionID, session?.streamType == "webm-vp9" else { return }
+        if failed {
+            pause()
+            errorMessage = "视频流中断或设备无法解码，可以切换画质或在 YouTube 续播。"
+            waitingForVideo = false
+            return
+        }
+        guard waitingForVideo == ready else { return }
+        waitingForVideo = !ready
+        if ready && isPlaying { play() }
+        if !ready { player.pause() }
+    }
+
     public func play() {
+        if waitingForVideo { isPlaying = true; return }
         player.playImmediately(atRate: Float(playbackRate))
         isPlaying = true
     }
@@ -208,7 +228,7 @@ public final class VideoPlaybackEngine {
 
     public func setRate(_ rate: Double) {
         playbackRate = max(0.5, min(3.0, rate))
-        if isPlaying {
+        if isPlaying && !waitingForVideo {
             player.rate = Float(playbackRate)
         }
     }
@@ -285,6 +305,7 @@ public final class VideoPlaybackEngine {
         sleepTimerRemainingSec = nil
         cleanupBox.removeItemObservers()
         player.pause()
+        waitingForVideo = false
         player.replaceCurrentItem(with: nil)
         player.volume = 1.0
         isPlaying = false
@@ -315,7 +336,7 @@ public final class VideoPlaybackEngine {
                 }
                 if let item = self.player.currentItem {
                     let dur = item.duration.seconds
-                    if dur.isFinite && dur > 0 {
+                    if dur.isFinite && dur > 0 && (self.session?.streamType != "webm-vp9" || self.session?.durationSec == 0) {
                         self.durationSec = dur
                     }
                     self.isBuffering = item.isPlaybackBufferEmpty && self.isPlaying

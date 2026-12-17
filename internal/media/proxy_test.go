@@ -2170,3 +2170,36 @@ func TestEncryptedHLSSegmentWithRandomSyncBytesNotTruncated(t *testing.T) {
 		t.Fatalf("encrypted seg.ts unexpectedly teed into onSegmentAudio %d times", teed.Load())
 	}
 }
+
+func TestSeparateTrackBoundedRanges(t *testing.T) {
+	data := bytes.Repeat([]byte("video-frames"), 150000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var a, b int
+		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &a, &b); err != nil || b-a+1 > vodHeadCacheSize {
+			t.Errorf("range: %v", r.Header.Get("Range"))
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Content-Type", "video/webm")
+		http.ServeContent(w, r, "track.webm", time.Time{}, bytes.NewReader(data))
+	}))
+	defer srv.Close()
+	u, closeRoute, err := ExposeCoreProxy(context.Background(), srv.URL, StreamOptions{RangeChunk: vodHeadCacheSize}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRoute()
+	for _, span := range [][2]int{{0, 800000}, {950000, 1590000}, {200000, 330000}} {
+		req, _ := http.NewRequest("GET", u, nil)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", span[0], span[1]))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 206 || !bytes.Equal(got, data[span[0]:span[1]+1]) {
+			t.Fatalf("seek %v: %v %v %d", span, res.StatusCode, err, len(got))
+		}
+	}
+}

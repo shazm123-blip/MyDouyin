@@ -97,6 +97,9 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
+	mode("GET /api/v1/fanqie/bookmarks", c.fqBookmarks)
+	mode("POST /api/v1/fanqie/bookmarks", c.fqBookmarks)
+	mode("DELETE /api/v1/fanqie/bookmarks", c.fqBookmarks)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
@@ -309,6 +312,9 @@ func (c *Core) comments(r *http.Request) (any, error) {
 			return replier.CommentReplies(r.Context(), q.Get("id"), replyID, q.Get("cursor"))
 		}
 		return nil, ErrUnsupported("当前模式不支持展开二级回复")
+	}
+	if f, ok := a.(*fanqieMode); ok {
+		return f.reviews(r.Context(), q.Get("id"), q.Get("item"), q.Get("paragraph"), q.Get("cursor"), adaptAtoi(q.Get("sort")))
 	}
 	return a.Comments(r.Context(), q.Get("id"), q.Get("cursor"))
 }

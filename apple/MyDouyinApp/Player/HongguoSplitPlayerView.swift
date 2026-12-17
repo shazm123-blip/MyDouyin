@@ -11,6 +11,9 @@ public struct HongguoSplitPlayerView: View {
     public let session: CorePlaySession
     public let onClose: () -> Void
 
+    #if os(macOS)
+    @Environment(MacVideoScreen.self) private var screen
+    #endif
     @State private var detail: CoreDetail?
     @State private var sideTab: SideTab = .episodes
     @State private var showRecommends = false
@@ -37,13 +40,20 @@ public struct HongguoSplitPlayerView: View {
 
     public var body: some View {
         GeometryReader { geo in
+            #if os(macOS)
+            let canSplit = geo.size.width >= 760 && !isCenteredPureBlack && !screen.expanded
+            #else
             let canSplit = geo.size.width >= 760 && !isCenteredPureBlack
+            #endif
             HStack(spacing: 0) {
                 // 9:16 Video Theater Area
                 ZStack {
                     Color.theaterCanvas.ignoresSafeArea()
                     NativeVideoSurface(player: engine.player, videoGravity: .resizeAspect)
                         .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                        #if os(macOS)
+                        .onTapGesture(count: 2) { screen.toggle() }
+                        #endif
                         .onTapGesture { engine.togglePlayPause() }
                         .gesture(
                             DragGesture(minimumDistance: 36)
@@ -120,6 +130,29 @@ public struct HongguoSplitPlayerView: View {
                             }
                             Spacer()
 
+                            if !session.qualities.isEmpty {
+                                Menu {
+                                    ForEach(session.qualities) { q in
+                                        Button {
+                                            guard !q.active else { return }
+                                            let index = session.currentEpisodeIndex
+                                            let ep = session.episodes.first { $0.index == index }
+                                            let resume = Int(engine.currentTimeSec)
+                                            Task {
+                                                await store.playVideo(card: session.asCard, episodeIndex: index,
+                                                    episodeId: ep?.id ?? "", quality: q.id, resumeAtSec: resume)
+                                            }
+                                        } label: {
+                                            if q.active { Label(q.label, systemImage: "checkmark") }
+                                            else { Text(q.label) }
+                                        }
+                                    }
+                                } label: {
+                                    Text(session.qualities.first(where: \.active)?.label ?? "画质")
+                                        .foregroundStyle(.white).font(.subheadline.bold()).frame(minHeight: 44)
+                                }.accessibilityLabel("切换画质")
+                            }
+
                             if geo.size.width >= 760 {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -169,6 +202,9 @@ public struct HongguoSplitPlayerView: View {
                             ProgressView(value: engine.durationSec > 0 ? min(1, engine.currentTimeSec / engine.durationSec) : 0)
                                 .tint(.white)
 
+                            #if os(macOS)
+                            MacVideoScreenButton()
+                            #endif
                             Text(MediaFormatting.duration(Int(engine.durationSec)))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(Color.theaterInkSecondary)
@@ -188,6 +224,7 @@ public struct HongguoSplitPlayerView: View {
             }
         }
         .background(Color.theaterCanvas)
+        .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
         .preferredColorScheme(.dark)
         .sensoryFeedback(.selection, trigger: hapticSwitchTrigger)
         .sheet(isPresented: $showCompactDrawer) {

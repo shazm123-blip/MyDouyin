@@ -14,6 +14,8 @@ public struct GlobalSearchView: View {
     @State private var hotQueries: [String] = []
     @State private var isSearching: Bool = false
     @State private var hasSearched: Bool = false
+    @State private var submittedQuery = ""
+    @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
 
     public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
@@ -35,6 +37,12 @@ public struct GlobalSearchView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
+                    } else if let searchError {
+                        ContentUnavailableView {
+                            Label("搜索失败", systemImage: "exclamationmark.circle")
+                        } description: { Text(searchError) } actions: {
+                            Button("重试") { triggerSearch() }
+                        }
                     } else if !sections.isEmpty {
                         let nonEmpty = sections.filter { !$0.items.isEmpty }
                         if !nonEmpty.isEmpty {
@@ -67,15 +75,30 @@ public struct GlobalSearchView: View {
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle("全局搜索")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜视频、小说、有声书")
+        #else
         .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
+        #endif
         .onSubmit(of: .search) {
             triggerSearch()
         }
-        .task {
+        .onChange(of: query) { _, value in
+            guard value != submittedQuery else { return }
+            submittedQuery = ""
+            searchTask?.cancel()
+            isSearching = false
+            hasSearched = false
+            searchError = nil
+            sections = []
+        }
+        .task(id: store.client != nil) {
             await loadSuggestions()
         }
         .onDisappear {
             searchTask?.cancel()
+            isSearching = false
         }
     }
 
@@ -161,7 +184,7 @@ public struct GlobalSearchView: View {
                     ForEach(recentQueries, id: \.self) { term in
                         Button {
                             query = term
-                            Task { await performSearch() }
+                            triggerSearch()
                         } label: {
                             Text(term)
                                 .font(.subheadline)
@@ -185,7 +208,7 @@ public struct GlobalSearchView: View {
                     ForEach(hotQueries.prefix(16), id: \.self) { term in
                         Button {
                             query = term
-                            Task { await performSearch() }
+                            triggerSearch()
                         } label: {
                             Text(term)
                                 .font(.subheadline)
@@ -221,6 +244,7 @@ public struct GlobalSearchView: View {
     }
 
     private func triggerSearch() {
+        submittedQuery = query
         searchTask?.cancel()
         searchTask = Task { await performSearch() }
     }
@@ -229,16 +253,17 @@ public struct GlobalSearchView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let client = store.client else { return }
         let modeSnapshot = selectedMode
+        searchError = nil
         isSearching = true
         hasSearched = true
-        defer { isSearching = false }
+        defer { if !Task.isCancelled { isSearching = false } }
         do {
             let res = try await client.search(query: trimmed, mode: modeSnapshot)
             guard !Task.isCancelled else { return }
             sections = res.sections
         } catch {
             guard !Task.isCancelled else { return }
-            store.showToast(error.localizedDescription)
+            searchError = error.localizedDescription
         }
     }
 }
