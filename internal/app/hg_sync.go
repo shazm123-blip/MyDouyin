@@ -127,8 +127,17 @@ type hgLoginMode uint8
 
 const (
 	hgLoginQR hgLoginMode = iota
+	hgLoginSMS
 	hgLoginWeb
 )
+
+// hgSMSAccountAPI is optionally implemented by hgAccountAPI (*hg.AccountService)
+// for native mobile SMS verification login.
+type hgSMSAccountAPI interface {
+	SendSMSCode(ctx context.Context, rawMobile string) hg.SMSSendResult
+	VerifySMSCode(ctx context.Context, rawCode string) hg.SMSVerifyResult
+	SMSCooldownSeconds(rawMobile string) int
+}
 
 type hgWebLoginPhase uint8
 
@@ -191,6 +200,20 @@ type hgAuth struct {
 	webStatus string
 	webErr    string
 	webDone   <-chan struct{} // next attempt waits for previous cookie work to finish
+
+	smsMobile          string
+	smsCode            string
+	smsMobileBox       ui.Handle
+	smsCodeBox         ui.Handle
+	smsSending         bool
+	smsVerifying       bool
+	smsCodeSent        bool
+	smsStatus          string
+	smsErr             string
+	smsCaptchaRequired bool
+	smsCooldownUntil   time.Time
+	smsGen             int
+	smsTickerCancel    context.CancelFunc
 
 	profileLoading bool
 	profileErr     string
@@ -1635,6 +1658,13 @@ func (a *app) hgCloseLogin() {
 	a.hg.auth.loginOpen = false
 	a.hgStopQR()
 	a.hgCloseWebLogin()
+	a.hgStopSMSTicker()
+	a.hg.auth.smsGen++
+	a.hg.auth.smsSending = false
+	a.hg.auth.smsVerifying = false
+	a.hg.auth.smsCode = ""
+	a.hg.auth.smsErr = ""
+	a.hg.auth.smsCaptchaRequired = false
 }
 
 func (a *app) hgSwitchLoginMode(mode hgLoginMode) {
@@ -1642,13 +1672,188 @@ func (a *app) hgSwitchLoginMode(mode hgLoginMode) {
 		return
 	}
 	a.hg.auth.loginMode = mode
-	if mode == hgLoginWeb {
+	switch mode {
+	case hgLoginWeb:
 		a.hgStopQR()
+		a.hgStopSMSTicker()
 		a.hgOpenWebLogin()
-	} else {
+	case hgLoginSMS:
+		a.hgStopQR()
 		a.hgCloseWebLogin()
+		a.hg.auth.smsErr = ""
+		a.hg.auth.smsCaptchaRequired = false
+		if smsAPI, ok := a.hgAccount().(hgSMSAccountAPI); ok {
+			if rem := smsAPI.SMSCooldownSeconds(a.hg.auth.smsMobile); rem > 0 {
+				a.hgStartSMSCooldown(rem)
+			}
+		}
+	default:
+		a.hgCloseWebLogin()
+		a.hgStopSMSTicker()
 		a.hgStartQR()
 	}
+}
+
+func (a *app) hgStopSMSTicker() {
+	if a.hg == nil {
+		return
+	}
+	if a.hg.auth.smsTickerCancel != nil {
+		a.hg.auth.smsTickerCancel()
+		a.hg.auth.smsTickerCancel = nil
+	}
+}
+
+func (a *app) hgSMSCooldownRemaining() int {
+	if a.hg == nil {
+		return 0
+	}
+	au := &a.hg.auth
+	if au.smsCooldownUntil.IsZero() {
+		return 0
+	}
+	rem := time.Until(au.smsCooldownUntil)
+	if rem <= 0 {
+		au.smsCooldownUntil = time.Time{}
+		return 0
+	}
+	return int((rem + time.Second - 1) / time.Second)
+}
+
+func (a *app) hgStartSMSCooldown(secs int) {
+	h := a.hg
+	if h == nil || secs <= 0 {
+		return
+	}
+	au := &h.auth
+	deadline := time.Now().Add(time.Duration(secs) * time.Second)
+	if deadline.After(au.smsCooldownUntil) {
+		au.smsCooldownUntil = deadline
+	}
+	a.hgStopSMSTicker()
+	ctx, cancel := context.WithCancel(context.Background())
+	au.smsTickerCancel = cancel
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !time.Now().Before(deadline) {
+					a.post(func() {
+						if a.hg == h {
+							a.hgStopSMSTicker()
+						}
+					})
+					return
+				}
+				a.post(func() {})
+			}
+		}
+	}()
+}
+
+func (a *app) hgSendSMSCode() {
+	h := a.hg
+	if h == nil {
+		return
+	}
+	api, ok := a.hgAccount().(hgSMSAccountAPI)
+	if !ok {
+		h.auth.smsErr = "当前红果服务不支持短信验证码登录"
+		return
+	}
+	au := &h.auth
+	if au.smsSending || au.smsVerifying {
+		return
+	}
+	rawMobile := strings.TrimSpace(au.smsMobile)
+	if _, err := hg.ParsePhoneNumber(rawMobile); err != nil {
+		au.smsErr = err.Error()
+		return
+	}
+	au.smsSending = true
+	au.smsErr = ""
+	au.smsCaptchaRequired = false
+	au.smsGen++
+	gen := au.smsGen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
+		res := api.SendSMSCode(ctx, rawMobile)
+		cancel()
+		a.post(func() {
+			if a.hg != h || au.smsGen != gen {
+				return
+			}
+			au.smsSending = false
+			if res.RetrySeconds > 0 {
+				a.hgStartSMSCooldown(res.RetrySeconds)
+			}
+			if res.Success {
+				au.smsCodeSent = true
+				if res.MaskedMobile != "" {
+					au.smsStatus = fmt.Sprintf("验证码已发送至 %s，请查收短信", res.MaskedMobile)
+				} else {
+					au.smsStatus = "验证码已发送，请查收短信"
+				}
+				return
+			}
+			au.smsCaptchaRequired = res.CaptchaRequired
+			au.smsErr = hgFirstNonEmpty(res.Notice, "验证码发送失败，请稍后重试")
+		})
+	}()
+}
+
+func (a *app) hgVerifySMSCode() {
+	h := a.hg
+	if h == nil {
+		return
+	}
+	baseAPI := a.hgAccount()
+	smsAPI, ok := baseAPI.(hgSMSAccountAPI)
+	if !ok {
+		h.auth.smsErr = "当前红果服务不支持短信验证码登录"
+		return
+	}
+	au := &h.auth
+	if au.smsSending || au.smsVerifying {
+		return
+	}
+	code := strings.TrimSpace(au.smsCode)
+	if len(code) < 4 || len(code) > 8 {
+		au.smsErr = "请输入 4~8 位数字验证码"
+		return
+	}
+	au.smsVerifying = true
+	au.smsErr = ""
+	au.smsCaptchaRequired = false
+	au.smsGen++
+	gen := au.smsGen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
+		res := smsAPI.VerifySMSCode(ctx, code)
+		cancel()
+		a.post(func() {
+			if a.hg != h || au.smsGen != gen {
+				return
+			}
+			au.smsVerifying = false
+			if res.RetrySeconds > 0 {
+				a.hgStartSMSCooldown(res.RetrySeconds)
+			}
+			if res.Success {
+				a.hgOnLoginSuccess(res.Account)
+				return
+			}
+			au.smsCaptchaRequired = res.CaptchaRequired
+			if res.ErrorCode == 1203 {
+				au.smsCode = ""
+			}
+			au.smsErr = hgFirstNonEmpty(res.Notice, "验证码校验失败，请重试")
+		})
+	}()
 }
 
 func (a *app) hgCloseWebLogin() {

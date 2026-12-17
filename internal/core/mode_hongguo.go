@@ -45,6 +45,8 @@ type hgAccount interface {
 	QRGenerate(ctx context.Context) (hg.QRCode, error)
 	QRPoll(ctx context.Context, attemptID string) (hg.QRPollResult, error)
 	QRComplete(ctx context.Context, attemptID string) (hg.Account, error)
+	SendSMSCode(ctx context.Context, rawMobile string) hg.SMSSendResult
+	VerifySMSCode(ctx context.Context, rawCode string) hg.SMSVerifyResult
 	UploadCloudProgress(ctx context.Context, p hg.CloudProgress) error
 	SetCloudFavorite(ctx context.Context, seriesID string, add bool) ([]hg.CloudFavorite, error)
 	CloudFavorites(ctx context.Context) ([]hg.CloudFavorite, error)
@@ -1696,11 +1698,50 @@ func hgImageType(data []byte) string {
 }
 
 func (h *hongguoMode) Auth(context.Context) AuthState {
-	st := AuthState{CanQR: h.acct != nil}
+	st := AuthState{CanQR: h.acct != nil, CanSMS: h.acct != nil}
 	if h.signedIn() {
 		st.SignedIn, st.Account = true, h.acct.CurrentAccount().Name
 	}
 	return st
+}
+
+func (h *hongguoMode) SMSSend(ctx context.Context, mobile string) (SMSSendResponse, error) {
+	if h.acct == nil {
+		return SMSSendResponse{}, ErrUnsupported("红果账号需要可写的配置目录")
+	}
+	res := h.acct.SendSMSCode(ctx, mobile)
+	return SMSSendResponse{
+		Success:         res.Success,
+		MaskedMobile:    res.MaskedMobile,
+		RetrySeconds:    res.RetrySeconds,
+		CaptchaRequired: res.CaptchaRequired,
+		ErrorCode:       res.ErrorCode,
+		Notice:          res.Notice,
+	}, nil
+}
+
+func (h *hongguoMode) SMSVerify(ctx context.Context, code string) (SMSVerifyResponse, error) {
+	if h.acct == nil {
+		return SMSVerifyResponse{}, ErrUnsupported("红果账号需要可写的配置目录")
+	}
+	res := h.acct.VerifySMSCode(ctx, code)
+	out := SMSVerifyResponse{
+		Success:         res.Success,
+		CanRetryCode:    res.CanRetryCode,
+		CaptchaRequired: res.CaptchaRequired,
+		RetrySeconds:    res.RetrySeconds,
+		ErrorCode:       res.ErrorCode,
+		Notice:          res.Notice,
+	}
+	if res.Success {
+		go func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = h.syncCloudHistory(sctx, true)
+		}()
+		out.Auth = h.Auth(ctx)
+	}
+	return out, nil
 }
 
 // QRStart's code comes from Hongguo as an image, so qrUrl carries it as a

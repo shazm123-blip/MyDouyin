@@ -4357,7 +4357,7 @@ internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
 
 /** Modes supporting native mobile SMS verification login (/auth/{mode}/sms/send + verify). */
 internal fun modeSupportsSmsLogin(mode: Mode, auth: AuthModeStatus? = null): Boolean =
-    auth?.canSms == true || mode == Mode.FANQIE
+    auth?.canSms == true || mode == Mode.FANQIE || mode == Mode.HONGGUO
 
 private const val UPDATE_STALE_MS = 2 * 60 * 1000L
 

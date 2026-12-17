@@ -905,6 +905,9 @@ func (c *Core) authStatus(r *http.Request) (any, error) {
 			out[m] = a.Auth(r.Context())
 		} else if m == ModeFanqie {
 			out[m] = AuthState{CanSMS: true, CanImport: true}
+		} else if m == ModeHongguo {
+			hasProfile := c.env.profileDir != ""
+			out[m] = AuthState{CanQR: hasProfile, CanSMS: hasProfile}
 		} else {
 			out[m] = AuthState{}
 		}

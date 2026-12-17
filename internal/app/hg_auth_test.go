@@ -21,14 +21,17 @@ import (
 )
 
 type fakeHGAccount struct {
-	mu        sync.Mutex
-	loggedIn  bool
-	account   hg.Account
-	polls     []hg.QRPollResult
-	cancelled []string
-	logouts   int
-	qrImage   []byte
-	webLogin  func(context.Context, map[string]string) (hg.Account, error)
+	mu          sync.Mutex
+	loggedIn    bool
+	account     hg.Account
+	polls       []hg.QRPollResult
+	cancelled   []string
+	logouts     int
+	qrImage     []byte
+	webLogin    func(context.Context, map[string]string) (hg.Account, error)
+	smsSendFn   func(context.Context, string) hg.SMSSendResult
+	smsVerifyFn func(context.Context, string) hg.SMSVerifyResult
+	smsCooldown func(string) int
 
 	hist      []hg.CloudProgress
 	singleErr error // book_type=4 history fails
@@ -105,6 +108,30 @@ func (f *fakeHGAccount) CompleteCookieLogin(ctx context.Context, cookies map[str
 		f.mu.Unlock()
 	}
 	return acc, err
+}
+func (f *fakeHGAccount) SendSMSCode(ctx context.Context, rawMobile string) hg.SMSSendResult {
+	if f.smsSendFn != nil {
+		return f.smsSendFn(ctx, rawMobile)
+	}
+	return hg.SMSSendResult{Notice: "not stubbed"}
+}
+func (f *fakeHGAccount) VerifySMSCode(ctx context.Context, rawCode string) hg.SMSVerifyResult {
+	if f.smsVerifyFn != nil {
+		res := f.smsVerifyFn(ctx, rawCode)
+		if res.Success {
+			f.mu.Lock()
+			f.loggedIn, f.account = true, res.Account
+			f.mu.Unlock()
+		}
+		return res
+	}
+	return hg.SMSVerifyResult{Notice: "not stubbed"}
+}
+func (f *fakeHGAccount) SMSCooldownSeconds(rawMobile string) int {
+	if f.smsCooldown != nil {
+		return f.smsCooldown(rawMobile)
+	}
+	return 0
 }
 func (f *fakeHGAccount) QRCancel(id string) {
 	f.mu.Lock()
@@ -355,10 +382,91 @@ func stubHGWebCookies(t *testing.T, read func() ([]mygo.Cookie, error), clear fu
 
 func clickHGWebTab(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	if err := tt.Click("手机号 / 网页登录"); err != nil {
+	if err := tt.Click("网页登录"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+}
+
+func TestHGSMSLoginAndCaptchaFallback(t *testing.T) {
+	var sentMobile, verifiedCode string
+	var triggerCaptcha atomic.Bool
+	acct := &fakeHGAccount{
+		favs: []hg.CloudFavorite{{Series: hg.Series{ID: "series-sms"}}},
+		smsSendFn: func(_ context.Context, mobile string) hg.SMSSendResult {
+			sentMobile = mobile
+			if triggerCaptcha.Load() {
+				return hg.SMSSendResult{
+					CaptchaRequired: true,
+					ErrorCode:       1105,
+					Notice:          "平台要求先完成滑块验证，请切换「网页登录」或「扫码登录」完成验证",
+				}
+			}
+			return hg.SMSSendResult{
+				Success:      true,
+				MaskedMobile: "+86 138******00",
+				RetrySeconds: 60,
+				Notice:       "验证码已发送，请查收短信",
+			}
+		},
+		smsVerifyFn: func(_ context.Context, code string) hg.SMSVerifyResult {
+			verifiedCode = code
+			return hg.SMSVerifyResult{
+				Success: true,
+				Account: hg.Account{BizUserID: "7099", Name: "短信红果用户"},
+				Notice:  "登录成功",
+			}
+		},
+	}
+	a, tt := newHGAuthTestApp(t, acct)
+	t.Cleanup(a.hgCloseLogin)
+
+	a.hgOpenLogin()
+	tt.Frame()
+	if err := tt.Click("短信登录"); err != nil {
+		t.Fatalf("click 短信登录 tab: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.hg.auth.loginMode != hgLoginSMS || !tt.HasText("获取验证码") {
+		t.Fatalf("SMS tab did not open: mode=%v texts=%q", a.hg.auth.loginMode, tt.Texts())
+	}
+
+	// 1. Captcha challenge reveals fallback button to switch to Web login.
+	triggerCaptcha.Store(true)
+	a.hg.auth.smsMobile = "13800138000"
+	tt.Frame()
+	if err := tt.Click("获取验证码"); err != nil {
+		t.Fatalf("click 获取验证码 (captcha): %v", err)
+	}
+	waitUntil(t, a, tt, "captcha prompt", func() bool { return a.hg.auth.smsCaptchaRequired && !a.hg.auth.smsSending })
+	tt.Frame()
+	if !tt.HasText("切换网页登录") {
+		t.Fatalf("captcha fallback button missing: %q", tt.Texts())
+	}
+
+	// 2. Retry send succeeds, then verify signs in and closes dialog.
+	triggerCaptcha.Store(false)
+	if err := tt.Click("获取验证码"); err != nil {
+		t.Fatalf("click 获取验证码 (ok): %v", err)
+	}
+	waitUntil(t, a, tt, "sms sent", func() bool { return a.hg.auth.smsCodeSent && !a.hg.auth.smsSending })
+	tt.Frame()
+	if sentMobile != "13800138000" || !tt.HasText("验证码已发送至 +86 138******00，请查收短信") {
+		t.Fatalf("after send: mobile=%q texts=%q", sentMobile, tt.Texts())
+	}
+
+	a.hg.auth.smsCode = "654321"
+	tt.Frame()
+	if err := tt.Click("验证并登录"); err != nil {
+		t.Fatalf("click 验证并登录: %v", err)
+	}
+	waitUntil(t, a, tt, "sms signed in", func() bool {
+		return a.hg.auth.signedIn && a.hg.auth.favLoaded
+	})
+	tt.Frame()
+	if verifiedCode != "654321" || a.hg.auth.loginOpen || !tt.HasText("短信红果用户") || len(a.hg.auth.favs) != 1 {
+		t.Fatalf("after verify: code=%q open=%v favs=%d texts=%q", verifiedCode, a.hg.auth.loginOpen, len(a.hg.auth.favs), tt.Texts())
+	}
 }
 
 func TestHGWebLoginSignsInAndSyncsCloud(t *testing.T) {

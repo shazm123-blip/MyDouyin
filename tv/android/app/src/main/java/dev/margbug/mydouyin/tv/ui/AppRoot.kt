@@ -799,6 +799,7 @@ private fun LoginModal(vm: AppViewModel) {
     val isTv = LocalIsTv.current
     val readyQr = (login.start as? Load.Ready)?.value
     val code = readyQr?.let { it.qrUrl.ifEmpty { it.verificationUrl } }.orEmpty()
+    val supportsSms = modeSupportsSmsLogin(login.mode, vm.auth.modes[login.mode.id])
     val showFallbacks = !isTv || login.retry || login.start is Load.Failed || (readyQr != null && code.isEmpty())
     ModalFrame("扫码登录 ${vm.modeInfo(login.mode).label}", vm::closeLogin) {
         when (val s = login.start) {
@@ -843,20 +844,25 @@ private fun LoginModal(vm: AppViewModel) {
                 }
             }
         }
-        if (showFallbacks) {
+        if (supportsSms || showFallbacks) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (login.retry || login.start is Load.Failed) {
-                    PillButton("刷新二维码", { vm.startLogin(login.mode) }, selected = true)
+                if (supportsSms) {
+                    PillButton("短信验证码登录", { vm.startSmsLogin(login.mode) })
                 }
-                PillButton("手机扫码导入", {
-                    vm.closeLogin()
-                    vm.openPhoneRemote(login.mode)
-                })
-                PillButton("桌面伴侣同步", {
-                    vm.closeLogin()
-                    vm.showPage(Page.COMPANION)
-                    if (isTv) vm.intent(UiIntent.EnterContent)
-                })
+                if (showFallbacks) {
+                    if (login.retry || login.start is Load.Failed) {
+                        PillButton("刷新二维码", { vm.startLogin(login.mode) }, selected = true)
+                    }
+                    PillButton("手机扫码导入", {
+                        vm.closeLogin()
+                        vm.openPhoneRemote(login.mode)
+                    })
+                    PillButton("桌面伴侣同步", {
+                        vm.closeLogin()
+                        vm.showPage(Page.COMPANION)
+                        if (isTv) vm.intent(UiIntent.EnterContent)
+                    })
+                }
             }
         }
     }
@@ -917,6 +923,9 @@ private fun SmsLoginModal(vm: AppViewModel, sms: SmsLoginUi) {
                     { if (!busy) vm.verifySmsCode() },
                     selected = sms.codeSent,
                 )
+                if (modeSupportsQrLogin(sms.mode, vm.modeInfo(sms.mode))) {
+                    PillButton("切换扫码登录", { vm.startLogin(sms.mode) })
+                }
                 PillButton("手机扫码助手", {
                     vm.closeLogin()
                     vm.openPhoneRemote(sms.mode)
@@ -1041,9 +1050,12 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
         )
         return
     }
+    val supportsQr = modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode))
+    val supportsSms = modeSupportsSmsLogin(vm.mode, vm.auth.modes[vm.mode.id])
     val loginLabel = when {
-        modeSupportsSmsLogin(vm.mode, vm.auth.modes[vm.mode.id]) -> "短信登录 ${vm.modeInfo(vm.mode).label}"
-        !modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode)) -> "登录 ${vm.modeInfo(vm.mode).label}"
+        supportsQr && supportsSms -> "扫码 / 短信登录"
+        supportsSms -> "短信登录 ${vm.modeInfo(vm.mode).label}"
+        !supportsQr -> "登录 ${vm.modeInfo(vm.mode).label}"
         else -> "扫码登录"
     }
     val (label, action) = when (error.action) {

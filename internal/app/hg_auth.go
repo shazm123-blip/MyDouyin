@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -86,17 +87,22 @@ func (a *app) hgLoginDialog(c *ui.Context) {
 				}
 			}
 			seg("hg-login-tab-qr", "扫码登录", hgLoginQR)
-			seg("hg-login-tab-web", "手机号 / 网页登录", hgLoginWeb)
+			seg("hg-login-tab-sms", "短信登录", hgLoginSMS)
+			seg("hg-login-tab-web", "网页登录", hgLoginWeb)
 		})
 		if !au.loginOpen {
 			return
 		}
-		if au.loginMode == hgLoginWeb {
+		switch au.loginMode {
+		case hgLoginWeb:
 			w, h := c.Size()
 			panel.Width(min(920, max(360, w-48))).Height(min(720, max(420, h-48))).
 				Padding(14, 16).Gap(10).Radius(16).Clip()
 			a.hgWebLoginBody(c, au)
-		} else {
+		case hgLoginSMS:
+			panel.Width(420).Padding(20, 22).Gap(12).Radius(18).AlignItems(ui.Stretch)
+			a.hgSMSLoginBody(c, au)
+		default:
 			panel.Width(356).Padding(22, 24).Gap(14).Radius(18).AlignItems(ui.Center)
 			a.hgQRLoginBody(c, au)
 		}
@@ -104,6 +110,72 @@ func (a *app) hgLoginDialog(c *ui.Context) {
 	if dlg.Dismissed() {
 		a.hgCloseLogin()
 	}
+}
+
+func (a *app) hgSMSLoginBody(c *ui.Context, au *hgAuth) {
+	cooldown := a.hgSMSCooldownRemaining()
+	busy := au.smsSending || au.smsVerifying
+
+	ui.Text(c, tl("通过红果短剧官方手机号验证码登录，登录后自动同步追剧、观看进度与预约")).
+		FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+
+	ui.Column(c.Key("hg-sms-form")).FillWidth().Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Gap(5).Children(func() {
+			ui.Text(c, tl("手机号码")).FontSize(12).FontWeight(600).TextColor(pal.text)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				focused := c.Focused(au.smsMobileBox)
+				ui.Row(c.Key("hg-sms-mobile-box")).Grow(1).MinWidth(0).Height(36).PaddingX(11).Radius(9).AlignItems(ui.Center).
+					Background(onOff(focused, pal.searchFocus, pal.searchTint)).
+					Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
+					ui.TextInputBase(c.Key("hg-sms-mobile-input"), &au.smsMobile).Bind(&au.smsMobileBox).
+						Grow(1).MinWidth(0).FontSize(12.5).
+						Placeholder(tl("输入 11 位手机号（境外号如 +886 0912345678）")).
+						Label(tl("手机号码"))
+				})
+				sendLabel := "获取验证码"
+				if au.smsSending {
+					sendLabel = "发送中…"
+				} else if cooldown > 0 {
+					sendLabel = fmt.Sprintf("%d 秒后重发", cooldown)
+				} else if au.smsCodeSent {
+					sendLabel = "重新发送"
+				}
+				sendDisabled := busy || cooldown > 0 || strings.TrimSpace(au.smsMobile) == ""
+				if ui.Button(c.Key("hg-sms-send"), tl(sendLabel)).Disabled(sendDisabled).Clicked() {
+					a.hgSendSMSCode()
+				}
+			})
+		})
+
+		fqModalTextField(c, "hg-sms-code-input", &au.smsCode, &au.smsCodeBox,
+			"短信验证码", "输入 4~8 位数字验证码", false)
+
+		if au.smsErr != "" {
+			ui.Text(c, tl(au.smsErr)).FontSize(12).TextColor(onOff(au.smsCaptchaRequired, ui.Hex("#f59e0b"), ui.Hex("#ff453a"))).MaxLines(3)
+		} else if au.smsStatus != "" {
+			ui.Text(c, tl(au.smsStatus)).FontSize(12).TextColor(pal.muted).MaxLines(2)
+		}
+
+		if au.smsCaptchaRequired {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl("若触发安全滑块验证，可切到网页登录完成验证")).
+					FontSize(11.5).TextColor(ui.Hex("#f59e0b")).Grow(1).Shrink(1).MinWidth(0)
+				if ui.Button(c.Key("hg-sms-switch-web"), tl("切换网页登录")).Clicked() {
+					a.hgSwitchLoginMode(hgLoginWeb)
+				}
+			})
+		}
+
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c.Key("hg-sms-cancel"), tl("取消")).Clicked() {
+				a.hgCloseLogin()
+			}
+			verifyDisabled := busy || strings.TrimSpace(au.smsCode) == ""
+			if fqPrimaryBtn(c, "hg-sms-verify", onOff(au.smsVerifying, "登录中…", "验证并登录"), verifyDisabled) {
+				a.hgVerifySMSCode()
+			}
+		})
+	})
 }
 
 func (a *app) hgWebLoginBody(c *ui.Context, au *hgAuth) {

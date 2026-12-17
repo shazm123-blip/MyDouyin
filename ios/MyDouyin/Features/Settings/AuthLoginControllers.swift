@@ -45,7 +45,7 @@ enum AuthLoginFlow {
             message: mode.needsProxy ? "需要先在上方配置海外代理" : nil,
             preferredStyle: .actionSheet
         )
-        if auth.canSms || mode == .fanqie {
+        if auth.canSms || mode == .fanqie || mode == .hongguo {
             sheet.addAction(UIAlertAction(title: "短信验证码登录", style: .default) { [weak presenter] _ in
                 presenter?.present(UINavigationController(rootViewController: SMSLoginViewController(mode: mode, store: store)), animated: true)
             })

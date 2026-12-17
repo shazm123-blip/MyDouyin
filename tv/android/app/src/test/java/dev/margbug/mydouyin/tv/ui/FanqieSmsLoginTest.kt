@@ -33,11 +33,12 @@ class FanqieSmsLoginTest {
     }
 
     @Test
-    fun modeSupportsSmsLoginMatchesFanqieAndCanSmsFlag() {
+    fun modeSupportsSmsLoginMatchesFanqieHongguoAndCanSmsFlag() {
         assertTrue(modeSupportsSmsLogin(Mode.FANQIE, null))
+        assertTrue(modeSupportsSmsLogin(Mode.HONGGUO, null))
         assertFalse(modeSupportsSmsLogin(Mode.BILI, null))
-        assertTrue(modeSupportsSmsLogin(Mode.HONGGUO, AuthModeStatus(canSms = true)))
-        assertFalse(modeSupportsSmsLogin(Mode.HONGGUO, AuthModeStatus(canSms = false)))
+        assertTrue(modeSupportsSmsLogin(Mode.YOUTUBE, AuthModeStatus(canSms = true)))
+        assertFalse(modeSupportsSmsLogin(Mode.YOUTUBE, AuthModeStatus(canSms = false)))
     }
 
     @Test
@@ -72,5 +73,32 @@ class FanqieSmsLoginTest {
         assertEquals("POST", verifyReq.method)
         assertEquals("/api/v1/auth/fanqie/sms/verify", verifyReq.path)
         assertTrue(verifyReq.body.readUtf8().contains("123456"))
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"success":true,"maskedMobile":"+86 139******00","retrySeconds":60,"notice":"验证码已发送"}"""),
+        )
+        val hgSend = client.smsSend(Mode.HONGGUO, "13900139000")
+        assertTrue(hgSend.success)
+        assertEquals("+86 139******00", hgSend.maskedMobile)
+        val hgSendReq = server.takeRequest()
+        assertEquals("POST", hgSendReq.method)
+        assertEquals("/api/v1/auth/hongguo/sms/send", hgSendReq.path)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"success":true,"auth":{"signedIn":true,"account":"红果电视用户","canQr":true,"canSms":true},"notice":"登录成功"}"""),
+        )
+        val hgVerify = client.smsVerify(Mode.HONGGUO, "654321")
+        assertTrue(hgVerify.success)
+        assertEquals("红果电视用户", hgVerify.auth?.account)
+        assertEquals(true, hgVerify.auth?.canSms)
+        val hgVerifyReq = server.takeRequest()
+        assertEquals("POST", hgVerifyReq.method)
+        assertEquals("/api/v1/auth/hongguo/sms/verify", hgVerifyReq.path)
     }
 }
