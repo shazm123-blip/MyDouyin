@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"douyin/internal/media"
 	"douyin/internal/tvbox"
@@ -48,7 +50,7 @@ func (t *tvboxMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	v := d.Vod
 	v.SiteKey, v.SiteName = site.Key, tvFirst(v.SiteName, site.Name)
 	out := Detail{
-		Card: t.vodCard(v), Description: v.Content, Tags: tvboxSplit(v.TypeName), Year: v.Year, Area: v.Area,
+		Card: t.vodCard(v), Description: strings.TrimSpace(html.UnescapeString(v.Content)), Tags: tvboxSplit(v.TypeName), Year: v.Year, Area: v.Area,
 		Actors: tvboxSplit(v.Actor), Routes: tvboxRoutes(d.Routes), Related: []MediaCard{},
 		CanCollect: true, Collected: t.store.IsFavorite(site.Key, vodID),
 	}
@@ -244,36 +246,54 @@ func (t *tvboxMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest)
 	if ei < 0 || ei >= len(d.Routes[ri].Episodes) {
 		return PlaySession{}, errBadRequest("这条线路没有第 " + strconv.Itoa(ei+1) + " 集")
 	}
-	res, ri, err := t.resolve(ctx, site, d.Routes, ri, ei)
-	if err != nil {
-		return PlaySession{}, err
-	}
 	filterAds := t.store.LoadState().AdsFiltered()
-	src, srcHeaders, qualities := tvboxStream(res, req.Quality)
-	opts := media.StreamOptions{Headers: srcHeaders, Client: t.svc.MediaClient(), FilterAds: filterAds}
-	u, err := scope.Stream(ctx, src, opts, true)
-	if err != nil && len(res.Streams) > 1 {
-		// Try alternate quality streams from the same play result before switching routes.
-		for i, st := range res.Streams {
-			if st.URL == "" || st.URL == src || ctx.Err() != nil {
-				continue
+	var u, src string
+	var qualities []Quality
+	res, ri, err := t.resolve(ctx, site, d.Routes, ri, ei)
+	if err == nil {
+		var srcHeaders map[string]string
+		src, srcHeaders, qualities = tvboxStream(res, req.Quality)
+		opts := media.StreamOptions{Headers: srcHeaders, Client: t.svc.MediaClient(), FilterAds: filterAds}
+		u, err = scope.Stream(ctx, src, opts, true)
+		if err != nil && len(res.Streams) > 1 {
+			// Try alternate quality streams from the same play result before switching routes.
+			for i, st := range res.Streams {
+				if st.URL == "" || st.URL == src || ctx.Err() != nil {
+					continue
+				}
+				altSrc, altHdrs, altQuals := tvboxStream(res, strconv.Itoa(i))
+				altOpts := media.StreamOptions{Headers: altHdrs, Client: t.svc.MediaClient(), FilterAds: filterAds}
+				if altU, altErr := scope.Stream(ctx, altSrc, altOpts, true); altErr == nil {
+					u, src, qualities, err = altU, altSrc, altQuals, nil
+					break
+				}
 			}
-			altSrc, altHdrs, altQuals := tvboxStream(res, strconv.Itoa(i))
-			altOpts := media.StreamOptions{Headers: altHdrs, Client: t.svc.MediaClient(), FilterAds: filterAds}
-			if altU, altErr := scope.Stream(ctx, altSrc, altOpts, true); altErr == nil {
-				u, src, qualities, err = altU, altSrc, altQuals, nil
-				break
+		}
+		if err != nil {
+			// Try other routes of the same video when the initial stream fails
+			// (e.g. a geo-blocked 403, dead 404 CDN, or broken T3/T4 line).
+			if altU, altRes, altRI, altQuals, ok := t.tryFallbackStream(ctx, scope, site, d.Routes, ri, ei, src, filterAds); ok {
+				u, res, ri, qualities, err = altU, altRes, altRI, altQuals, nil
 			}
 		}
 	}
 	if err != nil {
-		// Try other routes of the same video when the initial stream fails
-		// (e.g. a geo-blocked 403, dead 404 CDN, or broken T3/T4 line).
-		if altU, altRes, altRI, altQuals, ok := t.tryFallbackStream(ctx, scope, site, d.Routes, ri, ei, src, filterAds); ok {
-			u, res, ri, qualities, err = altU, altRes, altRI, altQuals, nil
-		} else {
+		// When all routes on the current site fail (e.g. CDN HTTP 403 geo-block or 404),
+		// transparently failover to another site in the active subscription with the exact same title.
+		origSiteName := site.Name
+		if altU, altSite, altDetail, altRes, altRI, altEI, altQuals, ok := t.tryFallbackCrossSite(ctx, scope, site, d, ri, ei, filterAds); ok {
+			u, site, vodID, d, res, ri, ei, qualities, err = altU, altSite, altDetail.Vod.ID, altDetail, altRes, altRI, altEI, altQuals, nil
+			t.e.events.Emit(EvToast, map[string]string{
+				"message": fmt.Sprintf("「%s」不可用，已自动切换至「%s」播放", origSiteName, altSite.Name),
+				"level":   "info",
+			})
+		}
+	}
+	if err != nil {
+		if src != "" {
 			return PlaySession{}, t.streamErr(src, err)
 		}
+		return PlaySession{}, err
 	}
 	if res.Message != "" {
 		t.e.events.Emit(EvToast, map[string]string{"message": res.Message, "level": "info"})
@@ -316,7 +336,7 @@ func (t *tvboxMode) streamErr(src string, err error) error {
 		switch {
 		case strings.Contains(msg, "HTTP 403"):
 			return &Error{Status: http.StatusBadGateway, Code: "upstream", Action: ActionRetry,
-				Message: "当前片源视频流拒绝访问（HTTP 403，可能受地区或防盗链限制），请在顶部切换其他站点（如 360资源、如意资源、最大资源）重试"}
+				Message: "当前片源视频流拒绝访问（HTTP 403，可能受地区或防盗链限制），请在顶部切换其他站点（如 360资源、爱奇艺资源、猫眼资源）重试"}
 		case strings.Contains(msg, "HTTP 404"):
 			return &Error{Status: http.StatusBadGateway, Code: "upstream", Action: ActionRetry,
 				Message: "当前线路视频流已失效（HTTP 404），请切换其他线路或在顶部更换站点重试"}
@@ -442,6 +462,192 @@ func (t *tvboxMode) tryFallbackStream(
 		}
 	}
 	return "", nil, failedRI, nil, false
+}
+
+// tryFallbackCrossSite searches other CMS sites in the active subscription for
+// the exact same title when all routes on failedSite fail to open (e.g. 403
+// geo-blocked CDN or 404 dead stream) and returns the first playable stream.
+func (t *tvboxMode) tryFallbackCrossSite(
+	ctx context.Context,
+	scope *PlayScope,
+	failedSite tvbox.Site,
+	orig *tvbox.VodDetail,
+	origRI, origEI int,
+	filterAds bool,
+) (string, tvbox.Site, *tvbox.VodDetail, *tvbox.PlayResult, int, int, []Quality, bool) {
+	if orig == nil || strings.TrimSpace(orig.Vod.Title) == "" || ctx.Err() != nil {
+		return "", tvbox.Site{}, nil, nil, 0, 0, nil, false
+	}
+	cfg, err := t.vodConfig(ctx)
+	if err != nil || cfg == nil {
+		return "", tvbox.Site{}, nil, nil, 0, 0, nil, false
+	}
+	var candSites []tvbox.Site
+	siteByKey := make(map[string]tvbox.Site, len(cfg.Sites))
+	for _, s := range t.searchSites(cfg) {
+		if s.Key == failedSite.Key {
+			continue
+		}
+		if s.Type != tvbox.SiteCMSJSON && s.Type != tvbox.SiteCMSXML {
+			continue
+		}
+		candSites = append(candSites, s)
+		siteByKey[s.Key] = s
+		if len(candSites) >= 8 {
+			break
+		}
+	}
+	if len(candSites) == 0 {
+		return "", tvbox.Site{}, nil, nil, 0, 0, nil, false
+	}
+
+	wantTitle := tvboxMatchNorm(orig.Vod.Title)
+	if wantTitle == "" {
+		return "", tvbox.Site{}, nil, nil, 0, 0, nil, false
+	}
+	wantYear := tvboxMatchYear(orig.Vod.Year)
+	origTotal := 0
+	origEpName := ""
+	if origRI >= 0 && origRI < len(orig.Routes) {
+		origTotal = len(orig.Routes[origRI].Episodes)
+		if origEI >= 0 && origEI < origTotal {
+			origEpName = orig.Routes[origRI].Episodes[origEI].Name
+		}
+	}
+
+	failoverCtx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+
+	var (
+		won      bool
+		winU     string
+		winSite  tvbox.Site
+		winDet   *tvbox.VodDetail
+		winRes   *tvbox.PlayResult
+		winRI    int
+		winEI    int
+		winQuals []Quality
+	)
+
+	t.svc.SearchSites(failoverCtx, candSites, orig.Vod.Title, func(h tvbox.SearchHit) {
+		if won || failoverCtx.Err() != nil {
+			return
+		}
+		candSite, ok := siteByKey[h.SiteKey]
+		if !ok {
+			return
+		}
+		for _, v := range h.Items {
+			if won || failoverCtx.Err() != nil {
+				return
+			}
+			if v.ID == "" || v.Action != "" || v.Folder {
+				continue
+			}
+			if tvboxMatchNorm(v.Title) != wantTitle {
+				continue
+			}
+			if y := tvboxMatchYear(v.Year); wantYear != "" && y != "" && y != wantYear {
+				continue
+			}
+			probeCtx, probeCancel := context.WithTimeout(failoverCtx, 4*time.Second)
+			altDet, derr := t.vodDetail(probeCtx, candSite, v.ID)
+			if derr != nil || altDet == nil || len(altDet.Routes) == 0 {
+				probeCancel()
+				continue
+			}
+			if y := tvboxMatchYear(altDet.Vod.Year); wantYear != "" && y != "" && y != wantYear {
+				probeCancel()
+				continue
+			}
+			altRI := tvbox.PickDefaultRoute(altDet.Routes, "")
+			if altRI < 0 || altRI >= len(altDet.Routes) {
+				probeCancel()
+				continue
+			}
+			altEI := tvboxMatchEpisodeIndex(altDet.Routes[altRI].Episodes, origEpName, origEI, origTotal)
+			if altEI < 0 {
+				probeCancel()
+				continue
+			}
+			altRes, pickedRI, rerr := t.resolve(probeCtx, candSite, altDet.Routes, altRI, altEI)
+			if rerr != nil {
+				probeCancel()
+				continue
+			}
+			// Re-verify episode index if resolve picked another route.
+			if pickedRI != altRI {
+				altEI = tvboxMatchEpisodeIndex(altDet.Routes[pickedRI].Episodes, origEpName, origEI, origTotal)
+				if altEI < 0 {
+					probeCancel()
+					continue
+				}
+			}
+			altSrc, altHdrs, altQuals := tvboxStream(altRes, "")
+			altOpts := media.StreamOptions{Headers: altHdrs, Client: t.svc.MediaClient(), FilterAds: filterAds}
+			if altU, serr := scope.Stream(probeCtx, altSrc, altOpts, true); serr == nil {
+				probeCancel()
+				won = true
+				winU, winSite, winDet, winRes, winRI, winEI, winQuals = altU, candSite, altDet, altRes, pickedRI, altEI, altQuals
+				cancel()
+				return
+			}
+			probeCancel()
+			break // one matching vod per site is enough
+		}
+	})
+	if !won {
+		return "", tvbox.Site{}, nil, nil, 0, 0, nil, false
+	}
+	return winU, winSite, winDet, winRes, winRI, winEI, winQuals, true
+}
+
+func tvboxMatchNorm(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func tvboxMatchYear(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) < 4 {
+		return ""
+	}
+	for i := 0; i+4 <= len(s); i++ {
+		sub := s[i : i+4]
+		if (sub[0] == '1' || sub[0] == '2') &&
+			sub[1] >= '0' && sub[1] <= '9' &&
+			sub[2] >= '0' && sub[2] <= '9' &&
+			sub[3] >= '0' && sub[3] <= '9' {
+			return sub
+		}
+	}
+	return ""
+}
+
+func tvboxMatchEpisodeIndex(eps []tvbox.Episode, origName string, origIdx, origTotal int) int {
+	if len(eps) == 0 {
+		return -1
+	}
+	if origTotal <= 1 {
+		return 0
+	}
+	if want := tvboxMatchNorm(origName); want != "" {
+		for i, ep := range eps {
+			if tvboxMatchNorm(ep.Name) == want {
+				return i
+			}
+		}
+	}
+	if origIdx >= 0 && origIdx < len(eps) {
+		return origIdx
+	}
+	return -1
 }
 
 func (t *tvboxMode) play(ctx context.Context, site tvbox.Site, route tvbox.PlayRoute, ei int) (*tvbox.PlayResult, error) {

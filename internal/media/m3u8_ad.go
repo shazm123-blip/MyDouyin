@@ -149,7 +149,11 @@ func filterM3U8Ads(body string) (string, int) {
 			}
 		}
 		mainDur := groups[mainIdx].dur
-		if mainDur > 0 {
+		// Only strip short discontinuity bursts when the playlist is not a
+		// multi-chapter stream made of many small equal-sized discontinuity
+		// blocks (e.g. rym3u8's 70+ regular 30s blocks).
+		isMultiChapter := len(groups) >= 8 && origTotalDur > 0 && mainDur < origTotalDur*0.3
+		if mainDur > 0 && !isMultiChapter {
 			var kept []m3u8Segment
 			var grpCarry []string
 			for i, g := range groups {

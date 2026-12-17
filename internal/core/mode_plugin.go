@@ -27,8 +27,9 @@ const (
 	pluginPageSize            = 24
 	pluginShortPageSize       = 12
 	pluginAISearchTimeout     = 6 * time.Second
-	pluginCoreLiveOpenTimeout = 12 * time.Second
-	pluginCoreVodOpenTimeout  = 15 * time.Second
+	pluginCoreLiveOpenTimeout     = 12 * time.Second
+	pluginCoreVodOpenTimeout      = 15 * time.Second
+	pluginCoreFallbackOpenTimeout = 5 * time.Second
 
 	// Aspect1x1 is the square card shape used by audio / radio stations.
 	Aspect1x1 = "1:1"
@@ -133,6 +134,14 @@ func isLoopbackPluginMediaURL(rawURL string) bool {
 }
 
 func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool) (string, error) {
+	timeout := pluginCoreLiveOpenTimeout
+	if seekable {
+		timeout = pluginCoreVodOpenTimeout
+	}
+	return openPluginCoreStreamWithTimeout(ctx, scope, rawURL, headers, base, seekable, timeout)
+}
+
+func openPluginCoreStreamWithTimeout(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool, timeout time.Duration) (string, error) {
 	opts := media.StreamOptions{Headers: headers, Client: base, FilterAds: seekable}
 	if isLoopbackPluginMediaURL(rawURL) {
 		return scope.Stream(ctx, rawURL, opts, seekable)
@@ -150,17 +159,13 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 			clients = append(clients, direct)
 		}
 	}
-	timeout := pluginCoreLiveOpenTimeout
-	if seekable {
-		timeout = pluginCoreVodOpenTimeout
-	}
 	var lastErr error
 	for i, cl := range clients {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		attemptCtx, cancel := ctx, context.CancelFunc(func() {})
-		if i < len(clients)-1 || !seekable {
+		if timeout > 0 && (i < len(clients)-1 || !seekable || timeout < pluginCoreVodOpenTimeout) {
 			attemptCtx, cancel = context.WithTimeout(ctx, timeout)
 		}
 		opts.Client = cl
@@ -1128,7 +1133,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 		ordered = append(ordered, directCands...)
 	}
 
-	maxAttempts := 4
+	maxAttempts := 8
 	if !seekable {
 		maxAttempts = 5
 	}
@@ -1167,7 +1172,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			attempts++
 		}
 		candSeekable := seekable && !cand.IsLiveStream()
-		su, serr := openPluginCoreStream(ctx, scope, cand.URL, res.Headers, mc, candSeekable)
+		su, serr := openPluginCoreStreamWithTimeout(ctx, scope, cand.URL, res.Headers, mc, candSeekable, pluginCoreFallbackOpenTimeout)
 		if serr == nil {
 			res.StreamURL = cand.URL
 			if cand.URLKind != "" {

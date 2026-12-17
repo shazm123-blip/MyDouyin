@@ -775,3 +775,70 @@ func TestTVBoxPlayDirectRouteFallbackAnd403Hint(t *testing.T) {
 		t.Fatalf("streamErr(404) = %v (%+v)", err404, ce)
 	}
 }
+
+func TestTVBoxCrossSiteFailoverAndCleanMetadata(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sub.json", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"sites":[{"key":"blocked","name":"封禁站","type":1,"api":"%s/vod_a","searchable":1},{"key":"healthy","name":"可用站","type":1,"api":"%s/vod_b","searchable":1}]}`, base, base)
+	})
+	mux.HandleFunc("/vod_a", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ids") == "201" {
+			fmt.Fprintf(w, `{"list":[{"vod_id":"201","vod_name":"跨站测试剧","vod_year":"2026","vod_score":"0.0","vod_content":"第一行&#10;第二行","vod_play_from":"share$$$m3u8","vod_play_url":"第01集$%s/share/201$$$第01集$%s/403.m3u8"}]}`, base, base)
+			return
+		}
+		fmt.Fprintf(w, `{"class":[{"type_id":"1","type_name":"剧集"}],"list":[{"vod_id":"201","vod_name":"跨站测试剧","vod_year":"2026","vod_score":"0.0"}]}`)
+	})
+	mux.HandleFunc("/vod_b", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ids") == "901" {
+			fmt.Fprintf(w, `{"list":[{"vod_id":"901","vod_name":"跨站测试剧","vod_year":"2026","vod_score":"8.6","vod_play_from":"okm3u8","vod_play_url":"第01集$%s/ok.m3u8#第02集$%s/ok2.m3u8"}]}`, base, base)
+			return
+		}
+		if r.URL.Query().Get("wd") != "" {
+			fmt.Fprintf(w, `{"list":[{"vod_id":"901","vod_name":"跨站测试剧","vod_year":"2026","vod_score":"8.6"}]}`)
+			return
+		}
+		fmt.Fprintf(w, `{"class":[{"type_id":"1","type_name":"剧集"}],"list":[{"vod_id":"901","vod_name":"跨站测试剧","vod_year":"2026","vod_score":"8.6"}]}`)
+	})
+	mux.HandleFunc("/403.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "The region has been denied.", http.StatusForbidden)
+	})
+	mux.HandleFunc("/ok.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprintf(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n%s/seg.ts\n", base)
+	})
+	mux.HandleFunc("/seg.ts", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "tsdata")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base = srv.URL
+
+	c, err := Start(t.TempDir(), t.TempDir(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	api := apiClient{t: t, base: c.Info().APIBaseURL, tok: c.Info().Token}
+
+	var added TVSourceAdded
+	api.do("POST", "/api/v1/tvbox/sources", TVSourceInput{Kind: "sub", Name: "跨站源", URL: base + "/sub.json"}, &added)
+
+	// Detail strips placeholder "0.0" score and unescapes &#10; entities.
+	var det Detail
+	api.do("GET", "/api/v1/modes/tvbox/detail?id="+url.QueryEscape("blocked::201"), nil, &det)
+	if det.Card.Score != "" {
+		t.Fatalf("expected 0.0 score hidden, got %q", det.Card.Score)
+	}
+	if strings.Contains(det.Description, "&#10;") || !strings.Contains(det.Description, "\n") {
+		t.Fatalf("expected &#10; unescaped, got %q", det.Description)
+	}
+
+	// Play on blocked site with explicit RouteID (as DetailScreen sends) automatically fails over to healthy site.
+	var sess PlaySession
+	api.do("POST", "/api/v1/play", PlayRequest{Source: ModeTVBox, ID: "blocked::201", RouteID: "route-1", EpisodeIndex: 0}, &sess)
+	if sess.StreamURL == "" || sess.ID != "healthy::901" || sess.Author != "可用站" {
+		t.Fatalf("expected cross-site failover to healthy::901, got id=%q author=%q stream=%q", sess.ID, sess.Author, sess.StreamURL)
+	}
+}

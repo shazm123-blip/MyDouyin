@@ -140,4 +140,21 @@ func TestFilterM3U8Ads(t *testing.T) {
 	if out, n := filterM3U8Ads(aesImplicit); n != 0 || out != aesImplicit {
 		t.Fatalf("AES-128 implicit-IV playlist should remain untouched: n=%d\n%s", n, out)
 	}
+
+	// Multi-chapter VOD playlists with many regular #EXT-X-DISCONTINUITY groups
+	// (e.g. rym3u8 30s blocks + short trailing group) must not drop the final
+	// chapter or strip legitimate #EXT-X-DISCONTINUITY markers.
+	var multiLines []string
+	multiLines = append(multiLines, "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:6")
+	for g := 0; g < 10; g++ {
+		multiLines = append(multiLines, "#EXT-X-DISCONTINUITY")
+		for s := 0; s < 6; s++ {
+			multiLines = append(multiLines, "#EXTINF:5.0,", "g"+string(rune('a'+g))+string(rune('0'+s))+".ts")
+		}
+	}
+	multiLines = append(multiLines, "#EXT-X-DISCONTINUITY", "#EXTINF:4.0,", "tail0.ts", "#EXT-X-ENDLIST")
+	multiDiscont := strings.Join(multiLines, "\n")
+	if out, n := filterM3U8Ads(multiDiscont); n != 0 || out != multiDiscont {
+		t.Fatalf("multi-chapter discontinuity playlist must stay untouched: n=%d", n)
+	}
 }

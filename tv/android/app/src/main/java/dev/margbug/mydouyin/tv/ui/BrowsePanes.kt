@@ -281,9 +281,10 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
     val isTv = LocalIsTv.current
     val horizontal = !vm.modeInfo().isVertical
     val continueRow = vm.history.valueOrNull?.filter { it.source == vm.mode && it.progressSec > 0 }.orEmpty()
+    val showContinue = horizontal && continueRow.isNotEmpty()
     val shelves = buildList {
-        if (horizontal && continueRow.isNotEmpty()) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
-        addAll(page.shelves.filter { it.items.isNotEmpty() })
+        if (showContinue) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
+        addAll(page.shelves.filter { it.items.isNotEmpty() && !(showContinue && it.id == "history" && it.title == "继续观看") })
         if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
     }
     if (shelves.isEmpty()) {

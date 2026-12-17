@@ -28,13 +28,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
-import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.session.MediaSession
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -882,17 +880,9 @@ class PlaybackController(
             if (s.isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
         }.build()
         val video = when (s.streamKind) {
-            StreamType.HLS -> {
-                val hlsExtractor = DefaultHlsExtractorFactory(
-                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                        DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-                    true,
-                )
-                HlsMediaSource.Factory(http)
-                    .setExtractorFactory(hlsExtractor)
-                    .setAllowChunklessPreparation(false)
-                    .createMediaSource(item)
-            }
+            StreamType.HLS -> HlsMediaSource.Factory(http)
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(item)
             StreamType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
             StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(http).createMediaSource(item)
         }

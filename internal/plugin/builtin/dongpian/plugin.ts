@@ -490,7 +490,16 @@ async function doSignedRequestText(
   bodyText?: string,
   extraHeaders?: Record<string, string>,
 ): Promise<{ status: number; rawText: string }> {
-  let { resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders);
+  const canRetryNet = method.toUpperCase() === "GET";
+  let resp: Response;
+  let preReadErrorBody: string | undefined;
+  try {
+    ({ resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders));
+  } catch (err) {
+    if (!canRetryNet) throw err;
+    await sleepMs(250);
+    ({ resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders));
+  }
   let rawText = preReadErrorBody !== undefined ? preReadErrorBody : await resp.text();
   if (isRetryableGatewayStatus(resp.status)) {
     await sleepMs(250);
@@ -1658,6 +1667,8 @@ function isGlobalOfficialBlockError(err: unknown): boolean {
     msg.includes("HTTP 401") ||
     msg.includes("HTTP 402") ||
     msg.includes("HTTP 429") ||
+    msg.includes("rate_limit_exceeded") ||
+    msg.includes("请求过于频繁") ||
     msg.includes("token_quota_exceeded") ||
     msg.includes("playback_token_insufficient") ||
     msg.includes("insufficient_quota") ||
