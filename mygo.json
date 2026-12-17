@@ -1,5 +1,6 @@
 {
-  "name": "MyDouyin",
+  "name": "MyMedia",
+  "slug": "mydouyin",
   "identifier": "dev.margbug.mydouyin",
   "version": "0.3.21",
   "out": "build.noindex",

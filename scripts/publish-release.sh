@@ -24,7 +24,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/publish-release.sh [options] [release-dir]
 
-Dual-publishes a MyDouyin release built by scripts/build-release.sh:
+Dual-publishes a MyMedia release built by scripts/build-release.sh:
   1. Uploads artifacts to Cloudflare R2 (almago-releases/mydouyin) via wrangler
      (immutable installers/archives/deltas first, then no-cache manifests/scripts).
   2. Creates or updates the corresponding GitHub Release v<version> so older
@@ -84,7 +84,7 @@ fi
 # Collect publishable files from the release output directory (both root and platform subdirs).
 immutable_files=()
 mutable_files=()
-github_files=() # unversioned build output (MyDouyin.exe): GitHub Release only
+github_files=() # unversioned build output (MyMedia.exe): GitHub Release only
 all_files=()
 
 collect_file() {
@@ -94,10 +94,10 @@ collect_file() {
   case "$base" in
     SOURCE_COMMIT|.DS_Store|*.app|*.exe.sig) return 0 ;;
   esac
-  # Only windows-amd64 publishes its unversioned bare stage MyDouyin.exe to
+  # Only windows-amd64 publishes its unversioned bare stage MyMedia.exe to
   # GitHub Releases. Other Windows arches (e.g. windows-arm64) ship their
   # versioned installer/archive and would collide on the bare basename or
-  # serve an ARM64 binary under the legacy x64 MyDouyin.exe name.
+  # serve an ARM64 binary under the legacy x64 MyMedia.exe name.
   if [[ $base == *.exe && $base != *[0-9].[0-9]* ]]; then
     parent=$(basename "$(dirname "$f")")
     if [[ $parent == windows-* && $parent != windows-amd64 ]]; then
@@ -119,7 +119,7 @@ collect_file() {
       ;;
     *.dmg|*.exe|*.tar.gz|*.delta|*.zip|*.deb|*.rpm|*.apk)
       # R2 caches these for a year as immutable, which only a name that
-      # changes every release can bear. The bare build, as MyDouyin.exe,
+      # changes every release can bear. The bare build, as MyMedia.exe,
       # keeps its name: on R2 it would stay the version first cached, and
       # nothing (updater, install scripts, README) fetches it from there.
       case "$base" in
@@ -294,7 +294,7 @@ changelog = pathlib.Path(sys.argv[1]).read_text() if pathlib.Path(sys.argv[1]).e
 ver, url, gh_repo = sys.argv[2], sys.argv[3], sys.argv[4]
 mobile_url = f"https://github.com/{gh_repo}/releases/tag/mobile-latest"
 m = re.search(rf'^##\s+\[?v?{re.escape(ver)}\]?.*?\n(.*?)(?=^##\s+|\Z)', changelog, re.M | re.S)
-body = m.group(1).strip() if m else f"MyDouyin v{ver}"
+body = m.group(1).strip() if m else f"MyMedia v{ver}"
 print("> [!TIP]")
 print("> **下载 Android（手机 / 平板 / TV `.apk`）或 iOS（侧载 `.ipa`）？**")
 print(f"> 桌面端与移动端已拆分独立发版，本页仅包含桌面端（macOS / Windows / Linux）与 Linux 伴侣安装包。")
@@ -309,13 +309,13 @@ print(f"\nCloudflare R2 加速源：`{url}/`")
 PY
     printf 'Creating GitHub Release %s...\n' "$tag"
     local gh_rc=0
-    gh release create "$tag" -R "$gh_repo" --title "MyDouyin ${tag}" --notes-file "$notes_file" "${all_files[@]}" || gh_rc=$?
+    gh release create "$tag" -R "$gh_repo" --title "MyMedia ${tag}" --notes-file "$notes_file" "${all_files[@]}" || gh_rc=$?
     rm -f "$notes_file"
     [[ $gh_rc -eq 0 ]] || return "$gh_rc"
   fi
 }
 
-printf 'Publishing MyDouyin %s from %s\n' "$tag" "$release_dir"
+printf 'Publishing MyMedia %s from %s\n' "$tag" "$release_dir"
 printf '  Immutable files: %d\n' "${#immutable_files[@]}"
 printf '  Mutable files:   %d\n' "${#mutable_files[@]}"
 printf '  GitHub only:     %d\n' "${#github_files[@]}"

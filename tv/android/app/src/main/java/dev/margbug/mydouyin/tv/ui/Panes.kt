@@ -1615,7 +1615,7 @@ private fun UpdateCard(vm: AppViewModel, u: UpdateUi, release: TvUpdate) {
                 )
                 u.needsPermission -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "系统还没允许 MyDouyin 安装应用：可点「去允许安装」在系统设置中开启；部分电视（如小米电视）无独立开关，可直接点「直接尝试安装」。",
+                        "系统还没允许 MyMedia 安装应用：可点「去允许安装」在系统设置中开启；部分电视（如小米电视）无独立开关，可直接点「直接尝试安装」。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.textDim,
                     )
@@ -1794,7 +1794,7 @@ fun CompanionPane(vm: AppViewModel) {
     ) {
         Text("桌面 / NAS 伴侣", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
         Text(
-            "电脑上的 MyDouyin 打开「客厅伴侣服务」后，电视可以一键同步订阅、登录与观看记录，并把 YouTube 签名、抖音/TikTok 签名和 MyTV 引擎交给电脑来跑。配对过的伴侣会自动保存离线配置，方便在多台电脑 / NAS 之间随时切换。",
+            "电脑上的 MyMedia 打开「客厅伴侣服务」后，电视可以一键同步订阅、登录与观看记录，并把 YouTube 签名、抖音/TikTok 签名和 MyTV 引擎交给电脑来跑。配对过的伴侣会自动保存离线配置，方便在多台电脑 / NAS 之间随时切换。",
             style = MaterialTheme.typography.bodyMedium,
             color = TvColors.textDim,
         )

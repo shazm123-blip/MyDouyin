@@ -56,11 +56,15 @@ public extension Color {
     }
 
     static let theaterCanvas = Color.black
-    static let theaterSidePane = Color(hex: 0x111216)
+    /// Deep midnight-slate echoing the MyMedia cobalt glass icon without tinting video content.
+    static let theaterSidePane = Color(hex: 0x0B101B)
     static let theaterInkPrimary = Color(hex: 0xF5F5F7)
     static let theaterInkSecondary = Color(hex: 0xAEAEB2)
     static let badgeHdrGold = Color(hex: 0xF5B742)
-    static let badgeTechBlue = Color(hex: 0x5AC8FA)
+    /// Luminous cyan-azure drawn from the MyMedia glass icon rim (11.9:1 on pure black).
+    static let badgeTechBlue = Color(hex: 0x38D4F5)
+    /// Global app brand accent from Assets.xcassets/AccentColor (Light #005EC4, Dark #148CFF + High Contrast).
+    static let appBrandAccent = Color.accentColor
 }
 
 public extension AppleMode {

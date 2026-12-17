@@ -101,7 +101,9 @@ import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
+import dev.margbug.mydouyin.tv.ui.theme.brandAccent
 import dev.margbug.mydouyin.tv.ui.theme.onAccentInkOf
+import dev.margbug.mydouyin.tv.ui.theme.onBrandAccentInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,15 +117,21 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    val baseState = (vm.remote as? RemoteState.Modal)?.returnTo ?: vm.remote
+    val useModeAccent = vm.page == Page.FEED ||
+        baseState == RemoteState.DetailSheet ||
+        baseState == RemoteState.CreatorSheet ||
+        baseState is RemoteState.LongPlayer ||
+        baseState is RemoteState.ShortFeed
     MyDouyinTvTheme(
-        accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = darkTheme),
+        accent = if (useModeAccent) accentOf(vm.mode, vm.modeInfo(), darkTheme = darkTheme) else brandAccent(darkTheme),
         darkTheme = darkTheme,
-        onAccent = onAccentInkOf(vm.mode, darkTheme = darkTheme),
+        onAccent = if (useModeAccent) onAccentInkOf(vm.mode, darkTheme = darkTheme) else onBrandAccentInk(darkTheme),
     ) {
         CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
             Box(Modifier.fillMaxSize().background(TvColors.ground)) {
                 when (val core = vm.core) {
-                    CoreUi.Starting -> StatusMessage("正在启动 MyDouyin TV 内核…", Modifier.align(Alignment.Center))
+                    CoreUi.Starting -> StatusMessage("正在启动 MyMedia TV 内核…", Modifier.align(Alignment.Center))
                     is CoreUi.Missing -> CoreProblem(
                         "这个安装包没有带内核（libmydouyin_core.so）",
                         "用 scripts/build-android-tv.sh 不带 --skip-core 重新打包后再装。\n${core.reason}",
@@ -1064,7 +1072,7 @@ private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.d
                     when (t.level) {
                         ToastLevel.ERROR -> Color(0xF0B3261E)
                         ToastLevel.WARN -> Color(0xF08A5A00)
-                        ToastLevel.INFO -> Color(0xF02A2A30)
+                        ToastLevel.INFO -> Color(0xF0192131)
                     },
                     RoundedCornerShape(24.dp),
                 )

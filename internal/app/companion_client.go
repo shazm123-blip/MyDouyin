@@ -188,7 +188,7 @@ func (a *app) companionClientDeviceIdentity() (string, string) {
 		if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
 			name = strings.TrimSpace(host)
 		} else {
-			name = "MyDouyin PC"
+			name = "MyMedia PC"
 		}
 		a.comp.cli.deviceName = name
 	}

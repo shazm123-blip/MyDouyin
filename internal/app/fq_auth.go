@@ -768,7 +768,7 @@ func (a *app) fqOpenWebLogin() {
 	v, err := a.win.NewWebView(mygo.WebViewOptions{
 		URL:             "about:blank",
 		Page:            mygo.PageOptions{UserAgentSuffix: safariUA, PreloadScript: fqWebLoginLayoutScript},
-		BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
+		BackgroundColor: onOff(pal.dark, "#151c2b", "#ffffff"),
 	})
 	if err != nil {
 		au.webPhase = fqWebFailed

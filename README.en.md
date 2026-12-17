@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <img src="docs/douyin-icon.png" width="56" height="56" alt="MyDouyin icon">
+  <img src="docs/mymedia-icon.png" width="56" height="56" alt="MyMedia icon">
   &nbsp;
   <img src="docs/hongguo-icon.png" width="56" height="56" alt="MyHongguo icon">
   &nbsp;
@@ -22,7 +22,7 @@
   <img src="docs/ximalaya-icon.png" width="56" height="56" alt="MyXimalaya icon">
 </p>
 
-# MyDouyin
+# MyMedia
 
 **Open-source native 10-in-1 video, multi-live, novel, and audiobook client (macOS / Windows / Linux / Android / Android TV / iOS / Docker Companion)**
 
@@ -39,14 +39,14 @@
 
 <br>
 
-<img src="docs/screenshots/hero.webp" width="860" alt="MyDouyin Orbit home screen showing Porcelain Light and Pure Black Dark themes with floating navigation rail">
+<img src="docs/screenshots/hero.webp" width="860" alt="MyMedia Orbit home screen showing Porcelain Light and Pure Black Dark themes with floating navigation rail">
 
 </div>
 
-MyDouyin is built with Go and [MyGo](https://github.com/egoist/mygo), unifying **Douyin, Hongguo Short Dramas, TikTok, bilibili, YouTube, Renren Video, MyTV (TVBox), Fanqie Novel, 4-Platform Multi-Live, and Ximalaya** plus an on-demand **Plugin Market** inside one native binary. It requires no Electron, no Android emulator, no FFmpeg, and no Node / Deno / yt-dlp. Videos decode through native OS hardware pipelines, and domestic direct connections stay strictly isolated from the overseas proxy.
+MyMedia is built with Go and [MyGo](https://github.com/egoist/mygo), unifying **Douyin, Hongguo Short Dramas, TikTok, bilibili, YouTube, Renren Video, MyTV (TVBox), Fanqie Novel, 4-Platform Multi-Live, and Ximalaya** plus an on-demand **Plugin Market** inside one native binary. It requires no Electron, no Android emulator, no FFmpeg, and no Node / Deno / yt-dlp. Videos decode through native OS hardware pipelines, and domestic direct connections stay strictly isolated from the overseas proxy.
 
 > [!IMPORTANT]
-> MyDouyin is an independent open-source project unaffiliated with Douyin, Hongguo, Fanqie Novel, TikTok, ByteDance, bilibili, YouTube / Google, Renren Video, Huya, Douyu, or Ximalaya. All data stays local with zero telemetry. Use only with your own accounts and follow each platform's terms of service.
+> MyMedia is an independent open-source project unaffiliated with Douyin, Hongguo, Fanqie Novel, TikTok, ByteDance, bilibili, YouTube / Google, Renren Video, Huya, Douyu, or Ximalaya. All data stays local with zero telemetry. Use only with your own accounts and follow each platform's terms of service.
 >
 > MyTV ships with no built-in content or recommended sources. MyFanqie reads free chapters directly and never bypasses paid authentication. Custom book sources, subscriptions, and third-party plugins are user-supplied; verify that you have the right to use them.
 
@@ -72,7 +72,7 @@ Desktop organizes the ten built-in modes into six content groups (`Cmd+1`–`Cmd
 
 | Group shortcut | Mode | Summary | Detailed guide |
 | --- | --- | --- | --- |
-| `Cmd+1` / `Ctrl+1` | **Douyin (`MyDouyin`)** | Orbit home, 1080p hardware decode, 7-level video zoom/crop, clickable chapter menu & previews, expandable descriptions, customizable rail, double-tap Space like, live & image comments | [Douyin & TikTok](guides/en/douyin-tiktok.md) |
+| `Cmd+1` / `Ctrl+1` | **Douyin (`MyMedia`)** | Orbit home, 1080p hardware decode, 7-level video zoom/crop, clickable chapter menu & previews, expandable descriptions, customizable rail, double-tap Space like, live & image comments | [Douyin & TikTok](guides/en/douyin-tiktok.md) |
 | `Cmd+1` / `Ctrl+1` | **TikTok (`MyTikTok`)** | For You, Following & Live, WebVTT multilingual subtitle translation, caption translation, Windows DPAPI encrypted sessions, and isolated overseas proxy | [Douyin & TikTok](guides/en/douyin-tiktok.md#mytiktok-mode) |
 | `Cmd+2` / `Ctrl+2` | **Hongguo (`MyHongguo`)** | Login-free short & animated dramas, Dual-Wing Orbit, streaming CENC decryption, auto next season, Fanqie novel & adaptation cross-links, New Releases filter | [Hongguo Short Dramas](guides/en/hongguo.md) |
 | `Cmd+3` / `Ctrl+3` | **bilibili (`MyBili`)** | App/Web dual feed, multi-account VIP stream borrowing, multi-CDN DASH acceleration, pure-Go batch downloads, favorites batch manage, segmented danmaku, and 3-tab login | [bilibili](guides/en/bilibili.md) |
@@ -95,10 +95,10 @@ Desktop organizes the ten built-in modes into six content groups (`Cmd+1`–`Cmd
 
 ### 1. Desktop (macOS / Windows / Linux)
 
-- **macOS (13 Ventura or later)**: Download `mydouyin-<version>-arm64.dmg` (Apple Silicon) or `amd64.dmg` (Intel) and drag **MyDouyin.app** into `/Applications`. For unnotarized builds, allow in **System Settings > Privacy & Security** or run:
+- **macOS (13 Ventura or later)**: Download `mydouyin-<version>-arm64.dmg` (Apple Silicon) or `amd64.dmg` (Intel) and drag **MyMedia.app** into `/Applications`. For unnotarized builds, allow in **System Settings > Privacy & Security** or run:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/MyDouyin.app
+xattr -dr com.apple.quarantine /Applications/MyMedia.app
 ```
 
 - **Windows 10 / 11 (auto-detects x64 / ARM64)**: Download `mydouyin-setup-<version>-amd64.exe` / `arm64.exe`, or run the one-line PowerShell installer:
@@ -142,7 +142,7 @@ Open `http://<NAS_IP>:43221` with the admin token from `./data/admin-token` (kee
 - **Same-process dual-window split screen**: Press `T` to split, then click **Pop out window** to move the side player or `MyLive` grid into an independent native window on a second monitor (`--new-window [mode]` via CLI) without multi-process WebView session conflicts.
 - **Stealth mode, Always on Top, and 0% background GPU**: Toggle Stealth mode from the player bar or a global hotkey to make the window transparent, click-through, and auto-paused whenever the pointer leaves; toggle pin with `Cmd+Shift+T` / `Ctrl+Shift+T`; Windows stops background GPU texture decoding 2 seconds after minimizing to tray.
 - **Loudness normalization and global AI subtitles**: Normalize audio loudness globally, set a persistent default playback speed, and connect a local `whisper-server` or OpenAI-compatible transcription API. Windows x64 also supports downloadable Whisper transcription and Qwen translation models for offline subtitles, with optional Vulkan GPU acceleration. See [local AI subtitle setup](guides/en/global-and-shortcuts.md#local-ai-subtitles-on-windows-x64).
-- **Shortcuts, CLI, and diagnostics**: Rebind shortcuts under **Settings > Shortcuts** (press `?` in-app), control playback without stealing focus (`mydouyin toggle / pause / next / prev / mute`), and export full diagnostics (HDR state, injected DLLs, process counters) via **Settings > Update > Copy**.
+- **Shortcuts, CLI, and diagnostics**: Rebind shortcuts under **Settings > Shortcuts** (press `?` in-app), control playback without stealing focus (`mymedia toggle / pause / next / prev / mute`), and export full diagnostics (HDR state, injected DLLs, process counters) via **Settings > Update > Copy**.
 
 See the complete shortcut table, CLI commands, Windows compatibility rendering mode, data paths, and FAQ in [Global features, shortcuts, and FAQ](guides/en/global-and-shortcuts.md).
 

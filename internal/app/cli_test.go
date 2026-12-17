@@ -265,7 +265,7 @@ func TestRunCLI(t *testing.T) {
 	if !handled || code != 0 {
 		t.Fatalf("--help = (%d, %v), want (0, true)", code, handled)
 	}
-	if !strings.Contains(out.String(), "mydouyin hg") || !strings.Contains(out.String(), "/Applications/MyDouyin.app/Contents/MacOS/MyDouyin") {
+	if !strings.Contains(out.String(), "mymedia hg") || !strings.Contains(out.String(), "/Applications/MyMedia.app/Contents/MacOS/MyMedia") {
 		t.Fatalf("--help output missing expected usage: %s", out.String())
 	}
 	if errBuf.Len() != 0 {
@@ -275,7 +275,7 @@ func TestRunCLI(t *testing.T) {
 	out.Reset()
 	errBuf.Reset()
 	code, handled = RunCLI([]string{"--version"}, &out, &errBuf)
-	if !handled || code != 0 || !strings.HasPrefix(out.String(), "MyDouyin ") {
+	if !handled || code != 0 || !strings.HasPrefix(out.String(), "MyMedia ") {
 		t.Fatalf("--version = (%d, %v, %q)", code, handled, out.String())
 	}
 
@@ -658,8 +658,8 @@ func TestCLISecondInstanceNewWindowForwardsToDetachedSplitWindow(t *testing.T) {
 	var inbox cliInbox
 	inbox.attach(a)
 
-	// Simulate launching MyDouyin.exe a second time with --new-window live (including Windows argv[0]).
-	inbox.push([]string{`C:\Program Files\MyDouyin\MyDouyin.exe`, "--new-window", "live"})
+	// Simulate launching MyMedia.exe a second time with --new-window live (including Windows argv[0]).
+	inbox.push([]string{`C:\Program Files\MyMedia\MyMedia.exe`, "--new-window", "live"})
 	waitCLI(t, a, time.Second, func() bool {
 		return a.split.on && a.split.detached && a.split.side == modeLive
 	})

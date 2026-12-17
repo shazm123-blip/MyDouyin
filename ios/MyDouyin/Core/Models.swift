@@ -18,7 +18,7 @@ enum ModeID: String, CaseIterable, Hashable, Sendable, Codable {
 
     var brandName: String {
         switch self {
-        case .douyin: return "MyDouyin"
+        case .douyin: return "MyMedia"
         case .tiktok: return "MyTikTok"
         case .hongguo: return "MyHongguo"
         case .bili: return "MyBili"

@@ -204,7 +204,7 @@ var modeMeta = map[Mode]ModeInfo{
 	ModeHongguo:  {ID: ModeHongguo, Name: "MyHongguo", Label: "红果短剧", Group: plugin.GroupHongguo, AccentColor: "#FF4D4F", IsVertical: true},
 	ModeRenren:   {ID: ModeRenren, Name: "MyRenren", Label: "人人视频", Group: plugin.GroupVODDrama, AccentColor: "#00B2FF"},
 	ModeYouTube:  {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", Group: plugin.GroupVideoCommunity, AccentColor: "#FF0033"},
-	ModeDouyin:   {ID: ModeDouyin, Name: "MyDouyin", Label: "抖音", Group: plugin.GroupShortVideo, AccentColor: "#FE2C55", IsVertical: true},
+	ModeDouyin:   {ID: ModeDouyin, Name: "MyMedia", Label: "抖音", Group: plugin.GroupShortVideo, AccentColor: "#FE2C55", IsVertical: true},
 	ModeTikTok:   {ID: ModeTikTok, Name: "MyTikTok", Label: "TikTok", Group: plugin.GroupShortVideo, AccentColor: "#25F4EE", IsVertical: true},
 	ModeLive:     {ID: ModeLive, Name: "MyLive", Label: "聚合直播", Group: plugin.GroupLiveHub, AccentColor: "#10B981"},
 	ModeFanqie:   {ID: ModeFanqie, Name: "MyFanqie", Label: "番茄小说", Group: plugin.GroupReadListen, AccentColor: "#FA541C"},

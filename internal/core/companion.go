@@ -54,7 +54,7 @@ func newCompanionState(c *Core) *companionState {
 	}
 	name := c.cfg.DeviceName
 	if name == "" {
-		name = "MyDouyin TV"
+		name = "MyMedia TV"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &companionState{

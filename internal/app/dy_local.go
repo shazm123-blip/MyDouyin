@@ -722,7 +722,7 @@ func (a *app) localCard(c *ui.Context, p *page, i int, s *slot) ui.Element {
 				Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180).Children(func() {
 				ui.Text(c, tl(fmt.Sprintf("播放 %d 次", st.Plays))).FontSize(12).FontWeight(500).TextColor(white).Grow(1)
 				if st.Liked {
-					ui.Icon(c, iconHeartFill).Size(13, 13).TextColor(vid.accent)
+					ui.Icon(c, iconHeartFill).Size(13, 13).TextColor(douyinAccent)
 				}
 				if st.Saved {
 					ui.Icon(c, iconStar).Size(13, 13).TextColor(starColor)
@@ -785,7 +785,7 @@ func (a *app) localRail(c *ui.Context, s *slot, icon, gap, alpha float32, active
 		col.PassThrough()
 	}
 	col.Children(func() {
-		if railAction(c, "like", iconHeartFill, icon, onOff(s.v.Liked, "取消喜欢", "喜欢"), "喜欢", onOff(s.v.Liked, vid.accent, white)).Clicked() {
+		if railAction(c, "like", iconHeartFill, icon, onOff(s.v.Liked, "取消喜欢", "喜欢"), "喜欢", onOff(s.v.Liked, douyinAccent, white)).Clicked() {
 			a.toggleLocal(s, false)
 		}
 		if railAction(c, "collects", iconStar, icon, onOff(s.v.Saved, "取消收藏", "收藏"), "收藏", onOff(s.v.Saved, starColor, white)).Clicked() {

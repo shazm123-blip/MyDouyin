@@ -1,4 +1,4 @@
-//go:build darwin && coreheadless
+//go:build darwin
 
 package main
 

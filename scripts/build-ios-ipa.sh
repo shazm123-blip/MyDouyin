@@ -10,7 +10,7 @@
 #                       (recommended if your free Apple ID 7-day 10-App-ID quota is tight).
 #   --rebuild-core      Force rebuild of apple/MyDouyinCore.xcframework before packaging.
 #   --config NAME       Xcode build configuration (default: Release).
-#   --out PATH          Output .ipa path (default: build.noindex/MyDouyin-iOS-arm64.ipa).
+#   --out PATH          Output .ipa path (default: build.noindex/MyMedia-iOS-arm64.ipa).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +19,7 @@ cd "$ROOT"
 INCLUDE_LIVE_ACTIVITY=1
 REBUILD_CORE=0
 CONFIG="Release"
-OUT_IPA="$ROOT/build.noindex/MyDouyin-iOS-arm64.ipa"
+OUT_IPA="$ROOT/build.noindex/MyMedia-iOS-arm64.ipa"
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -55,15 +55,15 @@ xcodebuild \
 	CODE_SIGN_IDENTITY="" \
 	build >/dev/null
 
-APP_SRC="$DERIVED/Build/Products/${CONFIG}-iphoneos/MyDouyin.app"
+APP_SRC="$DERIVED/Build/Products/${CONFIG}-iphoneos/MyMedia.app"
 [[ -d "$APP_SRC" ]] || { echo "Built app not found at $APP_SRC" >&2; exit 1; }
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/mydouyin-ipa.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload"
-cp -R "$APP_SRC" "$STAGE/Payload/MyDouyin.app"
+cp -R "$APP_SRC" "$STAGE/Payload/MyMedia.app"
 
-APP_DST="$STAGE/Payload/MyDouyin.app"
+APP_DST="$STAGE/Payload/MyMedia.app"
 if [[ "$INCLUDE_LIVE_ACTIVITY" -eq 0 ]]; then
 	echo "==> --no-live-activity: removing PlugIns/MyDouyinLiveActivity.appex (1 App ID mode)"
 	rm -rf "$APP_DST/PlugIns/MyDouyinLiveActivity.appex"
@@ -75,15 +75,15 @@ find "$APP_DST" -name ".DS_Store" -delete
 
 # Hard gates: arm64 only, 0 WebKit, 0 App Groups
 echo "==> Verifying binary purity (arm64, 0 WebKit, 0 App Groups)"
-ARCH_INFO="$(lipo -info "$APP_DST/MyDouyin")"
+ARCH_INFO="$(lipo -info "$APP_DST/MyMedia")"
 echo "    $ARCH_INFO"
 grep -q "arm64" <<<"$ARCH_INFO" || { echo "Expected arm64 binary" >&2; exit 1; }
 if grep -q "x86_64" <<<"$ARCH_INFO"; then
 	echo "Unexpected x86_64 slice in iOS binary" >&2
 	exit 1
 fi
-if otool -L "$APP_DST/MyDouyin" | grep -iq "WebKit"; then
-	echo "ERROR: WebKit.framework linked into MyDouyin.app!" >&2
+if otool -L "$APP_DST/MyMedia" | grep -iq "WebKit"; then
+	echo "ERROR: WebKit.framework linked into MyMedia.app!" >&2
 	exit 1
 fi
 if [[ -d "$APP_DST/PlugIns/MyDouyinLiveActivity.appex" ]]; then

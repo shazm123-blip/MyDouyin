@@ -72,7 +72,7 @@ func New(info core.Info, password string) http.Handler {
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "version": Version})
 	})
 	mux.HandleFunc("POST /login", s.login)
-	for _, name := range []string{"login.js", "style.css", "icon.svg"} {
+	for _, name := range []string{"login.js", "style.css", "icon.png"} {
 		mux.HandleFunc("GET /"+name, asset)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

@@ -52,7 +52,7 @@ body:
     attributes:
       label: 出问题的模式
       options:
-        - 抖音（MyDouyin）
+        - 抖音（MyMedia）
         - 红果短剧（MyHongguo）
         - TikTok（MyTikTok）
         - 哔哩哔哩（MyBili）

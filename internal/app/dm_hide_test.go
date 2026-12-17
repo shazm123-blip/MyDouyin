@@ -129,11 +129,11 @@ func TestDMHideGroupUnread(t *testing.T) {
 	a.openDMs()
 	drain(t, a, func() bool { return !a.dmFetching })
 	tt := newTester(a)
-	if a.dmUnread() != 1 || len(*notices) != 1 || tr.tip != "MyDouyin (1 条未读私信)" {
+	if a.dmUnread() != 1 || len(*notices) != 1 || tr.tip != "MyMedia (1 条未读私信)" {
 		t.Fatal("group did not notify before hiding")
 	}
 	hideDMRow(t, tt, "同学群")
-	if a.dmUnread() != 0 || countText(tt, "1") != 0 || tr.tip != "MyDouyin" || !bytes.Equal(tr.icon, trayPNG) {
+	if a.dmUnread() != 0 || countText(tt, "1") != 0 || tr.tip != "MyMedia" || !bytes.Equal(tr.icon, trayPNG) {
 		t.Fatalf("after hide: unread %d, tray %q, labels %q", a.dmUnread(), tr.tip, tt.Texts())
 	}
 	for _, text := range []string{"hidden", "still hidden"} {

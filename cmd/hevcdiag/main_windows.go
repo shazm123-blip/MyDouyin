@@ -71,7 +71,7 @@ func report(w io.Writer, episode, localFile string, noLive bool, timeout time.Du
 		return 1
 	}
 	probe := func(task workerTask) { runWorker(w, exe, timeout, task) }
-	fmt.Fprintln(w, "# MyDouyin HEVC diagnostics (#52)")
+	fmt.Fprintln(w, "# MyMedia HEVC diagnostics (#52)")
 	fmt.Fprintf(w, "\n## 1. Windows and display adapters\n")
 	ver := windows.RtlGetVersion()
 	fmt.Fprintf(w, "Windows %d.%d.%d arch=%s probeTimeout=%s\n", ver.MajorVersion, ver.MinorVersion, ver.BuildNumber, runtime.GOARCH, timeout)

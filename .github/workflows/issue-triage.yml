@@ -229,7 +229,7 @@ jobs:
             if (/喜马拉雅|MyXimalaya|Ximalaya/i.test(modeField)) toAdd.add("mode:ximalaya");
             if (/插件市场|扩展插件|MyRadio|网络电台|懂片帝/i.test(modeField)) toAdd.add("mode:plugin");
             const hasOtherMode = [...toAdd].some(l => l.startsWith("mode:"));
-            if (/抖音/i.test(modeField) || (!hasOtherMode && /MyDouyin/i.test(modeOnly))) {
+            if (/抖音/i.test(modeField) || (!hasOtherMode && /MyDouyin|MyMedia/i.test(modeOnly))) {
               toAdd.add("mode:douyin");
             }
             if (/小窗|画中画|\bPiP\b|分屏|副窗口|副屏|多窗口/i.test(modeField)) {

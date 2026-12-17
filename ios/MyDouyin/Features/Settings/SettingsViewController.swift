@@ -281,7 +281,7 @@ final class SettingsViewController: UIViewController {
         let visibleModes = ModeID.allCases.filter { !store.settings.hiddenModes.contains($0) }
         let sheet = UIAlertController(
             title: "默认启动平台",
-            message: "选择打开 MyDouyin 时默认进入的内容平台",
+            message: "选择打开 MyMedia 时默认进入的内容平台",
             preferredStyle: .actionSheet
         )
         for mode in visibleModes {
@@ -382,7 +382,7 @@ final class SettingsViewController: UIViewController {
         #endif
 
         let report = """
-        [MyDouyin 诊断信息]
+        [MyMedia 诊断信息]
         版本: v\(appVersion)
         内核桥接: \(coreBridgeSummary)
         内核接口: \(store.coreClient?.apiBaseURL.absoluteString ?? "无") | 伴侣在线: \(coreHealth?.companionOnline == true ? "是" : "否")

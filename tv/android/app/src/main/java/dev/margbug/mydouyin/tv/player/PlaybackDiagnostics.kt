@@ -108,7 +108,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
 
     fun report(context: Context): String = buildString {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        appendLine("MyDouyin ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        appendLine("MyMedia ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("设备  ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("BOARD=${Build.BOARD}  HARDWARE=${Build.HARDWARE}")
         appendLine("ABI  ${Build.SUPPORTED_ABIS.joinToString()}")

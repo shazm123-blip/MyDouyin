@@ -45,7 +45,7 @@ class Mode private constructor(
     val fallbackLabel: String,
     val fallbackAccent: Long,
     val vertical: Boolean,
-    /** The desktop's mode icon, copied from internal/app (0 for runtime-installed plugins). */
+    /** Tintable platform vector (0 for runtime-installed plugins). */
     @DrawableRes val icon: Int,
 ) {
     val name: String = id.uppercase()
@@ -88,14 +88,14 @@ class Mode private constructor(
 
         val TVBOX: Mode = builtin("tvbox", "MyTV", "影视", 0xFF38BDF8, false, R.drawable.mode_tvbox)
         val BILI: Mode = builtin("bili", "MyBili", "哔哩哔哩", 0xFFFB7299, false, R.drawable.mode_bili)
-        val HONGGUO: Mode = builtin("hongguo", "MyHongguo", "红果短剧", 0xFFFF4D3D, true, R.drawable.mode_hongguo)
+        val HONGGUO: Mode = builtin("hongguo", "MyHongguo", "红果短剧", 0xFFFF6947, true, R.drawable.mode_hongguo)
         val RENREN: Mode = builtin("renren", "MyRenren", "人人视频", 0xFF0A84FF, false, R.drawable.mode_renren)
-        val YOUTUBE: Mode = builtin("youtube", "MyYouTube", "YouTube", 0xFFFF0033, false, R.drawable.mode_youtube)
-        val DOUYIN: Mode = builtin("douyin", "MyDouyin", "抖音", 0xFFFE2C55, true, R.drawable.mode_douyin)
+        val YOUTUBE: Mode = builtin("youtube", "MyYouTube", "YouTube", 0xFFFF5A52, false, R.drawable.mode_youtube)
+        val DOUYIN: Mode = builtin("douyin", "MyMedia", "抖音", 0xFFFE2C55, true, R.drawable.mode_douyin)
         val TIKTOK: Mode = builtin("tiktok", "MyTikTok", "TikTok", 0xFF25F4EE, true, R.drawable.mode_tiktok)
         val LIVE: Mode = builtin("live", "MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live)
-        val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie)
-        val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFF86442, false, R.drawable.mode_ximalaya)
+        val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFF9F0A, false, R.drawable.mode_fanqie)
+        val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFFF6347, false, R.drawable.mode_ximalaya)
         val WEREAD: Mode = builtin("weread", "MyWXRead", "微信读书", 0xFF1E88E5, false, R.drawable.mode_weread)
         val DONGPIAN: Mode = builtin("dongpian", "MyDongpian", "懂片帝", 0xFF6366F1, false, R.drawable.mode_dongpian)
 

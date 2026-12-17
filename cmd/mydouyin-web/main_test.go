@@ -44,7 +44,7 @@ func TestWebCommand(t *testing.T) {
 	}()
 	var base string
 	for s := bufio.NewScanner(logs); s.Scan(); {
-		if _, addr, ok := strings.Cut(s.Text(), "MyDouyin Web listening on "); ok {
+		if _, addr, ok := strings.Cut(s.Text(), "MyMedia Web listening on "); ok {
 			base = "http://" + addr
 			break
 		}
@@ -75,7 +75,7 @@ func TestWebCommand(t *testing.T) {
 	}
 	get("/healthz")
 	html := get("/")
-	if !strings.Contains(html, "MyDouyin") || !strings.Contains(html, "app.js") {
+	if !strings.Contains(html, "MyMedia") || !strings.Contains(html, "app.js") {
 		t.Fatal("missing browser client")
 	}
 	for _, m := range regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllStringSubmatch(html, -1) {

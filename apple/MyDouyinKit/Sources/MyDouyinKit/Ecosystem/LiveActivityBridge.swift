@@ -120,7 +120,7 @@ public final class LiveActivityBridge {
             progress: progress,
             isPlaying: true,
             trailingText: trailingText,
-            accentHex: 0x0A84FF
+            accentHex: 0x148CFF
         )
         let stale = now.addingTimeInterval(120)
         let activeDownloadIDs = Activity<MyDouyinActivityAttributes>.activities

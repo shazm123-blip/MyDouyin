@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build-release.sh [options] [mygo build flags...]
 
-Builds MyDouyin from a committed Git snapshot in a temporary directory (always
+Builds MyMedia from a committed Git snapshot in a temporary directory (always
 deleted on exit) and prunes old build.noindex/release-* directories so disk
 usage stays bounded. Windows uses system Media Foundation via mygo/ui/video
 with no bundled FFmpeg binaries.
@@ -128,7 +128,7 @@ git -C "$repo" archive "$commit" | tar -xf - -C "$snapshot"
 version=$(plutil -extract version raw -o - "$snapshot/mygo.json" 2>/dev/null || echo "dev")
 output=$(mktemp -d "$build_root/release-${version}-${short_commit}.XXXXXX")
 
-printf 'Building MyDouyin %s (%s) for %s\nOutput: %s\n' "$version" "$short_commit" "$platforms" "$output"
+printf 'Building MyMedia %s (%s) for %s\nOutput: %s\n' "$version" "$short_commit" "$platforms" "$output"
 # makensis aborts under the C locale when launched from GUI apps.
 export LC_ALL=en_US.UTF-8
 if [[ $with_android_tv -eq 1 ]]; then

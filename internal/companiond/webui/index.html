@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b0e14">
-<title>MyDouyin 客厅伴侣管理台</title>
+<link rel="icon" href="icon.png">
+<title>MyMedia 客厅伴侣管理台</title>
 <style>
 :root {
   --bg: #0b0e14;
@@ -16,9 +17,9 @@
   --text: #f1f5f9;
   --muted: #94a3b8;
   --dim: #64748b;
-  --accent: #0ea5e9;
+  --accent: #0068d6;
   --accent-hi: #38bdf8;
-  --accent-bg: rgba(14, 165, 233, 0.14);
+  --accent-bg: rgba(56, 189, 248, 0.14);
   --ok: #22c55e;
   --ok-bg: rgba(34, 197, 94, 0.14);
   --warn: #f59e0b;
@@ -100,12 +101,6 @@ p {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #0ea5e9, #2563eb);
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 16px;
-  color: #fff;
   flex: none;
   box-shadow: 0 4px 14px rgba(14, 165, 233, 0.28);
 }
@@ -361,7 +356,7 @@ textarea.mono, input.mono {
   text-decoration: none;
 }
 .btn:hover:not(:disabled) {
-  background: #0284c7;
+  background: #1479e6;
 }
 .btn:active:not(:disabled) {
   opacity: 0.82;
@@ -907,10 +902,10 @@ dialog[open] {
 <header class="topbar">
   <div class="topbar-inner">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">M</div>
+      <img class="brand-mark" src="icon.png" alt="">
       <div class="brand-text">
         <h1 class="brand-title">
-          <span id="hdrServerName">MyDouyin 客厅伴侣</span>
+          <span id="hdrServerName">MyMedia 客厅伴侣</span>
           <span id="hdrVersion" class="pill accent" hidden></span>
         </h1>
         <p class="brand-sub">NAS / Linux 无头伴侣管理台 · 配置、订阅源、扫码登录与历史同步</p>

@@ -322,15 +322,21 @@ fun ModeIcon(
     apiBaseUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val accent = accentOf(mode, info, TvColors.isDark)
     if (mode.icon != 0) {
-        Image(
-            painter = painterResource(mode.icon),
-            contentDescription = null,
-            modifier = modifier,
-        )
+        Box(
+            modifier = modifier.background(accent.copy(alpha = 0.14f), RoundedCornerShape(26)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(mode.icon),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(accent),
+                modifier = Modifier.fillMaxSize(0.68f),
+            )
+        }
         return
     }
-    val accent = accentOf(mode, info, TvColors.isDark)
     val monogram = info.label.trim().take(1).ifEmpty { mode.id.take(1).uppercase() }
     val resolvedUrl = remember(info.iconUrl, apiBaseUrl) {
         val raw = info.iconUrl.trim()

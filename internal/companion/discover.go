@@ -140,7 +140,7 @@ func (r *responder) serveMDNS(c *net.UDPConn) {
 func mdnsAnswer(id uint16, p Peer) ([]byte, error) {
 	label := strings.NewReplacer(".", "-", " ", "-").Replace(p.Name)
 	if label == "" {
-		label = "MyDouyin"
+		label = "MyMedia"
 	}
 	inst, err := dnsmessage.NewName(label + "." + serviceDomain)
 	if err != nil {

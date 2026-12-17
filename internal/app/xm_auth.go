@@ -350,7 +350,7 @@ func (a *app) xmOpenWebLogin() {
 	v, err := a.win.NewWebView(mygo.WebViewOptions{
 		URL:             "about:blank",
 		Page:            mygo.PageOptions{UserAgentSuffix: safariUA},
-		BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
+		BackgroundColor: onOff(pal.dark, "#151c2b", "#ffffff"),
 	})
 	if err != nil {
 		au.webStatus = "打开网页登录视图失败"

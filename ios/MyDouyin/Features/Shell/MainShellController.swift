@@ -224,6 +224,7 @@ final class MainShellController: UIViewController {
             discoverBrowseController?.syncWithStoreIfNeeded()
         }
         applyImmersiveChromeStyle()
+        syncAccentColors()
     }
 
     /// Switches the root shell chrome (compact Tab Bar / regular left sidebar / status bar)
@@ -307,7 +308,7 @@ final class MainShellController: UIViewController {
         compactTabBarController.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
         compactTabBarController.tabBar.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
         configureTabBarAppearance()
-        let activeAccent = Theme.accent(for: store.activeMode)
+        let activeAccent = activeChromeAccent
         compactTabBarController.tabBar.tintColor = immersive ? .white : activeAccent
 
         if isCompact {
@@ -628,7 +629,7 @@ final class MainShellController: UIViewController {
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = UILabel()
-        nameLabel.text = "MyDouyin"
+        nameLabel.text = "MyMedia"
         nameLabel.font = .systemFont(ofSize: 18, weight: .bold)
         nameLabel.textColor = Theme.textPrimary
 
@@ -680,11 +681,12 @@ final class MainShellController: UIViewController {
     }
 
     private func refreshSidebarSelections() {
-        let activeAccent = Theme.accent(for: store.activeMode)
+        let activeAccent = activeChromeAccent
         sidebarBrandSubtitle.text = store.activeMode.brandName
 
         for (tab, button) in sidebarTabButtons {
-            button.configure(selected: tab == selectedTab, accent: activeAccent)
+            let tabAccent = tab == .discover ? Theme.accent(for: store.activeMode) : Theme.brandAccent
+            button.configure(selected: tab == selectedTab, accent: tabAccent)
         }
 
         for (group, button) in sidebarGroupButtons {
@@ -925,12 +927,17 @@ final class MainShellController: UIViewController {
 
     // MARK: - Observers & Shortcuts
 
+    private var activeChromeAccent: UIColor {
+        selectedTab == .discover ? Theme.accent(for: store.activeMode) : Theme.brandAccent
+    }
+
     private func syncAccentColors() {
-        let accent = Theme.accent(for: store.activeMode)
+        let accent = activeChromeAccent
         compactTabBarController.tabBar.tintColor = isImmersiveDarkChromeActive ? .white : accent
         unifiedBottomDock.updateSelection(tab: selectedTab, accent: accent)
-        for nav in navControllers {
-            nav.navigationBar.tintColor = accent
+        for (idx, nav) in navControllers.enumerated() {
+            let navAccent = idx == AppTab.discover.rawValue ? Theme.accent(for: store.activeMode) : Theme.brandAccent
+            nav.navigationBar.tintColor = navAccent
         }
         refreshSidebarSelections()
     }

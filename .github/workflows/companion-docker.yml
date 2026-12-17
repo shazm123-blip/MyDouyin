@@ -67,7 +67,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/margbug01/MyDouyin
             org.opencontainers.image.title=mydouyin-companion
-            org.opencontainers.image.description=Headless MyDouyin Companion Server for Android TV (Linux, Docker, NAS)
+            org.opencontainers.image.description=Headless MyMedia Companion Server for Android TV (Linux, Docker, NAS)
             org.opencontainers.image.licenses=Apache-2.0
 
       - name: Build and push multi-arch image

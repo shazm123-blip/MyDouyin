@@ -39,9 +39,9 @@ const (
 // pal is the window's colors, light or dark as the user chose (a.view sets
 // it as each frame starts); vid is what sits over a video, always dark.
 var pal, vid = darkPal, palette{
-	bg:       ui.Hex("#161823"),
-	raised:   ui.Hex("#21232e"),
-	popover:  ui.Hex("#252632"),
+	bg:       ui.Hex("#0f1420"),
+	raised:   ui.Hex("#171f30"),
+	popover:  ui.Hex("#1b2438"),
 	text:     ui.RGBA(255, 255, 255, 0.92),
 	muted:    ui.RGBA(255, 255, 255, 0.6),
 	faint:    ui.RGBA(255, 255, 255, 0.36),
@@ -49,7 +49,7 @@ var pal, vid = darkPal, palette{
 	hairline: ui.RGBA(255, 255, 255, 0.08),
 	hover:    ui.RGBA(255, 255, 255, 0.06),
 	press:    ui.RGBA(255, 255, 255, 0.1),
-	accent:   ui.Hex("#fe2c55"),
+	accent:   ui.Hex("#29b6ff"),
 }
 
 var systemUIFont = func() string {
@@ -2157,7 +2157,7 @@ func (a *app) drawLikeHeart(c *ui.Context, s *slot, bounds ui.Rect) {
 	ui.Box(c.Key(fmt.Sprintf("like-heart:%d:%d", h.at.UnixNano(), h.id))).Absolute().Left(x-size/2).Top(y-size/2).Size(size, size).PassThrough().
 		Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{Scale: 0.5}, Exit: &ui.Motion{Scale: 1.3}}).
 		Children(func() {
-			ui.Icon(c, iconHeartFill).Size(size, size).TextColor(vid.accent)
+			ui.Icon(c, iconHeartFill).Size(size, size).TextColor(douyinAccent)
 		})
 }
 
@@ -4614,7 +4614,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		}
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
-			if action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white)).Clicked() {
+			if action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, douyinAccent, white)).Clicked() {
 				a.like(s)
 			}
 			if action("comments", iconComment, "评论", count(s.v.Comments), white).Clicked() {

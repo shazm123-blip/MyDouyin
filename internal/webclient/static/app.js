@@ -259,7 +259,7 @@ async function start() {
   for (const mode of result.modes) {
     modes.set(mode.id, mode)
     scope.append(el('option', {value: mode.id}, mode.label))
-    const src = mode.iconUrl || (mode.isPlugin ? '/icon.svg' : `/icons/${encodeURIComponent(mode.id)}.png`)
+    const src = mode.iconUrl || (mode.isPlugin ? '/icon.png' : `/icons/${encodeURIComponent(mode.id)}.png`)
     platforms.append(el('a', {href: feedLink(mode.id), 'data-mode': mode.id},
       el('img', {src, alt: '', width: 26, height: 26}), mode.label))
   }

@@ -138,7 +138,7 @@ type settings struct {
 	DockAwayMode          string        `json:"dockAwayMode,omitempty"`          // "" (off), "playing", or "always"
 	SoftwareRender        bool          `json:"softwareRender,omitempty"`        // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
 	FullScreenMaximized   bool          `json:"fullScreenMaximized,omitempty"`   // Windows 全屏时使用最大化窗口形态, for top-edge tools (#757)
-	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
+	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyMedia TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
 	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales; 0 for 100%
 	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
@@ -1619,7 +1619,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 						vb.Background(pal.hover)
 					}
 					vb.Children(func() {
-						ui.Text(c, "MyDouyin").FontSize(12).TextColor(pal.muted).Grow(1)
+						ui.Text(c, "MyMedia").FontSize(12).TextColor(pal.muted).Grow(1)
 						if a.upd.found != nil || a.upd.ready {
 							ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent)
 						}
@@ -2132,7 +2132,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	c := s.c
 	switch m {
 	case modeDouyin:
-		a.settingsModeCard(s, modeDouyin, "抖音（MyDouyin）", isCurrent, collapsible, func() {
+		a.settingsModeCard(s, modeDouyin, "抖音（MyMedia）", isCurrent, collapsible, func() {
 			a.douyinAccountRow(c, s.row)
 			s.disclosure("pick-tabs", "精选分类管理", "选择精选页顶部显示的分类，至少保留一个", "", false, &a.settingsPickTabsOpen, func() {
 				for _, tab := range dy.Tabs {
@@ -2914,7 +2914,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		if runtime.GOOS == "windows" {
 			s.row("兼容渲染模式（禁用 GPU 界面渲染）", "遇到画面泛白、过曝、花屏或与游戏监控叠加层冲突时开启，重启后生效", func() {
 				if ui.Switch(c.Key("softwareRender"), &a.softwareRender).Label(tl("兼容渲染模式开关")).Changed() {
-					a.toast = tl(onOff(a.softwareRender, "已开启兼容渲染模式，重启 MyDouyin 后生效", "已恢复 GPU 加速渲染，重启 MyDouyin 后生效"))
+					a.toast = tl(onOff(a.softwareRender, "已开启兼容渲染模式，重启 MyMedia 后生效", "已恢复 GPU 加速渲染，重启 MyMedia 后生效"))
 				}
 			})
 			s.row("全屏时使用最大化窗口形态", "下次进入全屏时，仍可从屏幕顶边呼出灵动岛、顶部状态栏等工具", func() {

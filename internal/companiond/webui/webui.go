@@ -8,12 +8,15 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed icon.png
+var iconPNG []byte
+
 // HTML returns a copy of the embedded single-page Management WebUI document.
 func HTML() []byte {
 	return append([]byte(nil), indexHTML...)
 }
 
-// Handler serves the embedded single-page Management WebUI on "/" and "/index.html"
+// Handler serves the embedded single-page Management WebUI on "/" and "/index.html", plus its icon
 // with strict security and no-store cache headers, returning 404 for unknown paths.
 func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +25,7 @@ func Handler() http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cache-Control", "no-store")
 
-		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+		if r.URL.Path != "/" && r.URL.Path != "/index.html" && r.URL.Path != "/icon.png" {
 			http.NotFound(w, r)
 			return
 		}
@@ -32,10 +35,15 @@ func Handler() http.Handler {
 			return
 		}
 
-		h.Set("Content-Type", "text/html; charset=utf-8")
+		body := indexHTML
+		contentType := "text/html; charset=utf-8"
+		if r.URL.Path == "/icon.png" {
+			body, contentType = iconPNG, "image/png"
+		}
+		h.Set("Content-Type", contentType)
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
-			_, _ = w.Write(indexHTML)
+			_, _ = w.Write(body)
 		}
 	})
 }

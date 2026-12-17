@@ -327,7 +327,7 @@ public struct NativeSettingsView: View {
             }
         }
 
-        Section("关于 MyDouyin") {
+        Section("关于 MyMedia") {
             LabeledContent("支持平台", value: "B站 · YouTube · 红果 · 番茄 · 喜马拉雅")
             LabeledContent("更新方式", value: "本地手动更新")
         }

@@ -14,7 +14,8 @@ git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.com
 cat >"$repo/mygo.json" <<'EOF'
 {
-  "name": "MyDouyin",
+  "name": "MyMedia",
+  "slug": "mydouyin",
   "identifier": "dev.margbug.mydouyin",
   "version": "0.2.99",
   "out": "build.noindex",
@@ -54,9 +55,9 @@ fi
 [[ ! -e resources/windows-amd64/ffmpeg.exe ]] || { echo "unexpected ffmpeg.exe in snapshot" >&2; exit 2; }
 [[ ! -e resources/windows-arm64/ffmpeg.exe ]] || { echo "unexpected arm64 ffmpeg.exe in snapshot" >&2; exit 2; }
 mkdir -p "$out/windows-amd64" "$out/windows-arm64" "$out/darwin-arm64"
-printf 'ok-amd64\n' >"$out/windows-amd64/MyDouyin.exe"
-printf 'ok-arm64\n' >"$out/windows-arm64/MyDouyin.exe"
-printf 'ok\n' >"$out/darwin-arm64/MyDouyin.app"
+printf 'ok-amd64\n' >"$out/windows-amd64/MyMedia.exe"
+printf 'ok-arm64\n' >"$out/windows-arm64/MyMedia.exe"
+printf 'ok\n' >"$out/darwin-arm64/MyMedia.app"
 EOF
 chmod +x "$fake_bin/go"
 
@@ -159,12 +160,12 @@ assert len(imm) == 4 and len(mut) == 2 and len(gh) == 1, lines
 assert max(imm) <= min(mut), f"immutable {max(imm)} finished after mutable {min(mut)}"
 PY
 
-# 6. Dual Windows arches (windows-amd64 + windows-arm64) with distinct bare MyDouyin.exe
+# 6. Dual Windows arches (windows-amd64 + windows-arm64) with distinct bare MyMedia.exe
 #    and identical install.ps1 publish cleanly without basename collision.
 win_rel="$tmp/release-win-dual-0.2.99"
 mkdir -p "$win_rel/windows-amd64" "$win_rel/windows-arm64"
-printf 'pe-amd64-bytes\n' >"$win_rel/windows-amd64/MyDouyin.exe"
-printf 'pe-arm64-bytes-different\n' >"$win_rel/windows-arm64/MyDouyin.exe"
+printf 'pe-amd64-bytes\n' >"$win_rel/windows-amd64/MyMedia.exe"
+printf 'pe-arm64-bytes-different\n' >"$win_rel/windows-arm64/MyMedia.exe"
 printf 'installer-ps1-v1\n' >"$win_rel/windows-amd64/install.ps1"
 printf 'installer-ps1-v1\n' >"$win_rel/windows-arm64/install.ps1"
 printf 'setup-amd64\n' >"$win_rel/windows-amd64/mydouyin-setup-0.2.99-amd64.exe"
@@ -200,8 +201,8 @@ assert mut_keys == {
 }, mut_keys
 assert len(gh) == 1, gh
 gh_line = gh[0]
-assert "windows-amd64/MyDouyin.exe" in gh_line, gh_line
-assert "windows-arm64/MyDouyin.exe" not in gh_line, gh_line
+assert "windows-amd64/MyMedia.exe" in gh_line, gh_line
+assert "windows-arm64/MyMedia.exe" not in gh_line, gh_line
 for want in (
     "mydouyin-setup-0.2.99-amd64.exe",
     "mydouyin-setup-0.2.99-arm64.exe",
@@ -369,7 +370,7 @@ func main() {
 	defer srv.Close()
 
 	cfgPath := filepath.Join(workDir, "prune-mygo.json")
-	cfg := fmt.Sprintf(`{"name":"MyDouyin","version":"0.3.3","updates":{"url":"https://dl.example.invalid/mydouyin","deltas":1,"s3":{"bucket":"almago-releases","prefix":"mydouyin","endpoint":%q}}}`, srv.URL)
+	cfg := fmt.Sprintf(`{"name":"MyMedia","slug":"mydouyin","version":"0.3.3","updates":{"url":"https://dl.example.invalid/mydouyin","deltas":1,"s3":{"bucket":"almago-releases","prefix":"mydouyin","endpoint":%q}}}`, srv.URL)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		panic(err)
 	}
@@ -703,7 +704,8 @@ mob_repo="$tmp/mobile-repo"
 mkdir -p "$mob_repo/scripts"
 cat >"$mob_repo/mygo.json" <<'EOF'
 {
-  "name": "MyDouyin",
+  "name": "MyMedia",
+  "slug": "mydouyin",
   "version": "0.3.19",
   "updates": {}
 }

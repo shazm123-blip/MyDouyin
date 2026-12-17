@@ -49,7 +49,7 @@ func (c *Core) remoteDiagnostics(_ *http.Request) (any, error) {
 	if snap.Report == "" {
 		var b strings.Builder
 		if c.cfg.AppVersion != "" {
-			b.WriteString("MyDouyin " + c.cfg.AppVersion + "\n")
+			b.WriteString("MyMedia " + c.cfg.AppVersion + "\n")
 		}
 		if c.cfg.DeviceName != "" {
 			b.WriteString("设备 " + c.cfg.DeviceName + "\n")
