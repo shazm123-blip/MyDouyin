@@ -44,7 +44,7 @@ public struct MiniAudioBar: View {
                 .accessibilityLabel(store.audioEngine.isPlaying ? "暂停播放" : "继续播放")
 
                 Button {
-                    store.audioEngine.stop()
+                    store.closeAudioPlayer()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))

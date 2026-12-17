@@ -674,6 +674,18 @@ public final class AppStore {
         )
     }
 
+    public func closeAudioPlayer() {
+        // stop() clears the session and time. Capture both before dismissing the bar.
+        guard let session = audioEngine.session else { return }
+        let position = Int(audioEngine.currentTimeSec)
+        let duration = Int(audioEngine.durationSec)
+        audioEngine.stop()
+        Task {
+            await flushAndCloseSession(session, pos: position, dur: duration, closeSession: true)
+            await refreshHistory()
+        }
+    }
+
     public func reportAudioProgress(flush: Bool, closeSession: Bool) async {
         await flushAndCloseSession(
             audioEngine.session,
@@ -1053,6 +1065,7 @@ public final class AppStore {
             guard let self else { return }
             Task { @MainActor [weak self] in
                 await self?.reportAudioProgress(flush: true, closeSession: false)
+                await self?.refreshHistory()
             }
         }
 
