@@ -373,9 +373,10 @@ public struct FanqieReaderView: View {
     }
 
     private var readerHUDOverlay: some View {
-        VStack {
+        let compact = containerSize.width < 500
+        return VStack {
             // Top bar
-            HStack(spacing: 12) {
+            HStack(spacing: compact ? 3 : 12) {
                 Button {
                     onClose()
                 } label: {
@@ -389,7 +390,7 @@ public struct FanqieReaderView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(compact ? 2 : 1)
                     if let ch = chapter {
                         Text(ch.title)
                             .font(.caption)
@@ -398,7 +399,7 @@ public struct FanqieReaderView: View {
                     }
                 }
 
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     Task { await toggleMark() }
@@ -418,7 +419,7 @@ public struct FanqieReaderView: View {
                     Label("评论", systemImage: "text.bubble").labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, compact ? 10 : 20)
             .padding(.vertical, 12)
             .background(.regularMaterial)
 
