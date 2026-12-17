@@ -51,6 +51,7 @@ func (a *app) rrView(c *ui.Context) {
 			ui.Row(c.Key("rr-theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.rrPlayerView(c, r, r.top())
 			})
+			a.rrDock(c, r, winH) // at the left edge (#890)
 			return
 		}
 		a.rrDock(c, r, winH)
@@ -518,7 +519,7 @@ func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
 			return
 		}
 		// Feed footer: error / loading / load more / empty
-		ui.Column(c.Key("rr-home-foot:"+feedKey)).FillWidth().Padding(8, 0, 16, 0).AlignItems(ui.Center).Gap(10).Children(func() {
+		foot := ui.Column(c.Key("rr-home-foot:"+feedKey)).FillWidth().Padding(8, 0, 16, 0).AlignItems(ui.Center).Gap(10).Children(func() {
 			if feed.err != "" {
 				a.rrErrorBanner(c, "home:"+feedKey, feed.err, func() {
 					a.rrLoadHome(ch, len(shelves) == 0 && len(feed.banners) == 0)
@@ -538,6 +539,7 @@ func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
 				ui.Text(c, tl("已展示全部推荐内容")).FontSize(12.5).TextColor(pal.faint)
 			}
 		})
+		feed.auto.load(c, foot, len(rows), len(shelves) > 0 && feed.hasMore && !feed.loading && feed.err == "", func() { a.rrLoadHome(ch, false) })
 	}).Grow(1)
 }
 

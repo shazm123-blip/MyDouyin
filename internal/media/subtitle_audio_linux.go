@@ -1,4 +1,4 @@
-//go:build linux && !android && !coreheadless
+//go:build !coreheadless && linux && !android && !mydouyin_web
 
 package media
 

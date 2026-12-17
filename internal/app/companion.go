@@ -335,6 +335,9 @@ func companionExportWithPlugins(_ context.Context, parts []string, extraPluginID
 					}
 				}
 			}
+			if raw := douyinLoginsExport(root); raw != nil {
+				out.Files = append(out.Files, companion.File{Path: "Douyin/" + dy.LoginsFile, Data: raw})
+			}
 			if raw, err := tiktok.ExportPersistedCookiesJSON(); err == nil && len(raw) > 0 {
 				out.Files = append(out.Files, companion.File{Path: companionTikTokCookiesPath, Data: raw})
 			} else if err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -96,6 +96,7 @@ class Mode private constructor(
         val LIVE: Mode = builtin("live", "MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live)
         val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie)
         val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFF86442, false, R.drawable.mode_ximalaya)
+        val WEREAD: Mode = builtin("weread", "MyWXRead", "微信读书", 0xFF1E88E5, false, R.drawable.mode_weread)
         val DONGPIAN: Mode = builtin("dongpian", "MyDongpian", "懂片帝", 0xFF6366F1, false, R.drawable.mode_dongpian)
 
         /** Canonical built-in mode list in default order. */
@@ -830,6 +831,8 @@ data class TvSettings(
     val skipLive: Boolean = false,
     /** 抖音 tabs, by channel id, left out of its top bar; one always stays (#753). */
     val hiddenDouyinChannels: List<String> = emptyList(),
+    val hiddenDouyinPickTabs: List<Int> = emptyList(),
+    val douyinPickTabs: List<FilterOption> = emptyList(),
     /** 抖音's search shows no 热搜 (#753). */
     val hideDouyinHot: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
@@ -1031,4 +1034,31 @@ data class DiagnosticsSnapshot(
     val osDetail: String = "",
     val mode: String = "",
     val updatedAt: Long = 0,
+)
+
+@Serializable
+data class DownloadItem(
+    val jobId: String,
+    val source: Mode,
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val author: String = "",
+    val cover: String = "",
+    val aspect: String = "",
+    val episodeIndex: Int = 0,
+    val episodeId: String = "",
+    val quality: String = "",
+    val mediaType: String = "",
+    val streamType: String = "",
+    val status: String = "",
+    /** 0..1. */
+    val progress: Double = 0.0,
+    val bytesDone: Long = 0,
+    val bytesTotal: Long = 0,
+    val filePath: String = "",
+    val fileUrl: String = "",
+    val error: String = "",
+    val createdAt: String = "",
+    val updatedAt: String = "",
 )

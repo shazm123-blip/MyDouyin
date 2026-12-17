@@ -31,8 +31,10 @@ import (
 
 func init() { constructors[ModeLive] = newLiveMode }
 
-// newLiveHTTPClient builds ModeLive's HTTP client for Huya, Douyu and link
-// resolution; tests swap in a mock transport.
+// newLiveHTTPClient builds ModeLive's HTTP client: through resolver's
+// overseas proxy for the overseas platforms (live.Overseas), and with a nil
+// resolver, which takes only the system proxy, for the domestic ones and link
+// resolution. Tests swap in a mock transport.
 var newLiveHTTPClient = func(resolver *netproxy.Resolver) *http.Client {
 	tr := netproxy.NewTransport(resolver.Proxy)
 	tr.TLSClientConfig = &tls.Config{CipherSuites: live.LegacyCipherSuites()}
@@ -47,6 +49,9 @@ var newLiveHTTPClient = func(resolver *netproxy.Resolver) *http.Client {
 var newLiveStreamClient = func(m *liveMode, p live.Platform) *http.Client {
 	if p == live.PlatformBili && m.bili != nil {
 		return m.bili.MediaClient()
+	}
+	if live.Overseas(p) {
+		return m.overseasMedia
 	}
 	return nil
 }
@@ -69,12 +74,14 @@ const (
 
 type liveMode struct {
 	base
-	e       *env
-	proxy   netproxy.Resolver
-	hub     *livehub.Hub
-	bili    bili.Service
-	dy      *dy.Client
-	dyPages *cursorPages[dy.Video]
+	e     *env
+	proxy netproxy.Resolver // the overseas proxy (SetProxy)
+	// overseasMedia streams the overseas platforms' media through proxy.
+	overseasMedia *http.Client
+	hub           *livehub.Hub
+	bili          bili.Service
+	dy            *dy.Client
+	dyPages       *cursorPages[dy.Video]
 }
 
 func newLiveMode(e *env) (adapter, error) {
@@ -85,6 +92,7 @@ func newLiveMode(e *env) (adapter, error) {
 	if e.settings != nil {
 		_ = m.proxy.Set(e.settings.Get().ProxyURL)
 	}
+	m.overseasMedia = &http.Client{Transport: netproxy.NewTransport(m.proxy.Proxy)}
 
 	var biliSvc bili.Service
 	if a, err := e.peerMode(ModeBili); err == nil {
@@ -117,13 +125,14 @@ func newLiveMode(e *env) (adapter, error) {
 		followsPath = filepath.Join(e.profileDir, "live-follows.json")
 	}
 	lh, err := livehub.New(livehub.Config{
-		HTTPClient:   newLiveHTTPClient(&m.proxy),
-		FollowsPath:  followsPath,
-		HuyaCookies:  func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "huya-cookies.json")) },
-		DouyuCookies: func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "douyu-cookies.json")) },
-		Bili:         biliSvc,
-		Douyin:       dyCli,
-		DouyinWSSign: m.signDouyinWS,
+		HTTPClient:         newLiveHTTPClient(nil),
+		OverseasHTTPClient: newLiveHTTPClient(&m.proxy),
+		FollowsPath:        followsPath,
+		HuyaCookies:        func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "huya-cookies.json")) },
+		DouyuCookies:       func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "douyu-cookies.json")) },
+		Bili:               biliSvc,
+		Douyin:             dyCli,
+		DouyinWSSign:       m.signDouyinWS,
 	})
 	if err != nil {
 		return nil, err
@@ -285,6 +294,8 @@ func livePlatformLabel(p live.Platform) string {
 		return "B站"
 	case live.PlatformDouyin:
 		return "抖音"
+	case live.PlatformTwitch:
+		return "Twitch"
 	default:
 		return string(p)
 	}
@@ -1106,6 +1117,9 @@ func (m *liveMode) LiveDanmaku(ctx context.Context, roomID string, connected fun
 	}
 	connected()
 	err = m.hub.ConnectDanmaku(ctx, p, rid, func(msg live.DanmakuMsg) {
+		if msg.SuperChatBackfill || msg.SuperChatDelete {
+			return
+		}
 		text := strings.TrimSpace(msg.Text)
 		if text == "" {
 			return
@@ -1134,7 +1148,10 @@ func (m *liveMode) Image(ctx context.Context, rawURL string) ([]byte, string, bo
 	}
 	host := strings.ToLower(u.Hostname())
 	var ref string
+	var proxy *netproxy.Resolver // direct but for the overseas platforms
 	switch {
+	case live.OverseasImageHost(host):
+		ref, proxy = "https://www.twitch.tv/", &m.proxy
 	case strings.Contains(host, "hdslb.com") || strings.Contains(host, "bilibili.com"):
 		ref = "https://www.bilibili.com/"
 	case strings.Contains(host, "huyaimg.com") || strings.Contains(host, "msstatic.com") || strings.Contains(host, "huya.com"):
@@ -1152,7 +1169,7 @@ func (m *liveMode) Image(ctx context.Context, rawURL string) ([]byte, string, bo
 	}
 	req.Header.Set("User-Agent", live.DesktopUA)
 	req.Header.Set("Referer", ref)
-	resp, err := newLiveHTTPClient(&m.proxy).Do(req)
+	resp, err := newLiveHTTPClient(proxy).Do(req)
 	if err != nil {
 		return nil, "", true, ErrUpstream(err)
 	}

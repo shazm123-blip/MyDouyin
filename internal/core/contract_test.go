@@ -49,6 +49,7 @@ func contractFixtures() map[string]any {
 	settings.YouTubeQuality = 1440
 	settings.DefaultSpeed = 2.5
 	settings.HiddenDouyinChannels = []string{"picks"}
+	settings.HiddenDouyinPickTabs = []int{0}
 	settings.HideDouyinHot = true
 	settings.HiddenModes = []Mode{ModeTikTok}
 	settings.NewModesDisabled = true
@@ -77,6 +78,17 @@ func contractFixtures() map[string]any {
 				Code:    "need_login",
 				Message: "需要登录哔哩哔哩后查看动态",
 				Action:  ActionLogin,
+			},
+		},
+		"errorVerifyBody": map[string]any{
+			"error": Error{
+				Code:    "need_verify",
+				Message: "抖音要求先完成验证",
+				Action:  ActionCompanion,
+				Verify: &VerifyChallenge{
+					PageURL:  "https://www.douyin.com/user/self",
+					ProbeURL: "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=1&comment_id=2&cut_version=1&cursor=0&count=20&item_type=0",
+				},
 			},
 		},
 		"modeInfo": ModeInfo{
@@ -251,7 +263,17 @@ func contractFixtures() map[string]any {
 				ShareCount:    78,
 				CommentCount:  56,
 			},
-			NextCard: nil,
+			NextCard:            nil,
+			SeekPreviewEndpoint: "/api/v1/seek-preview?ep=0&id=BV1xx411c7mD&source=bili",
+		},
+		"seekPreview": SeekPreview{
+			Sheets:  []string{"http://127.0.0.1:43210/api/v1/image?source=bili&url=https%3A%2F%2Fi0.hdslb.com%2Fbfs%2Fvideoshot%2F1.jpg"},
+			Count:   3,
+			Cols:    10,
+			Rows:    10,
+			Width:   160,
+			Height:  90,
+			TimesMs: []int64{0, 4000, 8000},
 		},
 		"progressReport": ProgressReport{
 			SessionID:    "sess-1",
@@ -279,7 +301,7 @@ func contractFixtures() map[string]any {
 					Images: []string{"https://example.com/comment.jpg"},
 					Segments: []CommentSegment{
 						{Kind: "text", Text: "不错"},
-						{Kind: "emote", Text: "[doge]", URL: "https://example.com/doge.png"},
+						{Kind: "emote", Text: "[doge]", URL: "https://example.com/doge.png", Size: 2},
 					},
 					Replies: []CommentReply{{
 						ID: "r1", Author: "作者", Avatar: "https://example.com/avatar.jpg", ReplyTo: "观众",
@@ -293,6 +315,11 @@ func contractFixtures() map[string]any {
 			HasMore:    true,
 			Total:      26000,
 		},
+		"commentPostRequest": CommentPostRequest{ID: "BV1xx411c7mD", Text: "回复一下", ReplyID: "c1", ReplyToReplyID: "r1"},
+		"commentLikeRequest": CommentLikeRequest{ID: "BV1xx411c7mD", CommentID: "c1", Like: true},
+		"commentLikeResult":  map[string]bool{"liked": true},
+		"liveCommentRequest": LiveCommentRequest{Source: ModeLive, ID: "douyin:123456", Text: "主播好"},
+		"liveCommentResult":  LiveCommentResult{Item: DanmakuItem{Text: "主播好", User: "我", Mode: 1}},
 		"emotePanel": map[string]any{
 			"packages": []EmotePackage{
 				{ID: "1", Title: "小黄脸", Icon: "https://example.com/icon.png", Emotes: []Emote{{Text: "[doge]", URL: "https://example.com/doge.png"}}},
@@ -325,7 +352,7 @@ func contractFixtures() map[string]any {
 			Account:  "",
 			Message:  "等待扫码",
 		},
-		"settings": settings,
+		"settings": settingsResponse{settings, []FilterOption{{Value: "", Label: "全部"}, {Value: "100000", Label: "公开课"}}},
 		"eventRemoteSearch": Event{
 			Type:    EvRemoteSearch,
 			Payload: map[string]any{"query": "三体", "mode": "all"},
@@ -377,6 +404,7 @@ func contractFixtures() map[string]any {
 				{ID: "radio", Label: "网络电台", Version: "0.1.0", State: MarketNotInstalled, Capabilities: []string{}, Tags: []string{}},
 			},
 		},
+		"aiSearchRequest": map[string]any{"prompt": "想看硬科幻"},
 		"aiSearchResponse": map[string]any{
 			"answer": "推荐《三体》",
 			"items":  []MediaCard{card},
@@ -392,16 +420,40 @@ func contractFixtures() map[string]any {
 		"tvboxSearch": SearchSection{Source: ModeTVBox, Label: "影视", Items: []MediaCard{}, LocalType3: []string{"本机站"}, SkippedType3: []string{"伴侣站"}},
 		"tvboxSources": map[string]any{
 			"subscriptions": []tvboxSubView{{ID: "sub-1", Name: "主源", URL: "https://example.com/sub.json", Active: true}},
-			"disks":         []tvboxDiskView{},
+			"disks":         []tvboxDiskView{{ID: "d1", Name: "家里 NAS", Kind: "webdav", URL: "http://192.168.1.20:5005", Username: "admin", RootPath: "/影视"}},
 			"lives":         []tvboxLiveView{},
 			"activeSubId":   "sub-1",
 			"tmdbKey":       "",
-			"sites":         []tvboxSiteView{},
+			"sites":         []tvboxSiteView{{Key: "csp_Douban", Name: "豆瓣", Type: "3", Searchable: true, Active: true}},
 			"skippedType3":  []string{},
 			"localType3":    []string{"本机站"},
-			"engineUrl":     "",
+			"engineUrl":     "http://192.168.1.10:43221",
 			"filterAds":     true,
 		},
+		"addSourceRequest": TVSourceInput{Kind: "disk", Name: "家里 NAS", URL: "http://192.168.1.20:5005", Type: "webdav", Username: "admin", Password: "secret", Token: ""},
+		"downloadRequest": DownloadRequest{
+			Source: ModeBili, ID: "BV1xx411c7mD", Title: "标题", Subtitle: "第1集", Author: "UP主",
+			Cover: "https://example.com/cover.jpg", Aspect: "16:9", RouteID: "route-0", EpisodeIndex: 0,
+			EpisodeID: "ep1", Quality: "80", AudioQuality: "30280",
+		},
+		"downloadsResponse": DownloadList{Items: []DownloadItem{{
+			JobID: "dl-1", Source: ModeBili, ID: "BV1xx411c7mD", Title: "标题", Subtitle: "第1集", Author: "UP主",
+			Cover: "https://example.com/cover.jpg", Aspect: "16:9", EpisodeIndex: 0, EpisodeID: "ep1", Quality: "80",
+			MediaType: "video", StreamType: "progressive", Status: DownloadCompleted, Progress: 1,
+			BytesDone: 52428800, BytesTotal: 52428800,
+			FilePath:  "/data/user/0/dev.margbug.mydouyin.tv/files/core/downloads/dl-1.mp4",
+			FileURL:   "http://127.0.0.1:43210/api/v1/downloads/dl-1/file?token=abc",
+			CreatedAt: "2026-12-03T18:00:00Z", UpdatedAt: "2026-12-03T18:05:00Z",
+		}}},
+		"eventDownloadUpdated": Event{
+			Type: EvDownloadUpdated,
+			Payload: DownloadItem{
+				JobID: "dl-2", Source: ModeDouyin, ID: "7300000000000000001", Title: "短视频", MediaType: "video",
+				StreamType: "hls", Status: DownloadDownloading, Progress: 0.42, BytesDone: 4200, BytesTotal: 10000,
+				CreatedAt: "2026-12-03T18:00:00Z", UpdatedAt: "2026-12-03T18:01:00Z",
+			},
+		},
+		"companionSyncResult": syncResult{Files: 3, History: 42},
 		"diskListing": map[string]any{
 			"entries": []map[string]any{
 				{"id": "remote:d1:/a.mp4", "cover": "", "name": "a.mp4", "path": "/a.mp4", "isDir": false, "size": 1024, "isVideo": true, "url": ""},

@@ -1,4 +1,4 @@
-//go:build !coreheadless && ((darwin && !ios) || windows || (linux && !android))
+//go:build !coreheadless && ((darwin && !ios) || windows || (linux && !android && !mydouyin_web))
 
 package media
 

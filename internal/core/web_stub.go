@@ -30,3 +30,7 @@ func (c *Core) dyDMInbox(*http.Request) (any, error) {
 func (c *Core) dyDMThread(*http.Request) (any, error) {
 	return nil, ErrUnsupported("当前版本未启用抖音私信")
 }
+
+func (c *Core) liveComment(*http.Request) (any, error) {
+	return nil, ErrUnsupported("当前版本未启用直播评论")
+}

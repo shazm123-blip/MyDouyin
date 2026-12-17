@@ -339,6 +339,7 @@ struct CoreCommentSegment: Codable, Sendable, Hashable {
     @Lenient var kind: String = ""
     @Lenient var text: String = ""
     @Lenient var url: String = ""
+    @Lenient var size: Int = 0
 }
 
 struct CoreComment: Codable, Sendable, Hashable {
@@ -684,6 +685,84 @@ struct CoreReadProgress: Codable, Sendable, Hashable {
     var bookId: String
     var itemId: String
     var paragraph: Int
+}
+
+struct CoreFanqieAudioTone: Codable, Sendable, Hashable {
+    @Lenient var id: Int64 = 0
+    @Lenient var title: String = ""
+    @Lenient var displayName: String = ""
+    @Lenient var description: String = ""
+    @Lenient var badge: String = ""
+    @Lenient var multiTone: Bool = false
+    @Lenient var gender: Int = 0
+
+    var displayLabel: String {
+        let trimmedDisplay = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDisplay.isEmpty { return trimmedDisplay }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedTitle.isEmpty ? "音色 \(id)" : trimmedTitle
+    }
+}
+
+struct CoreFanqieAudioTones: Codable, Sendable, Hashable {
+    @Lenient var bookId: String = ""
+    @Lenient var defaultToneId: Int64 = 0
+    @Lenient var ttsStatus: String = ""
+    @Lenient var tones: [CoreFanqieAudioTone] = []
+}
+
+struct CoreFanqieAudioPlay: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    @Lenient var bookId: String = ""
+    @Lenient var itemId: String = ""
+    @Lenient var toneId: Int64 = 0
+    @Lenient var toneTitle: String = ""
+    @Lenient var streamUrl: String = ""
+    @Lenient var durationMs: Int64 = 0
+    @Lenient var codec: String = ""
+    @Lenient var bitrate: Int = 0
+    @Lenient var size: Int64 = 0
+    var expiresAt: String? = nil
+}
+
+struct CoreFanqieAudioStreamRequest: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    var bookId: String
+    var itemId: String
+    @Lenient var toneId: Int64 = 0
+    @Lenient var taskId: String = ""
+    @Lenient var isLocalBook: Bool = false
+    @Lenient var blockReaderSentencePart: Bool = false
+}
+
+struct CoreFanqieAudioStreamSegment: Codable, Sendable, Hashable {
+    @Lenient var partNo: Int = 0
+    @Lenient var sentenceIndex: Int = 0
+    @Lenient var durationMs: Int64 = 0
+    @Lenient var predictDurationMs: Int64 = 0
+    @Lenient var streamUrl: String = ""
+    @Lenient var paraIndex: Int = 0
+    @Lenient var hasParaIndex: Bool = false
+    @Lenient var startOffset: Int = 0
+    @Lenient var endOffset: Int = 0
+    @Lenient var text: String = ""
+}
+
+struct CoreFanqieAudioStream: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    @Lenient var bookId: String = ""
+    @Lenient var itemId: String = ""
+    @Lenient var toneId: Int64 = 0
+    @Lenient var toneTitle: String = ""
+    var offAudio: CoreFanqieAudioPlay? = nil
+    @Lenient var taskId: String = ""
+    @Lenient var segments: [CoreFanqieAudioStreamSegment] = []
+    @Lenient var isEnd: Bool = false
+    @Lenient var status: Int = 0
+    @Lenient var reqGapMs: Int = 0
+    @Lenient var predictDurationMs: Int64 = 0
+    @Lenient var startSentenceIndex: Int = 0
+    @Lenient var notSupportAudioSync: Bool = false
 }
 
 // MARK: - Accounts

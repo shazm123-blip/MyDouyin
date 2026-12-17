@@ -142,11 +142,11 @@ Linux 适配通过 MyGo（OpenGL）绘制界面、**GStreamer** 硬解视频（�
 1. 安装依赖（需 **Go 1.27.3+**）：
 
 ```sh
-# Arch Linux / CachyOS
-sudo pacman -S --needed go gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav
+# Arch Linux / CachyOS（libayatana-appindicator 用于系统托盘，可选）
+sudo pacman -S --needed go gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav libayatana-appindicator
 
-# Debian / Ubuntu（需自行确保 Go >= 1.27.3）
-sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+# Debian / Ubuntu（需自行确保 Go >= 1.27.3；libayatana-appindicator3-1 用于系统托盘，可选）
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav libayatana-appindicator3-1
 ```
 
 2. 编译与运行：

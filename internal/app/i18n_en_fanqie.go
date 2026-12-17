@@ -362,6 +362,8 @@ var enTextFanqie = map[string]string{
 	"多角色 · 经典版（很多人听）":                 "Multi-voice · Classic (Popular)",
 	"多角色 · 升级版":                       "Multi-voice · Upgraded",
 	"多角色 · 经典版":                       "Multi-voice · Classic",
+	"多角色 · 配乐版（声临其境）":                 "Multi-voice · With music (Immersive)",
+	"多角色 · 配乐版":                       "Multi-voice · With music",
 	"成熟大叔音升级版":                        "Mature Male (Upgraded)",
 	"成熟大叔音":                           "Mature Male",
 	"甜美少女音":                           "Sweet Young Female",
@@ -520,4 +522,10 @@ var enTextFanqie = map[string]string{
 	"请输入 4~8 位数字验证码":   "Enter a 4–8 digit verification code",
 	"验证码发送失败，请稍后重试":    "Couldn't send verification code; please try again",
 	"验证码校验失败，请重试":      "Couldn't verify code; please try again",
+
+	// 段评 (#946)
+	"查看第 %d 张评论图片": "View comment picture %d",
+	"评论字号 %d%%":    "Comment text size %d%%",
+	"缩小评论字号":       "Smaller comment text",
+	"放大评论字号":       "Larger comment text",
 }

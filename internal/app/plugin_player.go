@@ -129,6 +129,8 @@ type pluginPlayer struct {
 	card     plugin.CatalogCard
 	detail   plugin.WorkDetail
 
+	comments *pluginComments
+
 	episodes       []plugin.EpisodeItem
 	epIdx          int
 	epGroup        int
@@ -1065,6 +1067,10 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 	if p == nil {
 		return
 	}
+	if card.ContentKind == plugin.ContentKindList {
+		a.pluginOpenListFor(p, card.Title, card.ID)
+		return
+	}
 	if p.hist != nil && strings.TrimSpace(card.ID) != "" {
 		if saved, ok := p.hist.Get(strings.TrimSpace(card.ID)); ok {
 			if card.Title == "" {
@@ -1112,10 +1118,14 @@ func (a *app) pluginHubOpen(id string, it hub.Item) {
 		return
 	}
 	card := plugin.CatalogCard{
-		ID:        it.ID,
-		Title:     it.Title,
-		PosterURL: it.Cover,
-		Remarks:   it.Author,
+		ID:          it.ID,
+		Title:       it.Title,
+		PosterURL:   it.Cover,
+		ContentKind: it.ContentKind,
+		Remarks:     it.Author,
+	}
+	if pluginReaderOf(p) != nil && it.Author != "" {
+		card.Actors = []string{it.Author} // a book's history entry keeps its author there
 	}
 	epID := ""
 	epTok := ""
@@ -1152,6 +1162,23 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	}
 	card.ID = strings.TrimSpace(card.ID)
 	if card.ID == "" && strings.TrimSpace(epToken) == "" {
+		return
+	}
+	if pluginReaderOf(p) != nil {
+		// Where to resume is the reader's record, not the watch history's episode.
+		a.pluginOpenReaderWork(p, card)
+		return
+	}
+	if top := p.top(); top != nil && top.kind == pluginPageGallery {
+		a.pluginPopFor(p)
+	}
+	if card.ContentKind == plugin.ContentKindGallery {
+		if a.pluginPlayingFor(p) {
+			a.pluginPopFor(p)
+		}
+		pg := &pluginPage{kind: pluginPageGallery, gallery: &pluginGallery{card: card}}
+		p.push(pg)
+		a.pluginLoadGallery(p, pg)
 		return
 	}
 
@@ -2205,6 +2232,21 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 
+	if pluginIsWaterfall(p) { // the site's note page, the video on its left
+		var cm *pluginComments
+		if _, ok := p.commentsCapable(); ok {
+			if pl.comments == nil {
+				pl.comments = newPluginComments(pl.card.ID)
+			}
+			cm = pl.comments
+		}
+		var detail *plugin.WorkDetail
+		if !pl.detailLoading {
+			detail = &pl.detail
+		}
+		a.pluginNoteLayout(c, p, prefix+"-note", pl.card, detail, cm, true, func() { a.pluginStage(c, p, pl, false) })
+		return
+	}
 	inset := pluginPageInset(winW)
 	hasFooterBar := len(pl.lines) > 0 || p.hasCap(plugin.CapDanmaku) || !pl.drawerOpen
 	watchMain := func() {
@@ -2575,6 +2617,14 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 					}
 				})
 			}
+
+			if _, ok := p.commentsCapable(); ok {
+				if pl.comments == nil {
+					pl.comments = newPluginComments(pl.card.ID)
+				}
+				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0, 0, 0)
+				a.pluginCommentsSection(c, p, pl.comments, "评论")
+			}
 		})
 	})
 }
@@ -2597,8 +2647,21 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 	}
 
 	box.Children(func() {
+		input := a.videoInput(func() { a.pluginTogglePlayFor(p) })
+		if pluginIsWaterfall(p) && !a.theater {
+			// A video note steps notes by the wheel as an image note does;
+			// Alt+wheel turns the sound, as in MyHongguo.
+			step := a.pluginNoteWheel(p, pl.card.ID)
+			video := input
+			input = func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputScroll && ev.Mods&ui.Alt == 0 {
+					return step(ev)
+				}
+				return video(ev)
+			}
+		}
 		picture := ui.Box(c.Key(prefix + "-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-			HandleInput(a.videoInput(func() { a.pluginTogglePlayFor(p) }))
+			HandleInput(input)
 
 		bounds := box.Bounds()
 		now := c.Now()
@@ -2649,7 +2712,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 			top, height := a.danmakuBand(pl.pl.vp, bounds)
 			ui.Box(c.Key(prefix + "-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, prefix+"-danmaku-layer", !pl.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-					if overBar || pl.hud.overlayHovered {
+					if overBar || pl.hud.overlayHovered || !wantControls { // a hidden cursor holds none (#889)
 						pt = dmPointer{}
 					}
 					return a.pluginFly(p, pl, w, h, late, pt)
@@ -3224,21 +3287,8 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 		}
 	}
 	barMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, 48, func() {
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(a.loudness()*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := a.loudness()
-		sl := ui.SliderBase(c.Key(prefix+"-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-		sl.Draw(func(painter *ui.Painter, r ui.Rect) {
-			top, foot := r.Y+knob/2, r.Y+r.H-knob/2
-			x := r.X + (r.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			painter.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			painter.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, vid.accent, track/2)
-			painter.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 	})
 }

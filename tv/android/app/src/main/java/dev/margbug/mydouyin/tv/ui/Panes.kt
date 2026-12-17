@@ -1071,7 +1071,7 @@ fun SettingsPane(vm: AppViewModel) {
         ) {
             Text("设置", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
             Text(
-                text = appVersionLine(),
+                text = appVersionLine(androidx.compose.ui.platform.LocalContext.current),
                 style = MaterialTheme.typography.labelMedium,
                 color = TvColors.textFaint,
             )
@@ -1357,7 +1357,7 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item { SettingsHeader("关于与诊断") }
-    item { SettingRow("当前版本", appVersionLine()) { vm.showToast("独立原生构建 · 不跟随上游自动更新") } }
+    item { SettingRow("当前版本", appVersionLine(androidx.compose.ui.platform.LocalContext.current)) { vm.showToast("独立原生构建 · 不跟随上游自动更新") } }
     item { SettingRow("更新策略", "已关闭上游自动更新") { vm.showToast("仅通过本地构建更新，避免被上游包覆盖") } }
     item { SettingRow("诊断信息", "查看与复制") { vm.openDiagnostics() } }
 }

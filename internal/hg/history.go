@@ -96,7 +96,7 @@ func (s *HistoryStore) MergeCloudHistory(items []CloudProgress) int {
 			if local.EpisodeCount == 0 && p.EpisodeCount > 0 {
 				local.EpisodeCount = p.EpisodeCount
 			}
-			if local.Title != before.Title || local.CoverURL != before.CoverURL || local.EpisodeCount != before.EpisodeCount {
+			if local.AlbumID != before.AlbumID || local.Title != before.Title || local.CoverURL != before.CoverURL || local.EpisodeCount != before.EpisodeCount {
 				s.entries[id] = local
 				changed++
 			}
@@ -111,6 +111,7 @@ func (s *HistoryStore) MergeCloudHistory(items []CloudProgress) int {
 
 type WatchEntry struct {
 	SeriesID     string        `json:"series_id"`
+	AlbumID      string        `json:"album_id,omitempty"`
 	Title        string        `json:"title"`
 	CoverURL     string        `json:"cover_url,omitempty"`
 	EpisodeCount int           `json:"episode_count,omitempty"`
@@ -120,6 +121,9 @@ type WatchEntry struct {
 	Position     time.Duration `json:"position,omitempty"`
 	UpdatedAt    time.Time     `json:"updated_at,omitempty"`
 	Favorited    bool          `json:"favorited,omitempty"`
+	// FavoritedAt is when the series was followed here; zero for one followed
+	// before it was kept, which is older than any it dates (#841).
+	FavoritedAt time.Time `json:"favorited_at,omitzero"`
 	// Finished is set when EpisodeID, the series' last episode, played to
 	// its end; recording another episode clears it.
 	Finished  bool                     `json:"finished,omitempty"`
@@ -429,8 +433,13 @@ func (s *HistoryStore) ToggleFavorite(series Series) (bool, error) {
 	entry.SeriesID = series.ID
 	mergeSeriesMeta(&entry, series)
 	entry.Favorited = !entry.Favorited
-	if !hasWatchHistory(entry) || entry.UpdatedAt.IsZero() {
-		entry.UpdatedAt = s.now()
+	if entry.Favorited {
+		entry.FavoritedAt = s.now()
+		if !hasWatchHistory(entry) || entry.UpdatedAt.IsZero() {
+			entry.UpdatedAt = entry.FavoritedAt
+		}
+	} else {
+		entry.FavoritedAt = time.Time{}
 	}
 
 	if !entry.Favorited && !hasWatchHistory(entry) {
@@ -478,7 +487,12 @@ func (s *HistoryStore) Favorites() []WatchEntry {
 			out = append(out, cloneWatchEntry(entry))
 		}
 	}
-	sortEntriesNewestFirst(out)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].FavoritedAt.Equal(out[j].FavoritedAt) {
+			return out[i].SeriesID < out[j].SeriesID
+		}
+		return out[i].FavoritedAt.After(out[j].FavoritedAt)
+	})
 	return out
 }
 
@@ -659,6 +673,9 @@ func (s *HistoryStore) pruneLocked() {
 }
 
 func mergeSeriesMeta(entry *WatchEntry, series Series) {
+	if series.AlbumID != "" && series.AlbumID != "0" {
+		entry.AlbumID = series.AlbumID
+	}
 	if series.Title != "" {
 		entry.Title = series.Title
 	}

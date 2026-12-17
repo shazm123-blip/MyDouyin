@@ -27,9 +27,10 @@ const (
 	Live     Source = "live"
 	Ximalaya Source = "ximalaya"
 	Dongpian Source = "dongpian"
+	Weread   Source = "weread"
 )
 
-var builtinSources = []Source{Douyin, Hongguo, TikTok, Bili, YouTube, Renren, TVBox, Fanqie, Live, Ximalaya, Dongpian}
+var builtinSources = []Source{Douyin, Hongguo, TikTok, Bili, YouTube, Renren, TVBox, Fanqie, Live, Ximalaya, Dongpian, Weread}
 
 var (
 	sourceMu       sync.RWMutex
@@ -111,6 +112,8 @@ func (s Source) Label() string {
 		return "喜马拉雅"
 	case Dongpian:
 		return "懂片帝"
+	case Weread:
+		return "微信读书"
 	default:
 		return string(s)
 	}
@@ -131,6 +134,7 @@ type Item struct {
 	Author        string        `json:"author,omitempty"`
 	UID           string        `json:"uid,omitempty"` // Douyin's numeric author id, which its watched report takes
 	Cover         string        `json:"cover,omitempty"`
+	ContentKind   string        `json:"contentKind,omitempty"`
 	Live          bool          `json:"live,omitempty"`
 	Duration      time.Duration `json:"dur,omitempty"`
 	Progress      time.Duration `json:"pos,omitempty"` // where playback stopped; 0 unknown
@@ -153,6 +157,19 @@ func (i Item) Finished() bool {
 // resumed: not a live stream, played past the start, and not yet finished.
 func (i Item) Unfinished() bool {
 	return !i.Live && i.Progress > 0 && !i.Finished()
+}
+
+// minResume is how far a video must have played for opening it again to go
+// on from there rather than from the start.
+const minResume = 3 * time.Second
+
+// ResumeAt is where opening the item again goes on from: where it stopped,
+// or 0 when it was barely started or watched through.
+func (i Item) ResumeAt() time.Duration {
+	if !i.Unfinished() || i.Progress < minResume {
+		return 0
+	}
+	return i.Progress
 }
 
 // Provider is one mode's way in: its search and, when signed in, its history.

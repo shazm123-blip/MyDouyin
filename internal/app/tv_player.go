@@ -129,7 +129,7 @@ type tvPlayer struct {
 	drawerInit   bool
 	drawerFull   theaterDrawer
 	drawerTab    int
-	epList       ui.ListState
+	epScroll     ui.ScrollState
 	detailScroll ui.ScrollState
 	liveList     ui.ListState
 
@@ -2246,7 +2246,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 			c.After(250 * time.Millisecond)
 		}
 
-		a.tvDanmakuLayer(c, tp, bounds, overBar)
+		a.tvDanmakuLayer(c, tp, bounds, overBar || !wantControls) // a hidden cursor holds none (#889)
 		subBottom := onOff(wantControls, float32(76), 28)
 		hasNative := tp.subLoading || tp.hasSubtitleActive()
 		if !a.syncAndDrawAISubtitle(c, "tv", tp.aiSubSource(), at, tp.paused, hasNative, subBottom, bounds.H) {
@@ -3091,23 +3091,9 @@ func (a *app) tvVolumeButton(c *ui.Context, tp *tvPlayer) {
 		tp.volumeOpen = open
 	}
 	barMenu(c, "tv-volume-menu", btn, &tp.volumeOpen, 48, func() {
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(a.loudness()*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := onOff(a.muted, 0, a.volume)
-		sl := ui.SliderBase(c.Key("tv-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+		if v, ok := a.volumeControl(c, "tv-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-		accent := pal.accent
-		sl.Draw(func(p *ui.Painter, rect ui.Rect) {
-			top, foot := rect.Y+knob/2, rect.Y+rect.H-knob/2
-			x := rect.X + (rect.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
-			p.Fill(ui.Rect{X: rect.X + (rect.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 		m := iconButton(c.Key("tv-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {
 			if a.volume == 0 {
@@ -3272,113 +3258,114 @@ func (a *app) movyOf(tp *tvPlayer) string {
 	return tp.movyNodeUsed
 }
 
+// tvEpisodesBody scrolls 源类型, 片源, 线路 and 选集 as one column, so a long
+// 片源 list in a short window pushes 线路 and the episodes down instead of
+// squeezing them out of sight (#826).
 func (a *app) tvEpisodesBody(c *ui.Context, tp *tvPlayer) {
-	a.tvMovyRow(c, tp)
-	a.tvAltSources(c, tp)
-	if len(tp.detail.Routes) > 1 || (tp.site.Type == tvbox.SiteSpider && len(tp.detail.Routes) == 1) {
-		ui.Column(c.Key("tv-routes")).Padding(10, 14, 6, 14).Gap(6).Children(func() {
-			ui.Text(c, tl("线路")).FontSize(11.5).FontWeight(600).TextColor(pal.faint)
-			ui.Row(c.Key("tv-routes-wrap")).Wrap().Gap(6).Children(func() {
-				for i, r := range tp.detail.Routes {
-					label := tvFirst(r.Flag, fmt.Sprintf("线路 %d", i+1))
-					if len(r.Episodes) == 0 {
-						if a.rrPill(c, fmt.Sprintf("tv-route:%d", i), label+" · "+tl("网盘配置"), false) {
-							tp.pendingRoute = r.Flag
-							a.tvOpenPanConfigOrInteractive(tvDetectPanApp(r.Flag), tp)
+	ui.Scroll(c.Key("tv-ep-scroll")).Grow(1).MinHeight(0).TrackScroll(&tp.epScroll).Padding(0, 0, 12, 0).Children(func() {
+		a.tvMovyRow(c, tp)
+		a.tvAltSources(c, tp)
+		if len(tp.detail.Routes) > 1 || (tp.site.Type == tvbox.SiteSpider && len(tp.detail.Routes) == 1) {
+			ui.Column(c.Key("tv-routes")).Padding(10, 14, 6, 14).Gap(6).Children(func() {
+				ui.Text(c, tl("线路")).FontSize(11.5).FontWeight(600).TextColor(pal.faint)
+				ui.Row(c.Key("tv-routes-wrap")).Wrap().Gap(6).Children(func() {
+					for i, r := range tp.detail.Routes {
+						label := tvFirst(r.Flag, fmt.Sprintf("线路 %d", i+1))
+						if len(r.Episodes) == 0 {
+							if a.rrPill(c, fmt.Sprintf("tv-route:%d", i), label+" · "+tl("网盘配置"), false) {
+								tp.pendingRoute = r.Flag
+								a.tvOpenPanConfigOrInteractive(tvDetectPanApp(r.Flag), tp)
+							}
+							continue
 						}
-						continue
+						if a.rrPill(c, fmt.Sprintf("tv-route:%d", i), fmt.Sprintf("%s · %d", label, len(r.Episodes)), i == tp.routeIdx) && i != tp.routeIdx {
+							ep := min(max(0, tp.epIdx), max(0, len(r.Episodes)-1))
+							a.tvPlayEpisode(i, ep, tp.currentPos())
+						}
 					}
-					if a.rrPill(c, fmt.Sprintf("tv-route:%d", i), fmt.Sprintf("%s · %d", label, len(r.Episodes)), i == tp.routeIdx) && i != tp.routeIdx {
-						ep := min(max(0, tp.epIdx), max(0, len(r.Episodes)-1))
-						a.tvPlayEpisode(i, ep, tp.currentPos())
-						tp.epList = ui.ListState{}
+				})
+			})
+		}
+		eps := tp.episodes()
+		if len(eps) == 0 {
+			ui.Column(c.Key("tv-ep-empty")).Center().Padding(20).Children(func() {
+				switch {
+				case tp.detailLoading:
+					ui.Text(c, tl("正在载入选集…")).FontSize(12.5).TextColor(pal.faint)
+				case tp.detailErr != "":
+					a.rrErrorBanner(c, "tv-ep", tp.detailErr, func() { a.tvLoadDetail(tp) })
+				default:
+					ui.Text(c, tl("暂无选集")).FontSize(12.5).TextColor(pal.faint)
+				}
+			})
+			return
+		}
+		if len(tp.remoteFiles) > 1 {
+			ui.Row(c.Key("tv-ep-order")).Padding(4, 14, 6, 14).Justify(ui.End).Children(func() {
+				if a.rrPill(c, "tv-ep-reverse", onOff(tp.remoteReverse, "倒序", "正序"), tp.remoteReverse) {
+					slices.Reverse(eps)
+					tp.remoteReverse = !tp.remoteReverse
+					tp.epIdx = len(eps) - 1 - tp.epIdx
+					tp.wantEp = tp.epIdx
+					tp.epGroup = tp.epIdx / tvEpisodeGroupSize
+				}
+			})
+		}
+		grouped := len(eps) > tvEpisodeGroupMin
+		nGroups := 1
+		if grouped {
+			nGroups = (len(eps) + tvEpisodeGroupSize - 1) / tvEpisodeGroupSize
+			tp.epGroup = min(max(0, tp.epGroup), nGroups-1)
+			ui.Row(c.Key("tv-ep-groups")).Wrap().Padding(4, 14, 6, 14).Gap(6).Children(func() {
+				for g := range nGroups {
+					from, to := g*tvEpisodeGroupSize+1, min((g+1)*tvEpisodeGroupSize, len(eps))
+					if a.rrPill(c, fmt.Sprintf("tv-epg:%d", g), fmt.Sprintf("%d-%d", from, to), g == tp.epGroup) {
+						tp.epGroup = g
 					}
 				}
 			})
-		})
-	}
-	eps := tp.episodes()
-	if len(eps) == 0 {
-		ui.Column(c.Key("tv-ep-empty")).Grow(1).Center().Padding(20).Children(func() {
-			switch {
-			case tp.detailLoading:
-				ui.Text(c, tl("正在载入选集…")).FontSize(12.5).TextColor(pal.faint)
-			case tp.detailErr != "":
-				a.rrErrorBanner(c, "tv-ep", tp.detailErr, func() { a.tvLoadDetail(tp) })
-			default:
-				ui.Text(c, tl("暂无选集")).FontSize(12.5).TextColor(pal.faint)
-			}
-		})
-		return
-	}
-	if len(tp.remoteFiles) > 1 {
-		ui.Row(c.Key("tv-ep-order")).Padding(4, 14, 6, 14).Justify(ui.End).Children(func() {
-			if a.rrPill(c, "tv-ep-reverse", onOff(tp.remoteReverse, "倒序", "正序"), tp.remoteReverse) {
-				slices.Reverse(eps)
-				tp.remoteReverse = !tp.remoteReverse
-				tp.epIdx = len(eps) - 1 - tp.epIdx
-				tp.wantEp = tp.epIdx
-				tp.epGroup = tp.epIdx / tvEpisodeGroupSize
-				tp.epList = ui.ListState{}
-			}
-		})
-	}
-	grouped := len(eps) > tvEpisodeGroupMin
-	nGroups := 1
-	if grouped {
-		nGroups = (len(eps) + tvEpisodeGroupSize - 1) / tvEpisodeGroupSize
-		tp.epGroup = min(max(0, tp.epGroup), nGroups-1)
-		ui.Row(c.Key("tv-ep-groups")).Wrap().Padding(4, 14, 6, 14).Gap(6).Children(func() {
-			for g := range nGroups {
-				from, to := g*tvEpisodeGroupSize+1, min((g+1)*tvEpisodeGroupSize, len(eps))
-				if a.rrPill(c, fmt.Sprintf("tv-epg:%d", g), fmt.Sprintf("%d-%d", from, to), g == tp.epGroup) {
-					tp.epGroup = g
-					tp.epList = ui.ListState{}
-				}
-			}
-		})
-	}
-	start, end := 0, len(eps)
-	if grouped {
-		start = tp.epGroup * tvEpisodeGroupSize
-		end = min(start+tvEpisodeGroupSize, len(eps))
-	}
-	slice := eps[start:end]
-	labels := tvEpisodeLabels(eps)
-	sliceLabels := labels[start:end]
-	cols := tvEpisodeCols(sliceLabels)
-	rows := (len(slice) + cols - 1) / cols
-	tp.epList.KeepOffset = true
-	ui.List(c.Key(fmt.Sprintf("tv-ep-grid:%d:%d:%d", tp.routeIdx, tp.epGroup, cols)), &tp.epList, rows, func(row int) {
-		ui.Row(c).Padding(4, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			for j := range cols {
-				idx := start + row*cols + j
-				if idx >= end {
-					ui.Box(c).Grow(1).Basis(0)
-					continue
-				}
-				active := idx == tp.epIdx
-				label := labels[idx]
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("tv-ep:%d", idx))).Height(34).PaddingX(6).Radius(8).Grow(1).Basis(0).MinWidth(0).
-					Center().FocusRing(false).Label(tl(label))
-				switch {
-				case active:
-					btn.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.5))
-				case btn.Hovered():
-					btn.Background(pal.pillHoverBg).Border(1, pal.cardBorder)
-				default:
-					btn.Background(pal.pillBg).Border(1, pal.cardBorder)
-				}
-				btn.Children(func() {
-					ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(active, 700, 500)).
-						TextColor(onOff(active, pal.accent, pal.text)).SingleLine()
+		}
+		start, end := 0, len(eps)
+		if grouped {
+			start = tp.epGroup * tvEpisodeGroupSize
+			end = min(start+tvEpisodeGroupSize, len(eps))
+		}
+		labels := tvEpisodeLabels(eps)
+		cols := tvEpisodeCols(labels[start:end])
+		rows := (end - start + cols - 1) / cols
+		ui.Column(c.Key("tv-ep-grid")).PaddingTop(4).Children(func() {
+			for row := range rows {
+				ui.Row(c.Key(fmt.Sprintf("tv-ep-row:%d", row))).Padding(4, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+					for j := range cols {
+						idx := start + row*cols + j
+						if idx >= end {
+							ui.Box(c).Grow(1).Basis(0)
+							continue
+						}
+						active := idx == tp.epIdx
+						label := labels[idx]
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("tv-ep:%d", idx))).Height(34).PaddingX(6).Radius(8).Grow(1).Basis(0).MinWidth(0).
+							Center().FocusRing(false).Label(tl(label))
+						switch {
+						case active:
+							btn.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.5))
+						case btn.Hovered():
+							btn.Background(pal.pillHoverBg).Border(1, pal.cardBorder)
+						default:
+							btn.Background(pal.pillBg).Border(1, pal.cardBorder)
+						}
+						btn.Children(func() {
+							ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(active, 700, 500)).
+								TextColor(onOff(active, pal.accent, pal.text)).SingleLine()
+						})
+						if btn.Clicked() && !active {
+							a.tvPlayEpisode(tp.routeIdx, idx, 0)
+						}
+					}
 				})
-				if btn.Clicked() && !active {
-					a.tvPlayEpisode(tp.routeIdx, idx, 0)
-				}
 			}
 		})
-	}).Grow(1).Padding(4, 0, 12, 0)
+	})
 }
 
 var (

@@ -870,9 +870,12 @@ func newBiliTestApp(t *testing.T, svc bili.Service) (*app, *ui.Tester, *biliOpen
 			return players{vp: fp}, nil
 		},
 	})
+	stubOfflineServices(a)
 	tt := newTester(a)
 	t.Cleanup(func() {
 		a.biliClose()
+		a.hgClose()
+		a.settingsSave.cancel()
 	})
 	return a, tt, opened
 }
@@ -1557,6 +1560,7 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 	waitUntil(t, a, tt, "pgc ep1 playing", func() bool {
 		return a.bili.player != nil && a.bili.player.pgc != nil && a.bili.player.pl.vp != nil && opened.len() == 1
 	})
+	click(t, tt, "选集 2")
 	if err := tt.Click("第2话  激战"); err != nil {
 		t.Fatal(err)
 	}
@@ -1584,9 +1588,15 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 	waitUntil(t, a, tt, "live stream + WS events arrived", func() bool {
 		return a.bili.live != nil && a.bili.live.pl.vp != nil && a.bili.live.wsOnline && tt.HasText("实时弹幕到达") && tt.HasText("给主播加鸡腿")
 	})
-	a.bili.live.chatDraft = "主播666"
+	lp := a.bili.live
+	n := len(lp.messages)
+	lp.chatDraft = "主播666"
 	a.biliSendLiveChat(a.bili.live)
-	waitUntil(t, a, tt, "live chat sent", func() bool { return tt.HasText("主播666") })
+	a.biliHandleLiveEvent(lp, bili.LiveEvent{Kind: bili.LiveEventDanmaku, User: "我", Text: "主播666"})
+	waitUntil(t, a, tt, "live chat sent", func() bool { return !lp.chatSending && lp.chatDraft == "" })
+	if len(lp.messages) != n+1 || !tt.HasText("主播666") {
+		t.Fatalf("push before receipt: %v", lp.messages[n:])
+	}
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -2091,9 +2101,15 @@ func TestBiliWatchPlayerFillsHeight(t *testing.T) {
 // and collapses to one column when very narrow (#517).
 func TestBiliRankTwoColumns(t *testing.T) {
 	t.Parallel()
+	const cover = "https://i0.hdslb.com/bfs/archive/rank.jpg"
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 672, 378))); err != nil {
+		t.Fatal(err)
+	}
 	svc := &stubBiliService{rankingFn: func(context.Context, int) ([]bili.Video, error) {
-		return []bili.Video{{AID: 1, BVID: "BV1rk0000001", Title: "榜一的视频"}, {AID: 2, BVID: "BV1rk0000002", Title: "榜二的视频"}}, nil
+		return []bili.Video{{AID: 1, BVID: "BV1rk0000001", Title: "榜一的视频", Cover: cover}, {AID: 2, BVID: "BV1rk0000002", Title: "榜二的视频"}}, nil
 	}}
+	svc.fetchImageFn = func(string) ([]byte, error) { return buf.Bytes(), nil }
 	a, tt, _ := newBiliTestApp(t, svc)
 	a.switchMode(modeBili)
 	a.biliSelectRoot(biliRootRank)
@@ -2106,6 +2122,17 @@ func TestBiliRankTwoColumns(t *testing.T) {
 		tt.SetSize(c.w, 800)
 		tt.Frame()
 		tt.Frame()
+		waitUntil(t, a, tt, "rank cover decoded", func() bool {
+			for key, p := range a.bili.img.m {
+				if strings.HasPrefix(key, cover) && p.bmp != nil {
+					if w, _ := p.bmp.Size(); w != coverEdge || key != bili.ResizeImageURL(cover, 672, 378) {
+						t.Fatalf("rank cover %s decoded at %d px", key, w)
+					}
+					return true
+				}
+			}
+			return false
+		})
 		one, ok1 := tt.Access("榜一的视频")
 		two, ok2 := tt.Access("榜二的视频")
 		if !ok1 || !ok2 {
@@ -2576,6 +2603,7 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 	t.Run("auto-next on end and stop at last episode", func(t *testing.T) {
 		a, tt := newSeasonApp(t, details)
 		a.autoNext = true
+		a.biliAutoNext = true // B 站 has its own 连播 (#949)
 		a.biliOpenVideo(details["BV1pS4y1H7e9"].Video)
 		waitUntil(t, a, tt, "ep1 detail loaded", func() bool {
 			return a.bili.player != nil && a.bili.player.detailLoaded && a.bili.player.video.BVID == "BV1pS4y1H7e9" && a.bili.player.pl.vp != nil && !a.bili.player.loading
@@ -2729,6 +2757,7 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 
 		// Auto-next from the last page (P2) of BV1 crosses into BV2.
 		a.autoNext = true
+		a.biliAutoNext = true // B 站 has its own 连播 (#949)
 		a.biliPlayPart(1)
 		waitUntil(t, a, tt, "BV1 P2 stream opened", func() bool {
 			return a.bili.player.partIdx == 1 && a.bili.player.pl.vp != nil && !a.bili.player.loading

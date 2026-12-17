@@ -818,9 +818,28 @@ func TestHGPlayerLastEpisodeGoesOnToNextSeason(t *testing.T) {
 		waitUntil(t, a, tt, "season 2 episode 2 playing", func() bool {
 			return a.hg.player.epIdx == 1 && a.hg.player.pl.vp != nil && !a.hg.player.loading
 		})
-		end() // the next season is not out yet
-		if hp := a.hg.player; hp.series.ID != "ser-s2" || !hp.paused || !toasted(a, tt, "本季播放完毕，第3季暂未上线") {
+		a.hgNextSeasonOff = true // Turning off autoplay should not hide release reminders.
+		end()                    // the next season is not out yet
+		tt.Frame()
+		if hp := a.hg.player; hp.series.ID != "ser-s2" || !hp.paused || !tt.HasText("长剧 第三季") || !tt.HasText("预约上线提醒") {
 			t.Fatalf("after season 2: series=%s paused=%v texts=%q", hp.series.ID, hp.paused, tt.Texts())
+		}
+		acct := &fakeHGAccount{loggedIn: true}
+		a.hg.auth.api, a.hg.auth.signedIn = acct, true
+		if err := tt.Click("预约上线提醒"); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, a, tt, "season 3 reminder synced", func() bool {
+			return a.hgCloudReserved("ser-s3") && tt.HasText("已预约")
+		})
+		if !a.hgLocalReserved("ser-s3") {
+			t.Fatal("missing local reminder after account sync")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		end()
+		if a.hgModalOpen() || !a.hgPlaying() || tt.HasText("预约上线提醒") {
+			t.Fatalf("dialog reopened after Escape: %q", tt.Texts())
 		}
 	})
 
@@ -1111,6 +1130,9 @@ func TestHGPlayerDanmakuRenderAndToggle(t *testing.T) {
 			}, nil
 		},
 		danmakuFn: func(_ context.Context, seriesID, epID string, startMs int64, cursor string) (hg.DanmakuPage, error) {
+			if cursor == "" {
+				return hg.DanmakuPage{Total: 16, Cursor: "next", HasMore: true}, nil
+			}
 			return hg.DanmakuPage{
 				Items: []hg.Danmaku{
 					{At: 8 * time.Second, Text: "高能预警弹幕"},
@@ -1871,26 +1893,56 @@ func TestHGPlayerUpcomingSeasonKeepsPlaybackAndEmptySeriesShowsNotice(t *testing
 	if a.hg.player.series.ID != "s3" || a.hg.player.pl.vp == nil {
 		t.Fatalf("active playback interrupted: series=%s vp=%v", a.hg.player.series.ID, a.hg.player.pl.vp)
 	}
-	if !tt.HasText("第4季暂未上线") && a.toast != "第4季暂未上线" {
-		t.Fatalf("expected toast %q, toast=%q texts=%q", "第4季暂未上线", a.toast, tt.Texts())
+	if !tt.HasText("保镖第四季") || !tt.HasText("待上线") || !tt.HasText("预约上线提醒") {
+		t.Fatalf("missing reservation dialog: %q", tt.Texts())
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click("预约上线提醒")
+	if e, ok := a.hg.res.Get("s4"); !ok || e.Title != "保镖第四季" || e.SeasonLabel != "第4季" || !tt.HasText("已预约") || !toasted(a, tt, "已预约，上线后会提醒你") {
+		t.Fatalf("reservation=%+v texts=%q", e, tt.Texts())
+	}
+	tt.ClickAt(15, 15)
+	tt.Frame()
+	if a.hgModalOpen() || !a.hgPlaying() {
+		t.Fatal("backdrop should dismiss only the dialog")
+	}
+	a.hg.detailCache = map[string]*hgDetailCacheEntry{"s4": {
+		series: hg.Series{ID: "s4", ReleaseStatus: hg.ReleaseUpcoming, StatusText: "预计12月4日上线"}, savedAt: time.Now(),
+	}}
+	click("第4季 · 已预约")
+	if !tt.HasText("预计12月4日上线") {
+		t.Fatalf("missing release information: %q", tt.Texts())
+	}
+	click("已预约")
+	if a.hgReserved("s4") || !tt.HasText("预约上线提醒") || !toasted(a, tt, "已取消预约") {
+		t.Fatalf("cancel: %q", tt.Texts())
+	}
+	click("关闭")
+	if a.hgModalOpen() || !a.hgPlaying() {
+		t.Fatal("close should return to playback")
 	}
 	if epCalls.Load() != 0 {
 		t.Fatalf("ListEpisodes called %d times on upcoming season click, want 0", epCalls.Load())
 	}
 
+	click("第4季 · 待上线")
+	a.hgPlayEpisodeSeamless(1)
+	tt.Frame()
+	if a.hgModalOpen() || tt.HasText("预约上线提醒") {
+		t.Fatal("episode switch kept the old season dialog")
+	}
+
 	// Opening the player directly on an empty/unreleased series settles cleanly without looping.
 	a.hgOpenPlayer(hg.Series{ID: "s-empty", Title: "未上线新剧"}, nil, 0)
-	deadline := time.Now().Add(150 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		select {
-		case fn := <-a.posted:
-			fn()
-			tt.Frame()
-		default:
-			tt.Frame()
-			time.Sleep(5 * time.Millisecond)
-		}
-	}
+	waitUntil(t, a, tt, "empty episode list", func() bool { return a.hg.player.listLoaded })
+	tt.Frame()
+	tt.Frame()
 	if epCalls.Load() != 1 {
 		t.Fatalf("ListEpisodes called %d times for empty series, want 1", epCalls.Load())
 	}
@@ -1899,6 +1951,73 @@ func TestHGPlayerUpcomingSeasonKeepsPlaybackAndEmptySeriesShowsNotice(t *testing
 	}
 	if !tt.HasText("该剧暂未上线，上线后即可观看") {
 		t.Fatalf("missing upcoming notice on stage/drawer: %q", tt.Texts())
+	}
+}
+
+// #924: a drama this device or the account watched is never 暂未上线. 继续观看
+// on one whose episode list comes back empty offers a retry; a detail
+// answer calling it upcoming still lists and plays its episodes.
+func TestHGWatchedSeriesNeverUpcoming(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	listed := map[string][]hg.Episode{"s-cloud": {{ID: "c1", Index: 1}, {ID: "c2", Index: 2}}}
+	svc := &playerStubHGService{
+		stubHGService: stubHGService{
+			getSeriesFn: func(_ context.Context, id string) (hg.Series, error) {
+				return hg.Series{ID: id, Title: "任意门", ReleaseStatus: hg.ReleaseUpcoming, StatusText: "暂未上线"}, nil
+			},
+			episodesFn: func(_ context.Context, id string) ([]hg.Episode, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return listed[id], nil
+			},
+		},
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: time.Minute, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, time.Minute)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	if err := a.hg.hist.RecordProgress(hg.Series{ID: "s-local", Title: "任意门"}, hg.Episode{ID: "l3", Index: 3}, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	a.hg.auth.histBy = map[string]hg.CloudProgress{"s-cloud": {Series: hg.Series{ID: "s-cloud"}, EpisodeID: "c2", EpisodeIndex: 2}}
+
+	a.hgOpenPlayer(hg.Series{ID: "s-local", Title: "任意门"}, nil, 0) // 继续观看
+	waitUntil(t, a, tt, "s-local list settled", func() bool { return a.hg.player.listLoaded })
+	tt.Frame()
+	if hp := a.hg.player; hp.series.IsUpcoming() || hp.listErr.Kind == hg.ErrKindNone || tt.HasText("该剧暂未上线，上线后即可观看") ||
+		!tt.HasText("红果没有返回这部剧的剧集列表，可重试或重置设备") {
+		t.Fatalf("empty list of a watched drama: status %v, err %+v, texts %q", hp.series.ReleaseStatus, hp.listErr, tt.Texts())
+	}
+	mu.Lock()
+	listed["s-local"] = []hg.Episode{{ID: "l1", Index: 1}, {ID: "l2", Index: 2}, {ID: "l3", Index: 3}}
+	mu.Unlock()
+	a.hgFetchPlayerEpisodes(a.hg.player) // 重试
+	waitUntil(t, a, tt, "s-local resumes at episode 3", func() bool {
+		hp := a.hg.player
+		return hp.pl.vp != nil && hp.epIdx == 2 && hp.listErr.Kind == hg.ErrKindNone
+	})
+
+	a.hgOpenPlayer(hg.Series{ID: "s-cloud", Title: "任意门", ReleaseStatus: hg.ReleaseUpcoming}, nil, 0)
+	waitUntil(t, a, tt, "s-cloud plays though its card said upcoming", func() bool {
+		hp := a.hg.player
+		return hp.series.ID == "s-cloud" && hp.pl.vp != nil && hp.epIdx == 1 && !hp.series.IsUpcoming()
+	})
+
+	a.hgLeavePlayerPage()
+	a.hgOpenDetail(hg.Series{ID: "s-cloud", Title: "任意门"})
+	waitUntil(t, a, tt, "s-cloud detail", func() bool {
+		top := a.hg.top()
+		return top != nil && top.kind == hgPageDetail && !top.loading && !top.epLoading && len(top.episodes) == 2
+	})
+	tt.Frame()
+	if top := a.hg.top(); top.series.IsUpcoming() || tt.HasText("暂未上线") {
+		t.Fatalf("detail of a watched drama: %+v, texts %q", top.series, tt.Texts())
 	}
 }
 

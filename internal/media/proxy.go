@@ -95,6 +95,10 @@ type StreamOptions struct {
 	Loudness     LoudnessMeta
 	LoudnessNorm bool
 
+	// LiveDelay holds back live playlist publication by up to MaxLiveDelay
+	// (30 s) for multi-room delay alignment; zero keeps default live-edge playback.
+	LiveDelay time.Duration
+
 	// onSegmentAudio receives, now and then, the head of an HLS segment the
 	// proxy served (kind "ts" or "adts"), on a goroutine of its own, for the
 	// macOS player to measure loudness AVPlayer gives no access to.
@@ -118,27 +122,32 @@ const (
 )
 
 type proxyRoute struct {
-	rangeChunk    int64
-	mediaDuration time.Duration
-	playlist      http.HandlerFunc
-	addr          string // host:port the route's player reaches the proxy at
-	requests      atomic.Int32
-	mediaRequests atomic.Int32 // requests other than playlist loads and refreshes
-	originSource  string       // original registered URL before redirect pinning
-	source        string
-	sourceHost    string
-	sourcePrivate bool
-	signKey       [32]byte
-	headers       map[string]string
-	client        *http.Client // fetches source upstream
-	filterAds     bool
-	live          bool
-	liveEndless   bool
-	liveType      string
-	liveHead      []byte
-	liveRest      io.ReadCloser
-	split         *hlsSplit // see StreamOptions.SplitAudio; nil for none
-	mp4           *mp4Split
+	rangeChunk     int64
+	mediaDuration  time.Duration
+	playlist       http.HandlerFunc
+	addr           string // host:port the route's player reaches the proxy at
+	requests       atomic.Int32
+	mediaRequests  atomic.Int32 // requests other than playlist loads and refreshes
+	originSource   string       // original registered URL before redirect pinning
+	source         string
+	sourceHost     string
+	sourcePrivate  bool
+	signKey        [32]byte
+	headers        map[string]string
+	client         *http.Client // fetches source upstream
+	filterAds      bool
+	h5e            bool // CCTV H5E-encrypted live video (see h5e_live.go)
+	sessionID      string
+	live           bool
+	liveDelay      time.Duration
+	liveDelayStart time.Time
+	hlsDelays      *hlsDelayStore
+	liveEndless    bool
+	liveType       string
+	liveHead       []byte
+	liveRest       io.ReadCloser
+	split          *hlsSplit // see StreamOptions.SplitAudio; nil for none
+	mp4            *mp4Split
 	// passthrough: see StreamOptions.passthrough.
 	passthrough bool
 	plan        *cencPlan
@@ -586,16 +595,20 @@ func (r *proxyRoute) dropLiveRest() {
 }
 
 const (
-	loopbackProbePath    = "/_health"
-	loopbackProbeTimeout = 500 * time.Millisecond
+	loopbackProbePath         = "/_health"
+	loopbackProbeTimeout      = 500 * time.Millisecond
+	loopbackAliveProbeTimeout = 250 * time.Millisecond
 )
 
 type streamProxy struct {
-	listen string // listen address; "" is loopback only
-	once   sync.Once
-	addr   string
-	err    error
-	client *http.Client
+	listen  string    // listen address; "" is loopback only
+	once    sync.Once // kept for test listener injection compatibility; lifecycle uses startMu
+	startMu sync.Mutex
+	addr    string
+	ln      net.Listener
+	srv     *http.Server
+	err     error
+	client  *http.Client
 
 	// Optional test hooks overriding net.Listen and loopback self-probe.
 	listenFn func(network, address string) (net.Listener, error)
@@ -658,6 +671,32 @@ var lanProxy = &streamProxy{
 // connections pooled with the one that stalled may be dead as well (#121).
 func DropIdleConnections() {
 	localProxy.client.CloseIdleConnections()
+}
+
+// SuspendLoopback prepares the loopback proxy for OS background suspension:
+// closes idle upstream connections and drops open preflight headRest streams
+// across active routes without deleting routes, so subsequent reads fall back
+// to fresh upstream Range requests.
+func SuspendLoopback() {
+	DropIdleConnections()
+	localProxy.dropAllHeadRest()
+}
+
+func (p *streamProxy) dropAllHeadRest() {
+	p.mu.RLock()
+	routes := make([]*proxyRoute, 0, len(p.routes))
+	for _, route := range p.routes {
+		if route != nil {
+			routes = append(routes, route)
+		}
+	}
+	p.mu.RUnlock()
+	for _, route := range routes {
+		route.dropHeadRest()
+		if route.client != nil && route.client != p.client {
+			route.client.CloseIdleConnections()
+		}
+	}
 }
 
 // upstreamIdle is how long a read of a stream's body waits for its next
@@ -1041,26 +1080,94 @@ func normalizeLocalSource(source string) (string, bool, error) {
 }
 
 func (p *streamProxy) ensureStarted() error {
-	p.once.Do(func() {
-		listenFn := p.listenFn
-		if listenFn == nil {
-			listenFn = net.Listen
-		}
-		if p.listen != "" {
-			ln, err := listenFn("tcp", p.listen)
-			if err != nil {
-				p.err = err
-				return
-			}
+	p.mu.RLock()
+	addr := p.addr
+	p.mu.RUnlock()
+	if addr != "" {
+		return nil
+	}
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	p.mu.RLock()
+	addr = p.addr
+	p.mu.RUnlock()
+	if addr != "" {
+		return nil
+	}
+	return p.startLocked("")
+}
+
+func (p *streamProxy) startLocked(preferAddr string) error {
+	listenFn := p.listenFn
+	if listenFn == nil {
+		listenFn = net.Listen
+	}
+	if p.listen != "" {
+		ln, err := listenFn("tcp", p.listen)
+		if err != nil {
 			p.mu.Lock()
-			p.addr = ln.Addr().String()
+			p.err = err
 			p.mu.Unlock()
-			go p.serve(ln)
-			return
+			return err
 		}
-		p.startLoopback(listenFn)
-	})
-	return p.err
+		srv := p.newServer()
+		p.mu.Lock()
+		p.ln = ln
+		p.srv = srv
+		p.addr = ln.Addr().String()
+		p.err = nil
+		p.mu.Unlock()
+		go p.serveWith(srv, ln)
+		return nil
+	}
+	return p.startLoopback(listenFn, preferAddr)
+}
+
+// EnsureLoopbackAlive probes the proxy's /_health endpoint with a short
+// timeout and rebinds the listener if it is dead (for example after iOS XNU
+// reclaims sockets during background suspension), preferring the previous
+// port when available.
+func (p *streamProxy) EnsureLoopbackAlive() (string, error) {
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+
+	p.mu.RLock()
+	addr := p.addr
+	oldLn := p.ln
+	oldSrv := p.srv
+	p.mu.RUnlock()
+
+	if addr != "" {
+		if err := p.probeAddrWithTimeout(addr, loopbackAliveProbeTimeout); err == nil {
+			return addr, nil
+		}
+		log.Printf("media: loopback proxy %s unreachable, rebinding", addr)
+		if oldSrv != nil {
+			_ = oldSrv.Close()
+		}
+		if oldLn != nil {
+			_ = oldLn.Close()
+		}
+		p.mu.Lock()
+		p.ln = nil
+		p.srv = nil
+		p.addr = ""
+		p.mu.Unlock()
+	}
+
+	if err := p.startLocked(addr); err != nil {
+		return "", err
+	}
+	p.mu.RLock()
+	newAddr := p.addr
+	p.mu.RUnlock()
+	return newAddr, nil
+}
+
+// EnsureLoopbackAlive checks that the local loopback proxy answers /_health
+// and rebinds its listener if the OS reclaimed the socket.
+func EnsureLoopbackAlive() (string, error) {
+	return localProxy.EnsureLoopbackAlive()
 }
 
 // startLoopback binds the local loopback proxy and self-probes it (#572).
@@ -1068,19 +1175,30 @@ func (p *streamProxy) ensureStarted() error {
 // connections to the initial 127.0.0.1:0 socket (requests=0 / 0xc00d0035),
 // it falls back to a high-range IPv4 loopback port and then IPv6 [::1]:0,
 // adopting the first listener that answers its own /_health probe.
-func (p *streamProxy) startLoopback(listenFn func(network, address string) (net.Listener, error)) {
+func (p *streamProxy) startLoopback(listenFn func(network, address string) (net.Listener, error), preferAddr string) error {
 	type candidate struct {
 		network string
 		address string
 	}
-	candidates := []candidate{
-		{network: "tcp4", address: "127.0.0.1:0"},
-		{network: "tcp4", address: highLoopbackBindAddr()},
-		{network: "tcp6", address: "[::1]:0"},
+	candidates := make([]candidate, 0, 4)
+	if preferAddr != "" {
+		netName := "tcp4"
+		if h, _, err := net.SplitHostPort(preferAddr); err == nil {
+			if ip := net.ParseIP(h); ip != nil && ip.To4() == nil {
+				netName = "tcp6"
+			}
+		}
+		candidates = append(candidates, candidate{network: netName, address: preferAddr})
 	}
+	candidates = append(candidates,
+		candidate{network: "tcp4", address: "127.0.0.1:0"},
+		candidate{network: "tcp4", address: highLoopbackBindAddr()},
+		candidate{network: "tcp6", address: "[::1]:0"},
+	)
 
 	var (
 		firstLn   net.Listener
+		firstSrv  *http.Server
 		firstAddr string
 		firstErr  error
 		attempts  []string
@@ -1095,43 +1213,62 @@ func (p *streamProxy) startLoopback(listenFn func(network, address string) (net.
 			continue
 		}
 		addr := ln.Addr().String()
-		go p.serve(ln)
+		srv := p.newServer()
+		go p.serveWith(srv, ln)
 
 		if probeErr := p.probeAddr(addr); probeErr == nil {
+			if firstSrv != nil {
+				_ = firstSrv.Close()
+			}
 			if firstLn != nil {
 				_ = firstLn.Close()
 			}
 			summary := ""
 			if i > 0 && len(attempts) > 0 {
+				fromAddr := firstAddr
+				if fromAddr == "" {
+					fromAddr = preferAddr
+				}
 				summary = fmt.Sprintf("fallback=%s(%s)", addr, strings.Join(attempts, "; "))
-				log.Printf("media: loopback proxy fallback from %s to %s (%s)", firstAddr, addr, strings.Join(attempts, "; "))
+				log.Printf("media: loopback proxy fallback from %s to %s (%s)", fromAddr, addr, strings.Join(attempts, "; "))
 			}
 			p.mu.Lock()
+			p.ln = ln
+			p.srv = srv
 			p.addr = addr
 			p.probeSummary = summary
+			p.err = nil
 			p.mu.Unlock()
-			return
+			return nil
 		} else {
 			attempts = append(attempts, fmt.Sprintf("%s=%v", addr, probeErr))
 			if firstLn == nil {
 				firstLn = ln
+				firstSrv = srv
 				firstAddr = addr
 			} else {
+				_ = srv.Close()
 				_ = ln.Close()
 			}
 		}
 	}
 
 	if firstLn == nil {
+		p.mu.Lock()
 		p.err = firstErr
-		return
+		p.mu.Unlock()
+		return firstErr
 	}
 	summary := fmt.Sprintf("failed(%s)", strings.Join(attempts, "; "))
 	p.mu.Lock()
+	p.ln = firstLn
+	p.srv = firstSrv
 	p.addr = firstAddr
 	p.probeSummary = summary
+	p.err = nil
 	p.mu.Unlock()
 	log.Printf("media: loopback proxy self-probe failed on all candidates (%s); local firewall or WFP filter driver may be blocking loopback TCP", strings.Join(attempts, "; "))
+	return nil
 }
 
 func highLoopbackBindAddr() string {
@@ -1144,10 +1281,14 @@ func highLoopbackBindAddr() string {
 }
 
 func (p *streamProxy) probeAddr(addr string) error {
+	return p.probeAddrWithTimeout(addr, loopbackProbeTimeout)
+}
+
+func (p *streamProxy) probeAddrWithTimeout(addr string, timeout time.Duration) error {
 	if p.probeFn != nil {
 		return p.probeFn(addr)
 	}
-	return probeLoopbackProxy(addr, loopbackProbeTimeout)
+	return probeLoopbackProxy(addr, timeout)
 }
 
 func probeLoopbackProxy(addr string, timeout time.Duration) error {
@@ -1202,12 +1343,19 @@ func (p *streamProxy) listenAddr() string {
 	return addr
 }
 
-func (p *streamProxy) serve(ln net.Listener) {
-	srv := &http.Server{Handler: p, ConnState: func(c net.Conn, s http.ConnState) {
+func (p *streamProxy) newServer() *http.Server {
+	return &http.Server{Handler: p, ConnState: func(c net.Conn, s http.ConnState) {
 		if s == http.StateNew {
 			VideoDiagf("proxy conn from %s", c.RemoteAddr())
 		}
 	}}
+}
+
+func (p *streamProxy) serve(ln net.Listener) {
+	p.serveWith(p.newServer(), ln)
+}
+
+func (p *streamProxy) serveWith(srv *http.Server, ln net.Listener) {
 	_ = srv.Serve(keepAccepting{ln})
 }
 
@@ -1534,13 +1682,29 @@ func ExposePlaylist(titles []string, start int, at time.Duration, open func(cont
 	return urls, release, nil
 }
 
+// coreVODPassthrough is true for core API clients whose player handles raw
+// hev1 MP4 and MKV directly (e.g. Android TV Media3). Apple AVFoundation on
+// iOS needs hev1->hvc1 renaming and MKV-to-fMP4 remuxing, so passthrough stays
+// false on iOS while DASH/SABR still mux into single fMP4.
+var coreVODPassthrough = runtime.GOOS != "ios"
+
 // ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
-// Android TV Media3 and Apple AVFoundation. VOD streams stay in passthrough mode
-// (split fMP4 HLS for DASH without external-player muxing overhead), while live
-// streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
+// Android TV Media3 and iOS AVFoundation. Non-iOS VOD streams delegate to
+// ExposeProxy passthrough, while iOS VOD keeps hev1->hvc1 and MKV remuxing
+// active (and still muxes split DASH/SABR into a single fMP4); live streams
+// keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
 func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
 	if vod {
-		opts.passthrough = true
+		if coreVODPassthrough {
+			return ExposeProxy(ctx, source, opts, true)
+		}
+		opts.passthrough = false
+		if muxed, ok := muxedForExternal(opts); ok {
+			u, release, err := localProxy.registerOptions(ctx, source, muxed, true)
+			if !errors.Is(err, errNotMuxable) {
+				return u, release, err
+			}
+		}
 		return localProxy.registerOptions(ctx, source, opts, true)
 	}
 	opts.passthrough = false
@@ -1609,6 +1773,9 @@ func (p *streamProxy) register(ctx context.Context, source string, headers map[s
 }
 
 func (p *streamProxy) registerOptions(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
+	if p == localProxy {
+		SyncLoopbackProxy()
+	}
 	return p.registerAt(ctx, "", source, opts, vod)
 }
 
@@ -1636,9 +1803,11 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 	if err := p.ensureStarted(); err != nil {
 		return "", nil, err
 	}
+	p.mu.RLock()
 	addr := p.addr
+	p.mu.RUnlock()
 	if host != "" {
-		_, port, _ := net.SplitHostPort(p.addr)
+		_, port, _ := net.SplitHostPort(addr)
 		addr = net.JoinHostPort(host, port)
 	}
 	token, err := newRouteToken()
@@ -1667,6 +1836,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		headers:       hdrs,
 		client:        client,
 		filterAds:     opts.FilterAds && vod,
+		h5e:           cctvH5ESource(source),
+		sessionID:     hex.EncodeToString(signKey[:]),
 		live:          !vod,
 		passthrough:   opts.passthrough,
 		ctx:           routeCtx,
@@ -1948,6 +2119,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					routeCancel()
 					return "", nil, ferr
 				}
+				if !vod && opts.LiveDelay > 0 {
+					plan.setDelay(opts.LiveDelay)
+				}
 				route.flv = plan
 				ext = ".m3u8"
 			} else if !vod {
@@ -1960,9 +2134,19 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 						routeCancel()
 						return "", nil, terr
 					}
+					if opts.LiveDelay > 0 {
+						plan.setDelay(opts.LiveDelay)
+					}
 					route.flv = plan
 					ext = ".m3u8"
 				}
+			}
+		}
+		if !vod && opts.LiveDelay > 0 {
+			route.liveDelay = ClampLiveDelay(opts.LiveDelay)
+			route.liveDelayStart = time.Now()
+			if route.flv == nil {
+				route.hlsDelays = newHLSDelayStore(route.liveDelay)
 			}
 		}
 		ct := resp.Header.Get("Content-Type")
@@ -2054,6 +2238,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if route.split != nil {
 				playlistText = route.split.master(playlistText)
 				route.split.observe(playlistText, playlistURL)
+			}
+			if route.hlsDelays != nil {
+				playlistText = route.hlsDelays.apply(playlistText, playlistURL)
 			}
 			rewritten := route.rewritePlaylist(probeCtx, playlistText, playlistURL, addr, token)
 			route.cachedBody = []byte(rewritten)
@@ -2478,6 +2665,11 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if route.h5e && leaf == "seg.ts" && r.Method == http.MethodGet {
+		route.serveH5ESegment(reqCtx, w, r, target)
+		return
+	}
+
 	if remuxPlan != nil {
 		// Fetch the upstream MPEG-TS segment (or declared #EXT-X-BYTERANGE slice) and remux into fMP4 (moof+mdat).
 		upReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
@@ -2620,7 +2812,16 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			playlistText = route.split.master(playlistText)
 			route.split.observe(playlistText, resp.Request.URL)
 		}
-		rewritten := route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, route.addr, token)
+		if route.hlsDelays != nil {
+			playlistText = route.hlsDelays.apply(playlistText, resp.Request.URL)
+		}
+		playlistAddr := route.addr
+		if p.listen == "" {
+			if cur := p.listenAddr(); cur != "<stopped>" {
+				playlistAddr = cur
+			}
+		}
+		rewritten := route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, playlistAddr, token)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Content-Length", strconv.Itoa(len(rewritten)))
 		w.Header().Set("Cache-Control", "no-store")
@@ -2852,7 +3053,7 @@ func isMP4Content(urlPath, contentType string) bool {
 
 // rewriteHEV1 renames HEVC sample entries for AVFoundation, which
 // hardware-decodes hvc1/dvh1 but not the hev1/dvhe FFmpeg writes by default.
-var rewriteHEV1 = runtime.GOOS == "darwin"
+var rewriteHEV1 = runtime.GOOS == "darwin" || runtime.GOOS == "ios"
 
 // renamesHEV1 reports whether a response of this route is renamed on its way.
 func (route *proxyRoute) renamesHEV1(urlPath, contentType string) bool {
@@ -3033,7 +3234,9 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	pos := headLen
 	if rest := route.takeHeadRest(); rest != nil {
 		restState, tailFirst = "used", time.Since(t0)
+		stopRest := context.AfterFunc(r.Context(), func() { rest.Close() })
 		n, _ := io.CopyN(out, &progressReader{r: rest, onBytes: route.noteBytes}, end-pos+1)
+		stopRest()
 		rest.Close()
 		pos += n
 		fromRest = n
@@ -3105,18 +3308,19 @@ func (p *streamProxy) serveVODCached(
 			out = pw
 		}
 	}
-	streamAndCache := func(src io.Reader, pos *int64, limitEnd int64, counter *int64) bool {
+	streamAndCache := func(src io.Reader, pos *int64, limitEnd int64, counter *int64) (complete bool, writeErr bool) {
 		fl, canFlush := w.(http.Flusher)
 		flushedFirst := false
 		for *pos <= limitEnd {
 			want := min(int64(len(buf)), limitEnd-*pos+1)
 			n, err := src.Read(buf[:want])
 			if n > 0 {
+				ensureHeaders()
 				route.noteBytes(n)
 				chunk := buf[:n]
 				route.vodCache.put(*pos, chunk)
 				if _, werr := out.Write(chunk); werr != nil {
-					return false
+					return false, true
 				}
 				if canFlush && !flushedFirst {
 					fl.Flush()
@@ -3130,13 +3334,13 @@ func (p *streamProxy) serveVODCached(
 				if canFlush && flushedFirst {
 					fl.Flush()
 				}
-				return *pos > limitEnd
+				return *pos > limitEnd, false
 			}
 		}
 		if canFlush && flushedFirst {
 			fl.Flush()
 		}
-		return true
+		return true, false
 	}
 
 	pos := start
@@ -3162,9 +3366,8 @@ func (p *streamProxy) serveVODCached(
 		if pos == headLen || route.slowMP4 {
 			if rest := route.resumeHead(pos); rest != nil {
 				*restState, *tailFirst = "used", time.Since(t0)
-				ensureHeaders()
 				stop := context.AfterFunc(r.Context(), func() { rest.Close() })
-				complete := streamAndCache(rest, &pos, end, fromRest)
+				complete, writeErr := streamAndCache(rest, &pos, end, fromRest)
 				if stop() {
 					if complete && route.slowMP4 {
 						route.keepHead(rest, pos)
@@ -3172,7 +3375,7 @@ func (p *streamProxy) serveVODCached(
 						rest.Close()
 					}
 				}
-				if pos > end || r.Context().Err() != nil {
+				if writeErr || pos > end || r.Context().Err() != nil {
 					return true
 				}
 				*restState = "dropped"
@@ -3238,7 +3441,7 @@ func (p *streamProxy) serveVODCached(
 		switch resp.StatusCode {
 		case http.StatusPartialContent:
 			ensureHeaders()
-			ok := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
+			ok, _ := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
 			if stop() && ok && resume {
 				route.keepHead(&continuedBody{resp.Body, cancel}, pos)
 				return true
@@ -3261,7 +3464,7 @@ func (p *streamProxy) serveVODCached(
 				}
 			}
 			ensureHeaders()
-			ok := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
+			ok, _ := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
 			_ = resp.Body.Close()
 			stop()
 			cancel()
@@ -3450,5 +3653,8 @@ func LoopbackAddr() (string, error) {
 	if err := localProxy.ensureStarted(); err != nil {
 		return "", err
 	}
-	return localProxy.addr, nil
+	localProxy.mu.RLock()
+	addr := localProxy.addr
+	localProxy.mu.RUnlock()
+	return addr, nil
 }

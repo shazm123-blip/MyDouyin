@@ -837,6 +837,7 @@ func (a *app) fqRankedBookList(
 		}
 		return fmt.Sprintf("rk:%s:%d:%d", key, cols, row)
 	}
+	loadOnListEnd(listState, len(items) > 0 && hasMore && !loading && errMsg == "", onMore)
 	ui.List(c.Key("fq-rank-list:"+key), listState, total, func(row int) {
 		if row == nRows {
 			a.fqListFooter(c, "rk:"+key, loading, loaded, len(items), hasMore, errMsg, "暂无榜单数据", onMore, onRetry)
@@ -1039,10 +1040,12 @@ func (a *app) fqSearchView(c *ui.Context, f *fqApp, st *fqSearchState) {
 		return fmt.Sprintf("sr:%d:%d", cols, row)
 	}
 	showSourceBadge := len(customs) > 0
+	onMore := func() { a.fqLoadSearch(st, false) }
+	loadOnListEnd(&l.list, len(l.items) > 0 && l.hasMore && !l.loading && l.err == "", onMore)
 	ui.List(c.Key("fq-search-list:"+st.sourceFilter), &l.list, total, func(row int) {
 		if row == nRows {
 			a.fqListFooter(c, "search", l.loading, l.loaded, len(l.items), l.hasMore, l.err, "没有找到相关小说",
-				func() { a.fqLoadSearch(st, false) },
+				onMore,
 				func() { a.fqLoadSearch(st, len(l.items) == 0) })
 			return
 		}
@@ -1413,6 +1416,7 @@ func (a *app) fqBookGrid(c *ui.Context, f *fqApp, key string, l *fqBookList, emp
 		}
 		return fmt.Sprintf("bg:%s:%d:%d", key, cols, row)
 	}
+	loadOnListEnd(&l.list, len(l.items) > 0 && l.hasMore && !l.loading && l.err == "", onMore)
 	ui.List(c.Key("fq-grid:"+key), &l.list, total, func(row int) {
 		if row == nCardRows {
 			a.fqListFooter(c, key, l.loading, l.loaded, len(l.items), l.hasMore, l.err, emptyText, onMore, onRetry)
@@ -1579,8 +1583,16 @@ func fqCoverPlaceholder(c *ui.Context, title string) {
 	})
 }
 
+func loadOnListEnd(list *ui.ListState, enabled bool, more func()) {
+	list.NearEnd = 2
+	list.EndReached = nil
+	if enabled && more != nil {
+		list.EndReached = func(int) { more() }
+	}
+}
+
 func (a *app) fqListFooter(c *ui.Context, key string, loading, loaded bool, count int, hasMore bool, errMsg, emptyText string, onMore, onRetry func()) {
-	ui.Column(c.Key("fq-foot:"+key)).Padding(16, 16, 32, 16).AlignItems(ui.Center).Gap(8).Children(func() {
+	foot := ui.Column(c.Key("fq-foot:"+key)).Padding(16, 16, 32, 16).AlignItems(ui.Center).Gap(8).Children(func() {
 		if errMsg != "" {
 			a.fqErrorBanner(c, key, errMsg, onRetry)
 			return
@@ -1598,6 +1610,9 @@ func (a *app) fqListFooter(c *ui.Context, key string, loading, loaded bool, coun
 			ui.Text(c, tl("没有更多了")).FontSize(12).TextColor(pal.faint)
 		}
 	})
+	if onMore != nil {
+		a.footPager("fq:"+key).load(c, foot, count, hasMore && !loading && errMsg == "", onMore)
+	}
 }
 
 func (a *app) fqErrorBanner(c *ui.Context, key, msg string, onRetry func()) {

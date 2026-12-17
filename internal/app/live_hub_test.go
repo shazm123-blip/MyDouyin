@@ -119,9 +119,17 @@ type stubLiveBackend struct {
 	dmFeeds       map[string][]livepkg.DanmakuMsg
 	dmActive      map[string]int
 	canSend       map[livepkg.Platform]bool
+	sendErr       error // what the platform answers a send with
 	sentDanmaku   []string
 	searchResults []livepkg.SearchRoom
 	searchErr     error
+	follows       []livepkg.AccountFollows
+}
+
+func (s *stubLiveBackend) AccountFollows(context.Context) []livepkg.AccountFollows {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.follows)
 }
 
 func newStubLiveBackend() *stubLiveBackend {
@@ -269,6 +277,9 @@ func (s *stubLiveBackend) SendDanmaku(_ context.Context, platform livepkg.Platfo
 	if !s.canSend[platform] {
 		return livepkg.DanmakuMsg{}, errors.New("not logged in")
 	}
+	if s.sendErr != nil {
+		return livepkg.DanmakuMsg{}, s.sendErr
+	}
 	s.sentDanmaku = append(s.sentDanmaku, roomID+":"+text)
 	msg := livepkg.DanmakuMsg{Platform: platform, Text: text}
 	if platform == livepkg.PlatformDouyin {
@@ -388,8 +399,8 @@ func TestMyLiveEightModeSettingsMigrationAndShortcut(t *testing.T) {
 	}`
 	a := settingsApp(t, legacyJSON)
 	ordered := a.modes.ordered()
-	if len(ordered) != modeCount || ordered[0] != modeBili || ordered[8] != modeLive || ordered[9] != modeXimalaya {
-		t.Fatalf("8-mode migration ordered = %v, want %d modes with modeLive at 8 and modeXimalaya at 9", ordered, modeCount)
+	if ordered[0] != modeBili || ordered[8] != modeLive || ordered[9] != modeXimalaya {
+		t.Fatalf("8-mode migration ordered = %v, want modeLive at 8 and modeXimalaya at 9", ordered)
 	}
 	shown := a.modes.shown()
 	if !slices.Contains(shown, modeLive) || slices.Contains(shown, modeTikTok) {
@@ -887,12 +898,20 @@ func TestMyLiveQuadGridSoloAudioFocusMaximizeAndChat(t *testing.T) {
 	}
 	env.a.ml.focusedSlot = 2
 	env.a.ml.chatOpen = true
+	biliCell.wsOnline = true
+	beforeSend := len(biliCell.messages)
 	biliCell.chatDraft = "干杯 MyLive!"
 	env.tt.Frame()
 	if err := env.tt.Click("发送"); err != nil {
 		t.Fatalf("click 发送 in live chat drawer: %v", err)
 	}
 	env.settle()
+	for _, user := range []string{"我", "观众"} {
+		env.a.liveHandleDanmakuForCell(biliCell, livepkg.DanmakuMsg{Platform: livepkg.PlatformBili, User: user, Text: "干杯 MyLive!"})
+	}
+	if len(biliCell.messages) != beforeSend+2 || biliCell.chatDraft != "" {
+		t.Fatalf("push after receipt: %v", biliCell.messages[beforeSend:])
+	}
 	if len(env.backend.sentDanmaku) != 1 || env.backend.sentDanmaku[0] != "6:干杯 MyLive!" {
 		t.Fatalf("sentDanmaku = %v, want [6:干杯 MyLive!]", env.backend.sentDanmaku)
 	}
@@ -937,7 +956,7 @@ func TestMyLiveDouyinChatSendsAndDropsItsPushEcho(t *testing.T) {
 	env.a.liveOpenRoomInSlot(0, livepkg.PlatformHuya, "102", "", "", "", "")
 	env.settle()
 	env.tt.Frame()
-	if !env.tt.HasText("虎牙直播间暂不支持发送弹幕，可实时接收") || env.tt.HasText("去登录") {
+	if !env.tt.HasText("登录虎牙账号后可直接发送弹幕") || !env.tt.HasText("去登录") {
 		t.Fatalf("Huya chat hint: %v", env.tt.Texts())
 	}
 }

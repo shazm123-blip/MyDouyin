@@ -24,6 +24,7 @@ const (
 	ModeLive     Mode = "live"
 	ModeFanqie   Mode = "fanqie"
 	ModeXimalaya Mode = "ximalaya"
+	ModeWeread   Mode = "weread"
 	ModeDongpian Mode = "dongpian"
 )
 
@@ -37,7 +38,7 @@ var TVProfileModes = []Mode{ModeBili, ModeYouTube, ModeTVBox, ModeRenren, ModeDo
 var AppleProfileModes = []Mode{ModeBili, ModeYouTube, ModeHongguo, ModeFanqie, ModeXimalaya}
 
 // AllModes is the default mode order (built-ins plus built-in dongpian plugin).
-var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeDongpian}
+var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeWeread, ModeDongpian}
 
 // modes is the default mode list; each Core instance maintains its own dynamic list.
 var modes = AllModes
@@ -204,6 +205,7 @@ type CommentSegment struct {
 	Kind string `json:"kind"`
 	Text string `json:"text"`
 	URL  string `json:"url,omitempty"`
+	Size int    `json:"size,omitempty"`
 }
 
 // EmotePackage is a tab of a mode's comment emote panel; in a Text tab
@@ -345,6 +347,7 @@ type PlaySession struct {
 	AuthorID            string            `json:"authorId,omitempty"`
 	AuthorAvatar        string            `json:"authorAvatar,omitempty"`
 	Cover               string            `json:"cover"`
+	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`
@@ -369,6 +372,43 @@ type PlaySession struct {
 	Danmaku             DanmakuInfo       `json:"danmaku"`
 	Actions             PlayActions       `json:"actions"`
 	NextCard            *MediaCard        `json:"nextCard"`
+	// SeekPreviewEndpoint is where the frames shown over the progress bar
+	// while seeking come from (GET, a SeekPreview), "" when there are none.
+	SeekPreviewEndpoint string `json:"seekPreviewEndpoint,omitempty"`
+}
+
+// SeekPreview is a video's seek preview: Count small frames of Width×Height
+// pixels laid out Cols×Rows to a sprite sheet, the sheets at Sheets in order.
+// The frame for a moment is the last of TimesMs at or before it, or with
+// TimesMs empty the one every IntervalMs. Count is 0 when there are none.
+type SeekPreview struct {
+	Sheets     []string `json:"sheets"`
+	Count      int      `json:"count"`
+	Cols       int      `json:"cols"`
+	Rows       int      `json:"rows"`
+	Width      int      `json:"width"`
+	Height     int      `json:"height"`
+	IntervalMs int64    `json:"intervalMs,omitempty"`
+	TimesMs    []int64  `json:"timesMs,omitempty"`
+}
+
+// seekPreviewOf is f's frames with each sheet at proxied(url); nil when f is.
+func seekPreviewOf(f *media.Frames, proxied func(string) string) *SeekPreview {
+	if f == nil || f.N <= 0 {
+		return nil
+	}
+	p := &SeekPreview{Count: f.N, Cols: f.Cols, Rows: f.Rows, Width: f.W, Height: f.H,
+		IntervalMs: f.Interval.Milliseconds(), Sheets: make([]string, len(f.URLs))}
+	for i, u := range f.URLs {
+		p.Sheets[i] = proxied(u)
+	}
+	if len(f.Times) > 0 {
+		p.TimesMs = make([]int64, len(f.Times))
+		for i, t := range f.Times {
+			p.TimesMs[i] = t.Milliseconds()
+		}
+	}
+	return p
 }
 
 // Send the stream gain even when normalization is off so the client can toggle it mid-playback.

@@ -149,7 +149,7 @@ func (a *app) sideVolume() float64 {
 // setSideVolume sets the side pane's sound, muted or at v from 0 to 1; the
 // main pane's stays as it is.
 func (a *app) setSideVolume(v float64, muted bool) {
-	a.split.sideVolume, a.split.sideVolumeSet, a.split.sideMuted = max(0, min(1, v)), true, muted
+	a.split.sideVolume, a.split.sideVolumeSet, a.split.sideMuted = max(0, min(a.maxVolume(), v)), true, muted
 	a.setVolume(a.volume, a.muted) // each player to the sound of its pane
 }
 
@@ -439,6 +439,7 @@ func (a *app) splitSearch() {
 type sidePlay struct {
 	vp               videoPlayer
 	title, err       string
+	artist           string // who made or hosts it, where the mode says: the system's media controls show it (#786)
 	paused, loading  bool
 	at, dur          time.Duration
 	toggle           func()
@@ -517,7 +518,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		if top := a.bili.top(); top != nil && top.kind == biliPageLive && a.bili.live != nil {
 			lp := a.bili.live
 			return sidePlay{
-				vp: lp.pl.vp, title: lp.room.Title, err: errText(lp.pl.vp, lp.errMsg, ""), paused: lp.paused, loading: lp.loading,
+				vp: lp.pl.vp, title: lp.room.Title, artist: lp.room.UName, err: errText(lp.pl.vp, lp.errMsg, ""), paused: lp.paused, loading: lp.loading,
 				toggle: a.biliToggleLivePlay, tick: func() { follow(lp.pl.vp) },
 				live: true, quality: biliFirstNonEmpty(lp.pb.QualityLabel, "画质"), qualities: a.biliLiveSideQualities(lp),
 				dmFly: func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
@@ -534,7 +535,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			idx, n = bp.pgcEpIdx, len(bp.pgc.Episodes)
 		}
 		return sidePlay{
-			vp: bp.pl.vp, title: bp.video.Title, err: errText(bp.pl.vp, bp.errMsg, bp.detailErr), paused: bp.paused,
+			vp: bp.pl.vp, title: bp.video.Title, artist: bp.video.Owner.Name, err: errText(bp.pl.vp, bp.errMsg, bp.detailErr), paused: bp.paused,
 			loading: bp.loading || (bp.detailLoading && bp.pl.vp == nil),
 			at:      bp.at(), dur: bp.duration(), toggle: a.biliTogglePlay, step: a.biliStepPart,
 			seek:    func(t time.Duration) { a.biliSeek(bp, t) },
@@ -551,9 +552,16 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 			break
 		}
 		yp := a.yt.player
+		i := yp.trackIndex() // in its playlist, whose 上一首 and 下一首 step goes to
 		return sidePlay{
-			vp: yp.pl.vp, title: yp.video.Title, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
+			vp: yp.pl.vp, title: yp.video.Title, artist: yp.video.Author, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
 			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
+			step: func(d int) {
+				if j := yp.trackIndex() + d; j >= 0 && j < len(yp.playlist.Items) {
+					a.ytStartVideo(yp.playlist.Items[j], 0, yp)
+				}
+			},
+			canPrev: i > 0, canNext: i >= 0 && i+1 < len(yp.playlist.Items),
 			seek:    func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
 			tick:    func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
 			quality: yt.QualityLabel(yp.curHeight, yp.curFPS), qualities: a.ytSideQualities(yp),

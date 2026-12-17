@@ -116,6 +116,40 @@ func MyDouyinCoreTrim(level C.int) {
 	}
 }
 
+//export MyDouyinCoreSuspend
+func MyDouyinCoreSuspend() {
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c != nil {
+		c.Suspend()
+	}
+}
+
+// MyDouyinCoreResume recovers the running core after iOS background suspension
+// and returns its updated core.Info as JSON, in a C string the caller frees
+// with MyDouyinCoreFreeString.
+//
+//export MyDouyinCoreResume
+func MyDouyinCoreResume() *C.char {
+	return C.CString(resumeCore())
+}
+
+func resumeCore() (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = infoJSON(core.Info{Error: fmt.Sprint("core panic: ", r)})
+		}
+	}()
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c == nil {
+		return infoJSON(core.Info{Error: "core not running"})
+	}
+	return infoJSON(c.Resume())
+}
+
 //export MyDouyinCoreFreeString
 func MyDouyinCoreFreeString(s *C.char) {
 	C.free(unsafe.Pointer(s))

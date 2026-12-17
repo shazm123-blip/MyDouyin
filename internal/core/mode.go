@@ -97,6 +97,12 @@ type smsAuther interface {
 	SMSVerify(ctx context.Context, code string) (SMSVerifyResponse, error)
 }
 
+// seekPreviewer answers a video's seek preview frames (GET /seek-preview), the
+// endpoint its PlaySession names in SeekPreviewEndpoint; nil when it has none.
+type seekPreviewer interface {
+	SeekPreview(ctx context.Context, id string, ep int) (*SeekPreview, error)
+}
+
 // emoteProvider lists the comment emote panel (GET /modes/{mode}/emotes).
 type emoteProvider interface {
 	Emotes(ctx context.Context) ([]EmotePackage, error)

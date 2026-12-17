@@ -142,11 +142,11 @@ Linux builds render UI with MyGo (OpenGL), decode video with **GStreamer** (auto
 1. Install dependencies (requires **Go 1.27.3+**):
 
 ```sh
-# Arch Linux / CachyOS
-sudo pacman -S --needed go gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav
+# Arch Linux / CachyOS (libayatana-appindicator is optional, required for system tray)
+sudo pacman -S --needed go gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav libayatana-appindicator
 
-# Debian / Ubuntu (ensure Go >= 1.27.3)
-sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+# Debian / Ubuntu (ensure Go >= 1.27.3; libayatana-appindicator3-1 is optional, required for system tray)
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav libayatana-appindicator3-1
 ```
 
 2. Build and run:
