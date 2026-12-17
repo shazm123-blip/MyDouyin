@@ -650,7 +650,7 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             ) {
                 Row(
                     modifier = Modifier
-                        .background(Color(0xD9101218), RoundedCornerShape(999.dp))
+                        .background(Color(0xD90E1420), RoundedCornerShape(999.dp))
                         .border(1.dp, LocalAccent.current.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3389,7 +3389,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
     fun focusFirst(on: Boolean) = if (isTv && on) Modifier.focusRequester(first) else Modifier
     Column(
         modifier
-            .background(Color(0xE6101014), RoundedCornerShape(16.dp))
+            .background(Color(0xE60F1522), RoundedCornerShape(16.dp))
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -628,7 +628,7 @@ func TestModeListsFollowLayout(t *testing.T) {
 	}
 	tt.Frame()
 	hgItem, okHG := tt.Find("切换到 MyHongguo")
-	dyItem, okDY := tt.Find("切换到 MyDouyin")
+	dyItem, okDY := tt.Find("切换到 MyMedia")
 	if _, bili := tt.Find("切换到 MyBili"); !okHG || !okDY || bili || hgItem.Y >= dyItem.Y {
 		t.Fatalf("menu: 红果 %v at %v, 抖音 %v at %v, B站 listed %v", okHG, hgItem.Y, okDY, dyItem.Y, bili)
 	}
@@ -656,7 +656,7 @@ func TestModeSettingsPage(t *testing.T) {
 	}
 	a.openSettings(settingsChannels)
 	tt.Frame()
-	for _, label := range []string{"MyHongguo 上移", "显示 MyHongguo", "显示 MyDouyin"} {
+	for _, label := range []string{"MyHongguo 上移", "显示 MyHongguo", "显示 MyMedia"} {
 		tvClickScrolled(t, a, tt, label)
 		tt.Frame()
 	}
@@ -683,11 +683,11 @@ func TestBrandMenuQuits(t *testing.T) {
 		}
 		tt.Frame()
 		above, _ := tt.Find(onOff(split, "退出分屏", "分屏"))
-		quit, ok := tt.Find("退出 MyDouyin")
+		quit, ok := tt.Find("退出 MyMedia")
 		if !ok || quit.Y <= above.Y {
-			t.Fatalf("split %v: 退出 MyDouyin at %+v, under %+v? texts %q", split, quit, above, tt.Texts())
+			t.Fatalf("split %v: 退出 MyMedia at %+v, under %+v? texts %q", split, quit, above, tt.Texts())
 		}
-		if err := tt.Click("退出 MyDouyin"); err != nil {
+		if err := tt.Click("退出 MyMedia"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -717,16 +717,16 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 	}
 	split, hasSplit := tt.Find("分屏")
 	window, hasWindow := tt.Find("副屏独立窗口")
-	quit, hasQuit := tt.Find("退出 MyDouyin")
+	quit, hasQuit := tt.Find("退出 MyMedia")
 	if !hasSplit || !hasWindow || !hasQuit || split.Y != window.Y || window.Y != quit.Y || split.X >= window.X || window.X >= quit.X {
 		t.Fatalf("expected three inline actions in order, got split=%+v window=%+v quit=%+v", split, window, quit)
 	}
 	assertSingleModeSearchFits(t, tt, quit)
-	if err := tt.Click("退出 MyDouyin"); err != nil {
+	if err := tt.Click("退出 MyMedia"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if quits != 0 || !tt.HasText("确定退出 MyDouyin？") {
+	if quits != 0 || !tt.HasText("确定退出 MyMedia？") {
 		t.Fatalf("expected confirmation before quitting, got %d quits and texts %q", quits, tt.Texts())
 	}
 	if err := tt.Click("取消"); err != nil {
@@ -736,7 +736,7 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 	if quits != 0 || a.quitConfirmOpen {
 		t.Fatalf("cancel: quit %d times, confirmation open %v", quits, a.quitConfirmOpen)
 	}
-	if err := tt.Click("退出 MyDouyin"); err != nil {
+	if err := tt.Click("退出 MyMedia"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -753,7 +753,7 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 	if _, found := tt.Find("切换模式"); !found {
 		t.Fatalf("switcher missing with two visible modes in the same group: %q", tt.Texts())
 	}
-	if _, found := tt.Find("退出 MyDouyin"); found {
+	if _, found := tt.Find("退出 MyMedia"); found {
 		t.Fatalf("quit action shown outside the multi-mode menu: %q", tt.Texts())
 	}
 }
@@ -841,9 +841,9 @@ func TestModeGroupsBrandMenuTabsAndMemory(t *testing.T) {
 	if !ok {
 		t.Fatalf("MyHongguo row missing: %q", tt.Texts())
 	}
-	dyRow, ok := tt.Find("切换到 MyDouyin")
+	dyRow, ok := tt.Find("切换到 MyMedia")
 	if !ok {
-		t.Fatalf("MyDouyin row missing: %q", tt.Texts())
+		t.Fatalf("MyMedia row missing: %q", tt.Texts())
 	}
 	tt.Move(dyRow.X+dyRow.W/2, dyRow.Y+dyRow.H/2)
 	tt.Frame()
@@ -997,7 +997,7 @@ func TestBrandSwitcherHoverSiblingQuickTabAndAlignment(t *testing.T) {
 	hgBtn, _ := tt.Find("切换模式")
 	tt.Move(hgBtn.X+hgBtn.W/2, hgBtn.Y+hgBtn.H/2)
 	tt.Frame()
-	if _, found := tt.Find("切换到 MyDouyin"); found {
+	if _, found := tt.Find("切换到 MyMedia"); found {
 		t.Fatal("single-mode Hongguo unexpectedly showed sibling quick-tab")
 	}
 }
@@ -1129,7 +1129,7 @@ func TestHideSiblingDegradesGroupToSingleMode(t *testing.T) {
 	if !tt.HasText("抖音") || tt.HasText("短视频") {
 		t.Fatalf("edgeDock did not degrade Short Video tile to 抖音: %q", tt.Texts())
 	}
-	dyTile, _ := tt.Find("切换到 MyDouyin")
+	dyTile, _ := tt.Find("切换到 MyMedia")
 	tt.Move(dyTile.X+dyTile.W/2, dyTile.Y+dyTile.H/2)
 	tt.Frame()
 	if _, found := tt.Find("切换到 MyTikTok"); found {

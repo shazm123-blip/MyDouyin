@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.ui.designsystem.MyMediaBrandAccent
 import dev.margbug.mydouyin.tv.ui.theme.DarkTvPalette
 import dev.margbug.mydouyin.tv.ui.theme.LightTvPalette
 import dev.margbug.mydouyin.tv.ui.theme.TvPalette
@@ -123,5 +124,19 @@ class FocusStyleTest {
                 hasTelevisionFeature = false,
             ),
         )
+    }
+
+    @Test
+    fun brandAccentMeetsContrastOnGroundSurfaceAndFillInBothThemes() {
+        for ((name, p) in palettes) {
+            val accent = MyMediaBrandAccent.accent(p.isDark)
+            val onFill = MyMediaBrandAccent.onFill(p.isDark)
+            for (bg in listOf(p.ground, p.surface)) {
+                val c = contrast(accent, bg)
+                assertTrue("$name brand accent on $bg: $c:1", c >= 4.5f)
+            }
+            val fillContrast = contrast(onFill, accent)
+            assertTrue("$name onFill on brand accent: $fillContrast:1", fillContrast >= 4.5f)
+        }
     }
 }

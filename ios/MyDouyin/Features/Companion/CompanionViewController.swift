@@ -303,7 +303,7 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
         case .discovered where discovered?.isEmpty == true:
             return "没有发现伴侣。iOS 应用没有局域网多播权限时扫描会是空的：用「手动输入地址与配对码」，填桌面的 IP、端口 \(Self.defaultPort) 和 6 位配对码，同一局域网或 Tailscale 都能连上。"
         case .explanation:
-            return "伴侣（桌面端或 Docker NAS 上的 MyDouyin）把多平台账号、观看历史和 MyTV 片源同步到本机，并为 TVBox 提供安卓源引擎。默认同步端口 \(Self.defaultPort)。"
+            return "伴侣（桌面端或 Docker NAS 上的 MyMedia）把多平台账号、观看历史和 MyTV 片源同步到本机，并为 TVBox 提供安卓源引擎。默认同步端口 \(Self.defaultPort)。"
         default:
             return nil
         }

@@ -553,7 +553,7 @@ async function execCase(tc) {
 		{
 			Name:  "isolated_mode_with_source_analysis",
 			Title: "抖音评论区的楼中楼加载不出来了",
-			Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyDouyin）\n" +
+			Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyMedia）\n" +
 				"### 复现步骤\n1. 打开抖音任意视频评论区\n2. 点击展开楼中楼回复\n### 实际发生了什么\n楼中楼回复列表一直空白无法加载\n" +
 				"### 源码分析（选填）\n定位到 internal/dy/client.go:1280 返回 cursor 未透传导致楼中楼分页请求失败。",
 		},
@@ -573,7 +573,7 @@ async function execCase(tc) {
 			Name:   "manual_lane_preserved_on_edit",
 			Title:  "抖音评论区的楼中楼加载不出来了",
 			Labels: []string{"bug", "lane:media-win"},
-			Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyDouyin）\n" +
+			Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyMedia）\n" +
 				"### 复现步骤\n1. 打开抖音评论区\n2. 展开楼中楼\n### 实际发生了什么\n点击展开后无内容\n### 诊断信息\n" + validDiag,
 		},
 	}
@@ -670,7 +670,7 @@ async function execCase(tc) {
 			{
 				Name:  "ios_platform_field",
 				Title: "抖音播放视频画面卡顿",
-				Body: "### 应用版本\n0.3.12\n### 系统\niOS\n### 系统版本和硬件\niPhone 16 Pro, iOS 18.2\n### 出问题的模式\n抖音（MyDouyin）\n" +
+				Body: "### 应用版本\n0.3.12\n### 系统\niOS\n### 系统版本和硬件\niPhone 16 Pro, iOS 18.2\n### 出问题的模式\n抖音（MyMedia）\n" +
 					"### 复现步骤\n1. 打开抖音推荐页\n2. 连续滑 5 条视频\n### 实际发生了什么\n播放卡顿，截图如下 ![shot](https://example.com/ios.png)\n### 诊断信息\n```text\n\n```",
 			},
 			{
@@ -682,14 +682,14 @@ async function execCase(tc) {
 			{
 				Name:  "ios_ipad_keyword",
 				Title: "iPad 横屏切竖屏导航栏错位",
-				Body: "### 应用版本\n0.3.12\n### 系统\n其他\n### 出问题的模式\n抖音（MyDouyin）\n" +
+				Body: "### 应用版本\n0.3.12\n### 系统\n其他\n### 出问题的模式\n抖音（MyMedia）\n" +
 					"### 复现步骤\n1. 打开应用\n2. 旋转屏幕\n### 实际发生了什么\n导航栏重叠",
 			},
 			{
 				Name:   "ops_labels_preserved_on_edit",
 				Title:  "Windows 抖音评论加载失败",
 				Labels: []string{"bug", "bot:working", "fixed-in-main", "needs-info", "stale-version", "platform:windows", "mode:douyin"},
-				Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyDouyin）\n" +
+				Body: "### 应用版本\n0.3.12\n### 系统\nWindows 10 / 11\n### 出问题的模式\n抖音（MyMedia）\n" +
 					"### 复现步骤\n1. 打开评论区\n2. 往下滑动\n### 实际发生了什么\n评论区加载失败\n### 诊断信息\n" + validDiag,
 			},
 		}

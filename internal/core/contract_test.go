@@ -396,7 +396,7 @@ func contractFixtures() map[string]any {
 		"pluginMarketResponse": map[string]any{
 			"plugins": []MarketPlugin{
 				{
-					ID: "dongpian", Label: "懂片帝", Description: "聚合影视与 AI 找片", Author: "MyDouyin Official",
+					ID: "dongpian", Label: "懂片帝", Description: "聚合影视与 AI 找片", Author: "MyMedia Official",
 					Version: "0.2.0", InstalledVersion: "0.1.0", State: MarketUpdateAvailable, Group: "vod_drama",
 					AccentColor: "#6366F1", Capabilities: []string{"search", "ai_search"}, Tags: []string{"官方精选"},
 					Official: true, IconURL: "/api/v1/modes/dongpian/icon",

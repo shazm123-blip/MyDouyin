@@ -164,7 +164,7 @@ func New(cfg Config) (*Server, error) {
 		if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
 			defName = strings.TrimSpace(host)
 		} else {
-			defName = "MyDouyin Companion"
+			defName = "MyMedia Companion"
 		}
 	}
 

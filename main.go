@@ -28,7 +28,7 @@ func main() {
 
 func formatStartupError(err error, logPath string) string {
 	if logPath == "" {
-		return fmt.Sprintf("MyDouyin 启动失败：\n%v", err)
+		return fmt.Sprintf("MyMedia 启动失败：\n%v", err)
 	}
-	return fmt.Sprintf("MyDouyin 启动失败：\n%v\n\n日志文件：%s", err, logPath)
+	return fmt.Sprintf("MyMedia 启动失败：\n%v\n\n日志文件：%s", err, logPath)
 }

@@ -199,7 +199,7 @@ func modeTitle(m appMode) string {
 	case modeXimalaya:
 		return "MyXimalaya"
 	}
-	return "MyDouyin"
+	return "MyMedia"
 }
 
 func (a *app) modeTitle(m appMode) string {
@@ -1929,7 +1929,7 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 			a.dockSplitWindow()
 		}
 	}
-	if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序", "") {
+	if action("quit", iconLogout, "退出 MyMedia", "关闭窗口并退出程序", "") {
 		if compact {
 			a.quitConfirmOpen = true
 		} else {
@@ -1942,8 +1942,8 @@ func (a *app) quitConfirmDialog(c *ui.Context) {
 	width, _ := c.Size()
 	ui.DialogBase(c.Key("quit-confirm"), &a.quitConfirmOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(min(360, width-32)).Radius(16).Padding(20).Gap(12).Background(pal.popover).Label(tl("确定退出 MyDouyin？"))
-		ui.Text(c, tl("确定退出 MyDouyin？")).FontSize(17).FontWeight(700).TextColor(pal.strong)
+		panel.Width(min(360, width-32)).Radius(16).Padding(20).Gap(12).Background(pal.popover).Label(tl("确定退出 MyMedia？"))
+		ui.Text(c, tl("确定退出 MyMedia？")).FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c.Key("cancel"), tl("取消")).Clicked() {
 				a.quitConfirmOpen = false

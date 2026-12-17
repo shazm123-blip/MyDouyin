@@ -120,7 +120,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(settings.biliAudioQuality, "flac")
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
-        XCTAssertEqual(settings.knownModes.count, 11)
+        XCTAssertEqual(settings.knownModes.count, 12)
 
         let chapter = try decode(CoreReadChapter.self, "readChapter")
         XCTAssertEqual(chapter.paragraphs, ["落雪了。", "天黑了。"])

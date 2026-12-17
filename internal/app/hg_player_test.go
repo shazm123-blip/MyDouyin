@@ -3220,7 +3220,7 @@ func TestEdgeModeDock(t *testing.T) {
 	}
 
 	rest(2, 300*time.Millisecond)
-	if err := tt.Click("切换到 MyDouyin"); err != nil {
+	if err := tt.Click("切换到 MyMedia"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

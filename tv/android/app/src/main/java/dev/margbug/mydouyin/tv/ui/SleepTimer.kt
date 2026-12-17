@@ -255,11 +255,11 @@ internal fun SleepExpiredOverlay(
     val continueFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
     MyDouyinTvTheme(LocalAccent.current, darkTheme = true) {
-        OverlayFrame(Color(0xF2060608), onContinue, dismissOnBackdropClick = false) {
+        OverlayFrame(Color(0xF2050810), onContinue, dismissOnBackdropClick = false) {
             Column(
                 Modifier
                     .widthIn(min = 280.dp, max = 500.dp)
-                    .background(Color(0xFF141418), RoundedCornerShape(20.dp))
+                    .background(Color(0xFF111622), RoundedCornerShape(20.dp))
                     .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
                     .padding(horizontal = if (isTv) 32.dp else 24.dp, vertical = if (isTv) 28.dp else 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,34 +1,44 @@
 import UIKit
 
-/// MyDouyin's settled Porcelain Light & Black Hole Dark palette (derived from internal/app/theme.go),
+/// MyMedia's settled Glacier Porcelain Light & Midnight Cobalt Dark palette,
 /// adapted for native iOS / iPadOS UIKit contrast, elevation, and dynamic traits.
 enum Theme {
+
+    // MARK: - App Brand Accent (harmonized with the MyMedia cobalt-cyan glass icon)
+
+    static let brandAccent = UIColor { traits in
+        let highContrast = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return highContrast ? UIColor(hex: 0x52B4FF) : UIColor(hex: 0x148CFF)
+        }
+        return highContrast ? UIColor(hex: 0x00449E) : UIColor(hex: 0x005EC4)
+    }
 
     // MARK: - Dynamic Surfaces
 
     static let canvas = dynamic(
-        light: UIColor(hex: 0xF5F7FB),
+        light: UIColor(hex: 0xF4F7FC),
         dark: UIColor(hex: 0x000000)
     )
 
     static let surface = dynamic(
         light: UIColor(hex: 0xFFFFFF),
-        dark: UIColor(hex: 0x15161C)
+        dark: UIColor(hex: 0x111622)
     )
 
     static let surfaceElevated = dynamic(
-        light: UIColor(hex: 0xEDF1F7),
-        dark: UIColor(hex: 0x1F2028)
+        light: UIColor(hex: 0xEAF0F9),
+        dark: UIColor(hex: 0x192131)
     )
 
     static let surfacePopover = dynamic(
         light: UIColor(hex: 0xFFFFFF),
-        dark: UIColor(hex: 0x1B1C23)
+        dark: UIColor(hex: 0x151C2B)
     )
 
     static let well = dynamic(
-        light: UIColor(hex: 0xE4E7EE),
-        dark: UIColor(hex: 0x181920)
+        light: UIColor(hex: 0xE1E8F4),
+        dark: UIColor(hex: 0x121724)
     )
 
     // MARK: - Ink Roles (Strictly 3 roles)

@@ -43,49 +43,49 @@ data class MyDouyinColorTokens(
 
 val PorcelainLightTokens = MyDouyinColorTokens(
     isDark = false,
-    canvas = Color(0xFFF5F7FB),
+    canvas = Color(0xFFF4F7FC),
     surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFEDF1F7),
+    surfaceElevated = Color(0xFFEAF0F9),
     surfacePopover = Color(0xFFFFFFFF),
-    well = Color(0xFFE4E7EE),
-    textPrimary = Color(0xF011141E),     // rgba(17,20,30,0.94)
-    textSecondary = Color(0xB311141E),   // rgba(17,20,30,0.70) WCAG AA
-    textTertiary = Color(0x9411141E),    // rgba(17,20,30,0.58) WCAG AA
-    hairline = Color(0x140F172A),        // rgba(15,23,42,0.08)
-    hairlineStrong = Color(0x290F172A),  // rgba(15,23,42,0.16)
+    well = Color(0xFFE1E8F4),
+    textPrimary = Color(0xF00E1525),     // rgba(14,21,37,0.94) cool midnight ink
+    textSecondary = Color(0xB30E1525),   // rgba(14,21,37,0.70) WCAG AA
+    textTertiary = Color(0x940E1525),    // rgba(14,21,37,0.58) WCAG AA
+    hairline = Color(0x140E1A33),        // rgba(14,26,51,0.08)
+    hairlineStrong = Color(0x290E1A33),  // rgba(14,26,51,0.16)
     positive = Color(0xFF16A34A),
     warning = Color(0xFFD97706),
     danger = Color(0xFFDC2626),
     scoreGold = Color(0xFFD97706),
-    scrim = Color(0x700F172A),
+    scrim = Color(0x700A1429),
     dockSurface = Color(0xEBFFFFFF),     // High-clarity frosted capsule light
-    dockHighlight = Color(0x140F172A),   // Option A iOS full-tab capsule highlight
-    dockBorder = Color(0x1F0F172A),
+    dockHighlight = Color(0x140E1A33),   // Option A iOS full-tab capsule highlight
+    dockBorder = Color(0x1F0E1A33),
     dockTopSpecular = Color(0xCCFFFFFF),
-    headerFrosted = Color(0xDBF5F7FB),
-    cardShadow = Color(0x170F172A),
+    headerFrosted = Color(0xDBF4F7FC),
+    cardShadow = Color(0x170A1429),
 )
 
 val BlackHoleDarkTokens = MyDouyinColorTokens(
     isDark = true,
-    canvas = Color(0xFF000000),
-    surface = Color(0xFF15161C),
-    surfaceElevated = Color(0xFF1F2028),
-    surfacePopover = Color(0xFF1B1C23),
-    well = Color(0xFF181920),
+    canvas = Color(0xFF000000),          // Pure OLED / Mini LED black (zero blooming)
+    surface = Color(0xFF111622),         // Midnight cobalt-slate harmonized with MyMedia icon
+    surfaceElevated = Color(0xFF192131), // Elevated sheets & control surfaces
+    surfacePopover = Color(0xFF151C2B),
+    well = Color(0xFF121724),
     textPrimary = Color(0xF0FFFFFF),     // rgba(255,255,255,0.94)
     textSecondary = Color(0xADFFFFFF),   // rgba(255,255,255,0.68)
     textTertiary = Color(0x8FFFFFFF),    // rgba(255,255,255,0.56)
-    hairline = Color(0x1AFFFFFF),        // rgba(255,255,255,0.10)
-    hairlineStrong = Color(0x33FFFFFF),  // rgba(255,255,255,0.20)
+    hairline = Color(0x1FFFFFFF),        // rgba(255,255,255,0.12)
+    hairlineStrong = Color(0x36FFFFFF),  // rgba(255,255,255,0.21)
     positive = Color(0xFF30D158),
     warning = Color(0xFFFFB020),
     danger = Color(0xFFFF453A),
     scoreGold = Color(0xFFFBBF24),
     scrim = Color(0xA6000000),
-    dockSurface = Color(0xCC22242C),     // Option A iOS frosted glass capsule dark
-    dockHighlight = Color(0x22FFFFFF),   // Option A full-tab translucent capsule
-    dockBorder = Color(0x2BFFFFFF),
+    dockSurface = Color(0xCC182030),     // Midnight frosted glass capsule dark
+    dockHighlight = Color(0x24FFFFFF),   // Full-tab translucent capsule
+    dockBorder = Color(0x2EFFFFFF),
     dockTopSpecular = Color(0x38FFFFFF),
     headerFrosted = Color(0xC9000000),
     cardShadow = Color.Transparent,
@@ -94,12 +94,12 @@ val BlackHoleDarkTokens = MyDouyinColorTokens(
 /** Always-dark cinema surface tokens for Media Detail & Video Players. */
 object CinemaColors {
     val stage = Color(0xFF000000)
-    val panel = Color(0xFF0B0C10)
-    val surface = Color(0xFF15161C)
-    val elevated = Color(0xFF1F2028)
+    val panel = Color(0xFF090D16)
+    val surface = Color(0xFF111622)
+    val elevated = Color(0xFF192131)
     val textPrimary = Color(0xF0FFFFFF)
     val textSecondary = Color(0xA6FFFFFF)
-    val hairline = Color(0x20FFFFFF)
+    val hairline = Color(0x22FFFFFF)
 }
 
 /** 4dp spacing grid shared across Phone, Tablet, and future TV. */
@@ -195,14 +195,9 @@ private val BuiltInModeAccents: Map<String, ModeAccentPair> = mapOf(
         onLightFill = Color.White,
         onDarkFill = Color(0xFF071414),
     ),
-    Mode.HONGGUO.id to ModeAccentPair(light = Color(0xFFE23D2D), dark = Color(0xFFFF4D3D)),
-    Mode.BILI.id to ModeAccentPair(
-        light = Color(0xFFD64371),
-        dark = Color(0xFFFB7299),
-        onLightFill = Color.White,
-        onDarkFill = Color(0xFF1A0810),
-    ),
-    Mode.YOUTUBE.id to ModeAccentPair(light = Color(0xFFD9002B), dark = Color(0xFFFF284D)),
+    Mode.HONGGUO.id to ModeAccentPair(Color(0xFFC93314), Color(0xFFFF6947), onDarkFill = Color(0xFF121214)),
+    Mode.BILI.id to ModeAccentPair(Color(0xFFC22758), Color(0xFFFB7299), onDarkFill = Color(0xFF121214)),
+    Mode.YOUTUBE.id to ModeAccentPair(Color(0xFFD70015), Color(0xFFFF5A52), onDarkFill = Color(0xFF121214)),
     Mode.RENREN.id to ModeAccentPair(light = Color(0xFF006CE0), dark = Color(0xFF0A84FF)),
     Mode.TVBOX.id to ModeAccentPair(
         light = Color(0xFF0284C7),
@@ -217,9 +212,21 @@ private val BuiltInModeAccents: Map<String, ModeAccentPair> = mapOf(
         onDarkFill = Color(0xFF0B0D12),
     ),
     Mode.LIVE.id to ModeAccentPair(light = Color(0xFF059669), dark = Color(0xFF10B981)),
-    Mode.FANQIE.id to ModeAccentPair(light = Color(0xFFDC4410), dark = Color(0xFFFA541C)),
-    Mode.XIMALAYA.id to ModeAccentPair(light = Color(0xFFD94E2C), dark = Color(0xFFF86442)),
+    Mode.FANQIE.id to ModeAccentPair(Color(0xFFB35200), Color(0xFFFF9F0A), onDarkFill = Color(0xFF121214)),
+    Mode.XIMALAYA.id to ModeAccentPair(Color(0xFFC63A1F), Color(0xFFFF6347), onDarkFill = Color(0xFF121214)),
 )
+
+/** App-wide MyMedia brand accent harmonized with the cobalt-cyan glass app icon. */
+val MyMediaBrandAccent = ModeAccentPair(
+    light = Color(0xFF005EC4),
+    dark = Color(0xFF38BDF8),
+    onLightFill = Color.White,
+    onDarkFill = Color(0xFF061322),
+)
+
+fun brandAccentFor(darkTheme: Boolean): Color = MyMediaBrandAccent.accent(darkTheme)
+
+fun onBrandAccentInkFor(darkTheme: Boolean): Color = MyMediaBrandAccent.onFill(darkTheme)
 
 fun modeAccentFor(mode: Mode, info: ModeInfo?, darkTheme: Boolean): Color {
     val builtIn = BuiltInModeAccents[mode.id]

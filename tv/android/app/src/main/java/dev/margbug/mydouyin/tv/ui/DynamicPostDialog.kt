@@ -668,8 +668,8 @@ private fun DynamicImageGalleryPane(
             onClick = onOpenFullscreen,
             modifier = stageModifier,
             shape = RoundedCornerShape(14.dp),
-            container = Color(0xFF0E0F12),
-            focusedContainer = Color(0xFF14161B),
+            container = Color(0xFF0B0F1A),
+            focusedContainer = Color(0xFF151D2E),
             focusScale = 1.01f,
         ) {
             Box(Modifier.fillMaxSize()) {

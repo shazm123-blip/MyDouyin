@@ -346,7 +346,7 @@ final class CompanionQRScannerViewController: UIViewController {
                 }
             }
         case .denied, .restricted:
-            showStatus("没有相机权限，无法扫码\n请在系统设置里允许 MyDouyin 使用相机，或从相册选择、手动输入", offersSettings: true)
+            showStatus("没有相机权限，无法扫码\n请在系统设置里允许 MyMedia 使用相机，或从相册选择、手动输入", offersSettings: true)
         @unknown default:
             showStatus("相机不可用\n可以从相册选择二维码截图，或手动输入配对码", offersSettings: false)
         }
@@ -428,7 +428,7 @@ final class CompanionQRScannerViewController: UIViewController {
         }
         guard let first = messages.first, first != lastRejected else { return }
         lastRejected = first
-        ToastPresenter.show("这不是 MyDouyin 的配对二维码", in: self)
+        ToastPresenter.show("这不是 MyMedia 的配对二维码", in: self)
     }
 
     private func finishWithManualEntry() {

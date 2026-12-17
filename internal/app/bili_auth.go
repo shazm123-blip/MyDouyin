@@ -755,7 +755,7 @@ func (a *app) biliOpenWebLogin() {
 			Session:         webSess,
 			UserAgentSuffix: safariUA,
 		},
-		BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
+		BackgroundColor: onOff(pal.dark, "#151c2b", "#ffffff"),
 	})
 	if err != nil {
 		st.webStatus = "打开内置网页登录失败，请切换至 Cookie 登录或扫码登录"

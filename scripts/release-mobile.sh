@@ -435,7 +435,7 @@ header = (
     f"iOS 侧载选 `mydouyin-ios-{ver}-unsigned.ipa`。\n"
     f"> 找 **macOS / Windows / Linux 桌面端**？**[点此前往桌面端最新版]({desktop_url})** · [官网全平台加速下载](https://mydouyin.pages.dev/#install)\n\n"
 )
-body = (m.get("notes") or "").strip() or f"MyDouyin Mobile v{ver}"
+body = (m.get("notes") or "").strip() or f"MyMedia Mobile v{ver}"
 footer = (
     "\n\n---\n"
     "iOS 未签名 `.ipa` 适用于 TrollStore / SideStore / AltStore / Sideloadly 侧载安装。\n"
@@ -443,14 +443,14 @@ footer = (
 )
 notes_file.write_text(header + body + footer, encoding="utf-8")
 rolling_file.write_text(
-    header + f"Rolling mirror of latest MyDouyin Mobile release (`mobile-v{ver}`).\n\n" + body + footer,
+    header + f"Rolling mirror of latest MyMedia Mobile release (`mobile-v{ver}`).\n\n" + body + footer,
     encoding="utf-8",
 )
 PY
 
   local gh_assets=("$manifest_path" "$sums_path" "${asset_files[@]}")
-  publish_github_tag "$tag" "MyDouyin Mobile v${version}" "$notes_file" "${gh_assets[@]}"
-  publish_github_tag "$rolling_tag" "MyDouyin Mobile Latest (v${version})" "$rolling_notes_file" "${gh_assets[@]}"
+  publish_github_tag "$tag" "MyMedia Mobile v${version}" "$notes_file" "${gh_assets[@]}"
+  publish_github_tag "$rolling_tag" "MyMedia Mobile Latest (v${version})" "$rolling_notes_file" "${gh_assets[@]}"
 }
 
 if [[ $github_only -eq 0 ]]; then

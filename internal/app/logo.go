@@ -11,13 +11,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// logo.png is the app icon's rounded square alone, without the room Apple's
-// grid leaves around it, drawn from resources/icon.svg at 128 pixels.
+// logo.png is the Douyin mode badge, separate from the MyMedia app icon.
 //
 //go:embed logo.png
 var logoPNG []byte
 
-// logo is the app's icon, at the top left beside its name.
+// logo appears beside the default mode title.
 var logo = func() *ui.Bitmap {
 	b, err := ui.DecodeBitmap(logoPNG)
 	if err != nil {

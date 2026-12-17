@@ -39,7 +39,7 @@ func (s *ytSigner) canSign() bool {
 }
 
 func errNoYTSigner() *Error {
-	return ErrNeedCompanion("YouTube 播放需要网页签名：请在电脑上打开 MyDouyin 的「客厅伴侣服务」并配对，或使用带 WebView 的电视系统后重试")
+	return ErrNeedCompanion("YouTube 播放需要网页签名：请在电脑上打开 MyMedia 的「客厅伴侣服务」并配对，或使用带 WebView 的电视系统后重试")
 }
 
 // prepare gives ws's SABR URL with its n solved and a poToken for its video.

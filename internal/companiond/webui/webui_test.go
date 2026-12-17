@@ -407,3 +407,19 @@ func TestTVBoxLibrariesWired(t *testing.T) {
 		}
 	}
 }
+
+func TestHandlerServesIconPNG(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/icon.png", nil)
+	rec := httptest.NewRecorder()
+	webui.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /icon.png status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("GET /icon.png Content-Type = %q, want image/png", ct)
+	}
+	body := rec.Body.Bytes()
+	if len(body) < 8 || string(body[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("GET /icon.png did not return a PNG payload (len=%d)", len(body))
+	}
+}

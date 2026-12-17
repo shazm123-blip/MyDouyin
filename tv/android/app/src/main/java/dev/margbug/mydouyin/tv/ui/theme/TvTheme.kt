@@ -19,8 +19,11 @@ import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.ui.designsystem.BlackHoleDarkTokens
 import dev.margbug.mydouyin.tv.ui.designsystem.LocalMyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.LocalOnAccent
+import dev.margbug.mydouyin.tv.ui.designsystem.MyMediaBrandAccent
 import dev.margbug.mydouyin.tv.ui.designsystem.PorcelainLightTokens
+import dev.margbug.mydouyin.tv.ui.designsystem.brandAccentFor
 import dev.margbug.mydouyin.tv.ui.designsystem.modeAccentFor
+import dev.margbug.mydouyin.tv.ui.designsystem.onBrandAccentInkFor
 import dev.margbug.mydouyin.tv.ui.designsystem.onModeAccentInkFor
 
 /** User-selectable app appearance mode (#561); dark stays default for TV dark-room viewing. */
@@ -67,8 +70,8 @@ object TvCinemaBadgeColors {
     val passthroughBg = Color(0x29F5B742)
     val dolbyVisionInk = Color(0xFFE5C158)
     val dolbyVisionBg = Color(0x26E5C158)
-    val hdrInk = Color(0xFF5AC8FA)
-    val hdrBg = Color(0x245AC8FA)
+    val hdrInk = Color(0xFF38D4F5)
+    val hdrBg = Color(0x2438D4F5)
     val fallbackInk = Color(0xFFFF9F0A)
     val fallbackBg = Color(0x29FF9F0A)
     val pcmInk = Color(0xB8FFFFFF)
@@ -120,14 +123,14 @@ val DarkTvPalette = TvPalette(
     ok = BlackHoleDarkTokens.positive,
     border = BlackHoleDarkTokens.hairline,
     focusRing = Color.White,
-    focusFill = Color(0xFF555566),
+    focusFill = Color(0xFF3E547A),
     focusText = Color.White,
-    focusPillFill = Color(0xFFEBEBF0),
-    focusPillText = Color(0xFF0B0B0E),
+    focusPillFill = Color(0xFFEEF4FC),
+    focusPillText = Color(0xFF070C16),
     focusInnerScrim = Color(0xCC000000),
     scrim = Color(0xEB000000),
     keycapBg = Color(0x33FFFFFF),
-    railGradientExpanded = listOf(Color(0xFC0B0D12), Color(0xF70B0D12), Color(0xB80B0D12), Color.Transparent),
+    railGradientExpanded = listOf(Color(0xFC090D16), Color(0xF7090D16), Color(0xB8090D16), Color.Transparent),
     railGradientCollapsed = listOf(Color(0xD9000000), Color.Transparent),
     readerPaper = Color(0xFF12110E),
     readerInk = Color(0xFFD9D3C3),
@@ -146,16 +149,16 @@ val LightTvPalette = TvPalette(
     danger = PorcelainLightTokens.danger,
     ok = PorcelainLightTokens.positive,
     border = PorcelainLightTokens.hairlineStrong,
-    focusRing = Color(0xFF11141E),
-    focusFill = Color(0xFF9BA5B6),
-    focusText = Color(0xFF11141E),
-    focusPillFill = Color(0xFF11141E),
-    focusPillText = Color(0xFFF5F7FB),
+    focusRing = Color(0xFF0E1525),
+    focusFill = Color(0xFF92A6C4),
+    focusText = Color(0xFF0E1525),
+    focusPillFill = Color(0xFF0E1525),
+    focusPillText = Color(0xFFF4F7FC),
     focusInnerScrim = Color(0xCCFFFFFF),
     scrim = PorcelainLightTokens.scrim,
-    keycapBg = Color(0x1A11141E),
-    railGradientExpanded = listOf(Color(0xFCFFFFFF), Color(0xF5F5F7FB), Color(0xA6F5F7FB), Color.Transparent),
-    railGradientCollapsed = listOf(Color(0xE6F5F7FB), Color.Transparent),
+    keycapBg = Color(0x1A0E1525),
+    railGradientExpanded = listOf(Color(0xFCFFFFFF), Color(0xF5F4F7FC), Color(0xA6F4F7FC), Color.Transparent),
+    railGradientCollapsed = listOf(Color(0xE6F4F7FC), Color.Transparent),
     readerPaper = Color(0xFFF7F4EC),
     readerInk = Color(0xFF22201B),
     readerInkDim = Color(0xFF6B6559),
@@ -192,7 +195,11 @@ object TvColors {
     val readerNotice: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.readerNotice
 }
 
-val LocalAccent = staticCompositionLocalOf { Color(Mode.TVBOX.fallbackAccent) }
+val LocalAccent = staticCompositionLocalOf { MyMediaBrandAccent.dark }
+
+fun brandAccent(darkTheme: Boolean = true): Color = brandAccentFor(darkTheme)
+
+fun onBrandAccentInk(darkTheme: Boolean = true): Color = onBrandAccentInkFor(darkTheme)
 
 fun accentOf(mode: Mode, info: ModeInfo?): Color =
     accentOf(mode, info, darkTheme = true)
@@ -243,6 +250,10 @@ fun MyDouyinTvTheme(
         darkColorScheme(
             primary = accent,
             onPrimary = onAccent,
+            secondary = Color(0xFF2BD9EC),
+            onSecondary = Color(0xFF061322),
+            tertiary = Color(0xFF5B9BFF),
+            onTertiary = Color(0xFF061322),
             background = palette.ground,
             onBackground = palette.text,
             surface = palette.surface,
@@ -251,12 +262,16 @@ fun MyDouyinTvTheme(
             onSurfaceVariant = palette.textDim,
             inverseSurface = palette.focusPillFill,
             inverseOnSurface = palette.focusPillText,
-            border = Color(0x33FFFFFF),
+            border = Color(0x36FFFFFF),
         )
     } else {
         lightColorScheme(
             primary = accent,
             onPrimary = onAccent,
+            secondary = Color(0xFF007EA7),
+            onSecondary = Color.White,
+            tertiary = Color(0xFF0131CA),
+            onTertiary = Color.White,
             background = palette.ground,
             onBackground = palette.text,
             surface = palette.surface,

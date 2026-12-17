@@ -219,14 +219,16 @@ fun HubHomePane(vm: AppViewModel) {
                                     info = info,
                                     apiBaseUrl = apiBaseUrl,
                                     label = info.label,
-                                    subtitle = when {
-                                        m == Mode.TVBOX -> "多源点播 · 字幕"
-                                        m == Mode.DONGPIAN -> "影视 · 综艺"
-                                        info.signedIn -> "已登录"
-                                        m == Mode.HONGGUO -> "免登录追短剧"
+                                    subtitle = when (m) {
+                                        Mode.BILI, Mode.YOUTUBE -> "长视频"
+                                        Mode.HONGGUO -> "竖屏短剧"
+                                        Mode.FANQIE -> "沉浸阅读"
+                                        Mode.XIMALAYA -> "有声听书"
+                                        Mode.TVBOX -> "多源点播 · 字幕"
+                                        Mode.DONGPIAN -> "影视 · 综艺"
+                                        Mode.RENREN -> "海外剧集"
                                         else -> "进入浏览"
                                     },
-                                    accent = accentOf(m, info, darkTheme = isDark),
                                     onClick = {
                                         vm.chooseMode(m)
                                         vm.intent(UiIntent.EnterContent)
@@ -339,7 +341,7 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "MyDouyin TV 影院",
+            "MyMedia TV 影院",
             style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
             color = TvColors.text,
         )
@@ -375,7 +377,6 @@ private fun PlatformEntryCard(
     apiBaseUrl: String?,
     label: String,
     subtitle: String,
-    accent: Color,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -400,7 +401,7 @@ private fun PlatformEntryCard(
                 mode = mode,
                 info = info,
                 apiBaseUrl = apiBaseUrl,
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(38.dp),
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -411,14 +412,22 @@ private fun PlatformEntryCard(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (focused) accent else TvColors.textDim,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.textDim,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (info.signedIn) {
+                        Text("已登录", style = MaterialTheme.typography.labelSmall, color = TvColors.ok, maxLines = 1)
+                    }
+                }
             }
         }
     }

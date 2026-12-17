@@ -39,11 +39,11 @@ func main() {
 	go server.Serve(l)
 	defer server.Close()
 	mygo.App.WhenReady(func() {
-		a, e := drama.NewPage(catalog{fmt.Sprint("http://", l.Addr())}, filepath.Join(d, "MyDouyin-DramaPreview", "test-patterns.json"))
+		a, e := drama.NewPage(catalog{fmt.Sprint("http://", l.Addr())}, filepath.Join(d, "MyMedia-DramaPreview", "test-patterns.json"))
 		if e != nil {
 			log.Fatal(e)
 		}
-		w := mygo.NewWindow(mygo.WindowOptions{Title: "MyDouyin · 短剧预览", Width: 800, Height: 600, Content: ui.View(a.View)})
+		w := mygo.NewWindow(mygo.WindowOptions{Title: "MyMedia · 短剧预览", Width: 800, Height: 600, Content: ui.View(a.View)})
 		w.OnClosed(a.Close)
 	})
 	if e := mygo.App.Run(); e != nil {

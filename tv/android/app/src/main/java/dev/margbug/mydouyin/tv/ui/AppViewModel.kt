@@ -3477,7 +3477,7 @@ class AppViewModel internal constructor(
             showToast("打不开系统权限页，正在尝试直接调用安装器…")
             installUpdate(force = true)
         } else {
-            showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+            showToast("请在系统设置 → 安全里允许 MyMedia 安装未知应用")
         }
     }
 

@@ -13,7 +13,7 @@ struct MyDouyinAppleApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        WindowGroup("MyDouyin") {
+        WindowGroup("MyMedia") {
             MacShellView()
                 .environment(store)
                 .task { await store.bootstrap() }
@@ -133,13 +133,13 @@ struct MyDouyinAppleApp: App {
             .environment(store)
         } label: {
             Label(
-                "MyDouyin 听书播控",
+                "MyMedia 听书播控",
                 systemImage: (store.audioEngine.isPlaying || store.ttsEngine.isSpeaking) ? "waveform" : "headphones"
             )
         }
         .menuBarExtraStyle(.window)
         #else
-        WindowGroup("MyDouyin") {
+        WindowGroup("MyMedia") {
             IPadShellView()
                 .environment(store)
                 .task { await store.bootstrap() }

@@ -181,7 +181,7 @@ export async function accounts(root, modes, signal) {
       const label = mode.label || mode.name
       const status = state.signedIn ? `已登录 · ${state.account || label}` : state.canImport || state.canQr ? '未登录' : '无需单独登录'
       const tools = row()
-      const src = mode.iconUrl || (mode.isPlugin ? '/icon.svg' : `/icons/${encode(mode.id)}.png`)
+      const src = mode.iconUrl || (mode.isPlugin ? '/icon.png' : `/icons/${encode(mode.id)}.png`)
       const logo = el('img', { src, alt: '', width: 32, height: 32 })
       const item = el('li', { class: 'panel' }, row(logo, el('h2', {}, label)), note(status), tools)
       const open = title => loginDialog(root, `${label} · ${title}`, signal)
@@ -329,7 +329,7 @@ function about(signal) {
     version.textContent = `当前版本 ${data.version}`
   }).catch(() => { version.textContent = '无法读取版本' })
   refresh(false)
-  return el('section', { class: 'panel' }, el('h2', {}, '关于 MyDouyin Web'), row(version, check), status)
+  return el('section', { class: 'panel' }, el('h2', {}, '关于 MyMedia Web'), row(version, check), status)
 }
 
 export async function settings(root, modes, signal) {

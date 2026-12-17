@@ -157,7 +157,7 @@ func TestSplitDragShortVideoSwapsWithLongVideo(t *testing.T) {
 	tt.Move(30, 400)
 	tt.Frame()
 	// Hover the Short Video dock tile to reveal its sibling flyout tab for MyTikTok.
-	dyTile, ok := tt.Find("切换到 MyDouyin")
+	dyTile, ok := tt.Find("切换到 MyMedia")
 	if !ok {
 		t.Fatalf("no Short Video dock tile: %q", tt.Texts())
 	}

@@ -1988,7 +1988,7 @@ func (a *app) hgOpenWebLogin() {
 		v, err := a.win.NewWebView(mygo.WebViewOptions{
 			URL:             "about:blank",
 			Page:            mygo.PageOptions{UserAgentSuffix: safariUA, PreloadScript: hgWebLoginScrollableDialog},
-			BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
+			BackgroundColor: onOff(pal.dark, "#151c2b", "#ffffff"),
 		})
 		if err != nil {
 			au.webPhase, au.webStatus, au.webErr = hgWebFailed, "官网登录页打开失败", err.Error()

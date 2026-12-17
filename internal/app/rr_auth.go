@@ -380,7 +380,7 @@ func rrShumeiHTML(dark bool) string {
 	bg := "#ffffff"
 	fg := "#555a66"
 	if dark {
-		bg = "#1b1c23"
+		bg = "#151c2b"
 		fg = "#b2b6c2"
 	}
 	return `<!doctype html>
@@ -538,7 +538,7 @@ func (a *app) rrOpenCaptcha() {
 		return
 	}
 	v.Page().SetAudioMuted(true)
-	_ = v.SetBackgroundColor(onOff(pal.dark, "#1b1c23", "#ffffff"))
+	_ = v.SetBackgroundColor(onOff(pal.dark, "#151c2b", "#ffffff"))
 	v.Page().LoadHTML(rrShumeiHTML(pal.dark), rr.DefaultWebReferer)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -680,7 +680,7 @@ func (a *app) rrOpenWebLogin() {
 		return
 	}
 	v.Page().SetAudioMuted(true)
-	_ = v.SetBackgroundColor(onOff(pal.dark, "#1b1c23", "#ffffff"))
+	_ = v.SetBackgroundColor(onOff(pal.dark, "#151c2b", "#ffffff"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	r.webLogin = v

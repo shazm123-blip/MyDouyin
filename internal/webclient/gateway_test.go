@@ -102,7 +102,7 @@ func TestSession(t *testing.T) {
 	if !strings.Contains(page, `type="password"`) || strings.Contains(page, "/app.js") {
 		t.Fatal("expected only the login page")
 	}
-	for _, path := range []string{"/healthz", "/login.js", "/style.css", "/icon.svg"} {
+	for _, path := range []string{"/healthz", "/login.js", "/style.css", "/icon.png"} {
 		request(t, "GET", base+path, "", nil, 200)
 	}
 	request(t, "POST", base+"/login", `{"password":"wrong"}`, nil, 401)

@@ -229,7 +229,7 @@ func dyErr(err error) error {
 	case errors.Is(err, dy.ErrNeedLogin):
 		return ErrNeedLogin("抖音说没登录：请重新导入 Cookie，或用电脑端「客厅伴侣」同步登录")
 	case errors.Is(err, dy.ErrVerify):
-		return ErrNeedCompanion("抖音要求先完成验证：请在配对的电脑上打开 MyDouyin 刷一下抖音，过了验证再试")
+		return ErrNeedCompanion("抖音要求先完成验证：请在配对的电脑上打开 MyMedia 刷一下抖音，过了验证再试")
 	}
 	return err
 }
@@ -1150,7 +1150,7 @@ func (m *dyMode) readErr(err error) error {
 		return &Error{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "need_verify",
-			Message: "抖音要求先完成验证：在本机打开抖音页面完成验证后会自动重试，也可以在配对的电脑上打开 MyDouyin 刷一下抖音再试",
+			Message: "抖音要求先完成验证：在本机打开抖音页面完成验证后会自动重试，也可以在配对的电脑上打开 MyMedia 刷一下抖音再试",
 			Action:  ActionCompanion,
 			Verify:  &VerifyChallenge{PageURL: dy.LoginURL, ProbeURL: ve.URL},
 		}

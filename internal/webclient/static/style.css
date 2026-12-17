@@ -1,13 +1,14 @@
 :root {
   color-scheme: light;
-  --bg: #fafafc;
+  --bg: #f4f7fc;
   --panel: #fff;
-  --soft: #efeff4;
-  --line: #e5e5eb;
-  --text: #191923;
-  --muted: #626271;
-  --accent: #d61645;
-  --highlight: #ffe7ed;
+  --soft: #eaf0f9;
+  --line: #dbe3f0;
+  --text: #0e1525;
+  --muted: #52607a;
+  --accent: #005ec4;
+  --accent-hover: #004ba0;
+  --highlight: #e3f1ff;
   --top: 4.75rem;
   --rail: 12rem;
   --gap: clamp(1rem, 2.5vw, 3.25rem);
@@ -18,14 +19,15 @@
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --bg: #101014;
-  --panel: #19191f;
-  --soft: #26262f;
-  --line: #30303b;
-  --text: #f4f4f8;
-  --muted: #ababbb;
-  --accent: #ff6483;
-  --highlight: #3b1f2b;
+  --bg: #0b0e16;
+  --panel: #121724;
+  --soft: #1b2336;
+  --line: #27334d;
+  --text: #f2f6fc;
+  --muted: #9eb0cc;
+  --accent: #38bdf8;
+  --accent-hover: #0284c7;
+  --highlight: #102a47;
 }
 @media (pointer: coarse) { :root { --target: 44px } }
 * { box-sizing: border-box }
@@ -52,8 +54,10 @@ button, select { cursor: pointer }
 button { font-size: .9rem; font-weight: 550; background: var(--soft); border-color: transparent }
 button:hover { border-color: var(--muted) }
 button:disabled { opacity: .55; cursor: wait }
-button.primary { color: white; background: #d61645 }
-button.primary:hover { background: #bc113b; border-color: transparent }
+button.primary { color: white; background: #005ec4 }
+button.primary:hover { background: var(--accent-hover); border-color: transparent }
+:root[data-theme=dark] button.primary { background: #0068d6 }
+:root[data-theme=dark] button.primary:hover { background: #1479e6 }
 .active { color: var(--accent); background: var(--highlight); font-weight: 650 }
 .panel { background: var(--panel); border: 1px solid var(--line); padding: clamp(1rem, 2vw, 1.6rem); border-radius: 1.1rem; min-inline-size: 0 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem }
