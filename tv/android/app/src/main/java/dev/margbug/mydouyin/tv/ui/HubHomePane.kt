@@ -79,15 +79,12 @@ fun HubHomePane(vm: AppViewModel) {
 
     LaunchedEffect(historyItems) {
         val current = focusedHero ?: return@LaunchedEffect
-        if (historyItems.none { it.id == current.id && it.source == current.source }) {
-            focusedHero = null
-        }
+        focusedHero = historyItems.firstOrNull { it.id == current.id && it.source == current.source }
     }
 
     LaunchedEffect(focusedHero, heroFallback) {
         val target = focusedHero ?: heroFallback
-        if (target?.id == shownHero?.id && target?.source == shownHero?.source) return@LaunchedEffect
-        delay(TvDims.HERO_DEBOUNCE_MS)
+        if (target?.id != shownHero?.id || target?.source != shownHero?.source) delay(TvDims.HERO_DEBOUNCE_MS)
         shownHero = target
     }
 
@@ -146,7 +143,7 @@ fun HubHomePane(vm: AppViewModel) {
         }
 
         val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
-        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.32f)) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.50f)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().focusRestorer(resumeFocus).focusGroup(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
@@ -159,7 +156,7 @@ fun HubHomePane(vm: AppViewModel) {
                             card = hero,
                             vm = vm,
                             primaryFocus = resumeFocus,
-                            onPlay = { vm.openCard(hero, listOf(hero)) },
+                            onPlay = { vm.openCard(hero, listOf(hero), startAtSec = hero.historyStartSec()) },
                             onDetail = { vm.openDetail(hero) },
                         )
                     } else {
@@ -187,7 +184,7 @@ fun HubHomePane(vm: AppViewModel) {
                                         card = card,
                                         aspect = Aspect.LANDSCAPE,
                                         width = 224.dp,
-                                        onClick = { vm.openCard(card, historyItems) },
+                                        onClick = { vm.openCard(card, historyItems, startAtSec = card.historyStartSec()) },
                                         onLongClick = { vm.openCardMenu(card, focusKey, historyItems, null) },
                                         onFocused = {
                                             focusedHero = card
@@ -302,7 +299,8 @@ private fun HubHeroSection(
         val meta = buildList {
             if (card.author.isNotBlank()) add(card.author)
             if (card.progressSec > 0 && card.durationSec > 0) {
-                add("已看 ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
+                val verb = if (card.source == Mode.XIMALAYA) "已听" else "已看"
+                add("$verb ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
             } else if (card.subtitle.isNotBlank()) {
                 add(card.subtitle)
             }
@@ -424,4 +422,9 @@ private fun PlatformEntryCard(
             }
         }
     }
+}
+
+// YouTube sessions have no server resume point. Episode-based sources resolve their own.
+internal fun MediaCard.historyStartSec(): Int? = progressSec.takeIf {
+    source == Mode.YOUTUBE && !isLive && it > 0 && (durationSec <= 0 || it < durationSec)
 }

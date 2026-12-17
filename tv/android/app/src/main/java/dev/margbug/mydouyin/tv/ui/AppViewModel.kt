@@ -1335,10 +1335,14 @@ class AppViewModel internal constructor(
                 val closing = playback.session
                 closing?.let(::syncDetailWatched)
                 playback.close()
-                if (closing?.source == Mode.HONGGUO) viewModelScope.launch {
-                    playback.hongguoReport?.join()
-                    refreshHongguoHistory()
-                    detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
+                if (closing != null && !closing.isLive) viewModelScope.launch {
+                    playback.lastProgressReport?.join()
+                    if (closing.source == Mode.HONGGUO) {
+                        refreshHongguoHistory()
+                        detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
+                    } else if (page == Page.HUB || page == Page.HISTORY) {
+                        refreshHistory()
+                    }
                 }
                 playbackQueue = null
                 liveList = null
@@ -1791,7 +1795,7 @@ class AppViewModel internal constructor(
     // ---------------------------------------------------------------- opening things
 
     /** OK on a card. [list] is its row or grid, used for adjacent videos or live channels. */
-    fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
+    fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null, startAtSec: Int? = null) {
         if (card.reservationOnly()) {
             showToast("这部短剧还未上线")
             return
@@ -1805,7 +1809,7 @@ class AppViewModel internal constructor(
                 val cards = list.filter { openActionFor(it) == OpenAction.LONG_PLAYER }.ifEmpty { listOf(card) }
                 playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 playOrigin = card
-                play(requestFor(card), live = false)
+                play(requestFor(card), live = false, startAtSec = startAtSec)
             }
             OpenAction.LIVE_PLAYER -> {
                 liveList = liveListFor(card, list)
@@ -2194,7 +2198,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
-            if (request.source == Mode.HONGGUO) playback.hongguoReport?.join()
+            if (request.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             val key = prefetchKey(request)
             var pending = prefetched.remove(key)
             try {
@@ -2582,7 +2586,7 @@ class AppViewModel internal constructor(
         if (key in prefetched || key in prefetchInFlight) return
         val c = client ?: return
         val flight = viewModelScope.async(start = CoroutineStart.LAZY) {
-            if (req.source == Mode.HONGGUO) playback.hongguoReport?.join()
+            if (req.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             val result = runCatching { c.play(req) }
             if (prefetchInFlight[key] === coroutineContext[Job]) {
                 prefetchInFlight.remove(key)

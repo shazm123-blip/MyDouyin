@@ -1078,7 +1078,7 @@ class PlaybackController(
         if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
     }
 
-    internal var hongguoReport: Job? = null
+    internal var lastProgressReport: Job? = null
         private set
     private var lastWatchNextSyncMs = 0L
     private var lastWatchNextKey = ""
@@ -1119,8 +1119,8 @@ class PlaybackController(
         )
         // Keep a periodic report from landing after a later seek, switch or close.
         // Run Android TV WatchNext ContentProvider IPC on a separate fire-and-forget job
-        // so Hongguo episode switches waiting on hongguoReport never stall behind WatchNext.
-        val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
+        // so Hongguo episode switches waiting on lastProgressReport never stall behind WatchNext.
+        val previous = lastProgressReport
         val watchNextKey = "${s.source.id}:${s.id}:${report.episodeIndex}"
         val nowMs = SystemClock.elapsedRealtime()
         val syncWatchNext = finished || flush || watchNextKey != lastWatchNextKey ||
@@ -1133,7 +1133,7 @@ class PlaybackController(
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
         }
-        if (s.source == Mode.HONGGUO) hongguoReport = saved
+        lastProgressReport = saved
         if (syncWatchNext) {
             scope.launch(Dispatchers.IO) {
                 val poster = WatchNextManager.sanitizePosterUri(card.cover)

@@ -70,6 +70,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -111,6 +112,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -566,6 +568,8 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.isExpired
     // Where a pointer holds the seek bar, which keeps the chrome up until it lets go (#365).
     var pointerSeekMs by remember { mutableStateOf<Long?>(null) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
+    val controlsInset = with(LocalDensity.current) { controlsHeight.toDp() }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
@@ -583,7 +587,11 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize())
         }
         DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
-        SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 268.dp else 64.dp, start = 96.dp, end = 96.dp))
+        val subtitleInset = when (phase) {
+            LongPhase.BottomDrawer -> 268.dp
+            else -> maxOf(64.dp, controlsInset)
+        }
+        SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = subtitleInset, start = 96.dp, end = 96.dp))
         if (session == null) {
             if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
             if (phase == LongPhase.BottomDrawer) {
@@ -628,7 +636,11 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer || phase == LongPhase.QuickBar
             val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
             AnimatedVisibility(chrome && !panelOpen && phase != LongPhase.Boost2x, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-                PlayerChrome(vm, session, state, pointerSeekMs) { pointerSeekMs = it }
+                // Keep subtitles above the controls until their fade-out finishes.
+                DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }
+                PlayerChrome(vm, session, state, pointerSeekMs, Modifier.onSizeChanged { controlsHeight = it.height }) {
+                    pointerSeekMs = it
+                }
             }
             AnimatedVisibility(
                 visible = phase == LongPhase.Boost2x,
@@ -989,7 +1001,7 @@ private fun CinemaTechBadgeRow(video: VideoTechBadges, audio: AudioOutputBadge) 
 }
 
 @Composable
-private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.LongPlayer, pointerSeekMs: Long?, onPointerSeek: (Long?) -> Unit) {
+private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.LongPlayer, pointerSeekMs: Long?, controlsModifier: Modifier, onPointerSeek: (Long?) -> Unit) {
     val pb = vm.playback
     val pos = rememberPlaybackPosition(pb, s.sessionId)
     val dur = pb.durationMs()
@@ -1013,7 +1025,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
             CinemaTechBadgeRow(pb.videoBadges, pb.audioBadge)
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
+            controlsModifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
                 .padding(start = TvDims.overscanH, end = TvDims.overscanH, bottom = TvDims.overscanV, top = 40.dp),
         ) {
             if (s.isLive) {
