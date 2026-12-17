@@ -664,11 +664,40 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if s.ID == "" {
 		s.ID = req.ID
 	}
+	c.fillPlaybackResume(&s)
 	if s.Headers == nil {
 		s.Headers = map[string]string{}
 	}
 	c.addSession(scope, req.KeepLive)
 	return s, nil
+}
+
+// YouTube has no local resume lookup of its own. Bili may omit the
+// server position, especially for signed-out viewers. Other adapters
+// resolve their own episode, track or reading history.
+func (c *Core) fillPlaybackResume(s *PlaySession) {
+	if s.IsLive || s.ResumePositionSec > 0 || (s.Source != ModeYouTube && s.Source != ModeBili) {
+		return
+	}
+	it, ok := c.env.hub.Get(hubSource(s.Source), s.ID)
+	if !ok {
+		return
+	}
+	if s.Source == ModeBili {
+		if it.Ref != 0 {
+			if !slices.ContainsFunc(s.Episodes, func(ep Episode) bool {
+				return ep.Index == s.CurrentEpisodeIndex && ep.Ref == it.Ref
+			}) {
+				return
+			}
+		} else if max(0, it.Episode-1) != s.CurrentEpisodeIndex {
+			return
+		}
+	}
+	if s.DurationSec > 0 && (it.Duration == 0 || time.Duration(s.DurationSec)*time.Second < it.Duration) {
+		it.Duration = time.Duration(s.DurationSec) * time.Second
+	}
+	s.ResumePositionSec = int(it.ResumeAt().Seconds())
 }
 
 func (c *Core) closePlay(r *http.Request) (any, error) {
