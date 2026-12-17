@@ -36,11 +36,12 @@ public struct HubHomeView: View {
                 }
 
                 if store.history.count > 1 {
+                    let cardSpacing: CGFloat = 16
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("继续看与读听")
+                        Text("最近记录")
                             .font(.title3.weight(.semibold))
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 16) {
+                            LazyHStack(alignment: .top, spacing: cardSpacing) {
                                 ForEach(store.history.dropFirst().prefix(20), id: \.stableKey) { card in
                                     MediaCardView(
                                         card: card,
@@ -54,7 +55,12 @@ public struct HubHomeView: View {
                                             Task { await store.removeHistoryItem(card) }
                                         }
                                     )
-                                    .frame(width: 244)
+                                    .containerRelativeFrame(.horizontal) { width, _ in
+                                        if dynamicTypeSize.isAccessibilitySize {
+                                            return min(width, 244)
+                                        }
+                                        return min(244, max(0, (width - cardSpacing) / 2))
+                                    }
                                 }
                             }
                             .padding(.vertical, 2)
