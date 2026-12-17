@@ -33,6 +33,7 @@ public final class VideoPlaybackEngine {
     private final class CleanupBox: @unchecked Sendable {
         let player: AVPlayer
         var timeObserver: Any?
+        var stallCheck: Task<Void, Never>?
         var endObserver: (any NSObjectProtocol)?
         var failedObserver: (any NSObjectProtocol)?
         var statusObservation: NSKeyValueObservation?
@@ -42,6 +43,8 @@ public final class VideoPlaybackEngine {
         }
 
         func removeItemObservers() {
+            stallCheck?.cancel()
+            stallCheck = nil
             if let obs = endObserver {
                 NotificationCenter.default.removeObserver(obs)
                 endObserver = nil
@@ -71,6 +74,7 @@ public final class VideoPlaybackEngine {
     // Initial HLS seek may report an earlier keyframe, even when no media
     // ever arrived. Do not move the saved resume point back on each retry.
     private var pendingResume: Double?
+    private var seekingOnLoad = false
 
     public init() {
         self.cleanupBox = CleanupBox(player: player)
@@ -185,12 +189,41 @@ public final class VideoPlaybackEngine {
             }
         }
 
+        if session.source == "youtube", !session.isLive, offlineURL == nil, !waitingForVideo {
+            // AVPlayer may keep retrying a rejected HLS segment without reporting
+            // item failure. Check the media clock, including the initial resume seek.
+            cleanupBox.stallCheck = Task { @MainActor [weak self, weak item] in
+                var last: Double?
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    guard let self, let item, self.player.currentItem === item,
+                          self.errorMessage == nil else { return }
+                    guard self.isPlaying || self.seekingOnLoad else {
+                        last = nil
+                        continue
+                    }
+                    let seconds = item.currentTime().seconds
+                    let current = seconds.isFinite ? seconds : 0
+                    if let last, abs(current - last) < 0.1 {
+                        self.pause()
+                        self.isBuffering = false
+                        self.errorMessage = "YouTube 视频流长时间无响应，请重试或用官方播放器续播。"
+                        item.cancelPendingSeeks()
+                        return
+                    }
+                    last = current
+                }
+            }
+        }
         if effectiveStart > 0 {
             let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
             let tol = CMTime(seconds: 1.0, preferredTimescale: 600)
+            seekingOnLoad = true
             await player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol)
+            guard self.player.currentItem === item, seekingOnLoad else { return }
+            seekingOnLoad = false
         }
-        guard self.session?.sessionId == session.sessionId, errorMessage == nil else { return }
+        guard self.session?.sessionId == session.sessionId, !usingYouTubePlayer, errorMessage == nil else { return }
         play()
 
         // Default bilingual subtitle selection (especially YouTube).
@@ -206,7 +239,7 @@ public final class VideoPlaybackEngine {
     public private(set) var waitingForVideo = false
 
     public func webVideoState(sessionID: String, ready: Bool, failed: Bool) {
-        guard session?.sessionId == sessionID, session?.streamType == "webm-vp9" else { return }
+        guard !usingYouTubePlayer, session?.sessionId == sessionID, session?.streamType == "webm-vp9" else { return }
         if failed {
             pause()
             errorMessage = "视频流中断或设备无法解码，可以切换画质或在 YouTube 续播。"
@@ -219,13 +252,60 @@ public final class VideoPlaybackEngine {
         if !ready { player.pause() }
     }
 
+    public private(set) var usingYouTubePlayer = false
+    @ObservationIgnored public var youtubeCommand: ((String) -> Void)?
+
+    @discardableResult
+    public func useYouTubePlayer(sessionID: String) -> Bool {
+        guard !usingYouTubePlayer, let session, session.sessionId == sessionID,
+              session.source == "youtube", !session.isLive, !session.sessionId.hasPrefix("offline-"),
+              session.id.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil else { return false }
+        cleanupBox.removeItemObservers()
+        usingYouTubePlayer = true
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isPlaying = false
+        waitingForVideo = false
+        isBuffering = false
+        progressReportCounter = 0
+        errorMessage = nil
+        pendingResume = currentTimeSec
+        return true
+    }
+
+    public func youtubePlayerUpdate(sessionID: String, state: Int, seconds: Double, duration: Double) {
+        guard usingYouTubePlayer, session?.sessionId == sessionID,
+              seconds.isFinite, seconds >= 0, duration.isFinite, duration > 0,
+              seconds <= duration + 1, [0, 1, 2, 3].contains(state) else { return }
+        isPlaying = state == 1
+        isBuffering = state == 3
+        // Startup/buffering events may report zero before the requested seek lands.
+        if let start = pendingResume {
+            guard state == 1, seconds >= start else { return }
+            pendingResume = nil
+        }
+        guard state != 3 else { return }
+        currentTimeSec = seconds
+        durationSec = duration
+        syncTimeDerivedState(at: seconds)
+        progressReportCounter += 1
+        if progressReportCounter >= 15 || state != 1 {
+            progressReportCounter = 0
+            onPeriodicProgress?()
+        }
+        if state == 0 { onEpisodeFinished?() }
+    }
+
     public func play() {
+        if usingYouTubePlayer { youtubeCommand?("playVideo()"); return }
         if waitingForVideo { isPlaying = true; return }
         player.playImmediately(atRate: Float(playbackRate))
         isPlaying = true
     }
 
     public func pause() {
+        seekingOnLoad = false
+        if usingYouTubePlayer { youtubeCommand?("pauseVideo()") }
         player.pause()
         isPlaying = false
     }
@@ -238,6 +318,7 @@ public final class VideoPlaybackEngine {
         pendingResume = nil
         let clamped = max(0, min(seconds, durationSec > 0 ? durationSec : seconds))
         currentTimeSec = clamped
+        if usingYouTubePlayer { youtubeCommand?("seekTo(\(clamped), true)"); return }
         let cm = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: cm, toleranceBefore: CMTime(seconds: 0.25, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600))
         let nextCue = subtitleEngine.activeCue(at: clamped)
@@ -253,6 +334,7 @@ public final class VideoPlaybackEngine {
 
     public func setRate(_ rate: Double) {
         playbackRate = max(0.5, min(3.0, rate))
+        if usingYouTubePlayer { youtubeCommand?("setPlaybackRate(\(playbackRate))"); return }
         if isPlaying && !waitingForVideo {
             player.rate = Float(playbackRate)
         }
@@ -380,6 +462,9 @@ public final class VideoPlaybackEngine {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemainingSec = nil
+        seekingOnLoad = false
+        youtubeCommand = nil
+        usingYouTubePlayer = false
         cleanupBox.removeItemObservers()
         player.pause()
         waitingForVideo = false
@@ -410,12 +495,15 @@ public final class VideoPlaybackEngine {
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.usingYouTubePlayer, self.player.currentItem != nil else { return }
                 if sec.isFinite && sec >= 0 {
                     if let resume = self.pendingResume, sec >= resume {
                         self.pendingResume = nil
                     }
-                    if self.pendingResume == nil, abs(sec - self.currentTimeSec) >= 0.05 {
+                    // Failed HLS seeks can snap back to the beginning of the segment
+                    // after briefly reporting the target. Explicit seeks set the clock above.
+                    let rolledBack = self.session?.source == "youtube" && sec < self.currentTimeSec
+                    if self.pendingResume == nil, !rolledBack, abs(sec - self.currentTimeSec) >= 0.05 {
                         self.currentTimeSec = sec
                     }
                     let nextCue = self.subtitleEngine.activeCue(at: sec)

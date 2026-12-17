@@ -13,11 +13,12 @@ type renewalWatcher struct {
 	calls       atomic.Int32
 	replacement Format
 	extra       []Format
+	headers     map[string]string
 }
 
 func (w *renewalWatcher) WatchDirect(_ context.Context, id string) (*WatchSession, map[string]string, error) {
 	w.calls.Add(1)
-	return &WatchSession{VideoID: id, Formats: append([]Format{w.replacement}, w.extra...)}, nil, nil
+	return &WatchSession{VideoID: id, Formats: append([]Format{w.replacement}, w.extra...)}, w.headers, nil
 }
 
 type renewalTransport func(*http.Request) (*http.Response, error)
@@ -39,7 +40,7 @@ func TestSignedRangeRenewal(t *testing.T) {
 		{"untrusted host", func(f *Format) { f.URL = "https://other.example/new" }, 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &renewalWatcher{replacement: original}
+			w := &renewalWatcher{replacement: original, headers: map[string]string{"User-Agent": "updated", "Cookie": "never-forward"}}
 			w.replacement.URL = freshURL
 			tc.change(&w.replacement)
 			base := &http.Client{Transport: renewalTransport(func(req *http.Request) (*http.Response, error) {
@@ -49,6 +50,9 @@ func TestSignedRangeRenewal(t *testing.T) {
 				code := 403
 				switch req.URL.String() {
 				case freshURL:
+					if req.UserAgent() != "updated" || req.Header.Get("Cookie") != "" {
+						t.Error("incorrect refreshed headers")
+					}
 					code = 206
 				case original.URL:
 				default:
@@ -70,7 +74,7 @@ func TestSignedRangeRenewal(t *testing.T) {
 						return
 					}
 					resp.Body.Close()
-					if resp.StatusCode != tc.want || req.URL.String() != original.URL {
+					if resp.StatusCode != tc.want || req.URL.String() != original.URL || req.UserAgent() != "" {
 						t.Errorf("status %d, original URL changed %v", resp.StatusCode, req.URL.String() != original.URL)
 					}
 				}()

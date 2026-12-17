@@ -432,6 +432,35 @@ public struct VideoPlayerView: View {
     }
 
     public var body: some View {
+        if engine.usingYouTubePlayer {
+            VStack(spacing: 0) {
+                HStack {
+                    Button("返回", action: onClose)
+                    #if os(macOS)
+                    Text("YouTube 官方播放器").foregroundStyle(.secondary)
+                    #endif
+                    Spacer()
+                    Button("切回原生画质") { showControlsSheet = true }
+                    if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(Int(engine.currentTimeSec))") {
+                        Link("在 YouTube 打开", destination: url)
+                    }
+                }.padding(10)
+                YouTubePlayerSurface(engine: engine, session: session)
+                    .id(session.sessionId)
+            }
+            .background(Color.black)
+            .preferredColorScheme(.dark)
+            .sheet(isPresented: $showControlsSheet) { playerOptionsSheet }
+            #if os(macOS)
+            .onExitCommand(perform: onClose)
+            #endif
+        } else {
+            nativePlayer
+        }
+
+    }
+
+    private var nativePlayer: some View {
         GeometryReader { geo in
             // Only iPad Landscape / macOS wide windows use a side pane; iPhone Landscape (height ~375-430pt)
             // always stays full-frame + modal sheet so the video is never crushed.
@@ -546,6 +575,9 @@ public struct VideoPlayerView: View {
                             }
                             if session.source == "youtube",
                                let link = URL(string: "https://www.youtube.com/watch?v=" + session.id + "&t=" + String(Int(engine.currentTimeSec))) {
+                                if !session.isLive && !session.sessionId.hasPrefix("offline-") {
+                                    Button("用官方播放器续播") { engine.useYouTubePlayer(sessionID: session.sessionId) }
+                                }
                                 Link("用 YouTube 继续播放", destination: link).foregroundStyle(.white)
                             }
                             Button("重试") {
@@ -609,7 +641,7 @@ public struct VideoPlayerView: View {
         }
         .background(Color.theaterCanvas)
         .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
-        .onChange(of: engine.errorMessage) { _, error in
+        .onChange(of: engine.errorMessage, initial: true) { _, error in
             if error != nil { Task { await store.recoverYouTubeIfNeeded(session) } }
         }
         .onChange(of: engine.isPlaying) { _, playing in
@@ -1823,4 +1855,134 @@ struct WebMVideoSurface: PlatformWebMView {
     func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.update(self) }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
     #endif
+}
+
+private struct YouTubePlayerSurface: PlatformWebMView {
+    private static let origin = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "dev.margbug.mydouyin.mac")/")
+    let engine: VideoPlaybackEngine
+    let session: CorePlaySession
+
+    @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        weak var engine: VideoPlaybackEngine?
+        var clock: Task<Void, Never>?
+        let sessionID: String
+
+        init(_ parent: YouTubePlayerSurface) {
+            engine = parent.engine
+            sessionID = parent.session.sessionId
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let values = message.body as? [NSNumber],
+                  values.count == 3 else { return }
+            // WebKit throttles JavaScript timers in occluded windows. Read the
+            // official clock from the host only while the video is playing.
+            if values[0].intValue != 1 {
+                clock?.cancel()
+                clock = nil
+            } else if clock == nil {
+                clock = Task { @MainActor [weak view = message.webView, weak self] in
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        guard let view, let self, self.engine?.session?.sessionId == self.sessionID,
+                              self.engine?.usingYouTubePlayer == true else { return }
+                        _ = try? await view.evaluateJavaScript("report()")
+                    }
+                }
+            }
+            engine?.youtubePlayerUpdate(sessionID: sessionID, state: values[0].intValue,
+                                        seconds: values[1].doubleValue, duration: values[2].doubleValue)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            if action.targetFrame?.isMainFrame == false || action.request.url?.scheme == "about" {
+                decisionHandler(.allow)
+            } else if action.navigationType == .other && action.request.url == YouTubePlayerSurface.origin {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    private func makeView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        #if os(iOS)
+        config.allowsInlineMediaPlayback = true
+        #endif
+        config.websiteDataStore = .nonPersistent()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(context.coordinator, name: "progress")
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        engine.youtubeCommand = { [weak view] command in
+            view?.evaluateJavaScript("window.player?.\(command)")
+        }
+        view.loadHTMLString(Self.page(id: session.id, start: Int(engine.currentTimeSec),
+                                     rate: engine.playbackRate), baseURL: Self.origin)
+        return view
+    }
+
+    static func page(id: String, start: Int, rate: Double) -> String {
+        guard id.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil else { return "" }
+        return """
+        <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body,#player{width:100%;height:100%;margin:0;border:0;background:black;color:white}</style>
+        <div id="player">正在加载 YouTube…</div>
+        <script>
+        var player, timeout;
+        function watchBuffer() {
+          clearTimeout(timeout);
+          timeout=setTimeout(failed,30000);
+        }
+        function report() {
+          if (!player) return;
+          const state=player.getPlayerState();
+          if (state===3 && !timeout) watchBuffer();
+          if ([0,1,2,5].includes(state)) { clearTimeout(timeout); timeout=null; }
+          window.webkit.messageHandlers.progress.postMessage(
+            [player.getPlayerState(),player.getCurrentTime(),player.getDuration()]);
+        }
+        function failed() {
+          clearTimeout(timeout);
+          if (player?.destroy) player.destroy();
+          player=null;
+          document.body.textContent='无法嵌入此视频，请在 YouTube 打开或切回原生画质。';
+        }
+        watchBuffer();
+        function onYouTubeIframeAPIReady() {
+          if (!document.getElementById('player')) return;
+          player=new YT.Player('player',{videoId:'\(id)',width:'100%',height:'100%',
+            playerVars:{start:\(start),playsinline:1,origin:location.origin},
+            events:{
+              onReady:()=>{watchBuffer();player.setPlaybackRate(\(rate));player.playVideo()},
+              onAutoplayBlocked:()=>{clearTimeout(timeout);timeout=null},
+              onStateChange:report,
+              onError:failed
+            }});
+        }
+        </script>
+        <script src="https://www.youtube.com/iframe_api" onerror="failed()"></script>
+        """
+    }
+
+    #if os(iOS)
+    func makeUIView(context: Context) -> WKWebView { makeView(context: context) }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { stop(view, coordinator) }
+    #else
+    func makeNSView(context: Context) -> WKWebView { makeView(context: context) }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { stop(view, coordinator) }
+    #endif
+
+    private static func stop(_ view: WKWebView, _ coordinator: Coordinator) {
+        coordinator.clock?.cancel()
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "progress")
+        view.stopLoading()
+        view.loadHTMLString("", baseURL: nil)
+    }
 }

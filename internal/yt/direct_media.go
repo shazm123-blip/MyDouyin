@@ -16,17 +16,22 @@ func DirectMediaClient(base *http.Client, watcher DirectWatcher, id string, vide
 		return base
 	}
 	client := *base
-	t := &directTransport{base: base.Transport, watcher: watcher, id: id, tracks: make(map[string]Format)}
+	t := &directTransport{base: base.Transport, watcher: watcher, id: id, tracks: make(map[string]directTrack)}
 	if t.base == nil {
 		t.base = http.DefaultTransport
 	}
 	for _, f := range []*Format{video, audio} {
 		if f != nil && f.LastModified != 0 && f.URL != "" {
-			t.tracks[f.URL] = *f
+			t.tracks[f.URL] = directTrack{Format: *f}
 		}
 	}
 	client.Transport = t
 	return &client
+}
+
+type directTrack struct {
+	Format
+	userAgent string
 }
 
 type directTransport struct {
@@ -34,8 +39,8 @@ type directTransport struct {
 	watcher     DirectWatcher
 	id          string
 	mu          sync.Mutex
-	tracks      map[string]Format // original URL -> current version of the same representation
-	candidates  map[string]Format // other track from the same renewal, used only if it also fails
+	tracks      map[string]directTrack // original URL -> current version of the same representation
+	candidates  map[string]directTrack // other track from the same renewal, used only if it also fails
 	pending     chan struct{}
 	nextRefresh time.Time
 	lastRefresh time.Time
@@ -52,16 +57,19 @@ func (t *directTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !ok {
 		return t.base.RoundTrip(req)
 	}
-	get := func(raw string) (*http.Response, error) {
-		if raw == key {
+	get := func(f directTrack) (*http.Response, error) {
+		if f.URL == key && f.userAgent == "" {
 			return t.base.RoundTrip(req)
 		}
 		clone := req.Clone(req.Context())
-		clone.URL, _ = url.Parse(raw) // validated before publishing
+		clone.URL, _ = url.Parse(f.URL) // validated before publishing
 		clone.Host = ""
+		if f.userAgent != "" {
+			clone.Header.Set("User-Agent", f.userAgent)
+		}
 		return t.base.RoundTrip(clone)
 	}
-	res, err := get(track.URL)
+	res, err := get(track)
 	if err != nil || res.StatusCode != http.StatusForbidden {
 		return res, err
 	}
@@ -70,7 +78,10 @@ func (t *directTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return res, nil
 	}
 	res.Body.Close()
-	return get(fresh)
+	t.mu.Lock()
+	current := t.tracks[key]
+	t.mu.Unlock()
+	return get(current)
 }
 
 // Keep a working track on its current URL when only its counterpart failed.
@@ -109,7 +120,16 @@ func (t *directTransport) renew(ctx context.Context, key, failed string) string 
 
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	session, _, err := t.watcher.WatchDirect(ctx, t.id)
+	watch := t.watcher.WatchDirect
+	if c, ok := t.watcher.(*Client); ok {
+		u, _ := url.Parse(failed)
+		if u != nil && u.Query().Get("c") == "IOS" {
+			watch = func(ctx context.Context, id string) (*WatchSession, map[string]string, error) {
+				return c.watchDirect(ctx, id, true)
+			}
+		}
+	}
+	session, headers, err := watch(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	close(t.pending)
@@ -129,7 +149,7 @@ func (t *directTransport) renew(ctx context.Context, key, failed string) string 
 		t.nextRefresh = now.Add(time.Minute)
 		return ""
 	}
-	t.candidates = make(map[string]Format)
+	t.candidates = make(map[string]directTrack)
 	// Cached sidx offsets are only valid for the same file revision and audio track.
 	for original, old := range t.tracks {
 		for _, f := range session.Formats {
@@ -139,7 +159,7 @@ func (t *directTransport) renew(ctx context.Context, key, failed string) string 
 			}
 			u, e := url.Parse(f.URL)
 			if e == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" && strings.HasSuffix(strings.ToLower(u.Hostname()), ".googlevideo.com") && (u.Port() == "" || u.Port() == "443") {
-				t.candidates[original] = f
+				t.candidates[original] = directTrack{Format: f, userAgent: headers["User-Agent"]}
 				break
 			}
 		}

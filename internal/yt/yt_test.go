@@ -592,6 +592,13 @@ func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
 	if len(sess.Formats) != 2 || sess.Formats[0].InitRange != "0-741" || sess.Formats[0].IndexRange != "742-1229" {
 		t.Fatalf("formats = %+v", sess.Formats)
 	}
+	// A failed iOS media URL should request the alternate client first and
+	// carry that client's media headers alongside the new, matching revision.
+	seenClients = nil
+	refreshed, nextHeaders, err := cl.watchDirect(context.Background(), "dQw4w9WgXcQ", true)
+	if err != nil || refreshed == nil || len(seenClients) != 1 || seenClients[0] != "ANDROID_VR" || nextHeaders["User-Agent"] != androidVRUA {
+		t.Fatalf("renewal: clients=%v err=%v", seenClients, err)
+	}
 }
 
 func TestIsBotCheckReason(t *testing.T) {

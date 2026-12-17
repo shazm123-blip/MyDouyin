@@ -697,33 +697,34 @@ func (m *ytMode) playDirectSession(
 	var choices []Quality
 	if m.e.applePlayback && !isLive {
 		vf, choices = appleDirectVideo(directFormats, wantH, m.allowAV1, af != nil)
-		if watcher, ok := m.svc.(yt.DirectWatcher); ok && vf != nil {
-			opts.Client = yt.DirectMediaClient(opts.Client, watcher, id, vf, af)
+	}
+	// Both Apple and Android TV use the direct VOD path without a signer.
+	if watcher, ok := m.svc.(yt.DirectWatcher); ok && vf != nil && !isLive {
+		opts.Client = yt.DirectMediaClient(opts.Client, watcher, id, vf, af)
+	}
+	if m.e.applePlayback && !isLive && vf != nil && isWebMVideo(*vf) && af != nil {
+		opts.RangeChunk = 2 << 20
+		opts.MediaDuration = time.Duration(d.DurationSec) * time.Second
+		video, err := scope.Stream(ctx, vf.URL, opts, true)
+		if err != nil {
+			return PlaySession{}, m.err(err)
 		}
-		if vf != nil && isWebMVideo(*vf) && af != nil {
-			opts.RangeChunk = 2 << 20
-			opts.MediaDuration = time.Duration(d.DurationSec) * time.Second
-			video, err := scope.Stream(ctx, vf.URL, opts, true)
-			if err != nil {
-				return PlaySession{}, m.err(err)
-			}
-			opts.RangeChunk = 256 << 10
-			audio, err := scope.Stream(ctx, af.URL, opts, true)
-			if err != nil {
-				return PlaySession{}, m.err(err)
-			}
-			s.StreamURL, s.AudioURL, s.StreamType, s.VideoCodec = video, audio, "webm-vp9", vf.Codecs
-			s.AspectRatio = float64(vf.Width) / float64(vf.Height)
-			s.IsVertical = vf.Height > vf.Width
-			s.Qualities = choices
-			s.AudioTracks = ytAudioTracks(directFormats, af)
-			subs := meta.Subtitles
-			if len(subs) == 0 {
-				subs = dws.Subtitles
-			}
-			s.Subtitles = m.subtitles(scope, subs)
-			return s, nil
+		opts.RangeChunk = 256 << 10
+		audio, err := scope.Stream(ctx, af.URL, opts, true)
+		if err != nil {
+			return PlaySession{}, m.err(err)
 		}
+		s.StreamURL, s.AudioURL, s.StreamType, s.VideoCodec = video, audio, "webm-vp9", vf.Codecs
+		s.AspectRatio = float64(vf.Width) / float64(vf.Height)
+		s.IsVertical = vf.Height > vf.Width
+		s.Qualities = choices
+		s.AudioTracks = ytAudioTracks(directFormats, af)
+		subs := meta.Subtitles
+		if len(subs) == 0 {
+			subs = dws.Subtitles
+		}
+		s.Subtitles = m.subtitles(scope, subs)
+		return s, nil
 	}
 	var dashErr error
 	if vf != nil {

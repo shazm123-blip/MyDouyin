@@ -20,6 +20,31 @@ struct MyDouyinKitTests {
         #expect(session.lowerYouTubeQuality(excluding: []) == nil)
     }
 
+    @Test @MainActor func youtubeOfficialResume() async throws {
+        let engine = VideoPlaybackEngine()
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+        let session = CorePlaySession(sessionId: "current", source: "youtube", id: "0SXVsOH_HLw",
+                                      streamUrl: "http://127.0.0.1:1/")
+        await engine.load(session: session, client: client, defaultSpeed: 1, preferBilingualSubtitles: false)
+        engine.seek(to: 56)
+        #expect(!engine.useYouTubePlayer(sessionID: "previous"))
+        #expect(engine.useYouTubePlayer(sessionID: "current"))
+        #expect(engine.player.currentItem == nil)
+        var reports = 0
+        engine.onPeriodicProgress = { reports += 1 }
+        engine.youtubePlayerUpdate(sessionID: "current", state: 3, seconds: 0, duration: 824)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 0, duration: 824)
+        #expect(engine.currentTimeSec == 56)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 68, duration: 824)
+        engine.youtubePlayerUpdate(sessionID: "previous", state: 2, seconds: 15, duration: 824)
+        #expect(engine.isPlaying && engine.currentTimeSec == 68)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 2, seconds: 69, duration: 824)
+        #expect(!engine.isPlaying && engine.currentTimeSec == 69 && reports == 1)
+        engine.teardown()
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 70, duration: 824)
+        #expect(!engine.usingYouTubePlayer && !engine.isPlaying && engine.currentTimeSec == 0)
+    }
+
     @Test func offlinePartsAndDramaTail() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

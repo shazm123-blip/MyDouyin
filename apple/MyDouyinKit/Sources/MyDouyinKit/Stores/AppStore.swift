@@ -607,7 +607,13 @@ public final class AppStore {
                 positionSec: resumeAtSec ?? session.resumePositionSec
             ))
         } catch {
-            if requestID == playbackRequestID && !Task.isCancelled { showToast(error.localizedDescription) }
+            guard requestID == playbackRequestID, !Task.isCancelled else { return }
+
+            // The lower rendition can fail before a new AVPlayerItem even exists.
+            if recovering, let previousSession, previousSession.sessionId == activeVideoSession?.sessionId,
+               videoEngine.useYouTubePlayer(sessionID: previousSession.sessionId) { return }
+
+            showToast(error.localizedDescription)
         }
     }
 
@@ -633,10 +639,13 @@ public final class AppStore {
     /// Only automatic playback steps down. Never silently override a manual choice.
     public func recoverYouTubeIfNeeded(_ session: CorePlaySession) async {
         guard automaticVideoQuality, session.sessionId == activeVideoSession?.sessionId,
-              videoEngine.errorMessage != nil,
-              recoveryAttempts.count < (session.streamType == "webm-vp9" ? 3 : 1),
-              let quality = session.lowerYouTubeQuality(excluding: recoveryAttempts) else { return }
+              session.source == "youtube", !session.isLive, videoEngine.errorMessage != nil else { return }
         automaticVideoQuality = false
+        guard recoveryAttempts.count < (session.streamType == "webm-vp9" ? 3 : 1),
+              let quality = session.lowerYouTubeQuality(excluding: recoveryAttempts) else {
+            videoEngine.useYouTubePlayer(sessionID: session.sessionId)
+            return
+        }
         recoveryAttempts.insert(quality)
         await playVideo(card: session.asCard, episodeIndex: session.currentEpisodeIndex, quality: quality,
                         audioTrack: session.audioTracks.first(where: \.active)?.id ?? "",
