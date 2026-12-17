@@ -187,7 +187,7 @@ func TestImageProxySplitRoutingDomesticDirectOverseasProxied(t *testing.T) {
 		t.Cleanup(func() { constructors[mode] = orig })
 	}
 	t.Cleanup(func() {
-		_ = imageProxy.Set("")
+		syncImageProxy("")
 		closeIdleImageConnections()
 	})
 
@@ -247,5 +247,18 @@ func TestImageProxySplitRoutingDomesticDirectOverseasProxied(t *testing.T) {
 	}
 	if c.modeNeedsProxy(Mode("p_direct")) {
 		t.Fatal("plugin with ProxyPolicy=direct should go direct")
+	}
+}
+
+func TestImageProxyCachesOnlyAppliedSettings(t *testing.T) {
+	t.Cleanup(func() { syncImageProxy("") })
+	req := httptest.NewRequest(http.MethodGet, "https://example.org", nil)
+	for _, target := range []string{"http://127.0.0.1:8011", "http://127.0.0.1:8012"} {
+		syncImageProxy(target)
+		syncImageProxy("invalid")
+		got, err := imageProxy.Proxy(req)
+		if err != nil || got == nil || got.String() != target || imageProxyLast != target {
+			t.Fatalf("proxy=%v cached=%q err=%v, want %s", got, imageProxyLast, err, target)
+		}
 	}
 }

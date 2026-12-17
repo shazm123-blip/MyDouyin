@@ -42,7 +42,7 @@ MyDouyin/
 ├── cmd/
 │   ├── ioscore/               # 扩展为 darwin arm64 统一 C-archive（iOS + iPadOS + macOS）
 │   └── tvcore/                # Android TV JNI libmydouyin_core.so（arm64-v8a）
-├── docs/
+├── engineering/
 │   ├── native-rebuild-plan.md # 本总规划（跟踪各阶段进度）
 │   └── design-system/
 │       ├── android-tv.md      # Android TV 影院级 Design System（先评审后写代码）

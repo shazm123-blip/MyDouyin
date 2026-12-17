@@ -1,7 +1,7 @@
 # MyDouyin Android TV · 影院级 Design System 与交互规范
 
-> **目标设备**：Android TV 9+（API 28+，`arm64-v8a`），重点面向 **Sony BRAVIA 7（Google TV / Android 12+，4K Mini LED，Dolby Vision / HDR10）+ 索尼音响（HDMI eARC，Dolby Atmos / DTS:X）**。  
-> **视觉标杆**：Apple TV / Infuse 级深色影院风。  
+> **目标设备**：Android TV 9+（API 28+，`arm64-v8a`），重点面向 **Sony BRAVIA 7（Google TV / Android 12+，4K Mini LED，Dolby Vision / HDR10）+ 索尼音响（HDMI eARC，Dolby Atmos / DTS:X）**。\
+> **视觉标杆**：Apple TV / Infuse 级深色影院风。\
 > **技术红线**：纯原生 Kotlin + Jetpack Compose for TV（`androidx.tv:tv-material`）+ Media3 ExoPlayer，**0 WebView**，极致低内存、低 GPU 功耗与 60/120Hz 零掉帧。
 
 ---

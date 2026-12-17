@@ -35,13 +35,10 @@ var (
 
 func syncImageProxy(raw string) {
 	imageProxyMu.Lock()
-	if raw == imageProxyLast {
-		imageProxyMu.Unlock()
-		return
+	defer imageProxyMu.Unlock()
+	if raw != imageProxyLast && imageProxy.Set(raw) == nil {
+		imageProxyLast = raw
 	}
-	imageProxyLast = raw
-	imageProxyMu.Unlock()
-	_ = imageProxy.Set(raw)
 }
 
 // imageClient fetches overseas covers through the configured/system proxy.

@@ -1,7 +1,7 @@
 # MyDouyin Apple 全家桶 · 原生 SwiftUI Design System 与交互规范
 
-> **目标设备**：**macOS 15+（Sequoia，仅 Apple Silicon `arm64`）**、**iPadOS 18+（含 Stage Manager / Split View / 妙控键盘）**、**iOS 18+（含 ProMotion / 灵动岛）**。  
-> **视觉标杆**：Apple TV / Apple Music / Apple Books 官方原生质感。  
+> **目标设备**：**macOS 15+（Sequoia，仅 Apple Silicon `arm64`）**、**iPadOS 18+（含 Stage Manager / Split View / 妙控键盘）**、**iOS 18+（含 ProMotion / 灵动岛）**。\
+> **视觉标杆**：Apple TV / Apple Music / Apple Books 官方原生质感。\
 > **技术红线**：纯原生 Swift 6 + SwiftUI + AVFoundation / AVKit + CoreText，**严格 0 WebView（不链接 `WebKit`/`WKWebView`）**，极致低内存（Go Core 软上限 iOS/iPadOS `96 MiB`、macOS `192 MiB`）、低能耗（静态阅读 ProMotion LTPO 自然降帧，空闲 0% CPU/GPU）与免费 Apple ID（7 天 / SideStore / AltStore）零阻塞签名。
 
 ---
