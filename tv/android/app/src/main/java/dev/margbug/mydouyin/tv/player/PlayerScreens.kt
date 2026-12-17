@@ -2055,7 +2055,10 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 pb.seekTo(targetMs)
                 seekRevision++
             }
-            val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+            // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
+            // Hongguo's frame carries its own captions and cast cards, so in centered mode it waits for ← / 菜单 (#886).
+            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+            val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
             val infoShown = !drawer && !options && !splitHongguo && chrome && !cleanScreen
 
             val stageModifier = if (splitHongguo) {

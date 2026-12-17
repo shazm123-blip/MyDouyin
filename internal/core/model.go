@@ -277,6 +277,9 @@ type PlayRequest struct {
 	// KeepLive keeps the older live sessions playing beside this live one
 	// (a live grid) instead of releasing them.
 	KeepLive bool `json:"keepLive,omitempty"`
+	// MaxHeight caps a video's quality at this many lines when Quality names
+	// none (a phone on mobile data, #875); 0 leaves the mode's pick.
+	MaxHeight int `json:"maxHeight,omitempty"`
 }
 
 type Quality struct {

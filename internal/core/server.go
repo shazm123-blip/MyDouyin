@@ -568,6 +568,19 @@ func (c *Core) play(r *http.Request) (any, error) {
 		scope.release()
 		return nil, r.Context().Err()
 	}
+	// Over the cap, ask again for the finest quality within it, before a byte
+	// of the stream is read (#875). Should that fail, the first answer plays.
+	if q := cappedQuality(s.Qualities, req.MaxHeight); q != "" && req.Quality == "" && !s.IsLive {
+		capped := req
+		capped.Quality = q
+		next := newScope(c.env)
+		if cs, err := a.Play(r.Context(), next, capped); err == nil && r.Context().Err() == nil {
+			scope.release()
+			scope, s = next, cs
+		} else {
+			next.release()
+		}
+	}
 	if s.IsLive {
 		scope.markLive()
 	}

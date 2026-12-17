@@ -20,6 +20,7 @@ import (
 
 	"douyin/internal/companion"
 	"douyin/internal/hub"
+	"douyin/internal/tvbox"
 )
 
 // companionState is the TV's side of the desktop companion: the client, its
@@ -703,8 +704,13 @@ func (c *Core) updateCompanionSnapshotCaps(peerID string, caps []string) {
 }
 
 func isAdditiveOrSettingsPath(rel string) bool {
-	return rel == "Douyin/settings.json" || rel == "Douyin/live-follows.json" || rel == "Douyin/fanqie/fanqie-shelf.json"
+	return rel == "Douyin/settings.json" || rel == "Douyin/live-follows.json" || rel == "Douyin/fanqie/fanqie-shelf.json" ||
+		rel == tvboxStatePath
 }
+
+// tvboxStatePath holds the TVBox sources and the network-drive libraries a
+// user may have added on this device alone (#872).
+const tvboxStatePath = "Douyin/tvbox/tvbox-state.json"
 
 func extractCompanionSnapshotData(files []companion.File) ([]companion.File, companionDesktopSettings, error) {
 	valid := make([]companion.File, 0, len(files))
@@ -882,6 +888,13 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 			n++
 			continue
 		}
+		if rel == tvboxStatePath {
+			if err := importTVBoxState(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+			n++
+			continue
+		}
 		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
 			return n, managed, setProxy, setTTS, err
 		}
@@ -897,6 +910,25 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		setTTS = st
 	}
 	return n, managed, setProxy, setTTS, nil
+}
+
+// importTVBoxState writes the synced TVBox state over file, keeping the
+// network-drive libraries only this device has (#872). The synced bytes land
+// unchanged when there are none.
+func importTVBoxState(file string, synced []byte) error {
+	var cur, in tvbox.State
+	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &cur) == nil && len(cur.Libraries) > 0 &&
+		json.Unmarshal(synced, &in) == nil {
+		if libs := tvbox.MergeLibraries(cur.Libraries, in.Libraries); !slices.Equal(libs, in.Libraries) {
+			in.Libraries = libs
+			merged, err := json.MarshalIndent(in, "", "  ")
+			if err != nil {
+				return err
+			}
+			synced = merged
+		}
+	}
+	return writeFileAtomic(file, synced)
 }
 
 // importPath allows only the desktop's own data: a clean relative path in

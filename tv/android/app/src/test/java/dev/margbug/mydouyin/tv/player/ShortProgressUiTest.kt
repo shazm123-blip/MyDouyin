@@ -394,4 +394,58 @@ class ShortProgressUiTest {
         composeRule.onNode(hasText("» 快进 10s") and hasClickAction()).assertDoesNotExist()
         composeRule.onNode(hasText("« 快退 10s") and hasClickAction()).assertDoesNotExist()
     }
+
+    /** #886: in centered Hongguo mode, the right-edge info panel and its scrim wait for ← / 菜单. */
+    @Test
+    fun tvHongguoShowsTheInfoPanelOnlyForLeftOrMenu() {
+        val vm = createReadyVm()
+        val fakePlayer = FakePlayerState(positionMs = 150_000L, durationMs = 600_000L)
+        val hg = hongguoSession(id = "hg-886", durationSec = 600, resumeSec = 150)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        fun key(key: RemoteKey) = composeRule.runOnIdle {
+            vm.onKey(KeyInput(key, KeyPhase.DOWN))
+            vm.onKey(KeyInput(key, KeyPhase.UP))
+        }
+        fun assertPanel(shown: Boolean) {
+            composeRule.waitForIdle()
+            for (text in listOf("上下集", "2 倍速")) {
+                val node = composeRule.onNodeWithText(text, substring = true)
+                if (shown) node.assertExists() else node.assertDoesNotExist()
+            }
+        }
+        composeRule.runOnIdle {
+            vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = false) }
+            attachPlayer(vm.playback, fakePlayer.asExoPlayer())
+            vm.intent(UiIntent.PlayShort)
+            vm.playback.applyOpenedState(hg, PlayRequest(Mode.HONGGUO, hg.id), startAtSec = 150)
+        }
+        // The fake player is paused: neither opening nor pausing shows the panel.
+        assertPanel(shown = false)
+        composeRule.onNodeWithContentDescription("播放进度").assertExists()
+        key(RemoteKey.OK)
+        assertPanel(shown = false)
+
+        // ↓ to the next episode keeps the picture clear.
+        composeRule.runOnIdle {
+            vm.playback.applyOpenedState(hg.copy(sessionId = "s-hg-886-2", currentEpisodeIndex = 1), PlayRequest(Mode.HONGGUO, hg.id), startAtSec = 0)
+        }
+        assertPanel(shown = false)
+
+        key(RemoteKey.LEFT)
+        assertEquals(ShortPhase.ACTION_DOCK, (vm.remote as? RemoteState.ShortFeed)?.phase)
+        assertPanel(shown = true)
+        key(RemoteKey.BACK)
+        assertPanel(shown = false)
+        key(RemoteKey.MENU)
+        assertPanel(shown = true)
+
+        // → still opens the episode drawer.
+        key(RemoteKey.MENU)
+        key(RemoteKey.RIGHT)
+        assertEquals(ShortPhase.SIDE_DRAWER, (vm.remote as? RemoteState.ShortFeed)?.phase)
+    }
 }
