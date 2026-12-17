@@ -1096,6 +1096,7 @@ public struct CoreFanqieAudioPlay: Codable, Sendable, Hashable {
     @Lenient public var codec: String = ""
     @Lenient public var bitrate: Int = 0
     @Lenient public var size: Int64 = 0
+    public var paraStartMs: [String: Int64]? = nil
 }
 
 // MARK: - Coding

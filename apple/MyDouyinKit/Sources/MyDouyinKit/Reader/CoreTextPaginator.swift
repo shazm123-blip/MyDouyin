@@ -2,17 +2,47 @@ import CoreGraphics
 import CoreText
 import Foundation
 
+public struct ReaderParagraphSpan: Sendable, Hashable {
+    public let paragraphIndex: Int
+    public let utf16Location: Int
+    public let utf16Length: Int
+    public let offsetInParagraph: Int
+    public let totalParagraphLength: Int
+
+    public init(
+        paragraphIndex: Int,
+        utf16Location: Int,
+        utf16Length: Int,
+        offsetInParagraph: Int,
+        totalParagraphLength: Int
+    ) {
+        self.paragraphIndex = paragraphIndex
+        self.utf16Location = utf16Location
+        self.utf16Length = utf16Length
+        self.offsetInParagraph = offsetInParagraph
+        self.totalParagraphLength = totalParagraphLength
+    }
+}
+
 public struct ReaderPageSlice: Sendable, Hashable, Identifiable {
     public let id: Int
     public let text: String
     public let firstParagraphIndex: Int
     public let paragraphIndices: [Int]
+    public let paragraphSpans: [ReaderParagraphSpan]
 
-    public init(id: Int, text: String, firstParagraphIndex: Int, paragraphIndices: [Int]) {
+    public init(
+        id: Int,
+        text: String,
+        firstParagraphIndex: Int,
+        paragraphIndices: [Int],
+        paragraphSpans: [ReaderParagraphSpan] = []
+    ) {
         self.id = id
         self.text = text
         self.firstParagraphIndex = firstParagraphIndex
         self.paragraphIndices = paragraphIndices
+        self.paragraphSpans = paragraphSpans
     }
 }
 
@@ -100,7 +130,11 @@ public enum CoreTextPaginator {
 
             let nsRange = NSRange(location: visible.location, length: visible.length)
             let pageEnd = visible.location + visible.length
-            let sliceText = nsFull.substring(with: nsRange).trimmingCharacters(in: .newlines)
+            let rawSlice = nsFull.substring(with: nsRange)
+            let leadingNewlines = rawSlice.prefix(while: { $0.isNewline })
+            let leadingUTF16 = (String(leadingNewlines) as NSString).length
+            let sliceText = rawSlice.trimmingCharacters(in: .newlines)
+            let sliceUTF16Length = (sliceText as NSString).length
             while paraCursor < paragraphRanges.count {
                 let r = paragraphRanges[paraCursor].range
                 if r.location + r.length <= visible.location {
@@ -110,12 +144,26 @@ public enum CoreTextPaginator {
                 }
             }
             var hitIndices: [Int] = []
+            var hitSpans: [ReaderParagraphSpan] = []
             var scan = paraCursor
             while scan < paragraphRanges.count {
                 let entry = paragraphRanges[scan]
                 if entry.range.location >= pageEnd { break }
-                if NSIntersectionRange(entry.range, nsRange).length > 0 {
+                let inter = NSIntersectionRange(entry.range, nsRange)
+                if inter.length > 0 {
                     hitIndices.append(entry.index)
+                    let localStart = max(0, (inter.location - nsRange.location) - leadingUTF16)
+                    let localEnd = min(sliceUTF16Length, (inter.location + inter.length - nsRange.location) - leadingUTF16)
+                    let localLen = max(0, localEnd - localStart)
+                    if localLen > 0 {
+                        hitSpans.append(ReaderParagraphSpan(
+                            paragraphIndex: entry.index,
+                            utf16Location: localStart,
+                            utf16Length: localLen,
+                            offsetInParagraph: inter.location - entry.range.location,
+                            totalParagraphLength: entry.range.length
+                        ))
+                    }
                 }
                 scan += 1
             }
@@ -123,11 +171,48 @@ public enum CoreTextPaginator {
                 id: pages.count,
                 text: sliceText,
                 firstParagraphIndex: hitIndices.first ?? 0,
-                paragraphIndices: hitIndices
+                paragraphIndices: hitIndices,
+                paragraphSpans: hitSpans
             ))
             cursor += visible.length
         }
 
         return pages
+    }
+
+    /// Resolves the page containing `paragraph` at fractional `progress` (`0.0..<1.0`).
+    /// When a long paragraph spans multiple pages, `progress` picks the exact slice.
+    public static func pageIndex(
+        in pages: [ReaderPageSlice],
+        forParagraph paragraph: Int,
+        progress: Double = 0
+    ) -> Int {
+        guard !pages.isEmpty else { return 0 }
+        let clampedProgress = min(max(0, progress), 0.9999)
+
+        let spanMatches: [(Int, ReaderParagraphSpan)] = pages.enumerated().compactMap { idx, slice in
+            guard let span = slice.paragraphSpans.first(where: { $0.paragraphIndex == paragraph }) else { return nil }
+            return (idx, span)
+        }
+        if !spanMatches.isEmpty {
+            if spanMatches.count == 1 { return spanMatches[0].0 }
+            let total = max(1, spanMatches[0].1.totalParagraphLength)
+            let targetOffset = Int(Double(max(0, total - 1)) * clampedProgress)
+            return spanMatches.first(where: { targetOffset < $0.1.offsetInParagraph + $0.1.utf16Length })?.0
+                ?? spanMatches.last!.0
+        }
+
+        let pageMatches = pages.indices.filter { pages[$0].paragraphIndices.contains(paragraph) }
+        if !pageMatches.isEmpty {
+            if pageMatches.count == 1 { return pageMatches[0] }
+            let slot = min(pageMatches.count - 1, Int(clampedProgress * Double(pageMatches.count)))
+            return pageMatches[slot]
+        }
+
+        guard paragraph > 0 else { return 0 }
+        if let firstAfter = pages.firstIndex(where: { ($0.paragraphIndices.last ?? $0.firstParagraphIndex) >= paragraph }) {
+            return firstAfter
+        }
+        return pages.count - 1
     }
 }

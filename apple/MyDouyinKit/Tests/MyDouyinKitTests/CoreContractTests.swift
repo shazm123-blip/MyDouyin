@@ -320,6 +320,89 @@ struct CoreContractTests {
         #expect(ContractMockURLProtocol.last?.request.url?.query?.contains("tone=97") == true)
         #expect(engine.isSpeaking && engine.isPaused && engine.currentParagraphIndex == 1)
     }
+
+    @Test("FanqieAudioTimeline aligns exact paraStartMs and falls back to rune-weighted mapping")
+    func fanqieAudioTimelineMapping() {
+        let paragraphs = ["第一段短句。", " ", "第二段稍微长一些的内容用于测试。", "第三段结尾。"]
+
+        // Exact timestamps with gap interpolation.
+        let exact = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: 20_000,
+            paraStartMs: [0: 0, 2: 5_000, 3: 15_000]
+        )
+        #expect(exact.isExact)
+        #expect(exact.startMs(forParagraph: 0) == 0)
+        #expect(exact.startMs(forParagraph: 2) == 5_000)
+        #expect(exact.startMs(forParagraph: 3) == 15_000)
+        #expect(exact.paragraph(atMs: 4_999) == 0)
+        #expect(exact.paragraph(atMs: 5_000) == 2)
+        let mid = exact.position(atMs: 10_000)
+        #expect(mid.paragraph == 2)
+        #expect(abs(mid.progress - 0.5) < 0.01)
+        #expect(exact.paragraph(atMs: 15_500) == 3)
+
+        // Short first paragraph with huge intro gap rejects exact timestamps and falls back.
+        let distorted = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: 40_000,
+            paraStartMs: [0: 0, 2: 25_000, 3: 35_000]
+        )
+        #expect(!distorted.isExact)
+        #expect(distorted.startMs(forParagraph: 2) > 0 && distorted.startMs(forParagraph: 2) < 25_000)
+        #expect(distorted.paragraph(atMs: 39_000) == 3)
+    }
+
+    @Test("DualEngineTTS official progress sync advances paragraph index and progress")
+    @MainActor
+    func fanqieOfficialPlaybackAdvancesParagraphs() throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        engine.start(
+            paragraphs: ["第一段内容", "第二段较长内容用于推进", "第三段尾声"],
+            fromParagraph: 0,
+            settings: ReaderSettings(),
+            client: client,
+            bookId: "1",
+            itemId: "2"
+        )
+        engine.installOfficialTimeline(durationMs: 30_000, paraStartMs: [0: 0, 1: 10_000, 2: 20_000])
+        engine.syncOfficialPlaybackProgress(positionSeconds: 15.0, durationSeconds: 30.0)
+        #expect(engine.currentParagraphIndex == 1)
+        #expect(abs(engine.currentParagraphProgress - 0.5) < 0.06)
+
+        engine.syncOfficialPlaybackProgress(positionSeconds: 22.0, durationSeconds: 30.0)
+        #expect(engine.currentParagraphIndex == 2)
+        #expect(engine.currentParagraphProgress < 0.3)
+    }
+
+    @Test("CoreTextPaginator resolves multi-page paragraphs by progress and populates spans")
+    func coreTextPaginatorTracksMultiPageParagraph() {
+        let longPara = String(repeating: "这是一段用来测试跨页自动翻页的长文本内容。", count: 40)
+        let paragraphs = ["开篇短段。", longPara, "结尾短段。"]
+        let pages = CoreTextPaginator.paginate(
+            chapterTitle: "测试章节",
+            paragraphs: paragraphs,
+            pageSize: CGSize(width: 260, height: 220),
+            fontSize: 20,
+            lineSpacingMultiplier: 1.5,
+            paragraphSpacing: 12
+        )
+        #expect(pages.count >= 3)
+        let longPages = pages.indices.filter { pages[$0].paragraphIndices.contains(1) }
+        #expect(longPages.count >= 2)
+        let earlyPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.0)
+        let midPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.5)
+        let latePage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.99)
+        #expect(earlyPage == longPages.first)
+        #expect(midPage > earlyPage && midPage < latePage)
+        #expect(latePage == longPages.last)
+        let endPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 2, progress: 0)
+        #expect(endPage == pages.count - 1)
+    }
 }
 
 private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {

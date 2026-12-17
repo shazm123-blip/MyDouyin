@@ -792,17 +792,18 @@ type FanqieAudioTones struct {
 
 // FanqieAudioPlay is GET /api/v1/fanqie/audio/play.
 type FanqieAudioPlay struct {
-	SessionID  string     `json:"sessionId"`
-	BookID     string     `json:"bookId"`
-	ItemID     string     `json:"itemId"`
-	ToneID     int64      `json:"toneId"`
-	ToneTitle  string     `json:"toneTitle"`
-	StreamURL  string     `json:"streamUrl"`
-	DurationMS int64      `json:"durationMs"`
-	Codec      string     `json:"codec,omitempty"`
-	Bitrate    int        `json:"bitrate,omitempty"`
-	Size       int64      `json:"size,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	SessionID   string        `json:"sessionId"`
+	BookID      string        `json:"bookId"`
+	ItemID      string        `json:"itemId"`
+	ToneID      int64         `json:"toneId"`
+	ToneTitle   string        `json:"toneTitle"`
+	StreamURL   string        `json:"streamUrl"`
+	DurationMS  int64         `json:"durationMs"`
+	Codec       string        `json:"codec,omitempty"`
+	Bitrate     int           `json:"bitrate,omitempty"`
+	Size        int64         `json:"size,omitempty"`
+	ExpiresAt   *time.Time    `json:"expiresAt,omitempty"`
+	ParaStartMS map[int]int64 `json:"paraStartMs,omitempty"`
 }
 
 // FanqieAudioStreamRequest is POST /api/v1/fanqie/audio/stream.
@@ -947,11 +948,70 @@ func (f *fanqieMode) AudioPlay(ctx context.Context, scope *PlayScope, bookID, it
 	if bookID == "" || itemID == "" {
 		return FanqieAudioPlay{}, errBadRequest("缺少 book 或 item")
 	}
+	reqToneID := toneID
+	if reqToneID <= 0 {
+		reqToneID = fq.DefaultAudioToneID
+	}
+	tpCh := make(chan *fq.AudioTimePointSet, 1)
+	tpCtx, tpCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer tpCancel()
+	go func() {
+		set, err := f.svc.AudioTimePoints(tpCtx, bookID, itemID, reqToneID)
+		if err != nil {
+			tpCh <- nil
+			return
+		}
+		tpCh <- set
+	}()
+
 	info, err := f.svc.AudioPlayInfo(ctx, bookID, itemID, toneID)
 	if err != nil {
 		return FanqieAudioPlay{}, fqAudioError(err)
 	}
-	return f.exposeAudioPlay(ctx, scope, bookID, itemID, info)
+	out, err := f.exposeAudioPlay(ctx, scope, bookID, itemID, info)
+	if err != nil {
+		return FanqieAudioPlay{}, err
+	}
+
+	resolvedBook := firstNonEmptyString(info.BookID, bookID)
+	if info.ToneID == reqToneID {
+		select {
+		case set := <-tpCh:
+			out.ParaStartMS = extractFanqieParaStartMS(resolvedBook, set)
+		case <-time.After(300 * time.Millisecond):
+		case <-ctx.Done():
+		}
+	} else if info.ToneID > 0 {
+		fbCtx, fbCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		set, err := f.svc.AudioTimePoints(fbCtx, bookID, itemID, info.ToneID)
+		fbCancel()
+		if err == nil {
+			out.ParaStartMS = extractFanqieParaStartMS(resolvedBook, set)
+		}
+	}
+	return out, nil
+}
+
+func extractFanqieParaStartMS(bookID string, tp *fq.AudioTimePointSet) map[int]int64 {
+	if tp == nil || len(tp.Points) == 0 {
+		return nil
+	}
+	if tp.AudioBookID != "" && tp.AudioBookID != strings.TrimSpace(bookID) {
+		return nil
+	}
+	out := make(map[int]int64, len(tp.Points))
+	for _, pt := range tp.Points {
+		if pt.Para < 0 || pt.StartTimeMS < 0 {
+			continue
+		}
+		if _, exists := out[pt.Para]; !exists {
+			out[pt.Para] = pt.StartTimeMS
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // AudioStream drives one paginated poll of Fanqie's logged-in streaming TTS
