@@ -39,7 +39,7 @@ GO="${GO:-$(command -v go || true)}"
 
 MIN_IOS=18.0
 MIN_MACOS=15.0
-SYMBOLS=(_MyDouyinCoreFreeString _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreTrim)
+SYMBOLS=(_MyDouyinCoreFreeString _MyDouyinCoreRequest _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreTrim)
 
 check_deps() {
 	local target_goos="$1"
@@ -81,6 +81,7 @@ extern "C" {
 char* MyDouyinCoreStart(const char* dataDir, const char* cacheDir, const char* configJSON);
 void MyDouyinCoreStop(void);
 void MyDouyinCoreTrim(int level);
+char* MyDouyinCoreRequest(const char* method, const char* target, const char* auth, const void* body, int size, int* status, int* length);
 void MyDouyinCoreFreeString(char* s);
 
 #ifdef __cplusplus
@@ -145,7 +146,7 @@ for slice in "${SLICES[@]}"; do
 		echo "want:" >&2; echo "$want" >&2
 		exit 1
 	fi
-	echo "    $(du -h "$lib" | cut -f1 | tr -d ' ')  ${lib#$ROOT/}  (4 symbols)"
+	echo "    $(du -h "$lib" | cut -f1 | tr -d ' ')  ${lib#$ROOT/}  (5 symbols)"
 	XCF_ARGS+=(-library "$lib" -headers "$HEADERS")
 	WANT_IDS+=("$id")
 done

@@ -9,9 +9,14 @@ public struct AsyncCoverImage: View {
     public var maxPixels: Int = 520
     public var alignment: Alignment = .top
 
+    private let mediaID: String
+    private let previous: String
     @State private var image: CGImage?
+    @State private var loadedID = ""
 
-    public init(url: String, source: String, maxPixels: Int = 520, alignment: Alignment = .top) {
+    public init(url: String, source: String, mediaID: String = "", previous: String = "", maxPixels: Int = 520, alignment: Alignment = .top) {
+        self.mediaID = mediaID
+        self.previous = previous
         self.url = url
         self.source = source
         self.maxPixels = maxPixels
@@ -19,27 +24,30 @@ public struct AsyncCoverImage: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.appSurfaceControl
-            if let image {
-                Image(decorative: image, scale: 1.0)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-            } else {
-                Image(systemName: AppleMode(rawValue: source)?.sfSymbol ?? "film")
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+        // The parent owns the size. A decoded image must not widen its cell.
+        Color.appSurfaceControl
+            .overlay(alignment: alignment) {
+                if let image {
+                    Image(decorative: image, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: AppleMode(rawValue: source)?.sfSymbol ?? "film")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-        }
-        .clipped()
-        .task(id: "\(source)|\(maxPixels)|\(url)") {
-            guard !url.isEmpty else {
-                image = nil
-                return
-            }
-            image = await ImagePipeline.shared.loadImage(rawURL: url, source: source, maxPixelDimension: maxPixels)
+            .clipped()
+            .contentShape(Rectangle())
+        .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
+            let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
+            if identity != loadedID { image = nil }
+            loadedID = identity
+            let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
+                                                              previous: previous, maxPixels: maxPixels)
+            guard !Task.isCancelled else { return }
+            if let result { image = result }
         }
     }
 }

@@ -161,6 +161,7 @@ public struct NativeSettingsView: View {
     @ViewBuilder
     private var readerAndTTSSections: some View {
         Section("番茄小说默认排版") {
+            Toggle("跟随系统深色模式", isOn: Bindable(store).preferences.reader.autoNightDarkTheme)
             Picker("默认纸张主题", selection: Binding(
                 get: { store.preferences.reader.paperTheme },
                 set: { store.preferences.reader.paperTheme = $0 }

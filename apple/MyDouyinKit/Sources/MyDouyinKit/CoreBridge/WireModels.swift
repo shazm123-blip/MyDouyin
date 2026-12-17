@@ -1053,3 +1053,23 @@ public enum CoreJSON {
         return encoder
     }
 }
+
+public struct ReaderBookmark: Codable, Identifiable, Sendable {
+    public var id = ""
+    public var itemID: String
+    public var paragraph: Int
+    public var title: String?
+    public var snippet: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, snippet
+        case itemID = "item_id", paragraph = "paragraph_index", title = "chapter_title"
+    }
+
+    public init(itemID: String, paragraph: Int, title: String, snippet: String) {
+        self.itemID = itemID
+        self.paragraph = paragraph
+        self.title = title
+        self.snippet = snippet
+    }
+}

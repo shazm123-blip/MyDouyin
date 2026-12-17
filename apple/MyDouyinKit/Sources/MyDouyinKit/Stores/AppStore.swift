@@ -26,6 +26,9 @@ public final class AppStore {
     public private(set) var runtimeState: CoreRuntimeState = .stopped
     public private(set) var client: CoreClient?
 
+    private var starting = false
+    private var checkingConnection = false
+
     // Hub (0-network local state)
     public private(set) var history: [CoreMediaCard] = []
     public private(set) var downloads: [CoreDownloadItem] = []
@@ -94,14 +97,22 @@ public final class AppStore {
     // MARK: - Cold start (0 outbound network requests)
 
     public func bootstrap() async {
-        guard client == nil else { return }
+        guard client == nil, !starting else { return }
+        starting = true
+        defer { starting = false }
         let state = await CoreRuntime.shared.start()
         runtimeState = state
         guard case .running(let endpoint) = state,
-              let coreClient = try? CoreClient(endpoint: endpoint) else {
-            if case .failed(let msg) = state {
-                showToast("内核启动失败：\(msg)")
-            }
+              let coreClient = try? CoreClient(endpoint: endpoint, embedded: true) else {
+            if case .failed = state { return }
+            runtimeState = .failed("本机服务未能启动")
+            return
+        }
+        do {
+            guard try await coreClient.health().ok else { throw CoreClientError.invalidResponse }
+        } catch {
+            await CoreRuntime.shared.stop()
+            runtimeState = .failed("本机服务连接失败，请重试。")
             return
         }
         self.client = coreClient
@@ -151,6 +162,7 @@ public final class AppStore {
         audioEngine.stop()
         ttsEngine.stop()
         await silentWebDAVUploadIfConfigured(force: hasDirtySyncState)
+        client = nil
         await CoreRuntime.shared.stop()
     }
 
@@ -210,8 +222,26 @@ public final class AppStore {
     public func handleEnterForeground() {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
-        if let client {
+        Task { await checkConnection() }
+    }
+
+    public func checkConnection() async {
+        guard !checkingConnection, !starting else { return }
+        checkingConnection = true
+        defer { checkingConnection = false }
+        guard let client else { await bootstrap(); return }
+        do {
+            guard try await client.health().ok else { throw CoreClientError.invalidResponse }
             startEventStream(client: client)
+        } catch {
+            // Only restart for a dead local listener, never for a remote site failure.
+            guard !Task.isCancelled, self.client === client,
+                  let failure = error as? URLError, failure.code == .cannotConnectToHost else { return }
+            eventTask?.cancel()
+            self.client = nil
+            runtimeState = .stopped
+            await CoreRuntime.shared.stop()
+            await bootstrap()
         }
     }
 

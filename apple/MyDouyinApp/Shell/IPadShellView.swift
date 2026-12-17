@@ -82,7 +82,7 @@ public struct IPadShellView: View {
     @ViewBuilder
     private func tabContent(hasActiveAudio: Bool) -> some View {
         let baseTabView = TabView(selection: $selectedTab) {
-            Tab("继续", systemImage: "play.house.fill", value: MobileTab.home) {
+            Tab("首页", systemImage: "house.fill", value: MobileTab.home) {
                 NavigationStack(path: $homePath) {
                     HubHomeView(
                         onSelectMode: { mode in
@@ -210,8 +210,12 @@ private struct ModeNavigationContainer: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ModeBrowseView(mode: mode) { card in
-                path.append(card)
+            Group {
+                if mode == .fanqie {
+                    FanqieStoreView { path.append($0) }
+                } else {
+                    ModeBrowseView(mode: mode) { path.append($0) }
+                }
             }
             .navigationDestination(for: CoreMediaCard.self) { card in
                 MediaDetailView(card: card) { related in

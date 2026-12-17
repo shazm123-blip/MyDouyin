@@ -314,4 +314,31 @@ struct MyDouyinKitTests {
         store.togglePlayerSidePane()
         #expect(store.playerSidePaneToggleNonce == before &+ 1)
     }
+
+    @Test func readerPageTurnsPreserveSavedChoices() throws {
+        let decoder = JSONDecoder()
+        let defaults = try decoder.decode(ReaderSettings.self, from: Data("{}".utf8))
+        #if os(iOS)
+        #expect(defaults.pageTurnMode == .curl)
+        #else
+        #expect(defaults.pageTurnMode == .slide)
+        #endif
+        for mode in ReaderPageTurnMode.allCases {
+            var settings = ReaderSettings()
+            settings.pageTurnMode = mode
+            let encoded = try JSONEncoder().encode(settings)
+            let decoded = try decoder.decode(ReaderSettings.self, from: encoded)
+            #expect(decoded.pageTurnMode == mode)
+        }
+    }
+
+    @Test func youtubeDetailCoverFallback() {
+        let id = "LXb3EKWsInQ"
+        let listing = "https://i.ytimg.com/vi/LXb3EKWsInQ/hqdefault.jpg"
+        let small = "https://i.ytimg.com/vi/LXb3EKWsInQ/mqdefault.jpg"
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: id, previous: listing) == [listing, small])
+        #expect(ImagePipeline.coverCandidates("expired", source: "youtube", mediaID: id, previous: "feed") == ["expired", "feed", listing, small])
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: "../bad/path", previous: "").isEmpty)
+        #expect(ImagePipeline.coverCandidates("", source: "bili", mediaID: id, previous: "").isEmpty)
+    }
 }

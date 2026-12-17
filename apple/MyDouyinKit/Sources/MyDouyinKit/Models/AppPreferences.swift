@@ -57,6 +57,12 @@ public enum ReaderPaperTheme: String, CaseIterable, Codable, Sendable, Identifia
 }
 
 public enum ReaderPageTurnMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    #if os(iOS)
+    case curl
+    public static let standard: Self = .curl
+    #else
+    public static let standard: Self = .slide
+    #endif
     case slide
     case cover
     case instant
@@ -66,6 +72,9 @@ public enum ReaderPageTurnMode: String, CaseIterable, Codable, Sendable, Identif
 
     public var displayName: String {
         switch self {
+        #if os(iOS)
+        case .curl: "仿真卷页"
+        #endif
         case .slide: "左右平移"
         case .cover: "覆盖翻页"
         case .instant: "无动画极速"
@@ -142,7 +151,7 @@ public struct OpenAITTSConfig: Codable, Sendable, Hashable {
 public struct ReaderSettings: Codable, Sendable, Hashable {
     public var paperTheme: ReaderPaperTheme = .sepia
     public var autoNightDarkTheme: Bool = true
-    public var pageTurnMode: ReaderPageTurnMode = .slide
+    public var pageTurnMode: ReaderPageTurnMode = .standard
     public var fontFamily: ReaderFontFamily = .systemSans
     public var fontSize: Double = 19
     public var lineSpacingMultiplier: Double = 1.55
@@ -165,7 +174,7 @@ public struct ReaderSettings: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         paperTheme = try c.decodeIfPresent(ReaderPaperTheme.self, forKey: .paperTheme) ?? .sepia
         autoNightDarkTheme = try c.decodeIfPresent(Bool.self, forKey: .autoNightDarkTheme) ?? true
-        pageTurnMode = try c.decodeIfPresent(ReaderPageTurnMode.self, forKey: .pageTurnMode) ?? .slide
+        pageTurnMode = try c.decodeIfPresent(ReaderPageTurnMode.self, forKey: .pageTurnMode) ?? .standard
         fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? .systemSans
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 19
         lineSpacingMultiplier = try c.decodeIfPresent(Double.self, forKey: .lineSpacingMultiplier) ?? 1.55

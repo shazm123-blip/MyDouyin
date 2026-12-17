@@ -24,6 +24,7 @@ public actor ImagePipeline {
     }()
 
     private var endpoint: CoreEndpoint?
+    private var embedded = false
     private let session: URLSession
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
 
@@ -45,12 +46,39 @@ public actor ImagePipeline {
         self.session = URLSession(configuration: cfg)
     }
 
-    public func configure(endpoint: CoreEndpoint?) {
+    public func configure(endpoint: CoreEndpoint?, embedded: Bool = false) {
+        self.embedded = embedded
         self.endpoint = endpoint
     }
 
     public func clearMemory() {
         cache.removeAllObjects()
+    }
+
+    nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
+        var result: [String] = []
+        for value in [rawURL, previous] {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !result.contains(trimmed) { result.append(trimmed) }
+        }
+        if source == AppleMode.youtube.rawValue, mediaID.utf8.count == 11,
+           mediaID.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) {
+            for size in ["hqdefault", "mqdefault"] {
+                let url = "https://i.ytimg.com/vi/\(mediaID)/\(size).jpg"
+                if !result.contains(where: { unwrapProxyURL($0) == url }) { result.append(url) }
+            }
+        }
+        return result
+    }
+
+    public func loadCover(rawURL: String, source: String, mediaID: String, previous: String, maxPixels: Int) async -> CGImage? {
+        for candidate in Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous) {
+            guard !Task.isCancelled else { return nil }
+            if let image = await loadImage(rawURL: candidate, source: source, maxPixelDimension: maxPixels) {
+                return image
+            }
+        }
+        return nil
     }
 
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520) async -> CGImage? {
@@ -66,7 +94,10 @@ public actor ImagePipeline {
 
         let resolvedURL = resolveURL(rawURL: rawURL, source: source)
         guard let targetURL = resolvedURL else { return nil }
-        let token = endpoint?.token ?? ""
+        let base = endpoint.flatMap { URL(string: $0.apiBaseUrl) }
+        let local = base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
+        let token = local ? endpoint?.token ?? "" : ""
+        let direct = embedded && local && targetURL.path == "/api/v1/image"
         let session = self.session
 
         let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
@@ -75,6 +106,13 @@ public actor ImagePipeline {
             if !token.isEmpty {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
+            #if canImport(MyDouyinCore)
+            if direct {
+                guard let (data, status) = try? await CoreClient.embeddedData(for: req),
+                      (200..<300).contains(status) else { return nil }
+                return Self.downsample(data: data, maxPixelDimension: clampedPx)
+            }
+            #endif
             guard let (data, response) = try? await session.data(for: req),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
