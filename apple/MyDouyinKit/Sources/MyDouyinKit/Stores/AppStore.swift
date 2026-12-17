@@ -413,6 +413,16 @@ public final class AppStore {
         )
     }
 
+    public func selectFanqieTone(_ id: Int64, bookID: String) {
+        preferences.reader.fanqieToneID = id
+        guard activeTTSBookID == bookID, let chapter = activeTTSChapter else { return }
+        ttsEngine.switchOfficialTone(id, bookId: bookID, itemId: chapter.itemId) { [weak self] previous in
+            guard let self, self.preferences.reader.fanqieToneID == id else { return }
+            self.preferences.reader.fanqieToneID = previous
+            self.showToast("音色切换失败，已保留原音色")
+        }
+    }
+
     public func advanceFanqieTTSChapter() async {
         guard let current = activeTTSChapter else {
             AudioSessionCoordinator.shared.activate(.idle)

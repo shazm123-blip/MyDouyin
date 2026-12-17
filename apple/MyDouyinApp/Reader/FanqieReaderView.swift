@@ -611,7 +611,10 @@ public struct FanqieReaderView: View {
                         if !officialTones.isEmpty {
                             Picker("番茄官方音色", selection: Binding(
                                 get: { store.preferences.reader.fanqieToneID },
-                                set: { store.preferences.reader.fanqieToneID = $0 }
+                                set: { id in
+                                    let bookID = chapter.flatMap { $0.bookId.isEmpty ? nil : $0.bookId } ?? book.id
+                                    store.selectFanqieTone(id, bookID: bookID)
+                                }
                             )) {
                                 Text("默认推荐音色").tag(Int64(0))
                                 ForEach(officialTones) { tone in

@@ -276,6 +276,50 @@ struct CoreContractTests {
         #expect(engine.isSpeaking && engine.isPaused)
         #expect(engine.currentParagraphIndex == 1)
     }
+
+    @Test("Fanqie tone changes keep relative chapter progress and handle unknown durations")
+    @MainActor
+    func fanqieTonePosition() {
+        #expect(DualEngineTTS.tonePosition(seconds: 60, oldDuration: 300, newDuration: 250) == 50)
+        #expect(DualEngineTTS.tonePosition(seconds: 60, oldDuration: .nan, newDuration: 250) == 60)
+        #expect(DualEngineTTS.tonePosition(seconds: 60, oldDuration: 300, newDuration: 0) == 60)
+        #expect(DualEngineTTS.tonePosition(seconds: .nan, oldDuration: 300, newDuration: 250) == 0)
+        #expect(DualEngineTTS.tonePosition(seconds: 300, oldDuration: 300, newDuration: 250) < 250)
+    }
+
+    @Test("Rapid tone changes during startup restore the original request when the last voice fails")
+    @MainActor
+    func fanqieSwitchDuringLookup() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respond(status: 502, body: Data())
+        let engine = DualEngineTTS()
+        defer {
+            engine.stop()
+            ContractMockURLProtocol.reset()
+        }
+        var settings = ReaderSettings()
+        settings.fanqieToneID = 97
+        engine.start(paragraphs: ["第一段", "第二段"], fromParagraph: 1, settings: settings,
+                     client: client, bookId: "1", itemId: "2")
+        engine.pause()
+        var failures: [Int64] = []
+        for id: Int64 in [74, 5] {
+            engine.switchOfficialTone(id, bookId: "1", itemId: "2") { previous in
+                failures.append(previous)
+                #expect(id == 5)
+                #expect(ContractMockURLProtocol.last?.request.url?.query?.contains("tone=5") == true)
+            }
+        }
+        for _ in 0..<100 {
+            if engine.fallbackNotice != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(failures == [97])
+        #expect(ContractMockURLProtocol.last?.request.url?.query?.contains("tone=97") == true)
+        #expect(engine.isSpeaking && engine.isPaused && engine.currentParagraphIndex == 1)
+    }
 }
 
 private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
