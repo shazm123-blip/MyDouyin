@@ -284,7 +284,7 @@ func contractFixtures() map[string]any {
 					Replies: []CommentReply{{
 						ID: "r1", Author: "作者", Avatar: "https://example.com/avatar.jpg", ReplyTo: "观众",
 						Text: "谢谢", TimeText: "刚刚", Location: "浙江", LikeCount: 2,
-						Images: []string{"https://example.com/reply.jpg"},
+						Images:   []string{"https://example.com/reply.jpg"},
 						Segments: []CommentSegment{{Kind: "mention", Text: "@观众"}, {Kind: "text", Text: " 谢谢"}},
 					}},
 				},
@@ -414,10 +414,24 @@ func contractFixtures() map[string]any {
 		},
 		"authStatus": map[string]any{
 			"modes": map[Mode]AuthState{
-				ModeBili: {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
-				ModeLive: {SignedIn: false, Account: "", CanQR: false, CanImport: true},
+				ModeBili:    {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
+				ModeLive:    {SignedIn: false, Account: "", CanQR: false, CanImport: true},
 				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
+				ModeFanqie:  {SignedIn: false, Account: "", CanQR: false, CanSMS: true, CanImport: true},
 			},
+		},
+		"smsSendRequest": SMSSendRequest{Mobile: "13800138000"},
+		"smsSendResponse": SMSSendResponse{
+			Success:      true,
+			MaskedMobile: "+86 138******00",
+			RetrySeconds: 60,
+			Notice:       "验证码已发送，请查收短信",
+		},
+		"smsVerifyRequest": SMSVerifyRequest{Code: "123456"},
+		"smsVerifyResponse": SMSVerifyResponse{
+			Success: true,
+			Auth:    AuthState{SignedIn: true, Account: "番茄读者", CanSMS: true, CanImport: true},
+			Notice:  "登录成功",
 		},
 		"authAccounts": accountsResponse{Accounts: []SavedAccount{
 			{ID: "dev-a", Name: "Alice", Handle: "@alice", Avatar: "http://127.0.0.1:43210/api/v1/image?url=a", Active: true},

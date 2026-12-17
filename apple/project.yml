@@ -30,6 +30,8 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: MyDouyinApp
+        excludes:
+          - "App/Info-*.plist"
     dependencies:
       - package: MyDouyinKit
     settings:
@@ -68,6 +70,8 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: MyDouyinApp
+        excludes:
+          - "App/Info-*.plist"
     dependencies:
       - package: MyDouyinKit
       - target: MyDouyinLiveActivity

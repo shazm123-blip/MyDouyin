@@ -604,6 +604,19 @@ final class AppStore {
         return state
     }
 
+    func sendSMSCode(_ mobile: String, for mode: ModeID) async throws -> CoreSMSSendResponse {
+        try await client().smsSend(mode: CoreModeID(mode), mobile: mobile)
+    }
+
+    @discardableResult
+    func verifySMSCode(_ code: String, for mode: ModeID) async throws -> CoreSMSVerifyResponse {
+        let res = try await client().smsVerify(mode: CoreModeID(mode), code: code)
+        if res.success {
+            await refreshModeStatuses()
+        }
+        return res
+    }
+
     // MARK: - Library & History
 
     func recordHistory(_ card: MediaCard) {

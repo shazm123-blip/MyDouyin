@@ -108,6 +108,8 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/auth/status", c.authStatus)
 	mode("POST /api/v1/auth/{mode}/qr/start", c.qrStart)
 	mode("GET /api/v1/auth/{mode}/qr/poll", c.qrPoll)
+	mode("POST /api/v1/auth/{mode}/sms/send", c.smsSend)
+	mode("POST /api/v1/auth/{mode}/sms/verify", c.smsVerify)
 	mode("POST /api/v1/auth/{mode}/import", c.authImport)
 	mode("POST /api/v1/auth/{mode}/logout", c.logout)
 	mode("GET /api/v1/auth/{mode}/accounts", c.accounts)
@@ -901,6 +903,8 @@ func (c *Core) authStatus(r *http.Request) (any, error) {
 	for _, m := range c.allModes() {
 		if a := c.signInMode(m); a != nil {
 			out[m] = a.Auth(r.Context())
+		} else if m == ModeFanqie {
+			out[m] = AuthState{CanSMS: true, CanImport: true}
 		} else {
 			out[m] = AuthState{}
 		}
@@ -926,6 +930,42 @@ func (c *Core) qrPoll(r *http.Request) (any, error) {
 		c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": true, "account": p.Account})
 	}
 	return p, err
+}
+
+func (c *Core) smsSend(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	sa, ok := a.(smsAuther)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持短信验证码登录")
+	}
+	var req SMSSendRequest
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	return sa.SMSSend(r.Context(), req.Mobile)
+}
+
+func (c *Core) smsVerify(r *http.Request) (any, error) {
+	m, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	sa, ok := a.(smsAuther)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持短信验证码登录")
+	}
+	var req SMSVerifyRequest
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	res, err := sa.SMSVerify(r.Context(), req.Code)
+	if err == nil && res.Success {
+		c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": res.Auth.SignedIn, "account": res.Auth.Account})
+	}
+	return res, err
 }
 
 func (c *Core) authImport(r *http.Request) (any, error) {

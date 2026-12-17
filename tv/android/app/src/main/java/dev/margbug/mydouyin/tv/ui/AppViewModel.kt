@@ -18,6 +18,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import coil3.ImageLoader
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
+import dev.margbug.mydouyin.tv.core.AuthModeStatus
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
@@ -684,6 +685,19 @@ internal fun searchQueueFeedKey(query: String, sectionKey: String): String = "se
 
 data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "", val retry: Boolean = false)
 
+data class SmsLoginUi(
+    val mode: Mode,
+    val mobile: String = "",
+    val code: String = "",
+    val sending: Boolean = false,
+    val verifying: Boolean = false,
+    val codeSent: Boolean = false,
+    val cooldownSec: Int = 0,
+    val notice: String = "",
+    val error: String = "",
+    val captchaRequired: Boolean = false,
+)
+
 data class PairUi(val peer: CompanionPeer, val code: String = "", val busy: Boolean = false, val error: String = "")
 
 data class ToastUi(val message: String, val level: ToastLevel, val id: Long)
@@ -1087,7 +1101,10 @@ class AppViewModel internal constructor(
         private set
     var login by mutableStateOf<LoginUi?>(null)
         private set
+    var smsLogin by mutableStateOf<SmsLoginUi?>(null)
+        private set
     private var loginJob: Job? = null
+    private var smsCooldownJob: Job? = null
     var companion by mutableStateOf(CompanionStatus())
         private set
     var peers by mutableStateOf<Load<List<CompanionPeer>>?>(null)
@@ -3492,6 +3509,10 @@ class AppViewModel internal constructor(
     fun startLogin(m: Mode = mode, preferWeb: Boolean = false, searchQuery: String? = null) {
         val c = client ?: return
         if (!modeSupportsQrLogin(m, modeInfo(m))) {
+            if (modeSupportsSmsLogin(m, auth.modes[m.id])) {
+                startSmsLogin(m)
+                return
+            }
             closeLogin()
             openPhoneRemote(m)
             return
@@ -3557,9 +3578,131 @@ class AppViewModel internal constructor(
         else -> status
     }
 
+    fun startSmsLogin(m: Mode = mode) {
+        closeLogin()
+        smsLogin = SmsLoginUi(
+            mode = m,
+            notice = "输入手机号获取官方短信验证码登录，或点下方用手机助手登录",
+        )
+        intent(UiIntent.OpenModal(ModalKind.LOGIN))
+    }
+
+    fun updateSmsMobile(value: String) {
+        val cur = smsLogin ?: return
+        smsLogin = cur.copy(mobile = value.take(32), error = "", captchaRequired = false)
+    }
+
+    fun updateSmsCode(value: String) {
+        val cur = smsLogin ?: return
+        smsLogin = cur.copy(code = value.filter { it.isDigit() }.take(8), error = "", captchaRequired = false)
+    }
+
+    fun sendSmsCode() {
+        val c = client ?: return
+        val cur = smsLogin ?: return
+        if (cur.sending || cur.verifying || cur.cooldownSec > 0) return
+        val mobile = cur.mobile.trim()
+        if (mobile.isEmpty()) {
+            smsLogin = cur.copy(error = "请输入手机号码")
+            return
+        }
+        val m = cur.mode
+        smsLogin = cur.copy(sending = true, error = "", captchaRequired = false)
+        loginJob?.cancel()
+        loginJob = viewModelScope.launch {
+            val res = runCatching { c.smsSend(m, mobile) }.getOrElse {
+                if (it is CancellationException) throw it
+                val latest = smsLogin ?: return@launch
+                smsLogin = latest.copy(sending = false, error = errorOf(it).message)
+                return@launch
+            }
+            val latest = smsLogin ?: return@launch
+            if (res.retrySeconds > 0) startSmsCooldown(res.retrySeconds)
+            if (res.success) {
+                val msg = if (res.maskedMobile.isNotEmpty()) {
+                    "验证码已发送至 ${res.maskedMobile}，请查收短信"
+                } else {
+                    res.notice.ifEmpty { "验证码已发送，请查收短信" }
+                }
+                smsLogin = latest.copy(
+                    sending = false,
+                    codeSent = true,
+                    notice = msg,
+                    error = "",
+                    captchaRequired = false,
+                    cooldownSec = maxOf(latest.cooldownSec, res.retrySeconds),
+                )
+            } else {
+                smsLogin = latest.copy(
+                    sending = false,
+                    error = res.notice.ifEmpty { "验证码发送失败，请稍后重试" },
+                    captchaRequired = res.captchaRequired,
+                    cooldownSec = maxOf(latest.cooldownSec, res.retrySeconds),
+                )
+            }
+        }
+    }
+
+    fun verifySmsCode() {
+        val c = client ?: return
+        val cur = smsLogin ?: return
+        if (cur.sending || cur.verifying) return
+        val code = cur.code.trim()
+        if (code.length < 4) {
+            smsLogin = cur.copy(error = "请输入 4~8 位数字验证码")
+            return
+        }
+        val m = cur.mode
+        smsLogin = cur.copy(verifying = true, error = "", captchaRequired = false)
+        loginJob?.cancel()
+        loginJob = viewModelScope.launch {
+            val res = runCatching { c.smsVerify(m, code) }.getOrElse {
+                if (it is CancellationException) throw it
+                val latest = smsLogin ?: return@launch
+                smsLogin = latest.copy(verifying = false, error = errorOf(it).message)
+                return@launch
+            }
+            val latest = smsLogin ?: return@launch
+            if (res.retrySeconds > 0) startSmsCooldown(res.retrySeconds)
+            if (res.success) {
+                val acct = res.auth?.account.orEmpty()
+                showToast("${modeInfo(m).label} 登录成功${if (acct.isNotEmpty()) " $acct" else ""}")
+                refreshAuth()
+                loadModes()
+                invalidateMode(m)
+                closeLogin()
+            } else {
+                smsLogin = latest.copy(
+                    verifying = false,
+                    code = if (res.errorCode == 1203L) "" else latest.code,
+                    error = res.notice.ifEmpty { "验证码校验失败，请重试" },
+                    captchaRequired = res.captchaRequired,
+                    cooldownSec = maxOf(latest.cooldownSec, res.retrySeconds),
+                )
+            }
+        }
+    }
+
+    private fun startSmsCooldown(seconds: Int) {
+        if (seconds <= 0) return
+        smsCooldownJob?.cancel()
+        smsCooldownJob = viewModelScope.launch {
+            var remaining = seconds
+            while (remaining > 0) {
+                val cur = smsLogin ?: break
+                smsLogin = cur.copy(cooldownSec = remaining)
+                delay(1_000L)
+                remaining--
+            }
+            smsLogin = smsLogin?.copy(cooldownSec = 0)
+        }
+    }
+
     fun closeLogin() {
         loginJob?.cancel()
+        smsCooldownJob?.cancel()
         login = null
+        smsLogin = null
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGIN) intent(UiIntent.CloseModal)
     }
 
@@ -4211,6 +4354,10 @@ internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
     }
     return true
 }
+
+/** Modes supporting native mobile SMS verification login (/auth/{mode}/sms/send + verify). */
+internal fun modeSupportsSmsLogin(mode: Mode, auth: AuthModeStatus? = null): Boolean =
+    auth?.canSms == true || mode == Mode.FANQIE
 
 private const val UPDATE_STALE_MS = 2 * 60 * 1000L
 

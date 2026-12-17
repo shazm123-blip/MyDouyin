@@ -128,7 +128,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(chapter.paragraph, 1)
 
         let auth = try decode(CoreAuthStatus.self, "authStatus")
-        XCTAssertEqual(auth.modes["bili"], CoreAuthState(signedIn: true, account: "user1", canQr: true, canImport: false))
+        XCTAssertEqual(auth.modes["bili"], CoreAuthState(signedIn: true, account: "user1", canQr: true, canSms: false, canImport: false))
         XCTAssertTrue(auth.modes["live"]?.canImport ?? false)
 
         let companion = try decode(CoreCompanionStatus.self, "companionStatus")
@@ -205,6 +205,22 @@ final class CoreContractTests: XCTestCase {
         inner.percentEncodedQuery = try XCTUnwrap(query["filter"])
         let filter = Dictionary(uniqueKeysWithValues: (inner.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         XCTAssertEqual(filter, ["type": "电影", "year": "2024&up"])
+    }
+
+    func testClientSMSAuthRoundTrip() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data(#"{"success":true,"maskedMobile":"+86 138******00","retrySeconds":60,"notice":"验证码已发送"}"#.utf8))
+        let sendResp = try await client.smsSend(mode: "fanqie", mobile: "13800138000")
+        XCTAssertTrue(sendResp.success)
+        XCTAssertEqual(sendResp.retrySeconds, 60)
+        XCTAssertEqual(try XCTUnwrap(MockURLProtocol.last).request.url?.path(), "/api/v1/auth/fanqie/sms/send")
+
+        MockURLProtocol.respond(200, Data(#"{"success":true,"auth":{"signedIn":true,"account":"番茄读者","canSms":true,"canImport":true},"notice":"登录成功"}"#.utf8))
+        let verifyResp = try await client.smsVerify(mode: "fanqie", code: "123456")
+        XCTAssertTrue(verifyResp.success)
+        XCTAssertEqual(verifyResp.auth?.signedIn, true)
+        XCTAssertEqual(verifyResp.auth?.canSms, true)
+        XCTAssertEqual(try XCTUnwrap(MockURLProtocol.last).request.url?.path(), "/api/v1/auth/fanqie/sms/verify")
     }
 
     func testDetailAndSearchQueries() async throws {

@@ -55,6 +55,7 @@ func newFQTestApp(t *testing.T, srv *httptest.Server) (*app, *ui.Tester) {
 				cfg.SearchBaseURL = srv.URL
 				cfg.AppAPIOrigin = srv.URL
 				cfg.AppRegisterOrigin = srv.URL
+				cfg.PassportAPIOrigin = srv.URL
 				cfg.HTTPClient = srv.Client()
 			} else {
 				cfg.HTTPClient = &http.Client{Transport: fqOfflineRoundTripper{}}

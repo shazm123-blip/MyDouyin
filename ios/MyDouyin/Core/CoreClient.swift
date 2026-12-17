@@ -314,6 +314,14 @@ final class CoreClient: Sendable {
         try await get(["auth", mode.rawValue, "qr", "poll"], query: ["sessionId": sessionId])
     }
 
+    func smsSend(mode: CoreModeID, mobile: String) async throws -> CoreSMSSendResponse {
+        try await send("POST", ["auth", mode.rawValue, "sms", "send"], body: CoreSMSSendRequest(mobile: mobile))
+    }
+
+    func smsVerify(mode: CoreModeID, code: String) async throws -> CoreSMSVerifyResponse {
+        try await send("POST", ["auth", mode.rawValue, "sms", "verify"], body: CoreSMSVerifyRequest(code: code))
+    }
+
     /// Hands a web login's cookies to the mode.
     func importAuth(mode: CoreModeID, payload: [CoreCookie]) async throws -> CoreAuthState {
         try await send("POST", ["auth", mode.rawValue, "import"], body: payload)

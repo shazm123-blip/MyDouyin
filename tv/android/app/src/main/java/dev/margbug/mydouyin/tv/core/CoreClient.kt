@@ -232,6 +232,12 @@ class CoreClient(
     suspend fun qrPoll(mode: Mode, sessionId: String): QrPoll =
         get(v1("auth", mode.id, "qr", "poll").addQueryParameter("sessionId", sessionId))
 
+    suspend fun smsSend(mode: Mode, mobile: String): SmsSendResponse =
+        post(v1("auth", mode.id, "sms", "send"), SmsSendRequest(mobile))
+
+    suspend fun smsVerify(mode: Mode, code: String): SmsVerifyResponse =
+        post(v1("auth", mode.id, "sms", "verify"), SmsVerifyRequest(code))
+
     internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
         val url = v1("auth", mode.id, "import").build()
         return decode(AuthModeStatus.serializer(), execute("POST", url, json(cookies), authImportHttp))

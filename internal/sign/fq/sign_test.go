@@ -110,3 +110,35 @@ func TestSignPOSTGETShape(t *testing.T) {
 		t.Fatalf("x-tt-dt must be present and empty, got %q ok=%v", v, ok)
 	}
 }
+
+func TestSignFormPOSTAndEncodeForm(t *testing.T) {
+	encoded := EncodeForm([][2]string{
+		{"aid", "1967"},
+		{"mobile", "+86 13800138000"},
+	})
+	if encoded != "aid=1967&mobile=%2B86%2013800138000" {
+		t.Fatalf("EncodeForm = %q", encoded)
+	}
+	formBody := []byte(encoded)
+	ent := &entropy{
+		NowSecs:       1700000000,
+		GorgonRandom:  0x1234,
+		HeliosRandom:  1,
+		MessageRandom: 1,
+		Random:        1,
+		PackedRandom:  1,
+		EnvLaunch:     100,
+		EnvPID:        10001,
+	}
+	signed := SignFormPOST("/passport/mobile/sms_login/", [][2]string{{"aid", "1967"}}, 1700000000123, "1905892595378490", "6.1.7.32", formBody, ent)
+	if got := signed.Headers["Content-Type"]; got != "application/x-www-form-urlencoded" {
+		t.Fatalf("Content-Type = %q, want application/x-www-form-urlencoded", got)
+	}
+	wantStub := string(bytes.ToUpper([]byte(hexEncode(md5Raw(formBody)))))
+	if got := signed.Headers["x-ss-stub"]; got != wantStub {
+		t.Fatalf("x-ss-stub = %q, want %q", got, wantStub)
+	}
+	if signed.Headers["x-gorgon"] == "" || signed.Headers["x-medusa"] == "" || signed.Headers["x-helios"] == "" {
+		t.Fatalf("missing signature headers: %+v", signed.Headers)
+	}
+}

@@ -61,6 +61,13 @@
         "canQr": true,
         "canImport": false
       },
+      "fanqie": {
+        "signedIn": false,
+        "account": "",
+        "canQr": false,
+        "canSms": true,
+        "canImport": true
+      },
       "live": {
         "signedIn": false,
         "account": "",
@@ -998,6 +1005,29 @@
     "hideDouyinHot": true,
     "tapToPause": "single",
     "backgroundPlayback": true
+  },
+  "smsSendRequest": {
+    "mobile": "13800138000"
+  },
+  "smsSendResponse": {
+    "success": true,
+    "maskedMobile": "+86 138******00",
+    "retrySeconds": 60,
+    "notice": "验证码已发送，请查收短信"
+  },
+  "smsVerifyRequest": {
+    "code": "123456"
+  },
+  "smsVerifyResponse": {
+    "success": true,
+    "auth": {
+      "signedIn": true,
+      "account": "番茄读者",
+      "canQr": false,
+      "canSms": true,
+      "canImport": true
+    },
+    "notice": "登录成功"
   },
   "startCoreConfig": {
     "deviceId": "android-tv-uuid",

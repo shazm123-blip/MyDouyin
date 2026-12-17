@@ -712,9 +712,39 @@ data class ReadProgress(val bookId: String, val itemId: String, val paragraph: I
 data class AuthModeStatus(
     val signedIn: Boolean = false,
     val account: String = "",
+    val canQr: Boolean = false,
+    val canSms: Boolean = false,
+    val canImport: Boolean = false,
     val needsLogin: Boolean = false,
     /** The mode keeps several logins (`/auth/{mode}/accounts`); a QR login while signed in adds one. */
     val multiAccount: Boolean = false,
+)
+
+@Serializable
+data class SmsSendRequest(val mobile: String)
+
+@Serializable
+data class SmsSendResponse(
+    val success: Boolean = false,
+    val maskedMobile: String = "",
+    val retrySeconds: Int = 0,
+    val captchaRequired: Boolean = false,
+    val errorCode: Long = 0,
+    val notice: String = "",
+)
+
+@Serializable
+data class SmsVerifyRequest(val code: String)
+
+@Serializable
+data class SmsVerifyResponse(
+    val success: Boolean = false,
+    val auth: AuthModeStatus? = null,
+    val canRetryCode: Boolean = false,
+    val captchaRequired: Boolean = false,
+    val retrySeconds: Int = 0,
+    val errorCode: Long = 0,
+    val notice: String = "",
 )
 
 /** One login a mode keeps (`GET /auth/{mode}/accounts`). */

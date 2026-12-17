@@ -242,6 +242,14 @@ public final class CoreClient: Sendable {
         try await get(["auth", mode.rawValue, "qr", "poll"], query: ["sessionId": sessionId])
     }
 
+    public func sendSMSCode(mode: AppleMode, mobile: String) async throws -> CoreSMSSendResponse {
+        try await send("POST", ["auth", mode.rawValue, "sms", "send"], body: CoreSMSSendRequest(mobile: mobile))
+    }
+
+    public func verifySMSCode(mode: AppleMode, code: String) async throws -> CoreSMSVerifyResponse {
+        try await send("POST", ["auth", mode.rawValue, "sms", "verify"], body: CoreSMSVerifyRequest(code: code))
+    }
+
     public func importAuth(mode: AppleMode, cookieHeader: String) async throws -> CoreAuthState {
         let trimmed = cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines)
         let u = try url(["auth", mode.rawValue, "import"])

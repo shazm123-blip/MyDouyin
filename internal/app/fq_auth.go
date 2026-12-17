@@ -110,7 +110,8 @@ var fqSessionCookieNames = map[string]bool{
 type fqAuthTab uint8
 
 const (
-	fqAuthTabWeb fqAuthTab = iota
+	fqAuthTabSMS fqAuthTab = iota
+	fqAuthTabWeb
 	fqAuthTabCookie
 )
 
@@ -350,6 +351,20 @@ type fqAuthUIState struct {
 	cookieInput     string
 	cookieBox       ui.Handle
 
+	// Native mobile SMS login state
+	smsMobile          string
+	smsCode            string
+	smsMobileBox       ui.Handle
+	smsCodeBox         ui.Handle
+	smsSending         bool
+	smsVerifying       bool
+	smsCodeSent        bool
+	smsMaskedMobile    string
+	smsStatus          string
+	smsCaptchaRequired bool
+	smsCooldownUntil   time.Time
+	smsTickerCancel    context.CancelFunc
+
 	// Embedded WebView login state
 	webView   *mygo.WebView
 	webPhase  fqWebPhase
@@ -477,7 +492,9 @@ func (a *app) fqCloseAuthDialog() {
 		return
 	}
 	a.fqCloseWebLogin()
+	a.fqStopSMSTicker()
 	f.authUI.cookieInput = ""
+	f.authUI.smsCode = ""
 	f.authUI.authOpen = false
 }
 
@@ -501,6 +518,8 @@ func (f *fqApp) fqAuthInputFocused(c *ui.Context) bool {
 	}
 	au := &f.authUI
 	return c.Focused(au.cookieBox) ||
+		c.Focused(au.smsMobileBox) ||
+		c.Focused(au.smsCodeBox) ||
 		c.Focused(au.sidecarURLBox) ||
 		c.Focused(au.sidecarPathBox) ||
 		c.Focused(au.sidecarTokenBox) ||
@@ -524,18 +543,17 @@ func (a *app) fqOpenAuthDialog() {
 	au.authErr = ""
 	au.authErrDetail = ""
 	au.cookieInput = ""
+	au.smsCode = ""
+	au.smsCaptchaRequired = false
 	au.reloginExpanded = !f.authStatus.Authenticated || f.authStatus.Expired
-	if fqWebViewAvailableFn() && a.win != nil && au.reloginExpanded {
-		au.authTab = fqAuthTabWeb
-	} else {
-		au.authTab = fqAuthTabCookie
-	}
+	au.authTab = fqAuthTabSMS
 	au.authOpen = true
-	if au.authTab == fqAuthTabWeb && au.reloginExpanded {
-		a.fqOpenWebLogin()
-	} else {
-		a.fqCloseWebLogin()
+	if f.svc != nil {
+		if rem := f.svc.SMSCooldownSeconds(au.smsMobile); rem > 0 {
+			a.fqStartSMSCooldown(rem)
+		}
 	}
+	a.fqCloseWebLogin()
 }
 
 func (a *app) fqOpenSourcesDialog() {
@@ -579,6 +597,7 @@ func (a *app) fqSwitchAuthTab(tab fqAuthTab) {
 	f.authUI.authInfo = ""
 	f.authUI.authErr = ""
 	f.authUI.authErrDetail = ""
+	f.authUI.smsCaptchaRequired = false
 	if tab == fqAuthTabWeb {
 		a.fqOpenWebLogin()
 	} else {
@@ -1190,6 +1209,11 @@ func (a *app) fqLogout() {
 			return
 		}
 		au.cookieInput = ""
+		au.smsCode = ""
+		au.smsCodeSent = false
+		au.smsMaskedMobile = ""
+		au.smsStatus = ""
+		au.smsCaptchaRequired = false
 		f.reloadLocal()
 		if a.hg != nil {
 			a.hg.trackRev++
@@ -1202,6 +1226,188 @@ func (a *app) fqLogout() {
 			go func() { _ = clearFn() }()
 		}
 	})
+}
+
+// --- Native mobile SMS login ---
+
+func (a *app) fqStopSMSTicker() {
+	f := a.fq
+	if f == nil {
+		return
+	}
+	if f.authUI.smsTickerCancel != nil {
+		f.authUI.smsTickerCancel()
+		f.authUI.smsTickerCancel = nil
+	}
+}
+
+func (a *app) fqSMSCooldownRemaining() int {
+	f := a.fq
+	if f == nil {
+		return 0
+	}
+	au := &f.authUI
+	if au.smsCooldownUntil.IsZero() {
+		return 0
+	}
+	rem := time.Until(au.smsCooldownUntil)
+	if rem <= 0 {
+		au.smsCooldownUntil = time.Time{}
+		return 0
+	}
+	return int((rem + time.Second - 1) / time.Second)
+}
+
+func (a *app) fqStartSMSCooldown(secs int) {
+	f := a.fq
+	if f == nil || secs <= 0 {
+		return
+	}
+	au := &f.authUI
+	deadline := time.Now().Add(time.Duration(secs) * time.Second)
+	if deadline.After(au.smsCooldownUntil) {
+		au.smsCooldownUntil = deadline
+	}
+	a.fqStopSMSTicker()
+	ctx, cancel := context.WithCancel(context.Background())
+	au.smsTickerCancel = cancel
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !time.Now().Before(deadline) {
+					a.post(func() {
+						if a.fq == f {
+							a.fqStopSMSTicker()
+						}
+					})
+					return
+				}
+				a.post(func() {})
+			}
+		}
+	}()
+}
+
+func (a *app) fqSendSMSCode() {
+	f := a.ensureFQ()
+	if f == nil || f.svc == nil {
+		a.toast = "番茄小说服务未就绪"
+		return
+	}
+	au := &f.authUI
+	if au.authBusy || au.smsSending || au.smsVerifying {
+		return
+	}
+	au.authInfo = ""
+	au.authErr = ""
+	au.authErrDetail = ""
+	au.smsCaptchaRequired = false
+
+	rawMobile := strings.TrimSpace(au.smsMobile)
+	if _, err := fq.ParsePhoneNumber(rawMobile); err != nil {
+		au.authErr = err.Error()
+		return
+	}
+
+	au.smsSending = true
+	au.authBusy = true
+	au.authGen++
+	gen := au.authGen
+	svc := f.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		res := svc.SendSMSCode(ctx, rawMobile)
+		cancel()
+		a.post(func() {
+			if a.fq != f || au.authGen != gen {
+				return
+			}
+			au.smsSending = false
+			au.authBusy = false
+			if res.RetrySeconds > 0 {
+				a.fqStartSMSCooldown(res.RetrySeconds)
+			}
+			if res.Success {
+				au.smsCodeSent = true
+				au.smsMaskedMobile = res.MaskedMobile
+				if res.MaskedMobile != "" {
+					au.smsStatus = fmt.Sprintf("验证码已发送至 %s，请查收短信", res.MaskedMobile)
+				} else {
+					au.smsStatus = "验证码已发送，请查收短信"
+				}
+				au.authInfo = au.smsStatus
+				return
+			}
+			au.smsCaptchaRequired = res.CaptchaRequired
+			au.authErr = fqFirstNonEmpty(res.Notice, "验证码发送失败，请稍后重试")
+		})
+	}()
+}
+
+func (a *app) fqVerifySMSCode() {
+	f := a.ensureFQ()
+	if f == nil || f.svc == nil {
+		a.toast = "番茄小说服务未就绪"
+		return
+	}
+	au := &f.authUI
+	if au.authBusy || au.smsSending || au.smsVerifying {
+		return
+	}
+	au.authInfo = ""
+	au.authErr = ""
+	au.authErrDetail = ""
+	au.smsCaptchaRequired = false
+
+	code := strings.TrimSpace(au.smsCode)
+	if len(code) < 4 || len(code) > 8 {
+		au.authErr = "请输入 4~8 位数字验证码"
+		return
+	}
+
+	au.smsVerifying = true
+	au.authBusy = true
+	au.authGen++
+	gen := au.authGen
+	svc := f.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		res := svc.VerifySMSCode(ctx, code)
+		cancel()
+		a.post(func() {
+			if a.fq != f || au.authGen != gen {
+				return
+			}
+			au.smsVerifying = false
+			au.authBusy = false
+			if res.RetrySeconds > 0 {
+				a.fqStartSMSCooldown(res.RetrySeconds)
+			}
+			if res.Success {
+				a.fqStopSMSTicker()
+				au.smsCode = ""
+				au.smsCodeSent = false
+				au.smsMaskedMobile = ""
+				au.smsStatus = ""
+				au.smsCaptchaRequired = false
+				au.reloginExpanded = false
+				f.authStatus = res.Auth
+				au.authInfo = "登录态验证通过"
+				a.toast = "已登录番茄小说账号"
+				return
+			}
+			au.smsCaptchaRequired = res.CaptchaRequired
+			if res.ErrorCode == 1203 {
+				au.smsCode = ""
+			}
+			au.authErr = fqFirstNonEmpty(res.Notice, "验证码校验失败，请重试")
+		})
+	}()
 }
 
 // --- Sidecar actions ---
@@ -2125,36 +2331,36 @@ func (a *app) fqAuthDialog(c *ui.Context) {
 		}
 
 		// Login path tabs (WebView shown only when runtime reports available)
-		if webAvail {
-			ui.Row(c.Key("fq-auth-tabs")).FillWidth().Padding(3).Gap(4).Radius(10).Shrink(0).
-				Background(pal.hover).Border(1, pal.hairline).Children(func() {
-				seg := func(key, label string, tab fqAuthTab) {
-					active := au.authTab == tab
-					btn := ui.ButtonBase(c.Key(key)).Grow(1).Basis(0).Height(30).Radius(8).
-						Center().FocusRing(false).Label(tl(label))
-					if active {
-						btn.Background(pal.popover).Border(1, pal.hairline)
-					} else if btn.Hovered() {
-						btn.Background(pal.press)
-					}
-					btn.Children(func() {
-						ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(active, 600, 500)).
-							TextColor(onOff(active, pal.accent, pal.muted)).SingleLine()
-					})
-					if btn.Clicked() {
-						a.fqSwitchAuthTab(tab)
-					}
+		ui.Row(c.Key("fq-auth-tabs")).FillWidth().Padding(3).Gap(4).Radius(10).Shrink(0).
+			Background(pal.hover).Border(1, pal.hairline).Children(func() {
+			seg := func(key, label string, tab fqAuthTab) {
+				active := au.authTab == tab
+				btn := ui.ButtonBase(c.Key(key)).Grow(1).Basis(0).Height(30).Radius(8).
+					Center().FocusRing(false).Label(tl(label))
+				if active {
+					btn.Background(pal.popover).Border(1, pal.hairline)
+				} else if btn.Hovered() {
+					btn.Background(pal.press)
 				}
+				btn.Children(func() {
+					ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(active, 600, 500)).
+						TextColor(onOff(active, pal.accent, pal.muted)).SingleLine()
+				})
+				if btn.Clicked() {
+					a.fqSwitchAuthTab(tab)
+				}
+			}
+			seg("fq-auth-tab-sms", "短信登录", fqAuthTabSMS)
+			if webAvail {
 				seg("fq-auth-tab-web", "网页登录", fqAuthTabWeb)
-				seg("fq-auth-tab-cookie", "粘贴 Cookie", fqAuthTabCookie)
-			})
-		} else {
-			ui.Text(c, tl("当前环境不支持内置网页视图，请从浏览器复制 Cookie 粘贴导入")).
-				FontSize(11.5).TextColor(pal.faint)
-		}
+			}
+			seg("fq-auth-tab-cookie", "粘贴 Cookie", fqAuthTabCookie)
+		})
 
 		if showWeb {
 			a.fqAuthWebBody(c, au)
+		} else if au.authTab == fqAuthTabSMS {
+			a.fqAuthSMSBody(c, au, webAvail)
 		} else {
 			a.fqAuthCookieBody(c, au)
 		}
@@ -2162,6 +2368,72 @@ func (a *app) fqAuthDialog(c *ui.Context) {
 	if dlg.Dismissed() {
 		a.fqCloseAuthDialog()
 	}
+}
+
+func (a *app) fqAuthSMSBody(c *ui.Context, au *fqAuthUIState, webAvail bool) {
+	cooldown := a.fqSMSCooldownRemaining()
+	busy := au.authBusy || au.smsSending || au.smsVerifying
+
+	ui.Column(c.Key("fq-sms-form")).FillWidth().Gap(10).Children(func() {
+		// Phone number + send code button
+		ui.Column(c).FillWidth().Gap(5).Children(func() {
+			ui.Text(c, tl("手机号码")).FontSize(12).FontWeight(600).TextColor(pal.text)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				focused := c.Focused(au.smsMobileBox)
+				ui.Row(c.Key("fq-sms-mobile-box")).Grow(1).MinWidth(0).Height(36).PaddingX(11).Radius(9).AlignItems(ui.Center).
+					Background(onOff(focused, pal.searchFocus, pal.searchTint)).
+					Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
+					ui.TextInputBase(c.Key("fq-sms-mobile-input"), &au.smsMobile).Bind(&au.smsMobileBox).
+						Grow(1).MinWidth(0).FontSize(12.5).
+						Placeholder(tl("输入 11 位手机号（境外号如 +886 0912345678）")).
+						Label(tl("手机号码"))
+				})
+				sendLabel := "获取验证码"
+				if au.smsSending {
+					sendLabel = "发送中…"
+				} else if cooldown > 0 {
+					sendLabel = fmt.Sprintf("%d 秒后重发", cooldown)
+				} else if au.smsCodeSent {
+					sendLabel = "重新发送"
+				}
+				sendDisabled := busy || cooldown > 0 || strings.TrimSpace(au.smsMobile) == ""
+				if ui.Button(c.Key("fq-sms-send"), tl(sendLabel)).Disabled(sendDisabled).Clicked() {
+					a.fqSendSMSCode()
+				}
+			})
+		})
+
+		// Verification code input
+		fqModalTextField(c, "fq-sms-code-input", &au.smsCode, &au.smsCodeBox,
+			"短信验证码", "输入 4~8 位数字验证码", false)
+
+		if au.smsStatus != "" {
+			ui.Text(c, tl(au.smsStatus)).FontSize(11.5).TextColor(pal.muted)
+		} else {
+			ui.Text(c, tl("通过番茄小说官方手机号验证码登录，凭证仅保存在本机系统钥匙串")).
+				FontSize(11.5).TextColor(pal.faint)
+		}
+
+		if au.smsCaptchaRequired && webAvail {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl("若触发安全滑块验证，可切到网页登录完成验证")).
+					FontSize(11.5).TextColor(fqWarnColor).Grow(1).Shrink(1).MinWidth(0)
+				if ui.Button(c.Key("fq-sms-switch-web"), tl("切换网页登录")).Clicked() {
+					a.fqSwitchAuthTab(fqAuthTabWeb)
+				}
+			})
+		}
+
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c.Key("fq-sms-cancel"), tl("取消")).Clicked() {
+				a.fqCloseAuthDialog()
+			}
+			verifyDisabled := busy || strings.TrimSpace(au.smsCode) == ""
+			if fqPrimaryBtn(c, "fq-sms-verify", onOff(au.smsVerifying, "登录中…", "验证并登录"), verifyDisabled) {
+				a.fqVerifySMSCode()
+			}
+		})
+	})
 }
 
 func (a *app) fqAuthWebBody(c *ui.Context, au *fqAuthUIState) {
