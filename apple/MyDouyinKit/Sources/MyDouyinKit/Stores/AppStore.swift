@@ -65,8 +65,14 @@ public final class AppStore {
 
     // Active full-screen presentations
     public var activeVideoSession: CorePlaySession?
-    private var videoRequestID = UUID()
+    private var playbackRequestID = UUID()
+
+    private func invalidatePlaybackRequests() {
+        playbackRequestID = UUID()
+        audioEngine.cancelPendingLoad()
+    }
     private var automaticVideoQuality = false
+    private var recoveryAttempts: Set<String> = []
     public var activeReaderCard: CoreMediaCard?
     public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
@@ -79,7 +85,8 @@ public final class AppStore {
     private var toastTask: Task<Void, Never>?
     private var pendingDeepLinkURL: URL?
     private var pendingHandoffPayload: HandoffPayload?
-    private var hasDirtySyncState: Bool = false
+    private var accountRevision: UUID?
+    private var uploadingAccounts = false
     private var lastWebDAVUploadAt: Date = .distantPast
     private var feedLRUOrder: [String] = []
 
@@ -157,6 +164,7 @@ public final class AppStore {
     }
 
     public func shutdown() async {
+        invalidatePlaybackRequests()
         eventTask?.cancel()
         eventTask = nil
         await reportVideoProgress(flush: true, closeSession: true)
@@ -164,7 +172,7 @@ public final class AppStore {
         videoEngine.teardown()
         audioEngine.stop()
         ttsEngine.stop()
-        await silentWebDAVUploadIfConfigured(force: hasDirtySyncState)
+        await silentWebDAVUploadIfConfigured(force: true)
         client = nil
         await CoreRuntime.shared.stop()
     }
@@ -261,7 +269,7 @@ public final class AppStore {
     public func removeHistoryItem(_ card: CoreMediaCard) async {
         guard let client else { return }
         try? await client.deleteHistory(source: card.source, id: card.id)
-        hasDirtySyncState = true
+        UserDefaults.standard.removeObject(forKey: OfflineProgress.key(card.source, card.id))
         history.removeAll { $0.source == card.source && $0.id == card.id }
     }
 
@@ -390,6 +398,7 @@ public final class AppStore {
     // MARK: - Fanqie TTS chapter continuation (survives reader dismissal)
 
     public func startFanqieTTS(bookID: String, chapter: CoreReadChapter, fromParagraph: Int = 0) {
+        invalidatePlaybackRequests()
         let resolvedBookID = chapter.bookId.isEmpty ? bookID : chapter.bookId
         activeTTSBookID = resolvedBookID
         activeTTSChapter = chapter
@@ -477,18 +486,14 @@ public final class AppStore {
         guard let mode = card.appleMode else { return }
         switch mode {
         case .fanqie:
-            await reportVideoProgress(flush: true, closeSession: true)
-            videoEngine.teardown()
-            activeVideoSession = nil
+            detachVideo()
             activeReaderInitialItemID = episodeId
             activeReaderCard = card
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .read, source: mode.rawValue, id: card.id, title: card.title
             ))
         case .ximalaya:
-            await reportVideoProgress(flush: true, closeSession: true)
-            videoEngine.teardown()
-            activeVideoSession = nil
+            detachVideo()
             ttsEngine.stop()
             await playXimalaya(card: card, episodeIndex: episodeIndex, episodeId: episodeId)
         case .bili, .youtube, .hongguo:
@@ -510,8 +515,10 @@ public final class AppStore {
         recovering: Bool = false
     ) async {
         guard let client else { return }
-        let requestID = UUID()
-        videoRequestID = requestID
+        invalidatePlaybackRequests()
+        let requestID = playbackRequestID
+        automaticVideoQuality = false
+        if !recovering { recoveryAttempts.removeAll() }
         let previousSession = videoEngine.session
         let previousPos = Int(videoEngine.currentTimeSec)
         let previousDur = Int(videoEngine.durationSec)
@@ -520,11 +527,12 @@ public final class AppStore {
 
         // Check offline completed download first for zero-network playback.
         if quality.isEmpty, audioTrack.isEmpty, let completed = downloads.first(where: {
-            $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
+            $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed &&
+            (episodeId.isEmpty || $0.episodeId.isEmpty || $0.episodeId == episodeId)
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
             await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
-            guard requestID == videoRequestID, !Task.isCancelled else { return }
-            let offlineSession = CorePlaySession(
+            guard requestID == playbackRequestID, !Task.isCancelled else { return }
+            var offlineSession = CorePlaySession(
                 sessionId: "offline-\(completed.jobId)",
                 source: card.source,
                 id: card.id,
@@ -535,6 +543,12 @@ public final class AppStore {
                 streamUrl: offlineURL.absoluteString,
                 streamType: completed.streamType
             )
+            offlineSession.currentEpisodeIndex = episodeIndex
+            var episode = CoreEpisode(index: episodeIndex, id: completed.episodeId)
+            episode.ref = Int64(completed.episodeId) ?? 0
+            offlineSession.episodes = [episode]
+            let historyCard = history.first { $0.source == card.source && $0.id == card.id }
+            offlineSession.resumePositionSec = OfflineProgress.start(for: offlineSession, history: historyCard)
             activeVideoSession = offlineSession
             await videoEngine.load(
                 session: offlineSession,
@@ -560,7 +574,7 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
-            guard requestID == videoRequestID, !Task.isCancelled else {
+            guard requestID == playbackRequestID, !Task.isCancelled else {
                 try? await client.closePlay(sessionId: session.sessionId)
                 return
             }
@@ -583,6 +597,7 @@ public final class AppStore {
                 preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
                 overrideStartAtSec: resumeAtSec
             )
+            guard requestID == playbackRequestID else { return }
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .watch,
                 source: session.source,
@@ -592,6 +607,12 @@ public final class AppStore {
                 positionSec: resumeAtSec ?? session.resumePositionSec
             ))
         } catch {
+            guard requestID == playbackRequestID, !Task.isCancelled else { return }
+
+            // The lower rendition can fail before a new AVPlayerItem even exists.
+            if recovering, let previousSession, previousSession.sessionId == activeVideoSession?.sessionId,
+               videoEngine.useYouTubePlayer(sessionID: previousSession.sessionId) { return }
+
             showToast(error.localizedDescription)
         }
     }
@@ -616,19 +637,34 @@ public final class AppStore {
     }
 
     /// Only automatic playback steps down. Never silently override a manual choice.
-    public func recoverWebMIfNeeded(_ session: CorePlaySession) async {
+    public func recoverYouTubeIfNeeded(_ session: CorePlaySession) async {
         guard automaticVideoQuality, session.sessionId == activeVideoSession?.sessionId,
-              session.streamType == "webm-vp9", videoEngine.errorMessage != nil,
-              let index = session.qualities.firstIndex(where: \.active),
-              session.qualities.indices.contains(index + 1) else { return }
+              session.source == "youtube", !session.isLive, videoEngine.errorMessage != nil else { return }
         automaticVideoQuality = false
-        await playVideo(card: session.asCard, quality: session.qualities[index + 1].id,
+        guard recoveryAttempts.count < (session.streamType == "webm-vp9" ? 3 : 1),
+              let quality = session.lowerYouTubeQuality(excluding: recoveryAttempts) else {
+            videoEngine.useYouTubePlayer(sessionID: session.sessionId)
+            return
+        }
+        recoveryAttempts.insert(quality)
+        await playVideo(card: session.asCard, episodeIndex: session.currentEpisodeIndex, quality: quality,
                         audioTrack: session.audioTracks.first(where: \.active)?.id ?? "",
                         resumeAtSec: Int(videoEngine.currentTimeSec), recovering: true)
     }
 
+    private func detachVideo() {
+        invalidatePlaybackRequests()
+        let old = videoEngine.session
+        let position = Int(videoEngine.currentTimeSec)
+        let duration = Int(videoEngine.durationSec)
+        videoEngine.teardown()
+        activeVideoSession = nil
+        HandoffCoordinator.shared.clear()
+        Task { await flushAndCloseSession(old, pos: position, dur: duration, closeSession: true) }
+    }
+
     public func closeVideoPlayer() async {
-        videoRequestID = UUID()
+        invalidatePlaybackRequests()
         let session = videoEngine.session
         let pos = Int(videoEngine.currentTimeSec)
         let dur = Int(videoEngine.durationSec)
@@ -642,6 +678,8 @@ public final class AppStore {
 
     public func playXimalaya(card: CoreMediaCard, episodeIndex: Int = 0, episodeId: String = "") async {
         guard let client else { return }
+        invalidatePlaybackRequests()
+        let requestID = playbackRequestID
         let previousSession = audioEngine.session
         let previousPos = Int(audioEngine.currentTimeSec)
         let previousDur = Int(audioEngine.durationSec)
@@ -654,6 +692,10 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
+            guard requestID == playbackRequestID, !Task.isCancelled else {
+                try? await client.closePlay(sessionId: session.sessionId)
+                return
+            }
             if previousSession?.sessionId != session.sessionId {
                 Task { [weak self] in
                     await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
@@ -661,6 +703,7 @@ public final class AppStore {
             }
             let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
             await audioEngine.load(session: session, client: client, albumRule: rule)
+            guard requestID == playbackRequestID else { return }
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .listen,
                 source: AppleMode.ximalaya.rawValue,
@@ -670,7 +713,7 @@ public final class AppStore {
                 positionSec: session.resumePositionSec
             ))
         } catch {
-            showToast(error.localizedDescription)
+            if requestID == playbackRequestID && !Task.isCancelled { showToast(error.localizedDescription) }
         }
     }
 
@@ -685,6 +728,7 @@ public final class AppStore {
     }
 
     public func closeAudioPlayer() {
+        invalidatePlaybackRequests()
         // stop() clears the session and time. Capture both before dismissing the bar.
         guard let session = audioEngine.session else { return }
         let position = Int(audioEngine.currentTimeSec)
@@ -713,10 +757,15 @@ public final class AppStore {
         closeSession: Bool,
         flush: Bool = true
     ) async {
-        guard let client, let session, !session.sessionId.isEmpty, !session.sessionId.hasPrefix("offline-") else { return }
+        guard let client, let session, !session.sessionId.isEmpty else { return }
+        let offline = session.sessionId.hasPrefix("offline-")
+        if offline {
+            guard pos > 0 else { return }
+            OfflineProgress.save(session, position: pos, duration: dur)
+        }
         let currentEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
             ?? (session.episodes.indices.contains(session.currentEpisodeIndex) ? session.episodes[session.currentEpisodeIndex] : nil)
-        let report = CoreProgressReport(
+        var report = CoreProgressReport(
             sessionId: session.sessionId,
             source: session.source,
             id: session.id,
@@ -725,13 +774,13 @@ public final class AppStore {
             ref: currentEp?.ref ?? 0,
             positionSec: max(0, pos),
             durationSec: max(0, dur),
-            finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
+            finished: CorePlaySession.didFinish(source: session.source, position: pos, duration: dur),
             flush: flush,
             card: session.asCard
         )
+        if offline { report.localOnly = true }
         try? await client.reportProgress(report)
-        hasDirtySyncState = true
-        if closeSession {
+        if closeSession && !offline {
             try? await client.closePlay(sessionId: session.sessionId)
         }
     }
@@ -745,9 +794,7 @@ public final class AppStore {
 
     /// Jumps directly from a Hongguo drama to its associated Fanqie original novel in the native reader.
     public func openFanqieOriginalNovel(bookId: String, title: String) {
-        Task { await reportVideoProgress(flush: true, closeSession: true) }
-        videoEngine.teardown()
-        activeVideoSession = nil
+        detachVideo()
         activeReaderInitialItemID = ""
         activeReaderCard = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: bookId, title: title)
     }
@@ -797,27 +844,31 @@ public final class AppStore {
         guard !slice.isEmpty else { return }
         showToast("开始缓存 \(slice.count) 章到本地…")
         var cachedCount = 0
-        var savedAny = false
+        var added = 0
         var lastTitle = book.title
         var lastTotal = chapters.count
         for ep in slice {
+            if Task.isCancelled { break }
             if let existing = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: ep.id), !existing.paragraphs.isEmpty {
                 cachedCount += 1
                 continue
             }
             if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
-                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true)
+                guard await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true) else { continue }
                 if !ch.bookTitle.isEmpty { lastTitle = ch.bookTitle }
                 lastTotal = max(lastTotal, ch.total)
-                savedAny = true
+                added += 1
                 cachedCount += 1
             }
         }
-        if savedAny {
-            await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
+        var indexed = true
+        if cachedCount > 0 {
+            indexed = await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
         }
         offlineBooks = await OfflineBookCache.shared.listBooks()
-        showToast("已离线缓存《\(book.title)》\(cachedCount) 章")
+        guard !Task.isCancelled else { return }
+        guard indexed else { showToast("章节已保存，索引写入失败，请检查存储空间"); return }
+        showToast("《\(book.title)》新增 \(added) 章，已有 \(cachedCount - added) 章，失败 \(slice.count - cachedCount) 章")
     }
 
     // MARK: - WebDAV Sync & Auth
@@ -836,7 +887,10 @@ public final class AppStore {
         guard let client else { return }
         do {
             if upload {
+                let revision = accountRevision
                 let res = try await client.uploadWebDAV()
+                if accountRevision == revision { accountRevision = nil }
+                lastWebDAVUploadAt = Date()
                 lastSyncNotice = "已加密上传 \(res.logins) 份登录与同步数据"
             } else {
                 let res = try await client.restoreWebDAV()
@@ -861,11 +915,12 @@ public final class AppStore {
 
     private func silentWebDAVUploadIfConfigured(force: Bool = false) async {
         guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
-        if !force {
-            guard hasDirtySyncState, Date().timeIntervalSince(lastWebDAVUploadAt) >= 300 else { return }
-        }
+        guard let revision = accountRevision, !uploadingAccounts,
+              force || Date().timeIntervalSince(lastWebDAVUploadAt) >= 300 else { return }
+        uploadingAccounts = true
+        defer { uploadingAccounts = false }
         if (try? await client.uploadWebDAV()) != nil {
-            hasDirtySyncState = false
+            if accountRevision == revision { accountRevision = nil }
             lastWebDAVUploadAt = Date()
         }
     }
@@ -1007,6 +1062,7 @@ public final class AppStore {
                 upsertDownload(item)
             }
         case CoreEvent.authUpdated:
+            accountRevision = UUID()
             await refreshAuthAndSettings()
         case CoreEvent.toast:
             if let msg = event.payload["message"]?.stringValue, !msg.isEmpty {

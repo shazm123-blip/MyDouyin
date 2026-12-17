@@ -117,6 +117,18 @@ sealed interface Effect {
 data class Transition(val state: RemoteState, val effects: List<Effect> = emptyList(), val consumed: Boolean = true)
 
 object RemoteMachine {
+    fun cancelHeldKeys(state: RemoteState): Transition = when {
+        state is RemoteState.LongPlayer && state.phase == LongPhase.Boost2x ->
+            Transition(state.copy(phase = LongPhase.Playing, pendingOk = false), listOf(Effect.Boost(false)))
+        state is RemoteState.LongPlayer && state.phase is LongPhase.SeekPreview ->
+            Transition(state.copy(phase = LongPhase.Playing, pendingOk = false))
+        state is RemoteState.ShortFeed && state.phase == ShortPhase.SPEED_2X ->
+            Transition(state.copy(phase = ShortPhase.FEED_PLAYING), listOf(Effect.Boost(false)))
+        state is RemoteState.LongPlayer -> Transition(state.copy(pendingOk = false))
+        state is RemoteState.Reader -> Transition(state.copy(pendingOk = false))
+        else -> Transition(state)
+    }
+
     const val SEEK_STEP_SEC = 10
     const val SKIP_STEP_SEC = 30
 
@@ -312,7 +324,7 @@ object RemoteMachine {
                         }
                     RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
                     RemoteKey.OK -> Transition(state) // handled above
-                    RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
                     RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
                     RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                     RemoteKey.FAST_FORWARD -> Transition(state, if (state.live) emptyList() else listOf(Effect.SeekBy(SKIP_STEP_SEC)))

@@ -312,6 +312,12 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		YTCfgRaw:    `{"page":1}`,
 	}
 	solved, po, err := m.sign.prepare(ctx, ws)
+	if testingAppleCore {
+		if err == nil || !strings.Contains(err.Error(), "未启用内置 WebView") {
+			t.Fatalf("unexpected bridge result: %v", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

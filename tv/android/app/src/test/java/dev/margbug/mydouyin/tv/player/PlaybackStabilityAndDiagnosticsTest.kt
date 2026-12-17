@@ -117,12 +117,12 @@ class PlaybackStabilityAndDiagnosticsTest {
                 val douyinLadder = req.source == Mode.DOUYIN && req.id.startsWith("dy-")
                 val active = req.quality.ifEmpty { if (douyinLadder) "智能" else "80" }
                 val qualities = when {
-                    req.source == Mode.BILI ->
+                    req.source == Mode.BILI || req.source == Mode.YOUTUBE ->
                         listOf("80" to "高清 1080P", "64" to "高清 720P", "32" to "清晰 480P").map { (id, label) -> QualityOption(id, label, id == active) }
                     douyinLadder -> listOf("智能", "1080P", "720P", "540P").map { QualityOption(it, it, it == active) }
                     else -> emptyList()
                 }
-                val sid = if (req.source == Mode.BILI || douyinLadder) "sid-${req.id}-$active" else "sid-${req.id}"
+                val sid = if (req.source == Mode.BILI || req.source == Mode.YOUTUBE || douyinLadder) "sid-${req.id}-$active" else "sid-${req.id}"
                 val session = PlaySession(sid, req.source, req.id, streamUrl = server.url("/video").toString(), qualities = qualities)
                 return MockResponse().setBody(CoreJson.encodeToString(session))
             }
@@ -243,6 +243,22 @@ class PlaybackStabilityAndDiagnosticsTest {
         val report = pb.diagnostics.report(RuntimeEnvironment.getApplication())
         assertEquals(1, report.lines().count { "codec_recovery" in it })
         assertTrue(report.contains("codec_recovery ERROR_CODE_DECODING_FAILED @31234ms"))
+    }
+
+    @Test fun youtubeHttpFailureBeforeFirstFrameOnlyStepsDownOnce() {
+        vm.play(PlayRequest(Mode.YOUTUBE, "yt"), live = false)
+        waitFor { vm.playback.session?.sessionId == "sid-yt-80" }
+        val failure = PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertTrue(vm.onVodStreamError(failure))
+        waitFor { vm.playback.session?.sessionId == "sid-yt-64" }
+        assertFalse(vm.onVodStreamError(failure))
+        assertEquals(listOf("", "64"), requestedQualities.toList())
+
+        vm.play(PlayRequest(Mode.YOUTUBE, "manual", quality = "80"), live = false)
+        waitFor { vm.playback.session?.id == "manual" }
+        assertTrue(vm.onVodStreamError(failure))
+        waitFor { requestedQualities.size == 4 }
+        assertEquals("80", requestedQualities.last())
     }
 
     @Test fun decoderFailureAfterRebuildStepsDownAndKeepsTheQualityForTheSource() {

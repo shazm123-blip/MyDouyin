@@ -5,6 +5,68 @@ import Testing
 
 @Suite("MyDouyinKit Core & Engine Tests")
 struct MyDouyinKitTests {
+    @Test func automaticYouTubeFallback() {
+        var session = CorePlaySession(source: "youtube", id: "sample")
+        session.qualities = ["2160", "1440", "1080", "720"].map { height in
+            var quality = CoreQuality()
+            quality.id = height
+            quality.active = height == "2160"
+            return quality
+        }
+        #expect(session.lowerYouTubeQuality(excluding: []) == "1080")
+        #expect(session.lowerYouTubeQuality(excluding: ["1080"]) == "720")
+        session.qualities[0].active = false
+        session.qualities[3].active = true
+        #expect(session.lowerYouTubeQuality(excluding: []) == nil)
+    }
+
+    @Test @MainActor func youtubeOfficialResume() async throws {
+        let engine = VideoPlaybackEngine()
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+        let session = CorePlaySession(sessionId: "current", source: "youtube", id: "0SXVsOH_HLw",
+                                      streamUrl: "http://127.0.0.1:1/")
+        await engine.load(session: session, client: client, defaultSpeed: 1, preferBilingualSubtitles: false)
+        engine.seek(to: 56)
+        #expect(!engine.useYouTubePlayer(sessionID: "previous"))
+        #expect(engine.useYouTubePlayer(sessionID: "current"))
+        #expect(engine.player.currentItem == nil)
+        var reports = 0
+        engine.onPeriodicProgress = { reports += 1 }
+        engine.youtubePlayerUpdate(sessionID: "current", state: 3, seconds: 0, duration: 824)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 0, duration: 824)
+        #expect(engine.currentTimeSec == 56)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 68, duration: 824)
+        engine.youtubePlayerUpdate(sessionID: "previous", state: 2, seconds: 15, duration: 824)
+        #expect(engine.isPlaying && engine.currentTimeSec == 68)
+        engine.youtubePlayerUpdate(sessionID: "current", state: 2, seconds: 69, duration: 824)
+        #expect(!engine.isPlaying && engine.currentTimeSec == 69 && reports == 1)
+        engine.teardown()
+        engine.youtubePlayerUpdate(sessionID: "current", state: 1, seconds: 70, duration: 824)
+        #expect(!engine.usingYouTubePlayer && !engine.isPlaying && engine.currentTimeSec == 0)
+    }
+
+    @Test func offlinePartsAndDramaTail() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var session = CorePlaySession(source: "bili", id: "sample")
+        session.currentEpisodeIndex = 1
+        OfflineProgress.save(session, position: 43, duration: 100, defaults: defaults)
+        #expect(OfflineProgress.start(for: session, history: nil, defaults: defaults) == 43)
+        var history = session.asCard
+        history.episode = 2
+        history.progressSec = 10
+        history.watchedAt = "2020-01-01T00:00:00Z"
+        #expect(OfflineProgress.start(for: session, history: history, defaults: defaults) == 43)
+        history.watchedAt = "2099-01-01T00:00:00.123Z"
+        #expect(OfflineProgress.start(for: session, history: history, defaults: defaults) == 10)
+        session.currentEpisodeIndex = 0
+        #expect(OfflineProgress.start(for: session, history: nil, defaults: defaults) == 0)
+        #expect(!CorePlaySession.didFinish(source: "hongguo", position: 138, duration: 150))
+        #expect(!CorePlaySession.didFinish(source: "hongguo", position: 144, duration: 150))
+        #expect(CorePlaySession.didFinish(source: "hongguo", position: 145, duration: 150))
+    }
+
     @Test("Apple profile strictly contains 5 native modes with 0 WebView and 0 plugins")
     func appleProfileConstraints() throws {
         #expect(AppleMode.allCases == [.bili, .youtube, .hongguo, .fanqie, .ximalaya])
@@ -100,7 +162,7 @@ struct MyDouyinKitTests {
     }
 
     @Test("OfflineBookCache stores and lists offline Fanqie chapters")
-    func offlineBookCacheRoundtrip() async {
+    func offlineBookCacheRoundtrip() async throws {
         let tmpDir = FileManager.default.temporaryDirectory.appending(path: "MyDouyinKitTest-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
@@ -114,7 +176,11 @@ struct MyDouyinKitTests {
             total: 100,
             paragraphs: ["第一段", "第二段"]
         )
-        await cache.saveChapter(ch, author: "忘语", cover: "")
+        let blocked = tmpDir.appending(path: "blocked")
+        try Data().write(to: blocked)
+        let unwritable = OfflineBookCache(rootDir: blocked)
+        #expect(await unwritable.saveChapter(ch) == false)
+        #expect(await cache.saveChapter(ch, author: "忘语", cover: "", deferMeta: true))
         let restored = await cache.chapter(bookId: "b-1", itemId: "c-1")
         #expect(restored?.paragraphs == ["第一段", "第二段"])
 
@@ -122,6 +188,11 @@ struct MyDouyinKitTests {
         #expect(books.count == 1)
         #expect(books[0].cachedChapterCount == 1)
         #expect(books[0].bookTitle == "凡人修仙传")
+        var second = ch
+        second.itemId = "c-2"
+        #expect(await cache.saveChapter(second, deferMeta: true))
+        let reopened = OfflineBookCache(rootDir: tmpDir)
+        #expect(await reopened.listBooks().first?.cachedChapterCount == 2)
     }
 
     @Test("HandoffCoordinator round-trips watch/read/listen NSUserActivity")

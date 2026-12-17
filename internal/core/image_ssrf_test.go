@@ -195,7 +195,9 @@ func TestImageRedirectsAreCheckedPerHop(t *testing.T) {
 func TestTVBoxCoversReachLANButNotMetadata(t *testing.T) {
 	c := startCore(t, Config{})
 	srv, hits := countingCDN(t, nil)
-	if code, body := imageStatus(t, c, ModeTVBox, srv.URL+"/openlist-thumb.png"); code != http.StatusOK || hits.Load() != 1 {
+	if testingAppleCore {
+		wantImageBlocked(t, c, ModeTVBox, srv.URL+"/openlist-thumb.png")
+	} else if code, body := imageStatus(t, c, ModeTVBox, srv.URL+"/openlist-thumb.png"); code != http.StatusOK || hits.Load() != 1 {
 		t.Fatalf("LAN TVBox cover: %d %s, hits=%d", code, body, hits.Load())
 	}
 	for _, target := range []string{"http://169.254.169.254/latest/meta-data/", "http://[fd00:ec2::254]/", "http://0.0.0.0/"} {

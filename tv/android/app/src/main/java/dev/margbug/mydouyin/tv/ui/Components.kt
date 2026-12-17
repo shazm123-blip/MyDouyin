@@ -44,6 +44,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -198,6 +199,7 @@ fun TvSurface(
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier
+            .zIndex(if (focused) 1f else 0f)
             .focusRequester(focus)
             .onFocusChanged {
                 focused = it.hasFocus
@@ -513,7 +515,8 @@ fun MediaCardView(
         }
         return
     }
-    Column(if (width != null) modifier.width(width) else modifier.fillMaxWidth()) {
+    val cardModifier = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
+    Column(cardModifier.zIndex(if (focused) 1f else 0f)) {
         TvSurface(
             onClick = onClick,
             onLongClick = onLongClick,

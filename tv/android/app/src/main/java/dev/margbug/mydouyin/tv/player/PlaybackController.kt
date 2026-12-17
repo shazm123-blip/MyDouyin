@@ -202,7 +202,14 @@ class PlaybackController(
     private var lastBehindLiveWindowAtMs = Long.MIN_VALUE
     private var forcePcmFallback = false
 
+    var positionRevision by mutableLongStateOf(0L)
+        private set
+
     private val listener = object : Player.Listener {
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            positionRevision++
+        }
+
         override fun onIsPlayingChanged(playing: Boolean) {
             if (!switching) isPlaying = playing
         }

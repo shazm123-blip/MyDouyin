@@ -115,6 +115,9 @@ func TestHEIFCoverNegotiation(t *testing.T) {
 		{"direct supported", direct, "IMAGE/HEIF", "image/heic"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if testingAppleCore {
+				tc.want = "image/heic"
+			} // ImageIO decodes original bytes.
 			resp, body := coverBytes(t, c, tc.url, tc.accept)
 			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != tc.want {
 				t.Fatalf("cover: %d %q, want %q", resp.StatusCode, resp.Header.Get("Content-Type"), tc.want)

@@ -414,10 +414,11 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     if (!settings.subtitlesEnabled) return
     var lines by remember { mutableStateOf(emptyList<String>()) }
     val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
-    LaunchedEffect(cues, settings.subtitlesBilingual) {
+    LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs) {
         while (true) {
             lines = cues.linesAt((pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L), settings.subtitlesBilingual)
-            delay(if (pb.isPlaying) 150L else 500L)
+            if (!pb.isPlaying) break
+            delay(150L)
         }
     }
     if (lines.isEmpty()) return
@@ -678,25 +679,18 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
 }
 
 @Composable
-private fun rememberPlaybackPosition(pb: PlaybackController, sessionId: String): Long {
-    var pos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(sessionId) {
-        while (true) {
-            pos = pb.positionMs()
-            delay(250)
-        }
-    }
-    return pos
-}
+private fun rememberPlaybackPosition(pb: PlaybackController, sessionId: String): Long =
+    rememberPlaybackProgress(pb, sessionId).positionMs
 
 private data class PlaybackProgress(val positionMs: Long, val durationMs: Long)
 
 @Composable
 private fun rememberPlaybackProgress(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): PlaybackProgress {
     var progress by remember(sessionId) { mutableStateOf(PlaybackProgress(pb.positionMs(), pb.durationMs())) }
-    LaunchedEffect(sessionId, seekRevision) {
+    LaunchedEffect(sessionId, seekRevision, pb.isPlaying, pb.positionRevision) {
         while (true) {
             progress = PlaybackProgress(pb.positionMs(), pb.durationMs())
+            if (!pb.isPlaying) break
             delay(250)
         }
     }

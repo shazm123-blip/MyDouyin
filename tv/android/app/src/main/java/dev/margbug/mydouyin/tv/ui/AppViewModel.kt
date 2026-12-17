@@ -1002,10 +1002,9 @@ class AppViewModel internal constructor(
     }
 
     fun onAppBackgrounded() {
-        if (!playback.inPictureInPicture) {
-            playback.suspend()
-            bridge?.releaseSpiderNow()
-        }
+        val keepAlive = playback.shouldKeepAliveOnSuspend()
+        playback.suspend()
+        if (!keepAlive) bridge?.releaseSpiderNow()
         silentWebDavPush()
     }
 
@@ -1048,6 +1047,7 @@ class AppViewModel internal constructor(
         onFirstFrame = ::onPlayerFirstFrame,
         cinemaPrefs = { cinemaPrefs },
     )
+    private var youtubeRecoveryAttempted = false
     private var vodRecoveredSessionId: String? = null
     private var deferredPostFrameJob: Job? = null
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
@@ -1222,6 +1222,11 @@ class AppViewModel internal constructor(
     }
 
     /** Feeds one key into the state machine; false hands it to Compose focus. */
+    fun cancelHeldKeys() {
+        val transition = RemoteMachine.cancelHeldKeys(remote)
+        if (transition.state != remote) apply(transition)
+    }
+
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (sleepTimer.state.isExpired) {
@@ -2170,6 +2175,7 @@ class AppViewModel internal constructor(
 
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null) {
+        youtubeRecoveryAttempted = false
         audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
         resolve(if (live) request else request.withDecodableQuality(), startAtSec)
@@ -2248,7 +2254,13 @@ class AppViewModel internal constructor(
             s.routes.getOrNull(if (activeRouteIdx >= 0) (activeRouteIdx + 1) % s.routes.size else 1)
                 ?.takeIf { it.id != r.routeId }
         } else null
-        val nextQuality = if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
+        // A fresh session ID must not restart recovery indefinitely. A rejected
+        // resume range can fail before ExoPlayer renders its first frame.
+        val youtube = s.source == Mode.YOUTUBE
+        if (youtube && youtubeRecoveryAttempted && !manualRetry) return false
+        val nextQuality = if (youtube && !manualRetry && r.quality.isEmpty()) {
+            lowerResolutionQuality(s.qualities)
+        } else if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
             val activeQ = s.qualities.indexOfFirst { it.active }
             s.qualities.getOrNull(if (activeQ >= 0) (activeQ + 1) % s.qualities.size else 1)
                 ?.takeIf { it.id != r.quality }
@@ -2262,12 +2274,13 @@ class AppViewModel internal constructor(
                 showToast("当前线路异常，已自动切换至 ${nextRoute.name}")
                 r.copy(routeId = nextRoute.id, quality = "")
             }
-            manualRetry || playback.renderedFirstFrame -> {
+            manualRetry || youtube || playback.renderedFirstFrame -> {
                 showToast("视频流中断，正在重新获取地址…")
                 r
             }
             else -> return false
         }
+        if (youtube) youtubeRecoveryAttempted = true
         vodRecoveredSessionId = sessionKey
         playback.prepareSwitch(playOrigin)
         resolve(retryReq, startAtSec = resumeSec)
@@ -2330,6 +2343,7 @@ class AppViewModel internal constructor(
     }
 
     fun switchQuality(id: String) {
+        youtubeRecoveryAttempted = false
         val r = playback.request ?: return
         val isLive = playback.session?.isLive == true
         if (isLive) {

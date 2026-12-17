@@ -178,40 +178,6 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
 }
 
 @Composable
-private fun ModeCapsule(
-    vm: AppViewModel,
-    expanded: Boolean,
-    afterPointerClick: () -> Unit,
-    onModeSwitched: () -> Unit,
-) {
-    val info = vm.modeInfo()
-    RailItem(
-        icon = TvIcons.ViewModule,
-        label = "${info.name} · 切换模式",
-        expanded = expanded,
-        dot = LocalAccent.current,
-        onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
-    ) { vm.intent(UiIntent.OpenModePicker) }
-    val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
-    ModeGroup.of(vm.mode, vm.modes).siblingsOf(vm.mode, vm.hiddenModes, vm.modes).forEach { sibling ->
-        val siblingInfo = vm.modeInfo(sibling)
-        RailItem(
-            icon = null,
-            modeForIcon = sibling,
-            modeInfoForIcon = siblingInfo,
-            apiBaseUrl = apiBaseUrl,
-            label = "切换到 ${siblingInfo.label}",
-            expanded = expanded,
-            onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
-            afterPointerClick = afterPointerClick,
-        ) {
-            vm.chooseMode(sibling)
-            onModeSwitched()
-        }
-    }
-}
-
-@Composable
 private fun RailItem(
     icon: ImageVector?,
     label: String,

@@ -121,7 +121,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.tv:tv-material:$tvMaterial")
-    implementation("androidx.tvprovider:tvprovider:1.1.0")
     implementation("androidx.activity:activity-compose:$activity")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycle")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycle")

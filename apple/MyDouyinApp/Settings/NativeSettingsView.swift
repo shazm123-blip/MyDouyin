@@ -16,6 +16,9 @@ public struct NativeSettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    #if os(macOS)
+    @AppStorage(VideoPlaybackEngine.spatializeStereoKey) private var spatializeStereo = false
+    #endif
     @State private var qrLoginMode: AppleMode?
     @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
@@ -141,6 +144,10 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.youtubeBilingualSubtitles },
                 set: { store.preferences.youtubeBilingualSubtitles = $0 }
             ))
+            #if os(macOS)
+            Toggle("允许立体声视频使用空间音频", isOn: $spatializeStereo)
+                .help("下次播放时生效。关闭可以减少音频处理，不影响多声道空间音频。")
+            #endif
             Picker("红果横屏默认布局", selection: Binding(
                 get: { store.preferences.hongguoLandscapeLayout },
                 set: { store.preferences.hongguoLandscapeLayout = $0 }

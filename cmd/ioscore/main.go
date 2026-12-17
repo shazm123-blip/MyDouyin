@@ -17,6 +17,7 @@ package main
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,8 +34,11 @@ import (
 )
 
 var (
-	mu      sync.RWMutex
-	running *core.Core
+	mu             sync.RWMutex
+	running        *core.Core
+	requests       sync.WaitGroup
+	requestContext context.Context
+	stopRequests   context.CancelFunc
 )
 
 func infoJSON(info core.Info) string {
@@ -90,6 +94,7 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 	if err != nil {
 		return infoJSON(core.Info{Error: err.Error()})
 	}
+	requestContext, stopRequests = context.WithCancel(context.Background())
 	running = c
 	return infoJSON(c.Info())
 }
@@ -99,6 +104,8 @@ func MyDouyinCoreStop() {
 	mu.Lock()
 	defer mu.Unlock()
 	if running != nil {
+		stopRequests()
+		requests.Wait()
 		running.Stop()
 		running = nil
 	}
@@ -106,9 +113,9 @@ func MyDouyinCoreStop() {
 
 //export MyDouyinCoreTrim
 func MyDouyinCoreTrim(level C.int) {
-	mu.Lock()
+	mu.RLock()
+	defer mu.RUnlock()
 	c := running
-	mu.Unlock()
 	if c != nil {
 		c.Trim(int(level))
 	} else {
@@ -118,9 +125,9 @@ func MyDouyinCoreTrim(level C.int) {
 
 //export MyDouyinCoreSuspend
 func MyDouyinCoreSuspend() {
-	mu.Lock()
+	mu.RLock()
+	defer mu.RUnlock()
 	c := running
-	mu.Unlock()
 	if c != nil {
 		c.Suspend()
 	}
@@ -141,9 +148,9 @@ func resumeCore() (out string) {
 			out = infoJSON(core.Info{Error: fmt.Sprint("core panic: ", r)})
 		}
 	}()
-	mu.Lock()
+	mu.RLock()
+	defer mu.RUnlock()
 	c := running
-	mu.Unlock()
 	if c == nil {
 		return infoJSON(core.Info{Error: "core not running"})
 	}

@@ -79,8 +79,12 @@ public final class AudioPlaybackEngine {
         session != nil
     }
 
+    private var loadID = UUID()
+    func cancelPendingLoad() { loadID = UUID() }
+
     public func load(session: CorePlaySession, client: CoreClient, albumRule: AlbumAudioRule) async {
         stop(clearSession: false)
+        let ticket = loadID
         self.session = session
         self.durationSec = Double(max(session.durationSec, 0))
         self.currentTimeSec = Double(max(session.resumePositionSec, 0))
@@ -157,12 +161,13 @@ public final class AudioPlaybackEngine {
         if startAt > 0 {
             await player.seek(to: CMTime(seconds: Double(startAt), preferredTimescale: 600))
         }
+        guard ticket == loadID, !Task.isCancelled else { return }
         play()
         updateNowPlaying()
 
         // Load transcript/subtitle if available on this track.
         if let firstSub = session.subtitles.first,
-           let raw = try? await client.subtitleText(url: firstSub.url) {
+           let raw = try? await client.subtitleText(url: firstSub.url), ticket == loadID, !Task.isCancelled {
             transcriptCues = SubtitleEngine.parse(raw).cues
         }
     }
@@ -219,21 +224,14 @@ public final class AudioPlaybackEngine {
             return
         }
         sleepTimerRemainingSec = minutes * 60
-        sleepTimerTask = Task { @MainActor [weak self] in
-            while let self, let rem = self.sleepTimerRemainingSec, rem > 0, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                if let current = self.sleepTimerRemainingSec, current > 0 {
-                    self.sleepTimerRemainingSec = current - 1
-                    if current - 1 == 0 {
-                        self.pause()
-                        self.sleepTimerRemainingSec = nil
-                    }
-                }
-            }
+        sleepTimerTask = PlaybackCountdown.start(seconds: minutes * 60) { [weak self] remaining in
+            self?.sleepTimerRemainingSec = remaining > 0 ? remaining : nil
+            if remaining == 0 { self?.pause() }
         }
     }
 
     public func stop(clearSession: Bool = true) {
+        cancelPendingLoad()
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimerRemainingSec = nil

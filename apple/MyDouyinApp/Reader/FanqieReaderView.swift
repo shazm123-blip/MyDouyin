@@ -23,6 +23,8 @@ public struct FanqieReaderView: View {
     @State private var chapter: CoreReadChapter?
     @State private var toc: [CoreEpisode] = []
     @State private var officialTones: [CoreFanqieAudioTone] = []
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var resizeTask: Task<Void, Never>?
     @State private var pages: [ReaderPageSlice] = []
     @State private var currentPageIndex: Int = 0
     @State private var showHUD = false
@@ -139,7 +141,7 @@ public struct FanqieReaderView: View {
                 }
                 .allowsHitTesting(false)
 
-                if showTip && !showHUD && chapter != nil && !isLoading && !pages.isEmpty {
+                if showTip && !showHUD && chapter != nil && !isLoading && (settings.pageTurnMode == .verticalScroll || !pages.isEmpty) {
                     VStack {
                         Spacer()
                         Text(settings.pageTurnMode == .verticalScroll ? "轻点正文打开阅读菜单" : "左右翻页 · 轻点中央打开阅读菜单")
@@ -169,9 +171,22 @@ public struct FanqieReaderView: View {
             }
             .onChange(of: geo.size, initial: true) { _, newSize in
                 containerSize = newSize
-                repaginate(for: newSize)
+                resizeTask?.cancel()
+                if pages.isEmpty {
+                    repaginate(for: newSize)
+                } else {
+                    resizeTask = Task { @MainActor in
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                        repaginate(for: newSize)
+                    }
+                }
             }
             .onChange(of: store.preferences.reader) { old, new in
+                guard old.pageTurnMode != new.pageTurnMode || old.columnMode != new.columnMode ||
+                      old.fontSize != new.fontSize || old.fontFamily != new.fontFamily ||
+                      old.horizontalMargin != new.horizontalMargin || old.paragraphSpacing != new.paragraphSpacing ||
+                      old.lineSpacingMultiplier != new.lineSpacingMultiplier || old.paperTheme != new.paperTheme ||
+                      old.autoNightDarkTheme != new.autoNightDarkTheme else { return }
                 let position = old.pageTurnMode == .verticalScroll ? scrollParagraph :
                     (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : nil)
                 repaginate(for: containerSize)
@@ -235,6 +250,7 @@ public struct FanqieReaderView: View {
             currentPageIndex = 0
         }
         .onDisappear {
+            resizeTask?.cancel()
             autoReadTask?.cancel()
             Task {
                 await persistProgress()
@@ -365,7 +381,8 @@ public struct FanqieReaderView: View {
     }
 
     private var pageTransition: AnyTransition {
-        switch settings.pageTurnMode {
+        if reduceMotion { return .identity }
+        return switch settings.pageTurnMode {
         #if os(iOS)
         case .curl: .move(edge: .trailing)
         #endif
@@ -499,7 +516,7 @@ public struct FanqieReaderView: View {
             Form {
                 Section("纸张与夜间模式") {
                     Toggle("跟随系统深色模式", isOn: Bindable(store).preferences.reader.autoNightDarkTheme)
-                    HStack(spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicType.isAccessibilitySize ? 112 : 48), spacing: 8)], spacing: 12) {
                         ForEach(ReaderPaperTheme.allCases) { item in
                             Button {
                                 store.preferences.reader.autoNightDarkTheme = false
@@ -515,12 +532,20 @@ public struct FanqieReaderView: View {
                                                 lineWidth: theme == item ? 2.5 : 1
                                             )
                                         )
+                                        .overlay {
+                                            if theme == item {
+                                                Image(systemName: "checkmark").font(.body.bold())
+                                                    .foregroundStyle(item.textColor)
+                                            }
+                                        }
                                     Text(item.displayName)
                                         .font(.caption2)
                                         .foregroundStyle(.primary)
                                 }
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(item.displayName)
+                            .accessibilityAddTraits(theme == item ? .isSelected : [])
                             .frame(maxWidth: .infinity)
                         }
                     }
@@ -719,6 +744,14 @@ public struct FanqieReaderView: View {
 
     private func repaginate(for size: CGSize) {
         guard let chapter, size.width >= 100, size.height >= 160 else { return }
+        let anchoredParagraph = position
+        guard settings.pageTurnMode != .verticalScroll else {
+            pages = []
+            #if os(iOS)
+            layout = nil
+            #endif
+            return
+        }
         let dual = isDualColumn(for: size.width)
         #if os(iOS)
         if !dual && settings.pageTurnMode != .verticalScroll {
@@ -726,7 +759,8 @@ public struct FanqieReaderView: View {
             let next = BookLayout(chapter: chapter, size: size, settings: settings, theme: theme, scale: min(2, scale))
             layout = next
             pages = next.pages
-            currentPageIndex = next.starts.lastIndex { $0 <= (anchor ?? 0) } ?? 0
+            currentPageIndex = anchor.flatMap { offset in next.starts.lastIndex { $0 <= offset } }
+                ?? pageIndex(forParagraph: anchoredParagraph)
             return
         }
         layout = nil
@@ -743,12 +777,12 @@ public struct FanqieReaderView: View {
             lineSpacingMultiplier: settings.lineSpacingMultiplier,
             paragraphSpacing: settings.paragraphSpacing
         )
-        currentPageIndex = min(currentPageIndex, max(0, pages.count - 1))
+        currentPageIndex = pageIndex(forParagraph: anchoredParagraph)
     }
 
     private func turnPage(forward: Bool, step: Int = 1) {
         guard let chapter, !isLoading else { return }
-        let anim: Animation? = settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
+        let anim: Animation? = reduceMotion || settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
         withAnimation(anim) {
             if forward {
                 if currentPageIndex + step < pages.count {
@@ -789,7 +823,7 @@ public struct FanqieReaderView: View {
             return
         }
         guard let chapter else { return }
-        let startPara = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        let startPara = position
         let activeBookId = chapter.bookId.isEmpty ? book.id : chapter.bookId
         store.startFanqieTTS(bookID: activeBookId, chapter: chapter, fromParagraph: startPara)
     }

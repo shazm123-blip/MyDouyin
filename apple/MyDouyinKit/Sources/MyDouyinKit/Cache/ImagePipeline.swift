@@ -26,7 +26,12 @@ public actor ImagePipeline {
     private var endpoint: CoreEndpoint?
     private var embedded = false
     private let session: URLSession
-    private var inFlight: [String: Task<CGImage?, Never>] = [:]
+    private struct Flight {
+        let id = UUID()
+        let task: Task<CGImage?, Never>
+        var consumers = Set<UUID>()
+    }
+    private var inFlight: [String: Flight] = [:]
 
     public init() {
         let cfg = CoreClient.loopbackConfiguration(.default)
@@ -53,6 +58,8 @@ public actor ImagePipeline {
 
     public func clearMemory() {
         cache.removeAllObjects()
+        for flight in inFlight.values { flight.task.cancel() }
+        inFlight.removeAll()
     }
 
     nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
@@ -82,14 +89,14 @@ public actor ImagePipeline {
     }
 
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520) async -> CGImage? {
-        guard !rawURL.isEmpty else { return nil }
+        guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let clampedPx = max(120, min(maxPixelDimension, 1440))
         let cacheKey = "\(source)|\(clampedPx)|\(rawURL)"
         if let hit = cache.object(forKey: cacheKey as NSString) {
             return hit.image
         }
         if let existing = inFlight[cacheKey] {
-            return await existing.value
+            return await receive(existing, key: cacheKey)
         }
 
         let resolvedURL = resolveURL(rawURL: rawURL, source: source)
@@ -101,6 +108,7 @@ public actor ImagePipeline {
         let session = self.session
 
         let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard !Task.isCancelled else { return nil }
             var req = URLRequest(url: targetURL)
             req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
             if !token.isEmpty {
@@ -110,7 +118,7 @@ public actor ImagePipeline {
             if direct {
                 guard let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status) else { return nil }
-                return Self.downsample(data: data, maxPixelDimension: clampedPx)
+                return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: clampedPx)
             }
             #endif
             guard let (data, response) = try? await session.data(for: req),
@@ -119,22 +127,40 @@ public actor ImagePipeline {
                   !data.isEmpty else {
                 return nil
             }
-            return Self.downsample(data: data, maxPixelDimension: clampedPx)
+            return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: clampedPx)
         }
 
-        inFlight[cacheKey] = task
-        let decoded = await task.value
-        inFlight[cacheKey] = nil
-
-        if let decoded {
-            let cost = decoded.bytesPerRow * decoded.height
-            cache.setObject(Box(decoded), forKey: cacheKey as NSString, cost: cost)
-        }
-        return decoded
+        let flight = Flight(task: task)
+        inFlight[cacheKey] = flight
+        return await receive(flight, key: cacheKey)
     }
 
-    /// Unwraps ephemeral Go Core loopback `/api/v1/image?url=...` proxy URLs back to their
-    /// original upstream URL so persisted covers (e.g. OfflineBookCache) survive port/token changes.
+    private func release(_ consumer: UUID, key: String, flightID: UUID) {
+        guard inFlight[key]?.id == flightID else { return }
+        inFlight[key]?.consumers.remove(consumer)
+        if inFlight[key]?.consumers.isEmpty == true {
+            inFlight.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
+    private func receive(_ flight: Flight, key: String) async -> CGImage? {
+        let consumer = UUID()
+        inFlight[key]?.consumers.insert(consumer)
+        let decoded = await withTaskCancellationHandler {
+            await flight.task.value
+        } onCancel: {
+            Task { await self.release(consumer, key: key, flightID: flight.id) }
+        }
+        // A memory warning or the final cancelled consumer invalidates this generation.
+        if inFlight[key]?.id == flight.id {
+            inFlight[key] = nil
+            if let decoded, !Task.isCancelled || flight.consumers.count > 0 {
+                cache.setObject(Box(decoded), forKey: key as NSString, cost: decoded.bytesPerRow * decoded.height)
+            }
+        }
+        return Task.isCancelled || flight.task.isCancelled ? nil : decoded
+    }
+
     public nonisolated static func unwrapProxyURL(_ rawURL: String) -> String {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,

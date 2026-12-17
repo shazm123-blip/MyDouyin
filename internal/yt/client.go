@@ -998,6 +998,10 @@ func (c *Client) ensureVisitorData(ctx context.Context) string {
 // InnerTube clients (IOS first, ANDROID_VR fallback) without requiring a
 // WebView or BotGuard poToken.
 func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error) {
+	return c.watchDirect(ctx, videoID, false)
+}
+
+func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool) (*WatchSession, map[string]string, error) {
 	id := ExtractVideoID(videoID)
 	if id == "" {
 		return nil, nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
@@ -1038,6 +1042,11 @@ func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession
 				"gl":                "US",
 			},
 		},
+	}
+	// A valid first segment does not guarantee that later ranges are available.
+	// For renewal only, try the other supported source before repeating the same one.
+	if preferVR {
+		candidates[0], candidates[1] = candidates[1], candidates[0]
 	}
 	var lastSess *WatchSession
 	var lastErr error

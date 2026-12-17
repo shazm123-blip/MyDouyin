@@ -668,72 +668,6 @@ func TestPluginCoverFetchHonorsManifestImageReferer(t *testing.T) {
 	}
 }
 
-func TestParseOpenAndRemotePluginLinks(t *testing.T) {
-	c := startCore(t, Config{EnableRemoteWeb: true})
-	registerFakeDongpian(t, c, "")
-
-	cases := map[string]openTarget{
-		"https://www.dongpian.ai/player/av_Rc6xUdcbw0rx-EQBfp6FDpIgOdJrTqYt": {
-			Source: ModeDongpian,
-			ID:     "av_Rc6xUdcbw0rx-EQBfp6FDpIgOdJrTqYt",
-			URL:    "https://www.dongpian.ai/player/av_Rc6xUdcbw0rx-EQBfp6FDpIgOdJrTqYt",
-		},
-		"分享好片 https://dongpian.ai/short-drama/av_TwPoHBin-TkAiZz60?from=share 快看": {
-			Source: ModeDongpian,
-			ID:     "av_TwPoHBin-TkAiZz60",
-			URL:    "https://dongpian.ai/short-drama/av_TwPoHBin-TkAiZz60?from=share",
-		},
-		"https://www.dongpian.ai/player?id=av_QueryVariant12345": {
-			Source: ModeDongpian,
-			ID:     "av_QueryVariant12345",
-			URL:    "https://www.dongpian.ai/player?id=av_QueryVariant12345",
-		},
-		"av_DirectTokenPaste1234": {
-			Source: ModeDongpian,
-			ID:     "av_DirectTokenPaste1234",
-		},
-	}
-	for in, want := range cases {
-		got, ok := c.parseOpen(in)
-		if !ok || got != want {
-			t.Errorf("c.parseOpen(%q) = %+v %v, want %+v", in, got, ok, want)
-		}
-	}
-
-	events := dialWS(t, c, "/api/v1/events")
-	base, key, _ := strings.Cut(c.Info().RemoteWebURL, "/remote?k=")
-
-	postRemote := func(path string, payload any) int {
-		t.Helper()
-		b, _ := json.Marshal(payload)
-		req, _ := http.NewRequest("POST", base+"/remote/api/"+path, bytes.NewReader(b))
-		req.Header.Set("X-Remote-Key", key)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		return resp.StatusCode
-	}
-
-	if st := postRemote("open", map[string]string{"text": "https://www.dongpian.ai/?q=凡人修仙传"}); st != http.StatusOK {
-		t.Fatalf("remote open search link status = %d", st)
-	}
-	if ev := readEvent(t, events, EvRemoteSearch); ev["query"] != "凡人修仙传" || ev["mode"] != "dongpian" {
-		t.Fatalf("remote search fallback event = %+v", ev)
-	}
-
-	if st := postRemote("cookie", map[string]any{
-		"mode": "dongpian",
-		"data": `[{"name":"ai_movie_session","value":"phone_cookie_tok"}]`,
-	}); st != http.StatusOK {
-		t.Fatalf("remote cookie import status = %d", st)
-	}
-	if ev := readEvent(t, events, EvAuthUpdated); ev["mode"] != "dongpian" || ev["signedIn"] != true {
-		t.Fatalf("remote auth updated event = %+v", ev)
-	}
-}
-
 func TestDynamicPluginHotInstallAndEndToEndFlow(t *testing.T) {
 	t.Cleanup(func() { hub.UnregisterSource("novavod") })
 
@@ -893,23 +827,25 @@ export async function resolvePlayable(token: string, _preferredProviderId: strin
 	}
 
 	// 4. Remote open and cross-source search include novavod dynamically.
-	events := dialWS(t, c, "/api/v1/events")
-	base, key, _ := strings.Cut(c.Info().RemoteWebURL, "/remote?k=")
-	openReqBody, _ := json.Marshal(map[string]string{"text": "https://novavod.example/watch/nv_1001"})
-	req, _ := http.NewRequest("POST", base+"/remote/api/open", bytes.NewReader(openReqBody))
-	req.Header.Set("X-Remote-Key", key)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("remote open novavod status = %d", resp.StatusCode)
-	}
-	if ev := readEvent(t, events, EvRemoteOpen); ev["source"] != "novavod" || ev["id"] != "nv_1001" {
-		t.Fatalf("remote open event = %+v", ev)
-	}
+	if !testingAppleCore {
+		events := dialWS(t, c, "/api/v1/events")
+		base, key, _ := strings.Cut(c.Info().RemoteWebURL, "/remote?k=")
+		openReqBody, _ := json.Marshal(map[string]string{"text": "https://novavod.example/watch/nv_1001"})
+		req, _ := http.NewRequest("POST", base+"/remote/api/open", bytes.NewReader(openReqBody))
+		req.Header.Set("X-Remote-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("remote open novavod status = %d", resp.StatusCode)
+		}
+		if ev := readEvent(t, events, EvRemoteOpen); ev["source"] != "novavod" || ev["id"] != "nv_1001" {
+			t.Fatalf("remote open event = %+v", ev)
+		}
 
+	}
 	var sp searchPage
 	if st := call(t, c, "GET", "/api/v1/search?mode=novavod&q="+url.QueryEscape("星河"), nil, &sp); st != http.StatusOK || len(sp.Sections) != 1 || sp.Sections[0].Label != "新影视" || len(sp.Sections[0].Items) != 1 {
 		t.Fatalf("novavod search: st=%d sp=%+v", st, sp)

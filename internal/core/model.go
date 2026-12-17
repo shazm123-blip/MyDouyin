@@ -420,6 +420,7 @@ func (s *PlaySession) setVolumeGain(meta media.LoudnessMeta) {
 
 // ProgressReport is POST /api/v1/play/progress.
 type ProgressReport struct {
+	LocalOnly    bool      `json:"localOnly,omitempty"`
 	SessionID    string    `json:"sessionId"`
 	Source       Mode      `json:"source"`
 	ID           string    `json:"id"`
