@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package core
 
 import (
@@ -26,10 +28,6 @@ import (
 	"douyin/internal/live"
 	"douyin/internal/netproxy"
 )
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type fakeLiveBili struct {
 	fakeBili

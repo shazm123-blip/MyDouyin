@@ -41,21 +41,25 @@ public actor OfflineBookCache {
         return try? CoreJSON.decoder().decode(CoreReadChapter.self, from: data)
     }
 
-    public func saveChapter(_ chapter: CoreReadChapter, author: String = "", cover: String = "", deferMeta: Bool = false) {
-        guard !chapter.bookId.isEmpty, !chapter.itemId.isEmpty else { return }
-        let dir = bookDirectory(bookId: chapter.bookId)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? CoreJSON.encoder().encode(chapter) {
-            try? data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
-        }
-        if !deferMeta {
-            updateMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: chapter.total)
-        }
+    @discardableResult
+    public func saveChapter(_ chapter: CoreReadChapter, author: String = "", cover: String = "", deferMeta: Bool = false) -> Bool {
+        guard !chapter.bookId.isEmpty, !chapter.itemId.isEmpty, !chapter.paragraphs.isEmpty else { return false }
+        do {
+            try FileManager.default.createDirectory(at: bookDirectory(bookId: chapter.bookId), withIntermediateDirectories: true)
+            let marker = bookDirectory(bookId: chapter.bookId).appending(path: ".index-pending")
+            if !FileManager.default.fileExists(atPath: marker.path) {
+                try Data().write(to: marker, options: .atomic)
+            }
+            let data = try CoreJSON.encoder().encode(chapter)
+            try data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
+        } catch { return false }
+        return deferMeta || refreshMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: cover, totalChapters: chapter.total)
     }
 
-    public func refreshMeta(bookId: String, title: String = "", author: String = "", cover: String = "", totalChapters: Int = 0) {
-        guard !bookId.isEmpty else { return }
-        updateMeta(bookId: bookId, title: title, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: totalChapters)
+    @discardableResult
+    public func refreshMeta(bookId: String, title: String = "", author: String = "", cover: String = "", totalChapters: Int = 0) -> Bool {
+        guard !bookId.isEmpty else { return false }
+        return updateMeta(bookId: bookId, title: title, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: totalChapters)
     }
 
     public func cachedItemIDs(bookId: String) -> Set<String> {
@@ -73,7 +77,28 @@ public actor OfflineBookCache {
             let metaURL = dir.appending(path: "_meta.json")
             if let data = try? Data(contentsOf: metaURL),
                let summary = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: data) {
-                results.append(summary)
+                // An existing index may also be stale after an interrupted batch.
+                if FileManager.default.fileExists(atPath: dir.appending(path: ".index-pending").path),
+                   bookDirectory(bookId: summary.bookId).standardizedFileURL == dir.standardizedFileURL,
+                   refreshMeta(bookId: summary.bookId),
+                   let repaired = try? Data(contentsOf: metaURL),
+                   let current = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: repaired) {
+                    results.append(current)
+                } else {
+                    results.append(summary)
+                }
+            } else if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                // A batch can be interrupted after writing a chapter but before writing the index.
+                for file in files where file.pathExtension == "json" && file != metaURL {
+                    guard let data = try? Data(contentsOf: file),
+                          let chapter = try? CoreJSON.decoder().decode(CoreReadChapter.self, from: data),
+                          bookDirectory(bookId: chapter.bookId).standardizedFileURL == dir.standardizedFileURL,
+                          refreshMeta(bookId: chapter.bookId, title: chapter.bookTitle, totalChapters: chapter.total),
+                          let saved = try? Data(contentsOf: metaURL),
+                          let summary = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: saved) else { continue }
+                    results.append(summary)
+                    break
+                }
             }
         }
         return results.sorted { $0.updatedAt > $1.updatedAt }
@@ -102,14 +127,14 @@ public actor OfflineBookCache {
         return bookDirectory(bookId: bookId).appending(path: "\(safeItem).json")
     }
 
-    private func updateMeta(bookId: String, title: String, author: String, cover: String, totalChapters: Int) {
+    private func updateMeta(bookId: String, title: String, author: String, cover: String, totalChapters: Int) -> Bool {
         let dir = bookDirectory(bookId: bookId)
         let metaURL = dir.appending(path: "_meta.json")
         var existing: CachedBookSummary?
         if let data = try? Data(contentsOf: metaURL) {
             existing = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: data)
         }
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return false }
         var chapterCount = 0
         var bytes: Int64 = 0
         for file in files where file.lastPathComponent != "_meta.json" && file.pathExtension == "json" {
@@ -128,8 +153,10 @@ public actor OfflineBookCache {
             sizeBytes: bytes,
             updatedAt: Date()
         )
-        if let encoded = try? CoreJSON.encoder().encode(summary) {
-            try? encoded.write(to: metaURL, options: .atomic)
-        }
+        do {
+            try CoreJSON.encoder().encode(summary).write(to: metaURL, options: .atomic)
+            try? FileManager.default.removeItem(at: dir.appending(path: ".index-pending"))
+            return true
+        } catch { return false }
     }
 }

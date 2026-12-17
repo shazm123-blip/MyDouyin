@@ -16,6 +16,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteMachineTest {
+    @Test fun interleavedReleaseAndHeldMediaKey() {
+        val filter = KeyRepeatFilter(50)
+        filter.dropUp(82, 1000)
+        assertTrue(filter.dropDown(82, 1004))
+        assertFalse(filter.dropUp(23, 1005))
+        assertTrue(filter.dropUp(82, 1007))
+        val player = RemoteState.LongPlayer(false, RemoteState.BrowseContent)
+        val d = Driver(player)
+        for (repeat in 0..2) d.down(RemoteKey.PLAY_PAUSE, repeat)
+        assertEquals(listOf(Effect.TogglePlayPause), d.effects)
+        val cancelled = RemoteMachine.cancelHeldKeys(player.copy(phase = LongPhase.Boost2x))
+        assertEquals(player, cancelled.state)
+        assertEquals(listOf(Effect.Boost(false)), cancelled.effects)
+    }
+
     /** Runs a script of inputs and collects every effect, like the activity does. */
     private class Driver(var state: RemoteState) {
         val effects = mutableListOf<Effect>()

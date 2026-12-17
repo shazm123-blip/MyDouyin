@@ -28,17 +28,26 @@ func MyDouyinCoreRequest(method, target, auth *C.char, body unsafe.Pointer, size
 			out = nil
 		}
 	}()
+	// Register under the lifecycle lock. Stop cancels and drains requests
+	// before disposing the core; memory pressure need not wait for network I/O.
 	mu.RLock()
-	c := running
-	defer mu.RUnlock()
-	if c == nil || size < 0 || size > 4<<20 {
+	c, parent := running, requestContext
+	if c != nil {
+		requests.Add(1)
+	}
+	mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	defer requests.Done()
+	if size < 0 || size > 4<<20 {
 		return nil
 	}
 	raw := C.GoString(target)
 	if !strings.HasPrefix(raw, c.Info().APIBaseURL+"/api/v1/") {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, C.GoString(method), raw, bytes.NewReader(C.GoBytes(body, size)))
 	if err != nil {

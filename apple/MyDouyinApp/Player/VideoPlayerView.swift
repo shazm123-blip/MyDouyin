@@ -175,7 +175,7 @@ public struct AirPlayRouteButton: View {
             .frame(width: 24, height: 24)
         #else
         IOSAirPlayPicker()
-            .frame(width: 28, height: 28)
+            .frame(width: 44, height: 44)
         #endif
     }
 }
@@ -451,7 +451,10 @@ public struct VideoPlayerView: View {
 
                     Group {
                         if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
-                            WebMVideoSurface(engine: engine, videoURL: url, sessionID: session.sessionId, fill: isFilledAspect)
+                            WebMVideoSurface(
+                                engine: engine, videoURL: url, sessionID: session.sessionId,
+                                fill: isFilledAspect, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec
+                            )
                                 .id(session.sessionId)
                                 .allowsHitTesting(false)
                         } else {
@@ -607,7 +610,7 @@ public struct VideoPlayerView: View {
         .background(Color.theaterCanvas)
         .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
         .onChange(of: engine.errorMessage) { _, error in
-            if error != nil { Task { await store.recoverWebMIfNeeded(session) } }
+            if error != nil { Task { await store.recoverYouTubeIfNeeded(session) } }
         }
         .onChange(of: engine.isPlaying) { _, playing in
             if playing { scheduleHUDAutoHide() } else { showHUD = true }
@@ -1538,6 +1541,15 @@ public struct VideoPlayerView: View {
     private var playerOptionsSheet: some View {
         NavigationStack {
             Form {
+                #if os(iOS)
+                if lastKnownWideCanvas == false {
+                    HStack {
+                        Text("隔空播放")
+                        Spacer()
+                        AirPlayRouteButton()
+                    }
+                }
+                #endif
                 if !session.qualities.isEmpty {
                     Section("画质") {
                         qualityChoices
@@ -1703,10 +1715,20 @@ struct WebMVideoSurface: PlatformWebMView {
     let videoURL: URL
     let sessionID: String
     let fill: Bool
+    let pausedPosition: Double?
 
     @MainActor final class Coordinator {
         var clock: Task<Void, Never>?
-        var fill = false
+        private var fill = false
+        private var pausedPosition: Double?
+        private let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+        func update(_ parent: WebMVideoSurface) {
+            guard fill != parent.fill || pausedPosition != parent.pausedPosition else { return }
+            fill = parent.fill
+            pausedPosition = parent.pausedPosition
+            changes.continuation.yield(())
+        }
 
         func make(_ parent: WebMVideoSurface) -> WKWebView {
             let config = WKWebViewConfiguration()
@@ -1720,7 +1742,7 @@ struct WebMVideoSurface: PlatformWebMView {
             view.isOpaque = false
             view.scrollView.isScrollEnabled = false
             #endif
-            fill = parent.fill
+            update(parent)
             let url = parent.videoURL
             let engine = parent.engine
             let id = parent.sessionID
@@ -1739,12 +1761,14 @@ struct WebMVideoSurface: PlatformWebMView {
                 v.src=\(String(decoding: encoded, as: UTF8.self));
                 let failed=false;
                 v.play().catch(e=>{if(e.name!='AbortError')failed=true});
-                window.syncFrame=(t,rate,fill)=>{
+                window.syncFrame=(t,rate,fill,paused)=>{
                   if(v.error || failed) return -1;
                   v.style.objectFit=fill?'cover':'contain';
+                  if(paused) v.pause();
                   if(v.readyState<1 || v.seeking) return 0;
                   let delta=t-v.currentTime;
                   if(Math.abs(delta)>0.45){v.currentTime=t;return 0;}
+                  if(paused) return 1;
                   if(v.readyState<2){if(v.paused && !v.ended) v.play().catch(()=>{});return 0;}
                   if(rate<=0){v.pause();return 1;}
                   v.playbackRate=Math.max(.25,rate+Math.max(-.08,Math.min(.08,delta*.6)));
@@ -1753,19 +1777,29 @@ struct WebMVideoSurface: PlatformWebMView {
                 };
                 </script>
                 """, baseURL: url.deletingLastPathComponent())
+            let events = changes.stream
             clock = Task { @MainActor [weak view, weak self] in
+                var changes = events.makeAsyncIterator()
                 var waiting = 0
                 while !Task.isCancelled, let view, let self, engine.session?.sessionId == id {
-                    let t = engine.player.currentTime().seconds
+                    let paused = !engine.isPlaying
+                    let t = paused ? engine.currentTimeSec : engine.player.currentTime().seconds
                     let rate = engine.player.timeControlStatus == .playing ? engine.player.rate : 0
                     let result = try? await view.evaluateJavaScript(
-                        "window.syncFrame?.(\(t.isFinite ? t : 0),\(rate),\(self.fill))") as? Int
+                        "window.syncFrame?.(\(t.isFinite ? t : 0),\(rate),\(self.fill),\(paused))") as? Int
                     guard !Task.isCancelled else { break }
                     waiting = result == 1 ? 0 : waiting + 1
-                    let failed = result == -1 || waiting > 160
+                    let failed = result == -1 || (!paused && waiting > 160)
                     engine.webVideoState(sessionID: id, ready: result == 1, failed: failed)
                     if failed { break }
-                    try? await Task.sleep(for: .milliseconds(125))
+                    // A stable paused frame needs no timer. Buffer a wake-up if
+                    // playback, seek or crop changed while JavaScript was running.
+                    if paused && (result == 1 || waiting >= 16) {
+                        guard await changes.next() != nil else { break }
+                        waiting = 0
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(125))
+                    }
                 }
             }
             return view
@@ -1773,6 +1807,7 @@ struct WebMVideoSurface: PlatformWebMView {
 
         func stop(_ view: WKWebView) {
             clock?.cancel()
+            changes.continuation.finish()
             view.stopLoading()
             view.loadHTMLString("", baseURL: nil)
         }
@@ -1781,11 +1816,11 @@ struct WebMVideoSurface: PlatformWebMView {
     func makeCoordinator() -> Coordinator { Coordinator() }
     #if os(iOS)
     func makeUIView(context: Context) -> WKWebView { context.coordinator.make(self) }
-    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.fill = fill }
+    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.update(self) }
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
     #else
     func makeNSView(context: Context) -> WKWebView { context.coordinator.make(self) }
-    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.fill = fill }
+    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.update(self) }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
     #endif
 }

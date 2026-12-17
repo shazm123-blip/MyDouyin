@@ -1203,6 +1203,9 @@ func TestHongguoSMSAuthEndpoints(t *testing.T) {
 		t.Fatalf("sms/verify resp = %+v", verifyResp)
 	}
 
+	if testingAppleCore {
+		return
+	} // No phone remote HTTP routes in the Apple binary.
 	// Phone remote web API (/remote/api/sms/send + /remote/api/sms/verify) and HTML UI.
 	acct.signedIn.Store(false)
 	cr := startCore(t, Config{EnableRemoteWeb: true})

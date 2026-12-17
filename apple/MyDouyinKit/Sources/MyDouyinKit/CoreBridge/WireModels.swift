@@ -629,6 +629,24 @@ public struct CorePlaySession: Codable, Sendable, Hashable, Identifiable {
 
     public var appleMode: AppleMode? { AppleMode(rawValue: source) }
 
+    // YouTube exposes numeric heights. Prefer a compatible full-HD rendition
+    // after an UHD failure, and only move down to avoid looping on bad streams.
+    func lowerYouTubeQuality(excluding attempted: Set<String>) -> String? {
+        guard source == "youtube", let current = qualities.first(where: \.active),
+              let height = Int(current.id) else { return nil }
+        let lower = qualities.compactMap { quality -> Int? in
+            guard !attempted.contains(quality.id), let h = Int(quality.id), h > 0, h < height else { return nil }
+            return h
+        }
+        return (lower.filter { $0 <= 1080 }.max() ?? lower.max()).map(String.init)
+    }
+
+    public static func didFinish(source: String, position: Int, duration: Int) -> Bool {
+        guard duration > 0, position > 0 else { return false }
+        if source == AppleMode.hongguo.rawValue { return position >= duration - 5 }
+        return Double(position) / Double(duration) >= 0.92
+    }
+
     public var asCard: CoreMediaCard {
         CoreMediaCard(
             source: source,
@@ -647,6 +665,7 @@ public struct CorePlaySession: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct CoreProgressReport: Codable, Sendable, Hashable {
+    public var localOnly: Bool?
     public var sessionId: String
     public var source: String
     public var id: String

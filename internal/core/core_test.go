@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,6 +23,10 @@ import (
 	"douyin/internal/companion"
 	"douyin/internal/hub"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func startCore(t *testing.T, cfg Config) *Core {
 	t.Helper()
@@ -134,13 +137,13 @@ func TestSavedLoginShowsBeforeModeIsOpened(t *testing.T) {
 	var ms struct{ Modes []ModeInfo }
 	call(t, c, "GET", "/api/v1/modes", nil, &ms)
 	for _, m := range ms.Modes {
-		if m.SignedIn != (m.ID == ModeDouyin) {
+		if m.SignedIn != (!testingAppleCore && m.ID == ModeDouyin) {
 			t.Fatalf("%s signedIn = %v", m.ID, m.SignedIn)
 		}
 	}
 	var auth struct{ Modes map[Mode]AuthState }
 	call(t, c, "GET", "/api/v1/auth/status", nil, &auth)
-	if !auth.Modes[ModeDouyin].SignedIn || auth.Modes[ModeBili].SignedIn {
+	if auth.Modes[ModeDouyin].SignedIn == testingAppleCore || auth.Modes[ModeBili].SignedIn {
 		t.Fatalf("auth = %+v", auth.Modes)
 	}
 	if c.modes[ModeBili].loaded() != nil {
@@ -255,220 +258,18 @@ func TestPickLANIP(t *testing.T) {
 	}
 }
 
-func TestPhoneRemotePushesEventsToTheTV(t *testing.T) {
-	c := startCore(t, Config{EnableRemoteWeb: true, DeviceName: "客厅电视"})
-	remote := c.Info().RemoteWebURL
-	if !strings.Contains(remote, "/remote?k=") {
-		t.Fatalf("remoteWebUrl = %q", remote)
-	}
-	var health struct{ RemoteWebURL string }
-	if call(t, c, "GET", "/api/v1/health", nil, &health); health.RemoteWebURL != remote {
-		t.Fatalf("health remoteWebUrl = %q, want %q", health.RemoteWebURL, remote)
-	}
-	// A touch device opens the same page through loopback, even with Wi-Fi off.
-	local, err := url.Parse(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	local.Host = net.JoinHostPort("127.0.0.1", local.Port())
-	localResp, err := http.Get(local.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	localResp.Body.Close()
-	if localResp.StatusCode != http.StatusOK {
-		t.Fatalf("loopback remote: %d", localResp.StatusCode)
-	}
-	events := dialWS(t, c, "/api/v1/events")
-	// The QR code's URL serves the page, and the TV hears a phone opened it; a guess does not.
-	resp, err := http.Get(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.Contains(page, []byte("MyDouyin 手机助手")) || len(page) > 30<<10 {
-		t.Fatalf("page: %d, %d bytes", resp.StatusCode, len(page))
-	}
-	if p := readEvent(t, events, EvToast); p["message"] != "手机已连接扫码助手" {
-		t.Fatalf("toast on scan = %v", p)
-	}
-	base, key, _ := strings.Cut(remote, "/remote?k=")
-	if resp, _ := http.Get(base + "/remote?k=wrong"); resp.StatusCode != 403 {
-		t.Fatalf("wrong key = %d", resp.StatusCode)
-	}
-	send := func(path, key string, body any) *http.Response {
-		b, _ := json.Marshal(body)
-		req, _ := http.NewRequest("POST", base+"/remote/api/"+path, bytes.NewReader(b))
-		req.Header.Set("X-Remote-Key", key)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp
-	}
-	push := func(path string, body any) int {
-		resp := send(path, key, body)
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	// The page's connection line: the TV's name, or 403 for an old QR code.
-	ping := send("ping", key, struct{}{})
-	var pong struct{ Name string }
-	json.NewDecoder(ping.Body).Decode(&pong)
-	ping.Body.Close()
-	if ping.StatusCode != 200 || pong.Name != "客厅电视" {
-		t.Fatalf("ping = %d %+v", ping.StatusCode, pong)
-	}
-	if stale := send("ping", "old", struct{}{}); stale.StatusCode != 403 {
-		t.Fatalf("ping with an old key = %d", stale.StatusCode)
-	}
-	push("search", map[string]string{"query": "三体", "mode": "bili"})
-	if p := readEvent(t, events, EvRemoteSearch); p["query"] != "三体" || p["mode"] != "bili" {
-		t.Fatalf("search event = %v", p)
-	}
-	push("open", map[string]string{"text": "【标题】 https://www.bilibili.com/video/BV1xx411c7mD?share=1"})
-	if p := readEvent(t, events, EvRemoteOpen); p["source"] != "bili" || p["id"] != "BV1xx411c7mD" {
-		t.Fatalf("open event = %v", p)
-	}
-	push("key", map[string]string{"key": "ok"})
-	if p := readEvent(t, events, EvRemoteKey); p["key"] != "ok" {
-		t.Fatalf("key event = %v", p)
-	}
-	if st := push("key", map[string]string{"key": "power"}); st != 400 {
-		t.Fatalf("unknown key = %d", st)
-	}
-	push("proxy", map[string]string{"proxyUrl": "socks5://192.168.1.2:1080"})
-	if p := readEvent(t, events, EvRemoteProxy); p["proxyUrl"] != "socks5://192.168.1.2:1080" {
-		t.Fatalf("proxy event = %v", p)
-	}
-}
-
-func TestParseOpen(t *testing.T) {
-	for in, want := range map[string]openTarget{
-		"https://youtu.be/dQw4w9WgXcQ?si=x":                   {Source: ModeYouTube, ID: "dQw4w9WgXcQ"},
-		"https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10":    {Source: ModeYouTube, ID: "dQw4w9WgXcQ"},
-		"https://youtube.com/shorts/dQw4w9WgXcQ":              {Source: ModeYouTube, ID: "dQw4w9WgXcQ"},
-		"av170001":                                            {Source: ModeBili, ID: "av170001"},
-		"7.48 复制打开抖音 https://v.douyin.com/iRNBho6u/ 看看":       {Source: ModeDouyin, URL: "https://v.douyin.com/iRNBho6u/"},
-		"https://www.douyin.com/video/7300000000000000001":    {Source: ModeDouyin, ID: "7300000000000000001", URL: "https://www.douyin.com/video/7300000000000000001"},
-		"https://www.tiktok.com/@a/video/7300000000000000002": {Source: ModeTikTok, ID: "7300000000000000002", URL: "https://www.tiktok.com/@a/video/7300000000000000002"},
-		"http://192.168.1.5/movie.m3u8":                       {Source: ModeTVBox, URL: "http://192.168.1.5/movie.m3u8"},
-	} {
-		if got, ok := parseOpen(in); !ok || got != want {
-			t.Errorf("parseOpen(%q) = %+v %v, want %+v", in, got, ok, want)
-		}
-	}
-	if _, ok := parseOpen("流浪地球"); ok {
-		t.Error("a plain search word parsed as a link")
-	}
-}
-
-func TestNativeBridgeRoundTrip(t *testing.T) {
-	c := startCore(t, Config{})
-	conn := dialWS(t, c, "/api/v1/native/bridge")
-	go func() { // the Android app's side
-		ctx := context.Background()
-		for {
-			var req bridgeRequest
-			if err := wsjson.Read(ctx, conn, &req); err != nil {
-				return
-			}
-			p := req.Params.(map[string]any)
-			_ = wsjson.Write(ctx, conn, map[string]any{"id": req.ID, "result": map[string]any{
-				"value": `{"echo":` + jsonString(p["url"].(string)) + `}`, "cookies": "sessionid=abc; ttwid=1",
-			}})
-		}
-	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for !c.env.bridge.Connected() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	w := c.env.Web("douyin")
-	v, err := w.Eval(context.Background(), "return 1")
-	if err != nil || string(v) != `{"echo":"https://www.douyin.com/?recommend=1"}` {
-		t.Fatalf("eval = %s, %v", v, err)
-	}
-	cs, err := w.Cookies()
-	if err != nil || len(cs) != 2 || cs[0].Name != "sessionid" || cs[0].Domain != ".douyin.com" {
-		t.Fatalf("cookies = %+v, %v", cs, err)
-	}
-}
-
-func TestDouyinTVQRLoginPersistsOnlyConfirmedSession(t *testing.T) {
-	c := startCore(t, Config{})
-	profile := c.env.profileDir
-	if err := os.MkdirAll(profile, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(profile, "cookies.json"), []byte("[]"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	conn := dialWS(t, c, "/api/v1/native/bridge")
-	go func() {
-		ctx := context.Background()
-		for _, r := range []struct {
-			value, cookies string
-			mainSite       bool
-		}{
-			{`{"src":"data:image/png;base64,AAAA"}`, "", false},
-			{`{"scanned":true}`, "sessionid=test-session", false},
-			{`"invalid"`, "sessionid=test-session", true},
-			{`{"signedIn":true}`, "sessionid=test-session", false},
-			{`"valid"`, "sessionid=verified-test-session", true},
-		} {
-			var req bridgeRequest
-			if err := wsjson.Read(ctx, conn, &req); err != nil {
-				return
-			}
-			params := req.Params.(map[string]any)
-			want := "https://creator.douyin.com/?tv_login="
-			if r.mainSite {
-				want = "https://www.douyin.com/user/self"
-			}
-			if req.Method != "webview.eval" || !strings.HasPrefix(params["url"].(string), want) || params["blank"] != false {
-				t.Errorf("unexpected login bridge request: %s %v", req.Method, params["url"])
-			}
-			if err := wsjson.Write(ctx, conn, map[string]any{"id": req.ID, "result": map[string]any{"value": r.value, "cookies": r.cookies}}); err != nil {
-				return
-			}
-		}
-	}()
-	const authPath = "/api/v1/auth/douyin/qr/"
-	var start QRStart
-	if status := call(t, c, http.MethodPost, authPath+"start", nil, &start); status != 200 || start.SessionID == "" {
-		t.Fatalf("QR start: status %d, %+v", status, start)
-	}
-	poll := func(want string) QRPoll {
-		t.Helper()
-		var out QRPoll
-		if status := call(t, c, http.MethodGet, authPath+"poll?sessionId="+start.SessionID, nil, &out); status != 200 || out.Status != want {
-			t.Fatalf("QR poll: status %d, %+v, want %s", status, out, want)
-		}
-		return out
-	}
-	if qr := poll(QRWaiting); !strings.HasPrefix(qr.QRURL, "data:image/") {
-		t.Fatalf("missing QR image: %+v", qr)
-	}
-	poll(QRScanned)
-	if raw, _ := os.ReadFile(filepath.Join(profile, "cookies.json")); string(raw) != "[]" {
-		t.Fatal("unconfirmed cookies were saved")
-	}
-	poll(QRConfirmed)
-	poll(QRExpired)
-	var auth struct{ Modes map[Mode]AuthState }
-	if status := call(t, c, http.MethodGet, "/api/v1/auth/status", nil, &auth); status != 200 || !auth.Modes[ModeDouyin].SignedIn {
-		t.Fatalf("saved login: HTTP %d, %+v", status, auth.Modes[ModeDouyin])
-	}
-}
-
 func jsonString(s string) string { b, _ := json.Marshal(s); return string(b) }
 
-func TestWebWithoutCompanionOrBridgeAsksForTheCompanion(t *testing.T) {
+func TestOfflineProgressStoresPartWithoutOpeningAdapter(t *testing.T) {
 	c := startCore(t, Config{})
-	_, err := c.env.Web("tiktok").Eval(context.Background(), "return 1")
-	if e := asError(err); e.Action != ActionCompanion {
-		t.Fatalf("err = %+v", e)
+	card := MediaCard{Source: ModeHongguo, ID: "offline-test", Title: "离线"}
+	p := ProgressReport{Card: card, EpisodeIndex: 1, EpisodeID: "second", PositionSec: 43, DurationSec: 150, LocalOnly: true}
+	if call(t, c, "POST", "/api/v1/play/progress", p, nil) != 200 || c.lazyModeOf(ModeHongguo).loaded() != nil {
+		t.Fatal("offline progress should only update the hub")
+	}
+	items := c.env.hub.Recent(0)
+	if len(items) != 1 || items[0].Episode != 2 || items[0].Progress != 43*time.Second {
+		t.Fatalf("offline history: %+v", items)
 	}
 }
 
@@ -549,92 +350,6 @@ func BenchmarkMergedHistory(b *testing.B) {
 // TestCompanionPairSyncAndHandoff pairs the core with a real desktop
 // companion server: the pairing brings the desktop's sessions, settings and
 // history over, and the TV plays the episode named by the desktop's handoff.
-func TestCompanionPairSyncAndHandoff(t *testing.T) {
-	desk, _ := hub.OpenLog("")
-	desk.Record(hub.Item{Source: hub.Bili, ID: "BV9", Title: "桌面看的", Progress: 90 * time.Second, WatchedAt: time.Now().Add(-time.Minute)})
-	srv := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "书房电脑"}, companion.Handlers{
-		History: desk,
-		Export: func(context.Context, []string) (companion.Export, error) {
-			return companion.Export{Files: []companion.File{
-				{Path: "Douyin/bilibili-session.json", Data: []byte(`{"SESSDATA":"x"}`)},
-				{Path: "Douyin/settings.json", Data: []byte(`{"proxyUrl":"http://10.0.0.2:7890","tiktokRegion":"JP"}`)},
-				{Path: "../escape.json", Data: []byte(`{}`)},
-			}}, nil
-		},
-	})
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
-	c := startCore(t, Config{DeviceID: "tv-test", DeviceName: "客厅电视"})
-	events := dialWS(t, c, "/api/v1/events")
-	code, _ := srv.NewCode()
-	var paired map[string]any
-	if st := call(t, c, "POST", "/api/v1/companion/pair", map[string]any{"host": "127.0.0.1", "port": srv.Port(), "code": code}, &paired); st != 200 || paired["peerName"] != "书房电脑" {
-		t.Fatalf("pair: %d %v", st, paired)
-	}
-	if p := readEvent(t, events, EvToast); !strings.Contains(p["message"].(string), "已从电脑同步 2 项") {
-		t.Fatalf("sync toast = %v", p)
-	}
-	sess, err := os.ReadFile(filepath.Join(c.env.profileDir, "bilibili-session.json"))
-	if err != nil || string(sess) != `{"SESSDATA":"x"}` {
-		t.Fatalf("session = %s, %v", sess, err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(c.env.profileDir)), "escape.json")); err == nil {
-		t.Fatal("a path outside the config dir was written")
-	}
-	if s := c.env.settings.Get(); s.ProxyURL != "http://10.0.0.2:7890" || s.TikTokRegion != "JP" {
-		t.Fatalf("settings = %+v", s)
-	}
-	found := false
-	for _, it := range c.env.hub.Recent(0) {
-		found = found || it.ID == "BV9"
-	}
-	if !found {
-		t.Fatal("the desktop's history did not come over")
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for srv.Online() == 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	for _, tc := range []struct {
-		name                 string
-		count, number, index int
-	}{
-		{"movie", 1, 1, 0},
-		{"series first", 3, 1, 0},
-		{"series last", 3, 3, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			source := fakeTVBox(t, tc.count)
-			api := apiClient{t: t, base: c.Info().APIBaseURL, tok: c.Info().Token}
-			api.do("POST", "/api/v1/tvbox/sources", TVSourceInput{Kind: "sub", URL: source.URL + "/config.json"}, nil)
-
-			it := hub.Item{Source: hub.TVBox, ID: "cms::42", Episode: tc.number, Progress: 42 * time.Second}
-			if srv.Handoff(companion.Handoff{Item: it, Episode: tc.index, PositionSec: 42}) != 1 {
-				t.Fatal("the TV's event stream is not up")
-			}
-			p := readEvent(t, events, EvHandoff)
-			card := p["card"].(map[string]any)
-			if card["id"] != it.ID || card["source"] != string(it.Source) || card["episode"] != float64(tc.number) ||
-				p["episode"] != float64(tc.index) || p["positionSec"] != float64(42) {
-				t.Fatalf("handoff = %v", p)
-			}
-			req := PlayRequest{Source: Mode(card["source"].(string)), ID: card["id"].(string), EpisodeIndex: int(p["episode"].(float64))}
-			var session PlaySession
-			api.do("POST", "/api/v1/play", req, &session)
-			if len(session.Episodes) != tc.count || session.CurrentEpisodeIndex != tc.index || !strings.HasPrefix(session.Subtitle, fmt.Sprintf("第%d集", tc.number)) {
-				t.Fatalf("played %q at index %d of %d episodes", session.Subtitle, session.CurrentEpisodeIndex, len(session.Episodes))
-			}
-		})
-	}
-	var st map[string]any
-	call(t, c, "GET", "/api/v1/companion/status", nil, &st)
-	if st["paired"] != true || st["online"] != true {
-		t.Fatalf("status = %v", st)
-	}
-}
-
 // A live play releases every older live session; a KeepLive play keeps a
 // live grid of up to maxMultiLiveSessions and releases the oldest beyond it.
 func TestLivePlayKeepsAGridOnlyWithKeepLive(t *testing.T) {

@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
@@ -47,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -61,9 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -86,7 +81,6 @@ import dev.margbug.mydouyin.tv.core.SavedCompanion
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.TvSettings
-import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
@@ -97,7 +91,6 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
-import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ search
 
@@ -1566,113 +1559,6 @@ private fun LazyListScope.platformAccountSettingsItems(
                 }
             }
         }
-    }
-}
-
-private fun updateLabel(u: UpdateUi): String = when (u) {
-    UpdateUi.Idle -> "检查"
-    UpdateUi.Checking -> "检查中…"
-    is UpdateUi.Latest -> "已是最新（${u.version}）"
-    is UpdateUi.Found -> "发现新版本 ${u.update.latest}"
-    is UpdateUi.Downloading -> "下载中"
-    is UpdateUi.Ready -> when {
-        u.installing -> "准备安装中…"
-        u.needsPermission -> "等待允许安装"
-        else -> "已下载"
-    }
-    is UpdateUi.Failed -> if (u.update == null) "${u.message} · 重试" else "更新出错"
-}
-
-private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
-
-/** The found release: its notes, and one button whose action follows the download, so focus stays on it. */
-@Composable
-private fun UpdateCard(vm: AppViewModel, u: UpdateUi, release: TvUpdate) {
-    Column(
-        Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(12.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("新版本 ${release.latest}（当前 ${release.current}）", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
-        ReleaseNotes(plainNotes(release.notes))
-        Text("覆盖安装，设置、登录和观看记录都会保留。", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
-        when (u) {
-            is UpdateUi.Downloading -> {
-                val fraction = if (u.total > 0) (u.done.toFloat() / u.total).coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().height(6.dp).background(TvColors.surfaceHigh, RoundedCornerShape(3.dp))) {
-                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(LocalAccent.current, RoundedCornerShape(3.dp)))
-                }
-                Text(
-                    if (u.total > 0) "${(fraction * 100).toInt()}% · ${mb(u.done)} / ${mb(u.total)}" else mb(u.done),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TvColors.textDim,
-                )
-            }
-            is UpdateUi.Ready -> when {
-                u.installing -> Text(
-                    "正在校验并写入系统安装程序…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TvColors.textDim,
-                )
-                u.needsPermission -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "系统还没允许 MyDouyin 安装应用：可点「去允许安装」在系统设置中开启；部分电视（如小米电视）无独立开关，可直接点「直接尝试安装」。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TvColors.textDim,
-                    )
-                    if (u.path.isNotBlank()) {
-                        Text(
-                            "安装包路径：${u.path}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TvColors.textFaint,
-                        )
-                    }
-                }
-            }
-            is UpdateUi.Failed -> Text(u.message, style = MaterialTheme.typography.bodySmall, color = TvColors.danger)
-            else -> Unit
-        }
-        if (u is UpdateUi.Ready && u.needsPermission && !u.installing) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PillButton("去允许安装", vm::allowInstalls, selected = !u.permissionAttempted)
-                PillButton("直接尝试安装", { vm.installUpdate(force = true) }, selected = u.permissionAttempted)
-            }
-        } else {
-            val (label, action) = when (u) {
-                is UpdateUi.Downloading -> "取消下载" to vm::cancelUpdate
-                is UpdateUi.Ready -> if (u.installing) "准备安装中…" to {} else "安装" to { vm.installUpdate() }
-                is UpdateUi.Failed -> "重试下载" to vm::downloadUpdate
-                else -> "下载并安装" to vm::downloadUpdate
-            }
-            PillButton(label, action, selected = true)
-        }
-    }
-}
-
-/** Release notes in a box the remote scrolls: Up and Down move the text until it ends, then move focus on. */
-@Composable
-private fun ReleaseNotes(notes: String) {
-    val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        Modifier.fillMaxWidth().heightIn(max = 240.dp)
-            .background(if (focused) TvColors.surfaceHigh else TvColors.ground, RoundedCornerShape(10.dp))
-            .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val step = scroll.viewportSize * 0.8f
-                when {
-                    e.key == Key.DirectionDown && scroll.value < scroll.maxValue -> { scope.launch { scroll.animateScrollBy(step) }; true }
-                    e.key == Key.DirectionUp && scroll.value > 0 -> { scope.launch { scroll.animateScrollBy(-step) }; true }
-                    else -> false
-                }
-            }
-            .focusable()
-            .verticalScroll(scroll)
-            .padding(14.dp),
-    ) {
-        Text(notes.ifEmpty { "这个版本没有更新说明" }, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
     }
 }
 

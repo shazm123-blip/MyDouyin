@@ -757,12 +757,12 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	}
 	c.profileMu.RLock()
 	var loadedAdapter adapter
-	if l := c.lazyModeOf(p.Source); l != nil {
+	if l := c.lazyModeOf(p.Source); !p.LocalOnly && l != nil {
 		loadedAdapter = l.loaded()
 	}
 	// A companion can record hub history without ever opening a player.
 	// Don't fetch a catalog for those sessionless, episode-less entries.
-	if p.Source == ModeHongguo && (p.SessionID != "" || p.EpisodeID != "" || loadedAdapter != nil) {
+	if !p.LocalOnly && p.Source == ModeHongguo && (p.SessionID != "" || p.EpisodeID != "" || loadedAdapter != nil) {
 		h, err := c.hongguo()
 		if err == nil {
 			err = h.report(r.Context(), p, true)

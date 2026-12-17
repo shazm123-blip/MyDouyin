@@ -5,8 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
-import androidx.tvprovider.media.tv.TvContractCompat
-import androidx.tvprovider.media.tv.WatchNextProgram
+import android.content.ContentValues
+import android.media.tv.TvContract
+import android.media.tv.TvContract.WatchNextPrograms
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ProgressReport
 import java.net.URI
@@ -24,7 +25,7 @@ data class WatchNextLaunch(
 
 /**
  * Syncs unfinished TV sessions into Google TV / Android TV's home screen "Continue Watching"
- * (Watch Next) row via `androidx.tvprovider:tvprovider`.
+ * (Watch Next) row via the platform TV provider.
  */
 object WatchNextManager {
     private const val TAG = "WatchNext"
@@ -117,7 +118,7 @@ object WatchNextManager {
             val totalEps = report.card?.totalEpisodes ?: 0
             if (!shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)) {
                 if (existingId != null) {
-                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingId), null, null)
+                    resolver.delete(TvContract.buildWatchNextProgramUri(existingId), null, null)
                     programIdCache.remove(contentId)
                 }
                 return
@@ -131,34 +132,29 @@ object WatchNextManager {
                 val author = report.card?.author.orEmpty()
                 if (author.isNotBlank()) append(" · $author")
             }
-            val builder = WatchNextProgram.Builder()
-                .setType(
-                    if (totalEps > 1) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
-                    else TvContractCompat.WatchNextPrograms.TYPE_MOVIE,
-                )
-                .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
-                .setLastEngagementTimeUtcMillis(System.currentTimeMillis())
-                .setTitle(title)
-                .setDescription(desc)
-                .setInternalProviderId(contentId)
-                .setDurationMillis(report.durationSec * 1000)
-                .setLastPlaybackPositionMillis(report.positionSec * 1000)
-                .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
-                .setIntentUri(buildDeepLink(report.source, report.id, report.episodeIndex, report.positionSec))
-            if (!safePoster.isNullOrBlank()) {
-                builder.setPosterArtUri(Uri.parse(safePoster))
+            val values = ContentValues().apply {
+                put(WatchNextPrograms.COLUMN_TYPE, if (totalEps > 1) WatchNextPrograms.TYPE_TV_EPISODE else WatchNextPrograms.TYPE_MOVIE)
+                put(WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+                put(WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, System.currentTimeMillis())
+                put(WatchNextPrograms.COLUMN_TITLE, title)
+                put(WatchNextPrograms.COLUMN_SHORT_DESCRIPTION, desc)
+                put(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, contentId)
+                put(WatchNextPrograms.COLUMN_DURATION_MILLIS, report.durationSec * 1000L)
+                put(WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, report.positionSec * 1000L)
+                put(WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, WatchNextPrograms.ASPECT_RATIO_16_9)
+                put(WatchNextPrograms.COLUMN_INTENT_URI, buildDeepLink(report.source, report.id, report.episodeIndex, report.positionSec).toString())
+                if (!safePoster.isNullOrBlank()) put(WatchNextPrograms.COLUMN_POSTER_ART_URI, safePoster)
             }
-            val values = builder.build().toContentValues()
             if (existingId != null) {
-                val updated = resolver.update(TvContractCompat.buildWatchNextProgramUri(existingId), values, null, null)
+                val updated = resolver.update(TvContract.buildWatchNextProgramUri(existingId), values, null, null)
                 if (updated <= 0) {
                     programIdCache.remove(contentId)
-                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
+                    resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
                         runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
                     }
                 }
             } else {
-                resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
+                resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
                     runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
                 }
             }
@@ -170,18 +166,18 @@ object WatchNextManager {
 
     private fun findProgramId(context: Context, internalProviderId: String): Long? {
         val projection = arrayOf(
-            TvContractCompat.WatchNextPrograms._ID,
-            TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
+            WatchNextPrograms._ID,
+            WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
         )
         context.contentResolver.query(
-            TvContractCompat.WatchNextPrograms.CONTENT_URI,
+            WatchNextPrograms.CONTENT_URI,
             projection,
             null,
             null,
             null,
         )?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms._ID)
-            val providerIdx = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID)
+            val idIdx = cursor.getColumnIndex(WatchNextPrograms._ID)
+            val providerIdx = cursor.getColumnIndex(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID)
             while (cursor.moveToNext()) {
                 if (idIdx >= 0 && providerIdx >= 0 && cursor.getString(providerIdx) == internalProviderId) {
                     return cursor.getLong(idIdx)

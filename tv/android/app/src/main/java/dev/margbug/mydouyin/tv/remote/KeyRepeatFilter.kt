@@ -11,28 +11,21 @@ package dev.margbug.mydouyin.tv.remote
  * auto-repeats, so seeking and 2× still work. A deliberate second press comes after the window.
  */
 class KeyRepeatFilter(private val windowMs: Long) {
-    private var lastUpCode = 0
-    private var lastUpAt = 0L
-    private var dropping = false
+    private val lastUp = mutableMapOf<Int, Long>()
+    private val dropping = mutableSetOf<Int>()
 
-    /** Whether this DOWN opens a repeat of the press just released (and should not reach the state machine). */
     fun dropDown(code: Int, at: Long): Boolean {
-        if (code != lastUpCode || at - lastUpAt !in 0 until windowMs) return false
-        lastUpAt = 0
-        dropping = true
+        dropping.remove(code)
+        val released = lastUp.remove(code) ?: return false
+        if (at - released !in 0 until windowMs) return false
+        dropping.add(code)
         return true
     }
 
-    /**
-     * Records the release of [code] and says whether it is the tail of a dropped repeat, which must not
-     * reach the state machine either. Every UP is recorded, including one the UI handled: a DOWN after
-     * it is what may be a duplicate.
-     */
+    fun isDropping(code: Int) = code in dropping
+
     fun dropUp(code: Int, at: Long): Boolean {
-        lastUpCode = code
-        lastUpAt = at
-        val wasDropping = dropping
-        dropping = false
-        return wasDropping
+        lastUp[code] = at
+        return dropping.remove(code)
     }
 }

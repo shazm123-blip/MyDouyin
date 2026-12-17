@@ -224,7 +224,7 @@ public struct MacAuxiliaryPlayerWindow: View {
                         ref: currentEp?.ref ?? 0,
                         positionSec: max(0, pos),
                         durationSec: max(0, dur),
-                        finished: dur > 0 && Double(pos) / Double(dur) >= 0.92,
+                        finished: CorePlaySession.didFinish(source: s.source, position: pos, duration: dur),
                         flush: true,
                         card: s.asCard
                     ))
@@ -246,7 +246,10 @@ private struct AuxiliaryVideoSurface: View {
             Color.black
             Group {
                 if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
-                    WebMVideoSurface(engine: engine, videoURL: url, sessionID: session.sessionId, fill: false)
+                    WebMVideoSurface(
+                        engine: engine, videoURL: url, sessionID: session.sessionId,
+                        fill: false, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec
+                    )
                         .allowsHitTesting(false)
                 } else {
                     NativeVideoSurface(player: engine.player)

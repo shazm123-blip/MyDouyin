@@ -1002,10 +1002,9 @@ class AppViewModel internal constructor(
     }
 
     fun onAppBackgrounded() {
-        if (!playback.inPictureInPicture) {
-            playback.suspend()
-            bridge?.releaseSpiderNow()
-        }
+        val keepAlive = playback.shouldKeepAliveOnSuspend()
+        playback.suspend()
+        if (!keepAlive) bridge?.releaseSpiderNow()
         silentWebDavPush()
     }
 
@@ -1222,6 +1221,11 @@ class AppViewModel internal constructor(
     }
 
     /** Feeds one key into the state machine; false hands it to Compose focus. */
+    fun cancelHeldKeys() {
+        val transition = RemoteMachine.cancelHeldKeys(remote)
+        if (transition.state != remote) apply(transition)
+    }
+
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (sleepTimer.state.isExpired) {

@@ -34,10 +34,10 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
     /** Key codes whose DOWN the state machine took; their UP must not reach Compose or onBackPressed. */
-    private val swallowed = HashSet<Int>()
+    private val swallowed = HashSet<Pair<Int, Int>>()
 
     /** Some TV remotes send duplicate presses within 50ms: see [KeyRepeatFilter]. */
-    private val repeats = KeyRepeatFilter(DUP_WINDOW_MS)
+    private val filters = mutableMapOf<Int, KeyRepeatFilter>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +88,12 @@ class MainActivity : ComponentActivity() {
         val ratio = if (aspect < 1f) Rational(9, 16) else Rational(16, 9)
         runCatching {
             val params = PictureInPictureParams.Builder()
+                .apply {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        setAutoEnterEnabled(false)
+                        setSeamlessResizeEnabled(true)
+                    }
+                }
                 .setAspectRatio(ratio)
                 .build()
             vm.playback.inPictureInPicture = true
@@ -105,18 +111,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Every remote key passes the state machine first; what it does not consume goes to Compose focus. */
+    // AndroidX marks the platform Activity override restricted. Unhandled events
+    // must still reach ComponentActivity for Compose focus and keyboard shortcuts.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        val press = event.deviceId to code
+        val repeats = filters.getOrPut(event.deviceId) { KeyRepeatFilter(DUP_WINDOW_MS) }
         if (code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && vm.onDigit((code - KeyEvent.KEYCODE_0).toString())) {
-                swallowed += code
+                swallowed += press
                 return true
             }
-            if (event.action == KeyEvent.ACTION_UP && swallowed.remove(code)) return true
+            if (event.action == KeyEvent.ACTION_UP && swallowed.remove(press)) return true
             return super.dispatchKeyEvent(event)
         }
         val key = remoteKeyOf(code) ?: return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && repeats.dropDown(code, event.eventTime)) return true
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && repeats.isDropping(code)) return true
         if (event.action == KeyEvent.ACTION_UP && repeats.dropUp(code, event.eventTime)) return true
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
@@ -124,19 +136,28 @@ class MainActivity : ComponentActivity() {
                 if (event.repeatCount > 0 && (key == RemoteKey.BACK || key == RemoteKey.MENU)) {
                     return true
                 }
-                val heldByStateMachine = event.repeatCount > 0 && code in swallowed
+                val heldByStateMachine = event.repeatCount > 0 && press in swallowed
                 if (vm.onKey(KeyInput(key, KeyPhase.DOWN, event.repeatCount)) || heldByStateMachine) {
-                    swallowed += code
+                    swallowed += press
                     return true
                 }
-                swallowed -= code
+                swallowed -= press
             }
-            KeyEvent.ACTION_UP -> if (swallowed.remove(code)) {
+            KeyEvent.ACTION_UP -> if (swallowed.remove(press)) {
                 vm.onKey(KeyInput(key, KeyPhase.UP))
                 return true
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            filters.clear()
+            swallowed.clear()
+            vm.cancelHeldKeys()
+        }
     }
 
     override fun onStart() {

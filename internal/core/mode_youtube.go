@@ -697,6 +697,9 @@ func (m *ytMode) playDirectSession(
 	var choices []Quality
 	if m.e.applePlayback && !isLive {
 		vf, choices = appleDirectVideo(directFormats, wantH, m.allowAV1, af != nil)
+		if watcher, ok := m.svc.(yt.DirectWatcher); ok && vf != nil {
+			opts.Client = yt.DirectMediaClient(opts.Client, watcher, id, vf, af)
+		}
 		if vf != nil && isWebMVideo(*vf) && af != nil {
 			opts.RangeChunk = 2 << 20
 			opts.MediaDuration = time.Duration(d.DurationSec) * time.Second

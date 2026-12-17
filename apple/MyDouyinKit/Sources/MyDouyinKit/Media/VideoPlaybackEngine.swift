@@ -8,6 +8,9 @@ import Observation
 @MainActor
 public final class VideoPlaybackEngine {
     public let player = AVPlayer()
+    #if os(macOS)
+    public static let spatializeStereoKey = "video.spatializeStereo"
+    #endif
 
     public private(set) var session: CorePlaySession?
     public private(set) var isPlaying: Bool = false
@@ -65,6 +68,9 @@ public final class VideoPlaybackEngine {
     private var loadedDanmakuSegments: Set<Int> = []
     private var sleepTimerTask: Task<Void, Never>?
     private var progressReportCounter = 0
+    // Initial HLS seek may report an earlier keyframe, even when no media
+    // ever arrived. Do not move the saved resume point back on each retry.
+    private var pendingResume: Double?
 
     public init() {
         self.cleanupBox = CleanupBox(player: player)
@@ -90,6 +96,7 @@ public final class VideoPlaybackEngine {
         self.durationSec = Double(max(session.durationSec, 0))
         let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
         self.currentTimeSec = Double(max(effectiveStart, 0))
+        pendingResume = session.source == "youtube" && effectiveStart > 0 ? currentTimeSec : nil
         self.naturalAspectRatio = session.aspectRatio > 0 ? session.aspectRatio : (session.isVertical ? 9.0 / 16.0 : 0)
         self.syncTimeDerivedState(at: self.currentTimeSec)
         self.playbackRate = defaultSpeed
@@ -118,6 +125,13 @@ public final class VideoPlaybackEngine {
         }
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
+        #if os(macOS)
+        // Keep native surround rendering without synthesizing a spatial mix
+        // for every mono/stereo video on the Mac.
+        if !UserDefaults.standard.bool(forKey: Self.spatializeStereoKey) {
+            item.allowedAudioSpatializationFormats = .multichannel
+        }
+        #endif
         item.preferredForwardBufferDuration = 12
         player.replaceCurrentItem(with: item)
 
@@ -221,6 +235,7 @@ public final class VideoPlaybackEngine {
     }
 
     public func seek(to seconds: Double) {
+        pendingResume = nil
         let clamped = max(0, min(seconds, durationSec > 0 ? durationSec : seconds))
         currentTimeSec = clamped
         let cm = CMTime(seconds: clamped, preferredTimescale: 600)
@@ -283,17 +298,9 @@ public final class VideoPlaybackEngine {
             return
         }
         sleepTimerRemainingSec = minutes * 60
-        sleepTimerTask = Task { @MainActor [weak self] in
-            while let self, let rem = self.sleepTimerRemainingSec, rem > 0, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                if let current = self.sleepTimerRemainingSec, current > 0 {
-                    self.sleepTimerRemainingSec = current - 1
-                    if current - 1 == 0 {
-                        self.pause()
-                        self.sleepTimerRemainingSec = nil
-                    }
-                }
-            }
+        sleepTimerTask = PlaybackCountdown.start(seconds: minutes * 60) { [weak self] remaining in
+            self?.sleepTimerRemainingSec = remaining > 0 ? remaining : nil
+            if remaining == 0 { self?.pause() }
         }
     }
 
@@ -387,6 +394,7 @@ public final class VideoPlaybackEngine {
         currentChapter = nil
         loadedDanmakuSegments.removeAll()
         progressReportCounter = 0
+        pendingResume = nil
         if !keepSessionMetadata {
             session = nil
             currentTimeSec = 0
@@ -404,7 +412,10 @@ public final class VideoPlaybackEngine {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if sec.isFinite && sec >= 0 {
-                    if abs(sec - self.currentTimeSec) >= 0.05 {
+                    if let resume = self.pendingResume, sec >= resume {
+                        self.pendingResume = nil
+                    }
+                    if self.pendingResume == nil, abs(sec - self.currentTimeSec) >= 0.05 {
                         self.currentTimeSec = sec
                     }
                     let nextCue = self.subtitleEngine.activeCue(at: sec)

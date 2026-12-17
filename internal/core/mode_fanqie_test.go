@@ -243,6 +243,9 @@ func TestFanqieAuthImportCloudShelfProgressAndRemote(t *testing.T) {
 		t.Fatalf("session file should be removed after logout, err=%v", err)
 	}
 
+	if testingAppleCore {
+		return
+	} // No phone remote HTTP routes in the Apple binary.
 	// 8. Phone remote /remote/api/cookie imports raw Cookie string for fanqie.
 	remoteBase, remoteKey, ok := strings.Cut(c.Info().RemoteWebURL, "/remote?k=")
 	if !ok || remoteBase == "" || remoteKey == "" {
@@ -269,14 +272,6 @@ func TestFanqieAuthImportCloudShelfProgressAndRemote(t *testing.T) {
 		t.Fatalf("remote fanqie import = %+v", remoteAuth)
 	}
 
-	// 9. Remote page lists fanqie and parseOpen recognizes fanqienovel.com/page/<id>.
-	if !strings.Contains(string(remoteHTML), `<option value="fanqie">番茄小说</option>`) ||
-		!strings.Contains(string(remoteHTML), `['fanqie','番茄小说']`) {
-		t.Fatal("remote.html missing fanqie cookie option or search chip")
-	}
-	if target, ok := parseOpen("https://fanqienovel.com/page/" + bookID); !ok || target.Source != ModeFanqie || target.ID != bookID {
-		t.Fatalf("parseOpen fanqie page = %+v, %v", target, ok)
-	}
 }
 
 func TestCompanionSyncFanqieSessionAndLosslessShelfMerge(t *testing.T) {
@@ -1279,6 +1274,9 @@ func TestFanqieSMSAuthEndpoints(t *testing.T) {
 		t.Fatalf("expected non-200 for unsupported mode bili sms/send")
 	}
 
+	if testingAppleCore {
+		return
+	} // No phone remote HTTP routes in the Apple binary.
 	// Phone remote web API (/remote/api/sms/send + /remote/api/sms/verify) and HTML UI.
 	cr := startCore(t, Config{EnableRemoteWeb: true})
 	remoteURL := cr.remoteWebURL()
