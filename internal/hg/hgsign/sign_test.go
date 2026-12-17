@@ -151,3 +151,37 @@ func TestSignDeviceClearsPlaybackRiskFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestSignFormPOSTAndEncodeForm(t *testing.T) {
+	encoded := EncodeForm([][2]string{
+		{"mobile", "+86 13800138000"},
+		{"code", "123456"},
+		{"type", "24"},
+	})
+	wantEncoded := "mobile=%2B86%2013800138000&code=123456&type=24"
+	if encoded != wantEncoded {
+		t.Fatalf("EncodeForm = %q, want %q", encoded, wantEncoded)
+	}
+
+	ent := fixedEntropy
+	body := []byte(encoded)
+	q, h := SignFormPOST("/passport/mobile/sms_login/", [][2]string{{"aid", "8662"}, {"app_name", "novelread"}}, 1_700_000_000_123, "1905892595378490", "7.3.9.32", body, &ent)
+	if !strings.HasPrefix(q, "aid=8662&app_name=novelread&ts=") || !strings.Contains(q, "&_rticket=") {
+		t.Fatalf("SignFormPOST query = %q", q)
+	}
+	if h["Content-Type"] != "application/x-www-form-urlencoded" {
+		t.Fatalf("Content-Type = %q", h["Content-Type"])
+	}
+	sum := md5.Sum(body)
+	if wantStub := strings.ToUpper(hex.EncodeToString(sum[:])); h["x-ss-stub"] != wantStub {
+		t.Fatalf("x-ss-stub = %q, want %q", h["x-ss-stub"], wantStub)
+	}
+	for _, k := range []string{"x-gorgon", "x-helios", "x-medusa", "x-khronos", "x-ss-req-ticket"} {
+		if h[k] == "" {
+			t.Fatalf("missing signed header %s", k)
+		}
+	}
+	if _, getH := SignPassportGET("/passport/mobile/send_code/v1/", [][2]string{{"aid", "8662"}}, 1_700_000_000_123, "1905892595378490", "7.3.9.32", &ent); getH["x-gorgon"] == "" || getH["x-ss-stub"] != "" {
+		t.Fatalf("SignPassportGET headers = %+v", getH)
+	}
+}

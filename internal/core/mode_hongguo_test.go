@@ -1,9 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -653,6 +656,22 @@ type fakeHGSyncAccount struct {
 	}
 	resvDeleteErr error
 	cooldownRem   time.Duration
+	sendSMSFn     func(context.Context, string) hg.SMSSendResult
+	verifySMSFn   func(context.Context, string) hg.SMSVerifyResult
+}
+
+func (a *fakeHGSyncAccount) SendSMSCode(ctx context.Context, rawMobile string) hg.SMSSendResult {
+	if a.sendSMSFn != nil {
+		return a.sendSMSFn(ctx, rawMobile)
+	}
+	return hg.SMSSendResult{Notice: "not stubbed"}
+}
+
+func (a *fakeHGSyncAccount) VerifySMSCode(ctx context.Context, rawCode string) hg.SMSVerifyResult {
+	if a.verifySMSFn != nil {
+		return a.verifySMSFn(ctx, rawCode)
+	}
+	return hg.SMSVerifyResult{Notice: "not stubbed"}
 }
 
 func (a *fakeHGSyncAccount) LoggedIn() bool { return a.signedIn.Load() }
@@ -1123,6 +1142,108 @@ func TestHongguoReservationDeleteSyncFlushAndHistoryRemoval(t *testing.T) {
 	}
 	if rec := h.hist.Recent(); len(rec) != 0 {
 		t.Fatalf("hongguo local recent history not removed on hub delete: %+v", rec)
+	}
+}
+
+func TestHongguoSMSAuthEndpoints(t *testing.T) {
+	svc := &fakeHGMultiSeasonService{cdn: fakeCDN(t).URL}
+	acct := &fakeHGSyncAccount{}
+	acct.sendSMSFn = func(_ context.Context, mobile string) hg.SMSSendResult {
+		if mobile != "13800138000" {
+			t.Errorf("unexpected mobile %q", mobile)
+		}
+		return hg.SMSSendResult{
+			Success:      true,
+			MaskedMobile: "+86 138******00",
+			RetrySeconds: 60,
+			Notice:       "验证码已发送，请查收短信",
+		}
+	}
+	acct.verifySMSFn = func(_ context.Context, code string) hg.SMSVerifyResult {
+		if code != "123456" {
+			return hg.SMSVerifyResult{CanRetryCode: true, ErrorCode: 1102, Notice: "验证码错误"}
+		}
+		acct.signedIn.Store(true)
+		return hg.SMSVerifyResult{
+			Success: true,
+			Account: hg.Account{BizUserID: "7001", Name: "同步测试号"},
+			Notice:  "登录成功",
+		}
+	}
+	swap(t, &newHGService, func(hg.Config) (hg.Service, error) { return svc, nil })
+	swap(t, &newHGAccount, func(hg.Service, string) hgAccount { return acct })
+	c := startCore(t, Config{})
+
+	// Unloaded authStatus advertises canSms + canQr when profileDir is configured.
+	var statusBefore struct {
+		Modes map[Mode]AuthState `json:"modes"`
+	}
+	if code := call(t, c, "GET", "/api/v1/auth/status", nil, &statusBefore); code != http.StatusOK {
+		t.Fatalf("auth/status before load HTTP %d", code)
+	}
+	if st := statusBefore.Modes[ModeHongguo]; !st.CanQR || !st.CanSMS || st.SignedIn {
+		t.Fatalf("unloaded hongguo auth = %+v, want canQr=true canSms=true", st)
+	}
+
+	// Send via core API.
+	var sendResp SMSSendResponse
+	if code := call(t, c, "POST", "/api/v1/auth/hongguo/sms/send", SMSSendRequest{Mobile: "13800138000"}, &sendResp); code != http.StatusOK {
+		t.Fatalf("sms/send HTTP %d", code)
+	}
+	if !sendResp.Success || sendResp.MaskedMobile != "+86 138******00" || sendResp.RetrySeconds != 60 {
+		t.Fatalf("sms/send resp = %+v", sendResp)
+	}
+
+	// Verify via core API.
+	var verifyResp SMSVerifyResponse
+	if code := call(t, c, "POST", "/api/v1/auth/hongguo/sms/verify", SMSVerifyRequest{Code: "123456"}, &verifyResp); code != http.StatusOK {
+		t.Fatalf("sms/verify HTTP %d", code)
+	}
+	if !verifyResp.Success || !verifyResp.Auth.SignedIn || verifyResp.Auth.Account != "同步测试号" || !verifyResp.Auth.CanSMS {
+		t.Fatalf("sms/verify resp = %+v", verifyResp)
+	}
+
+	// Phone remote web API (/remote/api/sms/send + /remote/api/sms/verify) and HTML UI.
+	acct.signedIn.Store(false)
+	cr := startCore(t, Config{EnableRemoteWeb: true})
+	remoteURL := cr.remoteWebURL()
+	base, key, ok := strings.Cut(remoteURL, "/remote?k=")
+	if !ok || key == "" {
+		t.Fatalf("unexpected remoteWebUrl: %q", remoteURL)
+	}
+	pageResp, err := http.Get(remoteURL)
+	if err != nil {
+		t.Fatalf("GET remote page: %v", err)
+	}
+	pageBody, _ := io.ReadAll(pageResp.Body)
+	_ = pageResp.Body.Close()
+	if pageResp.StatusCode != http.StatusOK || !strings.Contains(string(pageBody), `<option value="hongguo">`) {
+		t.Fatalf("remote.html missing hongguo SMS option: HTTP %d", pageResp.StatusCode)
+	}
+	remotePost := func(path string, payload any) *http.Response {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", base+"/remote/api/"+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Remote-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /remote/api/%s: %v", path, err)
+		}
+		return resp
+	}
+	r1 := remotePost("sms/send", map[string]string{"mode": "hongguo", "mobile": "13800138000"})
+	var rSend SMSSendResponse
+	_ = json.NewDecoder(r1.Body).Decode(&rSend)
+	_ = r1.Body.Close()
+	if r1.StatusCode != http.StatusOK || !rSend.Success {
+		t.Fatalf("remote sms/send: HTTP %d %+v", r1.StatusCode, rSend)
+	}
+	r2 := remotePost("sms/verify", map[string]string{"mode": "hongguo", "code": "123456"})
+	var rVerify SMSVerifyResponse
+	_ = json.NewDecoder(r2.Body).Decode(&rVerify)
+	_ = r2.Body.Close()
+	if r2.StatusCode != http.StatusOK || !rVerify.Success || !rVerify.Auth.SignedIn || rVerify.Auth.Account != "同步测试号" || !rVerify.Auth.CanSMS {
+		t.Fatalf("remote sms/verify: HTTP %d %+v", r2.StatusCode, rVerify)
 	}
 }
 

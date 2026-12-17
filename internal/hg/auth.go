@@ -125,6 +125,7 @@ type AccountService struct {
 	sessionPath string
 	apiBase     string
 	passport    string
+	smsPassport string
 	transport   http.RoundTripper // optional test override
 	rpcClient   *http.Client
 	device      func(ctx context.Context) (deviceIdentity, error)
@@ -134,6 +135,7 @@ type AccountService struct {
 	session        *accountSession
 	gen            uint64
 	attempts       map[string]*qrAttempt
+	sms            smsAuthState
 	cooldownUntil  time.Time
 	readbackDelays []time.Duration
 }
@@ -148,8 +150,10 @@ func NewAccountService(c *Client) *AccountService {
 		cfg:            cfg,
 		apiBase:        accountAPIBase,
 		passport:       passportBase,
+		smsPassport:    defaultSMSPassportBase,
 		now:            time.Now,
 		attempts:       map[string]*qrAttempt{},
+		sms:            newSMSAuthState(),
 		readbackDelays: []time.Duration{0, time.Second, 2 * time.Second},
 	}
 	if profilePath != "" {
@@ -304,6 +308,7 @@ func (s *AccountService) Logout() error {
 	s.gen++
 	s.cooldownUntil = time.Time{}
 	clear(s.attempts)
+	s.sms.reset()
 	if s.sessionPath == "" {
 		return nil
 	}

@@ -270,11 +270,14 @@ public struct NativeSettingsView: View {
                         }
                         .buttonStyle(.bordered)
                     } else {
-                        if mode == .fanqie || (st?.canSms ?? false) {
+                        if mode == .fanqie || mode == .hongguo || (st?.canSms ?? false) {
                             Button("短信登录") { smsLoginMode = mode }
                                 .buttonStyle(.borderedProminent)
                         }
-                        if mode != .fanqie {
+                        if mode == .hongguo {
+                            Button("扫码登录") { qrLoginMode = mode }
+                                .buttonStyle(.bordered)
+                        } else if mode != .fanqie {
                             Button("扫码登录") { qrLoginMode = mode }
                                 .buttonStyle(.bordered)
                         }
@@ -750,7 +753,7 @@ private struct PureGoSMSLoginSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     if captchaRequired {
-                        Text("提示：触发安全滑块风控时，可先在桌面端登录或改用「导入 Cookie」。")
+                        Text(mode == .hongguo ? "提示：触发安全滑块风控时，可改用「扫码登录」或在桌面端登录。" : "提示：触发安全滑块风控时，可先在桌面端登录或改用「导入 Cookie」。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

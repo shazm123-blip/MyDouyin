@@ -25,6 +25,26 @@ func SignPOST(path string, pairs [][2]string, nowMillis int64, deviceID, version
 	return signRequest(path, pairs, nowMillis, deviceID, versionName, body, entropy)
 }
 
+// EncodeForm encodes ordered key/value pairs using the signer's percent-encoding
+// rules (spaces as %20, '+' as %2B) for application/x-www-form-urlencoded bodies.
+func EncodeForm(pairs [][2]string) string {
+	return encodeQuery(pairs)
+}
+
+// SignPassportGET signs a GET request targeting a specific passport endpoint path.
+func SignPassportGET(path string, pairs [][2]string, nowMillis int64, deviceID, versionName string, entropy *Entropy) (string, map[string]string) {
+	return signRequest(path, pairs, nowMillis, deviceID, versionName, nil, entropy)
+}
+
+// SignFormPOST signs a POST application/x-www-form-urlencoded request body.
+func SignFormPOST(path string, pairs [][2]string, nowMillis int64, deviceID, versionName string, formBody []byte, entropy *Entropy) (string, map[string]string) {
+	query, headers := signRequest(path, pairs, nowMillis, deviceID, versionName, formBody, entropy)
+	if formBody != nil {
+		headers["Content-Type"] = "application/x-www-form-urlencoded"
+	}
+	return query, headers
+}
+
 func signRequest(path string, pairs [][2]string, nowMillis int64, deviceID, versionName string, body []byte, entropy *Entropy) (string, map[string]string) {
 	query, headers, _ := signRequestWithEnv(path, pairs, nowMillis, deviceID, versionName, body, entropy, func(query, devID string) (MedusaEnv, []byte) {
 		env := requestMedusaEnv(query, devID)

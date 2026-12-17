@@ -8,6 +8,8 @@ var enTextHongguo = map[string]string{
 	"登录红果短剧":     "Sign in to Hongguo Dramas",
 	"扫码登录":       "Scan to sign in",
 	"手机号 / 网页登录": "Phone / web sign-in",
+	"通过红果短剧官方手机号验证码登录，登录后自动同步追剧、观看进度与预约":            "Sign in via official Hongguo SMS verification to sync My shows, progress, and reminders",
+	"当前红果服务不支持短信验证码登录":                              "SMS verification login isn't supported by the current Hongguo service",
 	"支持手机号短信验证码（含 +60 / +852 等海外区号）与滑块验证，登录成功后自动关闭": "Supports SMS codes (including overseas codes like +60 / +852) and slider verification; closes automatically after signing in",
 	"登录后双向同步追剧、观看进度（含回传官方 App）和预约":                  "Sign in for two-way sync of My shows, watch progress (including back to the official app), and reminders",
 	"进度同步正在限流冷却，约 %d 分钟后自动重试":                       "Progress sync is rate-limited; retrying in about %d min",
