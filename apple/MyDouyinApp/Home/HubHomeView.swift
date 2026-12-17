@@ -567,7 +567,8 @@ public struct HubHomeView: View {
         var parts: [String] = []
         if !card.author.isEmpty { parts.append(card.author) }
         if card.progressSec > 0 && card.durationSec > 0 {
-            parts.append("已看 \(MediaFormatting.duration(card.progressSec)) / \(MediaFormatting.duration(card.durationSec))")
+            let progressLabel = card.appleMode == .ximalaya ? "已听" : "已看"
+            parts.append("\(progressLabel) \(MediaFormatting.duration(card.progressSec)) / \(MediaFormatting.duration(card.durationSec))")
         } else if !card.subtitle.isEmpty {
             parts.append(card.subtitle)
         }

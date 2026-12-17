@@ -14,6 +14,7 @@ public struct IPadShellView: View {
     @State private var selectedTab: MobileTab = .home
     @State private var selectedVideoSubMode: AppleMode = .bili
     @State private var homePath: [CoreMediaCard] = []
+    @State private var modePaths: [AppleMode: [CoreMediaCard]] = [:]
     @State private var videoHubPath: [CoreMediaCard] = []
     @State private var showSettingsSheet = false
     @State private var showDownloadsSheet = false
@@ -79,6 +80,13 @@ public struct IPadShellView: View {
         }
     }
 
+    private func modePath(_ mode: AppleMode) -> Binding<[CoreMediaCard]> {
+        Binding(
+            get: { modePaths[mode] ?? [] },
+            set: { modePaths[mode] = $0 }
+        )
+    }
+
     @ViewBuilder
     private func tabContent(hasActiveAudio: Bool) -> some View {
         let baseTabView = TabView(selection: $selectedTab) {
@@ -87,9 +95,11 @@ public struct IPadShellView: View {
                     HubHomeView(
                         onSelectMode: { mode in
                             if sizeClass == .compact && mode.isVideoMode {
+                                videoHubPath.removeAll()
                                 selectedVideoSubMode = mode
                                 selectedTab = .videoHub
                             } else {
+                                modePaths[mode] = []
                                 selectedTab = .mode(mode)
                             }
                         },
@@ -146,11 +156,11 @@ public struct IPadShellView: View {
             }
 
             Tab("阅读", systemImage: "book.closed.fill", value: MobileTab.mode(.fanqie)) {
-                ModeNavigationContainer(mode: .fanqie)
+                ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie))
             }
 
             Tab("听书", systemImage: "headphones", value: MobileTab.mode(.ximalaya)) {
-                ModeNavigationContainer(mode: .ximalaya)
+                ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya))
             }
 
             Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search) {
@@ -162,13 +172,13 @@ public struct IPadShellView: View {
             if sizeClass != .compact {
                 TabSection("平台") {
                     Tab("哔哩哔哩", systemImage: AppleMode.bili.sfSymbol, value: MobileTab.mode(.bili)) {
-                        ModeNavigationContainer(mode: .bili)
+                        ModeNavigationContainer(mode: .bili, path: modePath(.bili))
                     }
                     Tab("YouTube", systemImage: AppleMode.youtube.sfSymbol, value: MobileTab.mode(.youtube)) {
-                        ModeNavigationContainer(mode: .youtube)
+                        ModeNavigationContainer(mode: .youtube, path: modePath(.youtube))
                     }
                     Tab("红果短剧", systemImage: AppleMode.hongguo.sfSymbol, value: MobileTab.mode(.hongguo)) {
-                        ModeNavigationContainer(mode: .hongguo)
+                        ModeNavigationContainer(mode: .hongguo, path: modePath(.hongguo))
                     }
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
@@ -215,7 +225,7 @@ public struct IPadShellView: View {
 
 private struct ModeNavigationContainer: View {
     let mode: AppleMode
-    @State private var path: [CoreMediaCard] = []
+    @Binding var path: [CoreMediaCard]
 
     var body: some View {
         NavigationStack(path: $path) {
