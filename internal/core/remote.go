@@ -52,6 +52,8 @@ func (c *Core) remoteRoutes() http.Handler {
 	h("POST /remote/api/source", c.usingModes(c.remoteSource))
 	h("POST /remote/api/proxy", c.usingModes(c.remoteProxy))
 	h("POST /remote/api/cookie", c.usingModes(c.remoteCookie))
+	h("POST /remote/api/sms/send", c.usingModes(c.remoteSMSSend))
+	h("POST /remote/api/sms/verify", c.usingModes(c.remoteSMSVerify))
 	h("POST /remote/api/key", c.remotePressKey)
 	// The page checks the TV is still there, for its connection line.
 	h("POST /remote/api/ping", func(*http.Request) (any, error) {
@@ -351,6 +353,65 @@ func (c *Core) remoteCookie(r *http.Request) (any, error) {
 	}
 	c.env.events.Emit(EvToast, map[string]string{"message": c.modeMetaOf(m).Label + " 已导入登录", "level": "info"})
 	return st, nil
+}
+
+func (c *Core) remoteSMSSend(r *http.Request) (any, error) {
+	var body struct {
+		Mode   string `json:"mode"`
+		Mobile string `json:"mobile"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	m, ok := c.parseMode(strings.TrimSpace(body.Mode))
+	if !ok {
+		return nil, errBadRequest("请选择要登录的模式")
+	}
+	a, err := c.modeLocked(m)
+	if err != nil {
+		return nil, err
+	}
+	sa, ok := a.(smsAuther)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持短信验证码登录")
+	}
+	return sa.SMSSend(r.Context(), body.Mobile)
+}
+
+func (c *Core) remoteSMSVerify(r *http.Request) (any, error) {
+	var body struct {
+		Mode string `json:"mode"`
+		Code string `json:"code"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		return nil, err
+	}
+	m, ok := c.parseMode(strings.TrimSpace(body.Mode))
+	if !ok {
+		return nil, errBadRequest("请选择要登录的模式")
+	}
+	a, err := c.modeLocked(m)
+	if err != nil {
+		return nil, err
+	}
+	sa, ok := a.(smsAuther)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持短信验证码登录")
+	}
+	res, err := sa.SMSVerify(r.Context(), body.Code)
+	if err != nil {
+		return nil, err
+	}
+	if res.Success {
+		c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": res.Auth.SignedIn, "account": res.Auth.Account})
+		label := c.modeMetaOf(m).Label
+		msg := label + " 已短信登录"
+		if res.Auth.Account != "" {
+			msg += "：" + res.Auth.Account
+		}
+		c.env.events.Emit(EvToast, map[string]string{"message": msg, "level": "info"})
+	}
+	return res, nil
 }
 
 var remoteKeys = map[string]bool{"up": true, "down": true, "left": true, "right": true, "ok": true, "back": true, "menu": true, "play_pause": true}

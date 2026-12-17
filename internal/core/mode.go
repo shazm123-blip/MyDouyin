@@ -90,6 +90,13 @@ type accountSwitcher interface {
 	RemoveAccount(ctx context.Context, id string) error
 }
 
+// smsAuther is an optional adapter capability for modes supporting native
+// mobile SMS verification login (/auth/{mode}/sms/send and /sms/verify).
+type smsAuther interface {
+	SMSSend(ctx context.Context, mobile string) (SMSSendResponse, error)
+	SMSVerify(ctx context.Context, code string) (SMSVerifyResponse, error)
+}
+
 // emoteProvider lists the comment emote panel (GET /modes/{mode}/emotes).
 type emoteProvider interface {
 	Emotes(ctx context.Context) ([]EmotePackage, error)

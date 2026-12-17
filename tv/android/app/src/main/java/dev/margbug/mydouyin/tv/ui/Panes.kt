@@ -1551,12 +1551,14 @@ private fun LazyListScope.platformAccountSettingsItems(
             val signedIn = st?.signedIn ?: info.signedIn
             val action = when {
                 signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
+                modeSupportsSmsLogin(m, st) -> "未登录 · OK 短信登录"
                 !modeSupportsQrLogin(m, info) -> "未登录 · 手机扫码导入"
                 else -> "未登录 · OK 扫码"
             }
             SettingRow(info.label, action) {
                 when {
                     signedIn -> vm.openAccount(m)
+                    modeSupportsSmsLogin(m, st) -> vm.startLogin(m)
                     !modeSupportsQrLogin(m, info) -> vm.openPhoneRemote(m)
                     else -> vm.startLogin(m)
                 }

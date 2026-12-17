@@ -136,10 +136,12 @@ type Config struct {
 	// DisableAppChannel turns off the anonymous fanqie-app chapter channel
 	// (chapter reads fall back to the locked-prone web pages).
 	DisableAppChannel bool
-	// AppAPIOrigin, AppRegisterOrigin, and CommentAPIOrigin override the app API hosts, for tests.
+	// AppAPIOrigin, AppRegisterOrigin, CommentAPIOrigin, and PassportAPIOrigin
+	// override the app/passport API hosts, for tests.
 	AppAPIOrigin      string
 	AppRegisterOrigin string
 	CommentAPIOrigin  string
+	PassportAPIOrigin string
 }
 
 // DefaultConfig returns a Config populated with recommended production defaults.

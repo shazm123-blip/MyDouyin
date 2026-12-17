@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -57,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -67,6 +70,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -842,6 +847,11 @@ internal fun douyinLoginUri(code: String): Uri? {
 
 @Composable
 private fun LoginModal(vm: AppViewModel) {
+    val sms = vm.smsLogin
+    if (sms != null) {
+        SmsLoginModal(vm, sms)
+        return
+    }
     val login = vm.login ?: return
     val isTv = LocalIsTv.current
     val readyQr = (login.start as? Load.Ready)?.value
@@ -905,6 +915,116 @@ private fun LoginModal(vm: AppViewModel) {
                     if (isTv) vm.intent(UiIntent.EnterContent)
                 })
             }
+        }
+    }
+}
+
+@Composable
+private fun SmsLoginModal(vm: AppViewModel, sms: SmsLoginUi) {
+    val isTv = LocalIsTv.current
+    val accent = LocalAccent.current
+    val busy = sms.sending || sms.verifying
+    ModalFrame("短信登录 ${vm.modeInfo(sms.mode).label}", vm::closeLogin) {
+        Column(
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SmsInputField(
+                label = "手机号码",
+                value = sms.mobile,
+                placeholder = "11 位手机号（境外如 +886 0912345678）",
+                keyboard = KeyboardType.Phone,
+                accent = accent,
+                onValueChange = vm::updateSmsMobile,
+            )
+            SmsInputField(
+                label = "短信验证码",
+                value = sms.code,
+                placeholder = "输入 4~8 位数字验证码",
+                keyboard = KeyboardType.Number,
+                accent = accent,
+                onValueChange = vm::updateSmsCode,
+            )
+            if (sms.error.isNotEmpty()) {
+                Text(
+                    sms.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (sms.captchaRequired) Color(0xFFF59E0B) else TvColors.danger,
+                )
+            } else if (sms.notice.isNotEmpty()) {
+                Text(sms.notice, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val sendLabel = when {
+                    sms.sending -> "发送中…"
+                    sms.cooldownSec > 0 -> "${sms.cooldownSec}s 后重发"
+                    sms.codeSent -> "重新发送"
+                    else -> "获取验证码"
+                }
+                PillButton(
+                    sendLabel,
+                    { if (!busy && sms.cooldownSec == 0) vm.sendSmsCode() },
+                    selected = !sms.codeSent,
+                )
+                PillButton(
+                    if (sms.verifying) "登录中…" else "验证并登录",
+                    { if (!busy) vm.verifySmsCode() },
+                    selected = sms.codeSent,
+                )
+                PillButton("手机扫码助手", {
+                    vm.closeLogin()
+                    vm.openPhoneRemote(sms.mode)
+                })
+                PillButton("桌面伴侣同步", {
+                    vm.closeLogin()
+                    vm.showPage(Page.COMPANION)
+                    if (isTv) vm.intent(UiIntent.EnterContent)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmsInputField(
+    label: String,
+    value: String,
+    placeholder: String,
+    keyboard: KeyboardType,
+    accent: Color,
+    onValueChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvColors.ground, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.text),
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboard,
+                    imeAction = ImeAction.Next,
+                    autoCorrectEnabled = false,
+                ),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = TvColors.textFaint, maxLines = 1)
+                        field()
+                    }
+                },
+            )
         }
     }
 }
@@ -986,7 +1106,11 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
         )
         return
     }
-    val loginLabel = if (!modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode))) "登录 ${vm.modeInfo(vm.mode).label}" else "扫码登录"
+    val loginLabel = when {
+        modeSupportsSmsLogin(vm.mode, vm.auth.modes[vm.mode.id]) -> "短信登录 ${vm.modeInfo(vm.mode).label}"
+        !modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode)) -> "登录 ${vm.modeInfo(vm.mode).label}"
+        else -> "扫码登录"
+    }
     val (label, action) = when (error.action) {
         dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> loginLabel to { vm.startLogin(vm.mode) }
         dev.margbug.mydouyin.tv.core.ErrorAction.PROXY -> "用手机填写代理" to { vm.openPhoneRemote() }

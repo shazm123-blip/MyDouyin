@@ -70,6 +70,7 @@ type Service struct {
 	scoreCache     *bookScoreCache
 	appScoreEnrich bool
 	auth           *AuthManager
+	smsAuth        *smsAuthManager
 	sourceStore    *SourceStore
 	sourceClient   *SourceClient
 	now            func() time.Time
@@ -135,6 +136,7 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	smsAuth := newSMSAuthManager(auth, hc, limiter, cfg.PassportAPIOrigin, cfg.WebBaseURL, ua, now)
 	sidecar, err := NewSidecarClient(cfg.Sidecar, now)
 	if err != nil {
 		return nil, err
@@ -203,6 +205,7 @@ func NewService(cfg Config) (*Service, error) {
 		scoreCache:     newBookScoreCache(cfg.Dir, now),
 		appScoreEnrich: appScoreEnrich,
 		auth:           auth,
+		smsAuth:        smsAuth,
 		sourceStore:    sourceStore,
 		sourceClient:   NewSourceClient(limiter, ua, now),
 		now:            now,
@@ -1369,6 +1372,9 @@ func (s *Service) SetAuthCookies(cookies map[string]string) (AuthStatus, error) 
 }
 
 func (s *Service) ClearAuth() error {
+	if s.smsAuth != nil {
+		s.smsAuth.Reset()
+	}
 	err := s.auth.Clear()
 	_ = s.store.ClearCloudVideoFavorites()
 	return err
@@ -1380,6 +1386,33 @@ func (s *Service) MarkAuthExpired() error {
 
 func (s *Service) VerifyWebSession(ctx context.Context) (AuthStatus, error) {
 	return s.auth.VerifyWebSession(ctx)
+}
+
+// SendSMSCode sends a mobile SMS verification code via ByteDance's passport
+// service for Fanqie Novel login.
+func (s *Service) SendSMSCode(ctx context.Context, rawMobile string) SMSSendResult {
+	if s == nil || s.smsAuth == nil {
+		return SMSSendResult{Notice: "番茄小说服务未就绪"}
+	}
+	return s.smsAuth.SendCode(ctx, rawMobile)
+}
+
+// VerifySMSCode verifies a previously requested SMS code and persists the
+// verified Fanqie session.
+func (s *Service) VerifySMSCode(ctx context.Context, rawCode string) SMSVerifyResult {
+	if s == nil || s.smsAuth == nil {
+		return SMSVerifyResult{Notice: "番茄小说服务未就绪"}
+	}
+	return s.smsAuth.VerifyCode(ctx, rawCode)
+}
+
+// SMSCooldownSeconds reports remaining seconds before the given mobile number
+// (or the client globally after rate limiting) may request another SMS code.
+func (s *Service) SMSCooldownSeconds(rawMobile string) int {
+	if s == nil || s.smsAuth == nil {
+		return 0
+	}
+	return s.smsAuth.CooldownSeconds(rawMobile)
 }
 
 // --- External HTTP Sidecar ---

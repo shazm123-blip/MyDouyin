@@ -1183,3 +1183,129 @@ func TestPlayScopeRejectsReleasedScope(t *testing.T) {
 		t.Fatalf("CachedStream on released scope = %v, want errScopeReleased", err)
 	}
 }
+
+func TestFanqieSMSAuthEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/passport/mobile/send_code/v1/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message": "success",
+				"data": map[string]any{
+					"mobile_ticket": "core-ticket-1",
+					"mobile":        "+86 138******00",
+					"retry_time":    60,
+				},
+			})
+		case "/passport/mobile/sms_login/":
+			http.SetCookie(w, &http.Cookie{Name: "sessionid", Value: "core-sms-sess", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message": "success",
+				"data":    map[string]any{"user_id": 99001},
+			})
+		case "/api/reader/user/info":
+			if !strings.Contains(r.Header.Get("Cookie"), "sessionid=core-sms-sess") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"id": "99001", "nickname": "短信番茄用户"},
+			})
+		default:
+			_, _ = io.WriteString(w, `{"code":0,"data":{}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	old := newFQService
+	newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.DisableOHG = true
+		cfg.DisableAppChannel = true
+		cfg.QPS, cfg.Burst = 100, 100
+		cfg.WebBaseURL = srv.URL
+		cfg.SearchBaseURL = srv.URL
+		cfg.PassportAPIOrigin = srv.URL
+		cfg.HTTPClient = srv.Client()
+		return fq.NewService(cfg)
+	}
+	t.Cleanup(func() { newFQService = old })
+
+	c := startCore(t, Config{})
+
+	var authResp struct {
+		Modes map[Mode]AuthState `json:"modes"`
+	}
+	if st := call(t, c, "GET", "/api/v1/auth/status", nil, &authResp); st != http.StatusOK {
+		t.Fatalf("GET /api/v1/auth/status: HTTP %d", st)
+	}
+	if !authResp.Modes[ModeFanqie].CanSMS || authResp.Modes[ModeFanqie].SignedIn {
+		t.Fatalf("initial fanqie auth state = %+v, want CanSMS=true SignedIn=false", authResp.Modes[ModeFanqie])
+	}
+
+	var sendResp SMSSendResponse
+	if st := call(t, c, "POST", "/api/v1/auth/fanqie/sms/send", SMSSendRequest{Mobile: "13800138000"}, &sendResp); st != http.StatusOK {
+		t.Fatalf("POST sms/send: HTTP %d", st)
+	}
+	if !sendResp.Success || sendResp.RetrySeconds != 60 || sendResp.MaskedMobile != "+86 138******00" {
+		t.Fatalf("SMSSendResponse = %+v", sendResp)
+	}
+
+	var verifyResp SMSVerifyResponse
+	if st := call(t, c, "POST", "/api/v1/auth/fanqie/sms/verify", SMSVerifyRequest{Code: "123456"}, &verifyResp); st != http.StatusOK {
+		t.Fatalf("POST sms/verify: HTTP %d", st)
+	}
+	if !verifyResp.Success || !verifyResp.Auth.SignedIn || verifyResp.Auth.Account != "短信番茄用户" {
+		t.Fatalf("SMSVerifyResponse = %+v", verifyResp)
+	}
+
+	// Unsupported mode returns 400/501 error.
+	if st := call(t, c, "POST", "/api/v1/auth/bili/sms/send", SMSSendRequest{Mobile: "13800138000"}, nil); st == http.StatusOK {
+		t.Fatalf("expected non-200 for unsupported mode bili sms/send")
+	}
+
+	// Phone remote web API (/remote/api/sms/send + /remote/api/sms/verify) and HTML UI.
+	cr := startCore(t, Config{EnableRemoteWeb: true})
+	remoteURL := cr.remoteWebURL()
+	base, key, ok := strings.Cut(remoteURL, "/remote?k=")
+	if !ok || key == "" {
+		t.Fatalf("unexpected remoteWebUrl: %q", remoteURL)
+	}
+	pageResp, err := http.Get(remoteURL)
+	if err != nil {
+		t.Fatalf("GET remote page: %v", err)
+	}
+	pageBody, _ := io.ReadAll(pageResp.Body)
+	_ = pageResp.Body.Close()
+	if pageResp.StatusCode != http.StatusOK || !strings.Contains(string(pageBody), "doSmsSend") || !strings.Contains(string(pageBody), "sms/verify") {
+		t.Fatalf("remote.html missing SMS login UI: HTTP %d", pageResp.StatusCode)
+	}
+
+	remotePost := func(path string, payload any) *http.Response {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest("POST", base+"/remote/api/"+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Remote-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /remote/api/%s: %v", path, err)
+		}
+		return resp
+	}
+
+	r1 := remotePost("sms/send", map[string]string{"mode": "fanqie", "mobile": "13900139000"})
+	var rSend SMSSendResponse
+	_ = json.NewDecoder(r1.Body).Decode(&rSend)
+	_ = r1.Body.Close()
+	if r1.StatusCode != http.StatusOK || !rSend.Success {
+		t.Fatalf("remote sms/send: HTTP %d %+v", r1.StatusCode, rSend)
+	}
+
+	r2 := remotePost("sms/verify", map[string]string{"mode": "fanqie", "code": "654321"})
+	var rVerify SMSVerifyResponse
+	_ = json.NewDecoder(r2.Body).Decode(&rVerify)
+	_ = r2.Body.Close()
+	if r2.StatusCode != http.StatusOK || !rVerify.Success || !rVerify.Auth.SignedIn || rVerify.Auth.Account != "短信番茄用户" {
+		t.Fatalf("remote sms/verify: HTTP %d %+v", r2.StatusCode, rVerify)
+	}
+}

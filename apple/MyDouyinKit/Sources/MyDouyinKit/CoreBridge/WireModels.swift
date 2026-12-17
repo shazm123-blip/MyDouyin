@@ -795,8 +795,44 @@ public struct CoreAuthState: Codable, Sendable, Hashable {
     @Lenient public var signedIn: Bool = false
     @Lenient public var account: String = ""
     @Lenient public var canQr: Bool = false
+    @Lenient public var canSms: Bool = false
     @Lenient public var canImport: Bool = false
     @Lenient public var multiAccount: Bool = false
+}
+
+public struct CoreSMSSendRequest: Codable, Sendable, Hashable {
+    public var mobile: String
+
+    public init(mobile: String) {
+        self.mobile = mobile
+    }
+}
+
+public struct CoreSMSSendResponse: Codable, Sendable, Hashable {
+    @Lenient public var success: Bool = false
+    @Lenient public var maskedMobile: String = ""
+    @Lenient public var retrySeconds: Int = 0
+    @Lenient public var captchaRequired: Bool = false
+    @Lenient public var errorCode: Int64 = 0
+    @Lenient public var notice: String = ""
+}
+
+public struct CoreSMSVerifyRequest: Codable, Sendable, Hashable {
+    public var code: String
+
+    public init(code: String) {
+        self.code = code
+    }
+}
+
+public struct CoreSMSVerifyResponse: Codable, Sendable, Hashable {
+    @Lenient public var success: Bool = false
+    public var auth: CoreAuthState?
+    @Lenient public var canRetryCode: Bool = false
+    @Lenient public var captchaRequired: Bool = false
+    @Lenient public var retrySeconds: Int = 0
+    @Lenient public var errorCode: Int64 = 0
+    @Lenient public var notice: String = ""
 }
 
 public struct CoreAuthStatus: Codable, Sendable, Hashable {

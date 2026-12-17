@@ -45,6 +45,11 @@ enum AuthLoginFlow {
             message: mode.needsProxy ? "需要先在上方配置海外代理" : nil,
             preferredStyle: .actionSheet
         )
+        if auth.canSms || mode == .fanqie {
+            sheet.addAction(UIAlertAction(title: "短信验证码登录", style: .default) { [weak presenter] _ in
+                presenter?.present(UINavigationController(rootViewController: SMSLoginViewController(mode: mode, store: store)), animated: true)
+            })
+        }
         if auth.canQr {
             sheet.addAction(UIAlertAction(title: mode == .youtube ? "设备码登录（Google）" : "扫码登录", style: .default) { [weak presenter] _ in
                 presenter?.present(UINavigationController(rootViewController: QRLoginViewController(mode: mode, store: store)), animated: true)
@@ -490,6 +495,213 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKHT
         } catch {
             importing = false
             ToastPresenter.show("导入登录失败：\(error.localizedDescription)", in: self)
+        }
+    }
+}
+
+// MARK: - Native Mobile SMS Login
+
+/// POST /api/v1/auth/{mode}/sms/send, then POST …/sms/verify.
+@MainActor
+final class SMSLoginViewController: UIViewController {
+    private let mode: ModeID
+    private let store: AppStore
+
+    private let mobileField = UITextField()
+    private let sendButton = UIButton(configuration: .tinted())
+    private let codeField = UITextField()
+    private let verifyButton = UIButton(configuration: .filled())
+    private let webFallbackButton = UIButton(configuration: .plain())
+    private let statusLabel = UILabel()
+
+    private var sending = false
+    private var verifying = false
+    private var codeSent = false
+    private var cooldown = 0
+    private var cooldownTask: Task<Void, Never>?
+
+    init(mode: ModeID, store: AppStore) {
+        self.mode = mode
+        self.store = store
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "短信登录 \(mode.label)"
+        view.backgroundColor = Theme.canvas
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+
+        mobileField.placeholder = "11 位手机号（境外如 +886 0912345678）"
+        mobileField.borderStyle = .roundedRect
+        mobileField.keyboardType = .phonePad
+        mobileField.textContentType = .telephoneNumber
+        mobileField.autocorrectionType = .no
+        mobileField.clearButtonMode = .whileEditing
+        mobileField.addAction(UIAction { [weak self] _ in self?.refreshButtons() }, for: .editingChanged)
+
+        sendButton.setTitle("获取验证码", for: .normal)
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+        sendButton.addAction(UIAction { [weak self] _ in
+            Task { await self?.sendCode() }
+        }, for: .touchUpInside)
+
+        let mobileRow = UIStackView(arrangedSubviews: [mobileField, sendButton])
+        mobileRow.axis = .horizontal
+        mobileRow.spacing = 10
+        mobileRow.alignment = .fill
+
+        codeField.placeholder = "输入 4~8 位数字验证码"
+        codeField.borderStyle = .roundedRect
+        codeField.keyboardType = .numberPad
+        codeField.textContentType = .oneTimeCode
+        codeField.autocorrectionType = .no
+        codeField.clearButtonMode = .whileEditing
+        codeField.addAction(UIAction { [weak self] _ in self?.refreshButtons() }, for: .editingChanged)
+
+        statusLabel.font = .systemFont(ofSize: 13)
+        statusLabel.textColor = Theme.textSecondary
+        statusLabel.numberOfLines = 0
+        statusLabel.text = "通过\(mode.label)官方手机验证码登录，登录态保存在本机私有目录。"
+
+        verifyButton.setTitle("验证并登录", for: .normal)
+        verifyButton.addAction(UIAction { [weak self] _ in
+            Task { await self?.verifyCode() }
+        }, for: .touchUpInside)
+
+        webFallbackButton.setTitle("切换内置网页登录", for: .normal)
+        webFallbackButton.isHidden = true
+        webFallbackButton.addAction(UIAction { [weak self] _ in
+            guard let self, let web = WebLoginSiteSpec.forMode(self.mode) else { return }
+            let presenter = self.presentingViewController
+            self.dismiss(animated: true) {
+                let nav = UINavigationController(rootViewController: WebLoginViewController(mode: self.mode, site: web, store: self.store))
+                nav.modalPresentationStyle = .fullScreen
+                presenter?.present(nav, animated: true)
+            }
+        }, for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [mobileRow, codeField, statusLabel, verifyButton, webFallbackButton])
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            mobileField.heightAnchor.constraint(equalToConstant: 44),
+            codeField.heightAnchor.constraint(equalToConstant: 44),
+            verifyButton.heightAnchor.constraint(equalToConstant: 46),
+        ])
+        refreshButtons()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            cooldownTask?.cancel()
+            cooldownTask = nil
+        }
+    }
+
+    private func refreshButtons() {
+        let mobile = (mobileField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = (codeField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if sending {
+            sendButton.setTitle("发送中…", for: .normal)
+        } else if cooldown > 0 {
+            sendButton.setTitle("\(cooldown)s 后重发", for: .normal)
+        } else {
+            sendButton.setTitle(codeSent ? "重新发送" : "获取验证码", for: .normal)
+        }
+        sendButton.isEnabled = !sending && !verifying && cooldown == 0 && !mobile.isEmpty
+        verifyButton.setTitle(verifying ? "登录中…" : "验证并登录", for: .normal)
+        verifyButton.isEnabled = !sending && !verifying && code.count >= 4
+    }
+
+    private func startCooldown(_ seconds: Int) {
+        guard seconds > 0 else { return }
+        cooldown = max(cooldown, seconds)
+        refreshButtons()
+        cooldownTask?.cancel()
+        cooldownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { break }
+                self.cooldown = max(0, self.cooldown - 1)
+                self.refreshButtons()
+                if self.cooldown == 0 { break }
+            }
+        }
+    }
+
+    private func sendCode() async {
+        let mobile = (mobileField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mobile.isEmpty else { return }
+        sending = true
+        webFallbackButton.isHidden = true
+        refreshButtons()
+        defer {
+            sending = false
+            refreshButtons()
+        }
+        do {
+            let res = try await store.sendSMSCode(mobile, for: mode)
+            if res.retrySeconds > 0 { startCooldown(res.retrySeconds) }
+            if res.success {
+                codeSent = true
+                statusLabel.textColor = Theme.textSecondary
+                statusLabel.text = res.maskedMobile.isEmpty
+                    ? (res.notice.isEmpty ? "验证码已发送，请查收短信" : res.notice)
+                    : "验证码已发送至 \(res.maskedMobile)，请查收短信"
+                codeField.becomeFirstResponder()
+            } else {
+                statusLabel.textColor = res.captchaRequired ? .systemOrange : .systemRed
+                statusLabel.text = res.notice.isEmpty ? "发送验证码失败，请稍后重试" : res.notice
+                webFallbackButton.isHidden = !(res.captchaRequired && WebLoginSiteSpec.forMode(mode) != nil)
+            }
+        } catch {
+            statusLabel.textColor = .systemRed
+            statusLabel.text = error.localizedDescription
+        }
+    }
+
+    private func verifyCode() async {
+        let code = (codeField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.count >= 4 else { return }
+        verifying = true
+        webFallbackButton.isHidden = true
+        refreshButtons()
+        defer {
+            verifying = false
+            refreshButtons()
+        }
+        do {
+            let res = try await store.verifySMSCode(code, for: mode)
+            if res.retrySeconds > 0 { startCooldown(res.retrySeconds) }
+            if res.success {
+                let presenter = presentingViewController
+                let account = res.auth?.account ?? ""
+                let suffix = account.isEmpty ? "" : "：\(account)"
+                dismiss(animated: true) {
+                    if let presenter { ToastPresenter.show("\(self.mode.label) 已登录\(suffix)", in: presenter) }
+                }
+            } else {
+                if res.errorCode == 1203 { codeField.text = "" }
+                statusLabel.textColor = res.captchaRequired ? .systemOrange : .systemRed
+                statusLabel.text = res.notice.isEmpty ? "验证码校验失败，请重试" : res.notice
+                webFallbackButton.isHidden = !(res.captchaRequired && WebLoginSiteSpec.forMode(mode) != nil)
+            }
+        } catch {
+            statusLabel.textColor = .systemRed
+            statusLabel.text = error.localizedDescription
         }
     }
 }

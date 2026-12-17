@@ -17,6 +17,7 @@ public struct NativeSettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var qrLoginMode: AppleMode?
+    @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
     @State private var showClearBooksConfirm = false
 
@@ -40,6 +41,9 @@ public struct NativeSettingsView: View {
         .sheet(item: $qrLoginMode) { mode in
             PureGoQRLoginSheet(mode: mode)
         }
+        .sheet(item: $smsLoginMode) { mode in
+            PureGoSMSLoginSheet(mode: mode)
+        }
         .sheet(item: $cookieImportMode) { mode in
             CookieImportSheet(mode: mode)
         }
@@ -57,6 +61,9 @@ public struct NativeSettingsView: View {
         .navigationTitle("设置")
         .sheet(item: $qrLoginMode) { mode in
             PureGoQRLoginSheet(mode: mode)
+        }
+        .sheet(item: $smsLoginMode) { mode in
+            PureGoSMSLoginSheet(mode: mode)
         }
         .sheet(item: $cookieImportMode) { mode in
             CookieImportSheet(mode: mode)
@@ -222,6 +229,7 @@ public struct NativeSettingsView: View {
                     AccountModeDetailView(
                         mode: mode,
                         onStartQR: { qrLoginMode = mode },
+                        onStartSMS: { smsLoginMode = mode },
                         onImportCookie: { cookieImportMode = mode }
                     )
                 } label: {
@@ -262,6 +270,10 @@ public struct NativeSettingsView: View {
                         }
                         .buttonStyle(.bordered)
                     } else {
+                        if mode == .fanqie || (st?.canSms ?? false) {
+                            Button("短信登录") { smsLoginMode = mode }
+                                .buttonStyle(.borderedProminent)
+                        }
                         if mode != .fanqie {
                             Button("扫码登录") { qrLoginMode = mode }
                                 .buttonStyle(.bordered)
@@ -625,6 +637,7 @@ private struct AccountModeDetailView: View {
 
     let mode: AppleMode
     let onStartQR: () -> Void
+    let onStartSMS: () -> Void
     let onImportCookie: () -> Void
 
     private var status: CoreAuthState? {
@@ -663,6 +676,11 @@ private struct AccountModeDetailView: View {
                         .buttonStyle(.borderedProminent)
                         .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                     }
+                    if mode == .fanqie || (status?.canSms ?? false) {
+                        Button(action: onStartSMS) {
+                            Label("短信登录", systemImage: "message")
+                        }
+                    }
                     if mode == .fanqie || (status?.canImport ?? false) {
                         Button {
                             onImportCookie()
@@ -678,3 +696,170 @@ private struct AccountModeDetailView: View {
     }
 }
 #endif
+
+private struct PureGoSMSLoginSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let mode: AppleMode
+    @State private var mobile = ""
+    @State private var code = ""
+    @State private var sending = false
+    @State private var verifying = false
+    @State private var codeSent = false
+    @State private var cooldown = 0
+    @State private var statusText = "输入手机号获取官方短信验证码登录（纯 Go 通道，零 WebView）。"
+    @State private var errorText: String?
+    @State private var captchaRequired = false
+    @State private var cooldownTask: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("手机号") {
+                    HStack(spacing: 10) {
+                        TextField("11 位手机号（境外如 +886 0912345678）", text: $mobile)
+                            #if os(iOS)
+                            .keyboardType(.phonePad)
+                            .textContentType(.telephoneNumber)
+                            #endif
+                        Button(sendButtonTitle) {
+                            Task { await sendCode() }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(sending || verifying || cooldown > 0 || mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Section("短信验证码") {
+                    TextField("4~8 位数字验证码", text: $code)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        #endif
+                }
+
+                Section {
+                    if let errorText, !errorText.isEmpty {
+                        Text(errorText)
+                            .font(.subheadline)
+                            .foregroundStyle(captchaRequired ? Color.orange : Color.red)
+                    } else {
+                        Text(statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if captchaRequired {
+                        Text("提示：触发安全滑块风控时，可先在桌面端登录或改用「导入 Cookie」。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("短信登录 \(mode.displayName)")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(verifying ? "登录中…" : "验证并登录") {
+                        Task { await verifyCode() }
+                    }
+                    .disabled(sending || verifying || code.trimmingCharacters(in: .whitespacesAndNewlines).count < 4)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 300)
+        #endif
+        .onDisappear {
+            cooldownTask?.cancel()
+            cooldownTask = nil
+        }
+    }
+
+    private var sendButtonTitle: String {
+        if sending { return "发送中…" }
+        if cooldown > 0 { return "\(cooldown)s 后重发" }
+        return codeSent ? "重新发送" : "获取验证码"
+    }
+
+    private func startCooldown(_ seconds: Int) {
+        guard seconds > 0 else { return }
+        cooldown = max(cooldown, seconds)
+        cooldownTask?.cancel()
+        cooldownTask = Task {
+            while !Task.isCancelled && cooldown > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { break }
+                cooldown = max(0, cooldown - 1)
+            }
+        }
+    }
+
+    private func sendCode() async {
+        guard let client = store.client else {
+            errorText = "本地内核尚未就绪"
+            return
+        }
+        sending = true
+        errorText = nil
+        captchaRequired = false
+        defer { sending = false }
+
+        do {
+            let res = try await client.sendSMSCode(mode: mode, mobile: mobile.trimmingCharacters(in: .whitespacesAndNewlines))
+            if res.retrySeconds > 0 {
+                startCooldown(res.retrySeconds)
+            }
+            if res.success {
+                codeSent = true
+                if !res.maskedMobile.isEmpty {
+                    statusText = "验证码已发送至 \(res.maskedMobile)，请查收短信"
+                } else {
+                    statusText = res.notice.isEmpty ? "验证码已发送，请查收短信" : res.notice
+                }
+            } else {
+                captchaRequired = res.captchaRequired
+                errorText = res.notice.isEmpty ? "发送验证码失败，请稍后重试" : res.notice
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func verifyCode() async {
+        guard let client = store.client else {
+            errorText = "本地内核尚未就绪"
+            return
+        }
+        verifying = true
+        errorText = nil
+        captchaRequired = false
+        defer { verifying = false }
+
+        do {
+            let res = try await client.verifySMSCode(mode: mode, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+            if res.retrySeconds > 0 {
+                startCooldown(res.retrySeconds)
+            }
+            if res.success {
+                await store.refreshAuthAndSettings()
+                let account = res.auth?.account ?? ""
+                store.showToast(account.isEmpty ? "\(mode.displayName) 已登录" : "\(mode.displayName) 已登录：\(account)")
+                dismiss()
+            } else {
+                captchaRequired = res.captchaRequired
+                if res.errorCode == 1203 {
+                    code = ""
+                }
+                errorText = res.notice.isEmpty ? "验证码校验失败，请重试" : res.notice
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}

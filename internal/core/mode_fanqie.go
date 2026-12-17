@@ -75,12 +75,43 @@ func (f *fanqieMode) Auth(context.Context) AuthState {
 		SignedIn:  signedIn,
 		Account:   account,
 		CanQR:     false,
+		CanSMS:    true,
 		CanImport: true,
 	}
 }
 
 func (f *fanqieMode) QRStart(context.Context) (QRStart, error) {
-	return QRStart{}, ErrUnsupported("番茄小说不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+	return QRStart{}, ErrUnsupported("番茄小说不支持直接扫码登录，请使用短信验证码登录，或用手机扫码助手导入 Cookie / 在左侧「桌面伴侣」一键同步电脑登录")
+}
+
+func (f *fanqieMode) SMSSend(ctx context.Context, mobile string) (SMSSendResponse, error) {
+	res := f.svc.SendSMSCode(ctx, mobile)
+	return SMSSendResponse{
+		Success:         res.Success,
+		MaskedMobile:    res.MaskedMobile,
+		RetrySeconds:    res.RetrySeconds,
+		CaptchaRequired: res.CaptchaRequired,
+		ErrorCode:       res.ErrorCode,
+		Notice:          res.Notice,
+	}, nil
+}
+
+func (f *fanqieMode) SMSVerify(ctx context.Context, code string) (SMSVerifyResponse, error) {
+	res := f.svc.VerifySMSCode(ctx, code)
+	out := SMSVerifyResponse{
+		Success:         res.Success,
+		CanRetryCode:    res.CanRetryCode,
+		CaptchaRequired: res.CaptchaRequired,
+		RetrySeconds:    res.RetrySeconds,
+		ErrorCode:       res.ErrorCode,
+		Notice:          res.Notice,
+	}
+	if res.Success {
+		f.Trim()
+		f.syncCloudShelf(ctx, true)
+		out.Auth = f.Auth(ctx)
+	}
+	return out, nil
 }
 
 // ImportAuth accepts a JSON cookie array, wrapped {"cookie"/"cookies"} object,

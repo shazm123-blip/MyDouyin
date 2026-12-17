@@ -469,6 +469,46 @@ func (a *AuthManager) VerifyWebSession(ctx context.Context) (AuthStatus, error) 
 	return a.statusLocked(), nil
 }
 
+func (a *AuthManager) setVerifiedCookies(cookies map[string]string, uid, nick, avatar string, isVIP bool) (AuthStatus, error) {
+	clean := make(map[string]string, len(cookies))
+	for k, v := range cookies {
+		k = strings.TrimSpace(k)
+		if !isPrintableASCIIHeader(k) || !isPrintableASCIIHeader(v) {
+			return AuthStatus{}, fmt.Errorf("%w: contains control or non-ASCII characters", ErrInvalidCookie)
+		}
+		if !allowedFanqieCookies[k] {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if err := validateCookiePair(k, v); err != nil {
+			return AuthStatus{}, err
+		}
+		clean[k] = v
+	}
+	if !hasAuthSessionCookie(clean) {
+		return AuthStatus{}, fmt.Errorf("%w: no allowlisted session cookies provided", ErrInvalidCookie)
+	}
+	now := a.now().UTC()
+	next := persistedSession{
+		Cookies:    clean,
+		Expired:    false,
+		UserID:     strings.TrimSpace(uid),
+		Nickname:   StripHTMLText(nick),
+		AvatarURL:  strings.TrimSpace(avatar),
+		IsVIP:      isVIP,
+		UpdatedAt:  now,
+		VerifiedAt: now,
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.persistLocked(next); err != nil {
+		return AuthStatus{}, err
+	}
+	a.session = next
+	a.gen++
+	return a.statusLocked(), nil
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if s := strings.TrimSpace(v); s != "" {

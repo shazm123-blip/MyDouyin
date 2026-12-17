@@ -205,6 +205,32 @@ struct CoreContractTests {
         let body2 = try #require(try JSONSerialization.jsonObject(with: captured2.body) as? [String: String])
         #expect(body2["cookie"] == "SESSDATA=abc; bili_jct=xyz")
     }
+
+    @Test("CoreClient.sendSMSCode and verifySMSCode call fanqie SMS auth endpoints")
+    func clientSMSAuthRoundTrip() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(
+            endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1:43210", token: "test-token"),
+            configuration: config
+        )
+        defer { ContractMockURLProtocol.reset() }
+
+        let sendJSON = Data(#"{"success":true,"maskedMobile":"+86 138******00","retrySeconds":60,"notice":"验证码已发送"}"#.utf8)
+        ContractMockURLProtocol.respond(status: 200, body: sendJSON)
+        let sendResp = try await client.sendSMSCode(mode: .fanqie, mobile: "13800138000")
+        #expect(sendResp.success)
+        #expect(sendResp.retrySeconds == 60)
+        #expect(try #require(ContractMockURLProtocol.last).request.url?.path == "/api/v1/auth/fanqie/sms/send")
+
+        let verifyJSON = Data(#"{"success":true,"auth":{"signedIn":true,"account":"番茄读者","canSms":true,"canImport":true},"notice":"登录成功"}"#.utf8)
+        ContractMockURLProtocol.respond(status: 200, body: verifyJSON)
+        let verifyResp = try await client.verifySMSCode(mode: .fanqie, code: "123456")
+        #expect(verifyResp.success)
+        #expect(verifyResp.auth?.signedIn == true)
+        #expect(verifyResp.auth?.canSms == true)
+        #expect(try #require(ContractMockURLProtocol.last).request.url?.path == "/api/v1/auth/fanqie/sms/verify")
+    }
 }
 
 private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {

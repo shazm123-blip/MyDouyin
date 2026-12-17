@@ -456,11 +456,44 @@ type AuthState struct {
 	SignedIn bool   `json:"signedIn"`
 	Account  string `json:"account"`
 	CanQR    bool   `json:"canQr"`
+	// CanSMS is whether POST /auth/{mode}/sms/send + verify are supported.
+	CanSMS bool `json:"canSms,omitempty"`
 	// CanImport is whether POST /auth/{mode}/import takes cookies.
 	CanImport bool `json:"canImport"`
 	// MultiAccount is whether the mode keeps several logins
 	// (GET /auth/{mode}/accounts); a QR login while signed in adds one.
 	MultiAccount bool `json:"multiAccount,omitempty"`
+}
+
+// SMSSendRequest is POST /api/v1/auth/{mode}/sms/send.
+type SMSSendRequest struct {
+	Mobile string `json:"mobile"`
+}
+
+// SMSSendResponse is returned by POST /api/v1/auth/{mode}/sms/send.
+type SMSSendResponse struct {
+	Success         bool   `json:"success"`
+	MaskedMobile    string `json:"maskedMobile,omitempty"`
+	RetrySeconds    int    `json:"retrySeconds,omitempty"`
+	CaptchaRequired bool   `json:"captchaRequired,omitempty"`
+	ErrorCode       int64  `json:"errorCode,omitempty"`
+	Notice          string `json:"notice"`
+}
+
+// SMSVerifyRequest is POST /api/v1/auth/{mode}/sms/verify.
+type SMSVerifyRequest struct {
+	Code string `json:"code"`
+}
+
+// SMSVerifyResponse is returned by POST /api/v1/auth/{mode}/sms/verify.
+type SMSVerifyResponse struct {
+	Success         bool      `json:"success"`
+	Auth            AuthState `json:"auth,omitempty"`
+	CanRetryCode    bool      `json:"canRetryCode,omitempty"`
+	CaptchaRequired bool      `json:"captchaRequired,omitempty"`
+	RetrySeconds    int       `json:"retrySeconds,omitempty"`
+	ErrorCode       int64     `json:"errorCode,omitempty"`
+	Notice          string    `json:"notice"`
 }
 
 // SavedAccount is one login a mode keeps (GET /auth/{mode}/accounts).

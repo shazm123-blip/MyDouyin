@@ -417,7 +417,21 @@ func contractFixtures() map[string]any {
 				ModeBili:    {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
 				ModeLive:    {SignedIn: false, Account: "", CanQR: false, CanImport: true},
 				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
+				ModeFanqie:  {SignedIn: false, Account: "", CanQR: false, CanSMS: true, CanImport: true},
 			},
+		},
+		"smsSendRequest": SMSSendRequest{Mobile: "13800138000"},
+		"smsSendResponse": SMSSendResponse{
+			Success:      true,
+			MaskedMobile: "+86 138******00",
+			RetrySeconds: 60,
+			Notice:       "验证码已发送，请查收短信",
+		},
+		"smsVerifyRequest": SMSVerifyRequest{Code: "123456"},
+		"smsVerifyResponse": SMSVerifyResponse{
+			Success: true,
+			Auth:    AuthState{SignedIn: true, Account: "番茄读者", CanSMS: true, CanImport: true},
+			Notice:  "登录成功",
 		},
 		"authAccounts": accountsResponse{Accounts: []SavedAccount{
 			{ID: "dev-a", Name: "Alice", Handle: "@alice", Avatar: "http://127.0.0.1:43210/api/v1/image?url=a", Active: true},

@@ -283,6 +283,12 @@ func TestFQAuthDialogCookiePasteVerifyAndLogout(t *testing.T) {
 		t.Fatalf("missing direct-read account note; texts=%q", tt.Texts())
 	}
 
+	// Switch to 粘贴 Cookie tab before testing manual cookie paste flow.
+	if err := tt.Click("粘贴 Cookie"); err != nil {
+		t.Fatalf("click 粘贴 Cookie: %v", err)
+	}
+	tt.Frame()
+
 	// Reject control characters / non-session cookies without mutating auth.
 	a.fq.authUI.cookieInput = "sessionid=bad\r\nvalue"
 	a.fqSaveAuthCookie()
@@ -350,6 +356,80 @@ func TestFQAuthDialogCookiePasteVerifyAndLogout(t *testing.T) {
 	waitFQ(t, a, tt, func() bool { return !a.fq.authUI.authBusy && a.fq.authUI.authErr != "" }, "rejected cookie")
 	if a.fq.authUI.cookieInput != "" || !strings.Contains(a.fq.authUI.authErr, "已失效") {
 		t.Fatalf("unexpected bad-cookie state: input=%q err=%q", a.fq.authUI.cookieInput, a.fq.authUI.authErr)
+	}
+}
+
+func TestFQAuthDialogSMSLoginAndCaptchaFallback(t *testing.T) {
+	var requireCaptcha atomic.Bool
+	requireCaptcha.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/passport/mobile/send_code/v1/":
+			if requireCaptcha.Load() {
+				io.WriteString(w, `{"message":"error","data":{"error_code":1105,"verify_center_decision_conf":{"type":"slide"}}}`)
+				return
+			}
+			io.WriteString(w, `{"message":"success","data":{"mobile_ticket":"ui-ticket","mobile":"+86 138******00","retry_time":60}}`)
+		case "/passport/mobile/sms_login/":
+			http.SetCookie(w, &http.Cookie{Name: "sessionid", Value: "ui-sms-sess", Path: "/"})
+			io.WriteString(w, `{"message":"success","data":{"user_id":512}}`)
+		case "/api/reader/user/info":
+			if !strings.Contains(r.Header.Get("Cookie"), "sessionid=ui-sms-sess") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			io.WriteString(w, `{"code":0,"data":{"user_id":"512","nickname":"短信桌面用户","is_vip":false}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	a, tt := newFQTestApp(t, srv)
+	a.switchMode(modeFanqie)
+	tt.Frame()
+
+	if err := tt.Click("账号"); err != nil {
+		t.Fatalf("click 账号: %v", err)
+	}
+	tt.Frame()
+	if a.fq.authUI.authTab != fqAuthTabSMS {
+		t.Fatalf("expected default auth tab fqAuthTabSMS, got %v", a.fq.authUI.authTab)
+	}
+
+	// 1. Trigger slider captcha risk notice on send.
+	a.fq.authUI.smsMobile = "13800138000"
+	tt.Frame()
+	if err := tt.Click("获取验证码"); err != nil {
+		t.Fatalf("click 获取验证码: %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return !a.fq.authUI.smsSending && a.fq.authUI.smsCaptchaRequired }, "captcha flag")
+	if !strings.Contains(a.fq.authUI.authErr, "滑块") {
+		t.Fatalf("expected slider hint in authErr, got %q", a.fq.authUI.authErr)
+	}
+
+	// 2. Normal SMS send + verify login flow.
+	requireCaptcha.Store(false)
+	if err := tt.Click("获取验证码"); err != nil {
+		t.Fatalf("click 获取验证码 (retry): %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return !a.fq.authUI.smsSending && a.fq.authUI.smsCodeSent }, "sms code sent")
+	if a.fqSMSCooldownRemaining() <= 0 {
+		t.Fatal("expected active SMS resend cooldown after successful send")
+	}
+
+	a.fq.authUI.smsCode = "123456"
+	tt.Frame()
+	if err := tt.Click("验证并登录"); err != nil {
+		t.Fatalf("click 验证并登录: %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return !a.fq.authUI.smsVerifying && a.fq.authStatus.Authenticated }, "sms verified")
+	if a.fq.authUI.smsCode != "" {
+		t.Fatalf("sms code was not cleared after login: %q", a.fq.authUI.smsCode)
+	}
+	if a.fq.authStatus.Nickname != "短信桌面用户" || a.fq.authUI.reloginExpanded {
+		t.Fatalf("unexpected post-login state: status=%+v expanded=%v", a.fq.authStatus, a.fq.authUI.reloginExpanded)
 	}
 }
 
@@ -944,9 +1024,14 @@ func TestFQAuthEscapeAndSettingsExtra(t *testing.T) {
 		t.Fatal("expected Escape to close sources dialog")
 	}
 
-	// Verify clicking inside a dialog text input focuses it and Escape closes
-	// the modal while clearing any unsaved cookie draft.
+	// Verify SMS login tab renders by default, and switching to Cookie tab focuses
+	// the multiline input while Escape closes the modal and clears unsaved drafts.
 	a.fqOpenAuthDialog()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "手机号码"); !ok {
+		t.Fatalf("expected 手机号码 text field on default SMS auth tab")
+	}
+	a.fqSwitchAuthTab(fqAuthTabCookie)
 	tt.Frame()
 	field, ok := tt.AccessByRole(ui.RoleTextField, "浏览器 Cookie")
 	if !ok || !field.Multiline {
