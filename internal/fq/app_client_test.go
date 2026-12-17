@@ -44,6 +44,19 @@ type fakeAppServer struct {
 	lastSearchTab  string
 }
 
+func TestAppRegistrationOrigin(t *testing.T) {
+	// The former log5-applog-lq.fqnovel.com host no longer resolves.
+	for _, tc := range []struct{ override, want string }{
+		{"", "https://log-lq.snssdk.com"},
+		{"https://register.example/", "https://register.example"},
+	} {
+		c := newAppClient(appClientOptions{RegisterOrigin: tc.override})
+		if c.registerOrigin != tc.want {
+			t.Errorf("registration origin = %q, want %q", c.registerOrigin, tc.want)
+		}
+	}
+}
+
 func newFakeAppServer(t *testing.T) (*fakeAppServer, *httptest.Server) {
 	f := &fakeAppServer{t: t}
 	mux := http.NewServeMux()
