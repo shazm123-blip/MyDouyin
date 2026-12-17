@@ -198,6 +198,14 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.reader.showParagraphCommentBadges },
                 set: { store.preferences.reader.showParagraphCommentBadges = $0 }
             ))
+            Picker("自动预缓存后续章节", selection: Binding(
+                get: { store.preferences.reader.prefetchChapterCount },
+                set: { store.preferences.reader.prefetchChapterCount = $0 }
+            )) {
+                ForEach(ReaderSettings.prefetchChapterOptions, id: \.self) { count in
+                    Text(count == 0 ? "关闭" : "后 \(count) 章").tag(count)
+                }
+            }
         }
 
         Section("听书语音") {

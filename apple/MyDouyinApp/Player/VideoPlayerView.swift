@@ -432,32 +432,67 @@ public struct VideoPlayerView: View {
     }
 
     public var body: some View {
-        if engine.usingYouTubePlayer {
-            VStack(spacing: 0) {
-                HStack {
-                    Button("返回", action: onClose)
-                    #if os(macOS)
-                    Text("YouTube 官方播放器").foregroundStyle(.secondary)
+        Group {
+            if engine.usingYouTubePlayer {
+                GeometryReader { geo in
+                    #if os(iOS)
+                    let isPhoneLandscape = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width > geo.size.height
+                    #else
+                    let isPhoneLandscape = false
                     #endif
-                    Spacer()
-                    Button("切回原生画质") { showControlsSheet = true }
-                    if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(Int(engine.currentTimeSec))") {
-                        Link("在 YouTube 打开", destination: url)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Button("返回", action: onClose)
+                            #if os(macOS)
+                            Text("YouTube 官方播放器").foregroundStyle(.secondary)
+                            #endif
+                            Spacer()
+                            #if os(iOS)
+                            if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+                                Button(isPhoneLandscape ? "退出全屏" : "横屏全屏") {
+                                    AppOrientationController.setLandscapeFullscreen(
+                                        !isPhoneLandscape,
+                                        isPortraitVideo: isPortraitVideo
+                                    )
+                                }
+                            }
+                            #endif
+                            Button("切回原生画质") { showControlsSheet = true }
+                            if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(Int(engine.currentTimeSec))") {
+                                Link("在 YouTube 打开", destination: url)
+                            }
+                        }.padding(10)
+                        YouTubePlayerSurface(engine: engine, session: session)
+                            .id(session.sessionId)
                     }
-                }.padding(10)
-                YouTubePlayerSurface(engine: engine, session: session)
-                    .id(session.sessionId)
+                    #if os(iOS)
+                    .statusBarHidden(isPhoneLandscape)
+                    #endif
+                }
+                .background(Color.black)
+                .preferredColorScheme(.dark)
+                .sheet(isPresented: $showControlsSheet) { playerOptionsSheet }
+                #if os(macOS)
+                .onExitCommand(perform: onClose)
+                #endif
+            } else {
+                nativePlayer
             }
-            .background(Color.black)
-            .preferredColorScheme(.dark)
-            .sheet(isPresented: $showControlsSheet) { playerOptionsSheet }
-            #if os(macOS)
-            .onExitCommand(perform: onClose)
-            #endif
-        } else {
-            nativePlayer
         }
-
+        #if os(iOS)
+        .onAppear {
+            AppOrientationController.updateForVideo(isPortraitVideo: isPortraitVideo)
+        }
+        .onChange(of: isPortraitVideo) { _, portrait in
+            AppOrientationController.updateForVideo(isPortraitVideo: portrait)
+        }
+        .onChange(of: session.sessionId) { _, _ in
+            AppOrientationController.updateForVideo(isPortraitVideo: isPortraitVideo)
+        }
+        .onDisappear {
+            AppOrientationController.resetToDefault()
+        }
+        #endif
     }
 
     private var nativePlayer: some View {
@@ -466,8 +501,10 @@ public struct VideoPlayerView: View {
             // always stays full-frame + modal sheet so the video is never crushed.
             #if os(macOS)
             let expanded = screen.expanded
+            let isPhoneLandscape = false
             #else
             let expanded = false
+            let isPhoneLandscape = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width > geo.size.height
             #endif
             let isWideCanvas = !expanded && VideoPlaybackEngine.isWideSplitCanvas(width: Double(geo.size.width), height: Double(geo.size.height))
             let autoSplitForPortrait = isWideCanvas && isPortraitVideo && hasCatalogPanel && !isCenteredPureBlackPreference
@@ -610,6 +647,7 @@ public struct VideoPlayerView: View {
                         hudOverlay(
                             paneWidth: videoPaneWidth,
                             isWideCanvas: isWideCanvas,
+                            isPhoneLandscape: isPhoneLandscape,
                             showSidePane: showSidePane,
                             autoSplitForPortrait: autoSplitForPortrait
                         )
@@ -638,6 +676,10 @@ public struct VideoPlayerView: View {
                     }
                 }
             }
+            #if os(iOS)
+            .statusBarHidden(!showHUD || isPhoneLandscape)
+            .persistentSystemOverlays(showHUD ? .automatic : .hidden)
+            #endif
         }
         .background(Color.theaterCanvas)
         .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
@@ -645,7 +687,32 @@ public struct VideoPlayerView: View {
             if error != nil { Task { await store.recoverYouTubeIfNeeded(session) } }
         }
         .onChange(of: engine.isPlaying) { _, playing in
-            if playing { scheduleHUDAutoHide() } else { showHUD = true }
+            if playing {
+                if showHUD { scheduleHUDAutoHide() }
+            } else if VideoPlaybackEngine.shouldRevealHUDOnPause(isAutoAdvancing: store.isAutoAdvancingVideo) {
+                showHUD = true
+            }
+        }
+        .onChange(of: isScrubbing) { _, scrubbing in
+            if scrubbing {
+                hudHideTask?.cancel()
+            } else if showHUD {
+                scheduleHUDAutoHide()
+            }
+        }
+        .onChange(of: showControlsSheet) { _, shown in
+            if shown {
+                hudHideTask?.cancel()
+            } else if showHUD {
+                scheduleHUDAutoHide()
+            }
+        }
+        .onChange(of: showCatalogSheet) { _, shown in
+            if shown {
+                hudHideTask?.cancel()
+            } else if showHUD {
+                scheduleHUDAutoHide()
+            }
         }
         .preferredColorScheme(.dark)
         .sensoryFeedback(.selection, trigger: hapticSelectionTrigger)
@@ -675,9 +742,16 @@ public struct VideoPlayerView: View {
             syncCatalogDefaults()
             scheduleHUDAutoHide()
         }
-        .onChange(of: session.sessionId) { _, _ in
+        .onChange(of: session.sessionId) { _, newSessionID in
             syncCatalogDefaults()
-            revealHUDTemporarily()
+            if VideoPlaybackEngine.shouldSuppressHUDReveal(
+                sessionID: newSessionID,
+                lastAutoAdvancedSessionID: store.lastAutoAdvancedSessionID
+            ) {
+                if showHUD { scheduleHUDAutoHide() }
+            } else {
+                revealHUDTemporarily()
+            }
         }
         .onChange(of: session.currentEpisodeIndex) { _, _ in
             syncCatalogDefaults()
@@ -841,6 +915,7 @@ public struct VideoPlayerView: View {
                     hapticSelectionTrigger += 1
                 }
                 activeGesture = .none
+                if showHUD { scheduleHUDAutoHide() }
             }
     }
 
@@ -1010,6 +1085,7 @@ public struct VideoPlayerView: View {
     private func hudOverlay(
         paneWidth: CGFloat,
         isWideCanvas: Bool,
+        isPhoneLandscape: Bool,
         showSidePane: Bool,
         autoSplitForPortrait: Bool
     ) -> some View {
@@ -1144,7 +1220,10 @@ public struct VideoPlayerView: View {
                     chapters: session.chapters,
                     isScrubbing: $isScrubbing,
                     scrubTimeSec: $scrubTimeSec,
-                    onSeekCommitted: { hapticSelectionTrigger += 1 }
+                    onSeekCommitted: {
+                        hapticSelectionTrigger += 1
+                        scheduleHUDAutoHide()
+                    }
                 )
 
                 HStack(spacing: isCompactWidth ? 6 : 12) {
@@ -1206,6 +1285,7 @@ public struct VideoPlayerView: View {
                         ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
                             Button(String(format: "%.2gx", rate)) {
                                 engine.setRate(rate)
+                                scheduleHUDAutoHide()
                             }
                         }
                     } label: {
@@ -1221,6 +1301,7 @@ public struct VideoPlayerView: View {
                     Button {
                         isFilledAspect.toggle()
                         hapticSelectionTrigger += 1
+                        scheduleHUDAutoHide()
                     } label: {
                         Image(systemName: isFilledAspect ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
                             .font(.caption.weight(.semibold))
@@ -1233,6 +1314,27 @@ public struct VideoPlayerView: View {
                     .help(isFilledAspect ? "适应窗口" : "填充画面")
                     #if os(macOS)
                     MacVideoScreenButton()
+                    #elseif os(iOS)
+                    if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+                        Button {
+                            AppOrientationController.setLandscapeFullscreen(
+                                !isPhoneLandscape,
+                                isPortraitVideo: isPortraitVideo
+                            )
+                            hapticSelectionTrigger += 1
+                            scheduleHUDAutoHide()
+                        } label: {
+                            Image(systemName: isPhoneLandscape
+                                  ? "arrow.down.right.and.arrow.up.left"
+                                  : "arrow.up.left.and.arrow.down.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isPhoneLandscape ? "退出全屏" : "横屏全屏")
+                    }
                     #endif
                 }
             }
@@ -1716,9 +1818,16 @@ public struct VideoPlayerView: View {
 
     private func scheduleHUDAutoHide() {
         hudHideTask?.cancel()
+        guard engine.isPlaying, !isScrubbing, !showControlsSheet, !showCatalogSheet else { return }
         hudHideTask = Task {
-            try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled, engine.isPlaying, !isScrubbing, !voiceOver, engine.errorMessage == nil else { return }
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled,
+                  engine.isPlaying,
+                  !isScrubbing,
+                  !showControlsSheet,
+                  !showCatalogSheet,
+                  !voiceOver,
+                  engine.errorMessage == nil else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
         }
     }

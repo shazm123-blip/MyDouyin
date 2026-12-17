@@ -65,6 +65,8 @@ public final class AppStore {
 
     // Active full-screen presentations
     public var activeVideoSession: CorePlaySession?
+    public private(set) var isAutoAdvancingVideo: Bool = false
+    public private(set) var lastAutoAdvancedSessionID: String = ""
     private var playbackRequestID = UUID()
 
     private func invalidatePlaybackRequests() {
@@ -82,6 +84,7 @@ public final class AppStore {
 
     private var eventTask: Task<Void, Never>?
     private var backgroundTrimTask: Task<Void, Never>?
+    private var fanqiePrefetchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var pendingDeepLinkURL: URL?
     private var pendingHandoffPayload: HandoffPayload?
@@ -165,6 +168,8 @@ public final class AppStore {
 
     public func shutdown() async {
         invalidatePlaybackRequests()
+        fanqiePrefetchTask?.cancel()
+        fanqiePrefetchTask = nil
         eventTask?.cancel()
         eventTask = nil
         await reportVideoProgress(flush: true, closeSession: true)
@@ -180,6 +185,10 @@ public final class AppStore {
     /// Called when the app moves to background: trims memory aggressively when idle.
     public func handleEnterBackground() {
         backgroundTrimTask?.cancel()
+        let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
+        let hasActiveDownloads = downloads.contains { $0.phase == .active }
+        let shouldSuspendCore = !hasActiveAudio && !hasActiveDownloads
+
         #if os(iOS)
         var bgTaskID: UIBackgroundTaskIdentifier = .invalid
         bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "MyDouyin.WebDAVUpload") {
@@ -198,6 +207,9 @@ public final class AppStore {
             await self?.reportVideoProgress(flush: true, closeSession: false)
             await self?.reportAudioProgress(flush: true, closeSession: false)
             await self?.silentWebDAVUploadIfConfigured()
+            if shouldSuspendCore {
+                await CoreRuntime.shared.suspend()
+            }
         }
         #else
         Task { [weak self] in
@@ -207,13 +219,11 @@ public final class AppStore {
         }
         #endif
 
-        let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
-        let hasActiveDownloads = downloads.contains { $0.phase == .active }
         if !hasActiveDownloads {
             eventTask?.cancel()
             eventTask = nil
         }
-        guard !hasActiveAudio && !hasActiveDownloads else { return }
+        guard shouldSuspendCore else { return }
 
         backgroundTrimTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
@@ -233,7 +243,23 @@ public final class AppStore {
     public func handleEnterForeground() {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
-        Task { await checkConnection() }
+        Task { await resumeFromBackground() }
+    }
+
+    private func resumeFromBackground() async {
+        guard !starting, client != nil else { return }
+        let state = await CoreRuntime.shared.resume()
+        if case .running(let endpoint) = state {
+            runtimeState = state
+            if client?.endpoint != endpoint {
+                eventTask?.cancel()
+                eventTask = nil
+                if let rebuilt = try? CoreClient(endpoint: endpoint, embedded: true) {
+                    client = rebuilt
+                }
+            }
+        }
+        await checkConnection()
     }
 
     public func checkConnection() async {
@@ -409,7 +435,8 @@ public final class AppStore {
             settings: preferences.reader,
             client: client,
             bookId: resolvedBookID,
-            itemId: chapter.itemId
+            itemId: chapter.itemId,
+            chapterTitle: chapter.title
         )
     }
 
@@ -434,12 +461,14 @@ public final class AppStore {
             return
         }
         let bookID = current.bookId.isEmpty ? activeTTSBookID : current.bookId
-        var loaded: CoreReadChapter?
-        if let client {
-            loaded = try? await client.fanqieChapter(bookId: bookID, itemId: nextItemID)
-        }
-        if loaded == nil {
-            loaded = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextItemID)
+        var loaded = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextItemID)
+        if loaded == nil, let client {
+            if let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: nextItemID) {
+                loaded = fetched
+                if !fetched.paragraphs.isEmpty {
+                    await OfflineBookCache.shared.saveChapter(fetched)
+                }
+            }
         }
         guard let next = loaded else {
             AudioSessionCoordinator.shared.activate(.idle)
@@ -462,8 +491,14 @@ public final class AppStore {
             settings: preferences.reader,
             client: client,
             bookId: activeTTSBookID,
-            itemId: next.itemId
+            itemId: next.itemId,
+            chapterTitle: next.title
         )
+        let prefetchCount = preferences.reader.prefetchChapterCount
+        if prefetchCount > 0 {
+            let bookCard = CoreMediaCard(source: "fanqie", id: activeTTSBookID, title: next.bookTitle)
+            prefetchFanqieChapters(book: bookCard, currentChapter: next, toc: [], count: prefetchCount)
+        }
     }
 
     // MARK: - Playback orchestration (strict decoder & audio isolation)
@@ -512,11 +547,19 @@ public final class AppStore {
         quality: String = "",
         audioTrack: String = "",
         resumeAtSec: Int? = nil,
-        recovering: Bool = false
+        recovering: Bool = false,
+        autoAdvancing: Bool = false
     ) async {
-        guard let client else { return }
+        guard let client else {
+            isAutoAdvancingVideo = false
+            return
+        }
         invalidatePlaybackRequests()
         let requestID = playbackRequestID
+        isAutoAdvancingVideo = autoAdvancing
+        if !autoAdvancing {
+            lastAutoAdvancedSessionID = ""
+        }
         automaticVideoQuality = false
         if !recovering { recoveryAttempts.removeAll() }
         let previousSession = videoEngine.session
@@ -531,7 +574,10 @@ public final class AppStore {
             (episodeId.isEmpty || $0.episodeId.isEmpty || $0.episodeId == episodeId)
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
             await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
-            guard requestID == playbackRequestID, !Task.isCancelled else { return }
+            guard requestID == playbackRequestID, !Task.isCancelled else {
+                if requestID == playbackRequestID { isAutoAdvancingVideo = false }
+                return
+            }
             var offlineSession = CorePlaySession(
                 sessionId: "offline-\(completed.jobId)",
                 source: card.source,
@@ -549,6 +595,9 @@ public final class AppStore {
             offlineSession.episodes = [episode]
             let historyCard = history.first { $0.source == card.source && $0.id == card.id }
             offlineSession.resumePositionSec = OfflineProgress.start(for: offlineSession, history: historyCard)
+            if autoAdvancing {
+                lastAutoAdvancedSessionID = offlineSession.sessionId
+            }
             activeVideoSession = offlineSession
             await videoEngine.load(
                 session: offlineSession,
@@ -558,6 +607,9 @@ public final class AppStore {
                 offlineURL: offlineURL,
                 overrideStartAtSec: resumeAtSec
             )
+            if requestID == playbackRequestID {
+                isAutoAdvancingVideo = false
+            }
             return
         }
 
@@ -589,6 +641,9 @@ public final class AppStore {
                 }
             }
             automaticVideoQuality = quality.isEmpty || recovering
+            if autoAdvancing {
+                lastAutoAdvancedSessionID = session.sessionId
+            }
             activeVideoSession = session
             await videoEngine.load(
                 session: session,
@@ -598,6 +653,7 @@ public final class AppStore {
                 overrideStartAtSec: resumeAtSec
             )
             guard requestID == playbackRequestID else { return }
+            isAutoAdvancingVideo = false
             HandoffCoordinator.shared.publish(HandoffPayload(
                 kind: .watch,
                 source: session.source,
@@ -608,6 +664,7 @@ public final class AppStore {
             ))
         } catch {
             guard requestID == playbackRequestID, !Task.isCancelled else { return }
+            isAutoAdvancingVideo = false
 
             // The lower rendition can fail before a new AVPlayerItem even exists.
             if recovering, let previousSession, previousSession.sessionId == activeVideoSession?.sessionId,
@@ -657,6 +714,8 @@ public final class AppStore {
         let old = videoEngine.session
         let position = Int(videoEngine.currentTimeSec)
         let duration = Int(videoEngine.durationSec)
+        isAutoAdvancingVideo = false
+        lastAutoAdvancedSessionID = ""
         videoEngine.teardown()
         activeVideoSession = nil
         HandoffCoordinator.shared.clear()
@@ -665,6 +724,8 @@ public final class AppStore {
 
     public func closeVideoPlayer() async {
         invalidatePlaybackRequests()
+        isAutoAdvancingVideo = false
+        lastAutoAdvancedSessionID = ""
         let session = videoEngine.session
         let pos = Int(videoEngine.currentTimeSec)
         let dur = Int(videoEngine.durationSec)
@@ -869,6 +930,124 @@ public final class AppStore {
         guard !Task.isCancelled else { return }
         guard indexed else { showToast("章节已保存，索引写入失败，请检查存储空间"); return }
         showToast("《\(book.title)》新增 \(added) 章，已有 \(cachedCount - added) 章，失败 \(slice.count - cachedCount) 章")
+    }
+
+    /// Resolves the next `count` chapter IDs after `currentChapter` using `toc` when available,
+    /// falling back to `currentChapter.nextId`.
+    public nonisolated static func upcomingFanqieChapterIDs(
+        currentItemID: String,
+        nextItemID: String,
+        toc: [CoreEpisode],
+        count: Int
+    ) -> [String] {
+        guard count > 0 else { return [] }
+        if !toc.isEmpty, let pos = toc.firstIndex(where: { $0.id == currentItemID }) {
+            let start = pos + 1
+            guard start < toc.count else { return [] }
+            let end = min(toc.count, start + count)
+            return toc[start..<end].map(\.id).filter { !$0.isEmpty }
+        }
+        return nextItemID.isEmpty ? [] : [nextItemID]
+    }
+
+    public func cancelFanqiePrefetch() {
+        fanqiePrefetchTask?.cancel()
+        fanqiePrefetchTask = nil
+    }
+
+    /// Silently pre-caches up to `count` upcoming Fanqie chapters in the background,
+    /// skipping chapters already present in `OfflineBookCache`.
+    public func prefetchFanqieChapters(
+        book: CoreMediaCard,
+        currentChapter: CoreReadChapter,
+        toc: [CoreEpisode],
+        count: Int,
+        onChapterCached: (@MainActor (String) -> Void)? = nil
+    ) {
+        fanqiePrefetchTask?.cancel()
+        fanqiePrefetchTask = nil
+        guard count > 0, let client else { return }
+        let bookID = currentChapter.bookId.isEmpty ? book.id : currentChapter.bookId
+        guard !bookID.isEmpty else { return }
+        let plannedIDs = Self.upcomingFanqieChapterIDs(
+            currentItemID: currentChapter.itemId,
+            nextItemID: currentChapter.nextId,
+            toc: toc,
+            count: count
+        )
+        guard !plannedIDs.isEmpty else { return }
+
+        let useTOC = !toc.isEmpty && toc.contains(where: { $0.id == currentChapter.itemId })
+        fanqiePrefetchTask = Task { [weak self] in
+            var added = 0
+            var lastTitle = currentChapter.bookTitle.isEmpty ? book.title : currentChapter.bookTitle
+            var lastTotal = max(toc.count, currentChapter.total)
+
+            if useTOC {
+                for itemID in plannedIDs {
+                    guard !Task.isCancelled else { break }
+                    if let existing = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: itemID),
+                       !existing.paragraphs.isEmpty {
+                        continue
+                    }
+                    if let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: itemID),
+                       !fetched.paragraphs.isEmpty {
+                        if await OfflineBookCache.shared.saveChapter(
+                            fetched,
+                            author: book.author,
+                            cover: book.cover,
+                            deferMeta: true
+                        ) {
+                            if !fetched.bookTitle.isEmpty { lastTitle = fetched.bookTitle }
+                            lastTotal = max(lastTotal, fetched.total)
+                            added += 1
+                            onChapterCached?(itemID)
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+            } else {
+                // Follow nextId links when TOC hasn't loaded yet (e.g. background TTS continuation).
+                var nextID = currentChapter.nextId
+                var remaining = count
+                var visited: Set<String> = [currentChapter.itemId]
+                while remaining > 0, !nextID.isEmpty, !visited.contains(nextID), !Task.isCancelled {
+                    visited.insert(nextID)
+                    remaining -= 1
+                    if let existing = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextID),
+                       !existing.paragraphs.isEmpty {
+                        nextID = existing.nextId
+                        continue
+                    }
+                    guard let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: nextID),
+                          !fetched.paragraphs.isEmpty else { break }
+                    if await OfflineBookCache.shared.saveChapter(
+                        fetched,
+                        author: book.author,
+                        cover: book.cover,
+                        deferMeta: true
+                    ) {
+                        if !fetched.bookTitle.isEmpty { lastTitle = fetched.bookTitle }
+                        lastTotal = max(lastTotal, fetched.total)
+                        added += 1
+                        onChapterCached?(nextID)
+                    }
+                    nextID = fetched.nextId
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+            }
+
+            guard added > 0 else { return }
+            _ = await OfflineBookCache.shared.refreshMeta(
+                bookId: bookID,
+                title: lastTitle,
+                author: book.author,
+                cover: book.cover,
+                totalChapters: lastTotal
+            )
+            guard let self, !Task.isCancelled else { return }
+            self.offlineBooks = await OfflineBookCache.shared.listBooks()
+        }
     }
 
     // MARK: - WebDAV Sync & Auth
@@ -1078,15 +1257,22 @@ public final class AppStore {
             guard let self, let session = self.videoEngine.session else { return }
             let nextIdx = session.currentEpisodeIndex + 1
             if nextIdx < session.episodes.count {
+                self.isAutoAdvancingVideo = true
                 let nextEp = session.episodes[nextIdx]
                 Task {
-                    await self.playVideo(card: session.asCard, episodeIndex: nextEp.index, episodeId: nextEp.id)
+                    await self.playVideo(
+                        card: session.asCard,
+                        episodeIndex: nextEp.index,
+                        episodeId: nextEp.id,
+                        autoAdvancing: true
+                    )
                 }
             } else if let nextCard = session.nextCard {
                 // Hongguo automatic next-season seamless playback!
+                self.isAutoAdvancingVideo = true
                 self.showToast("即将连播：\(nextCard.title)")
                 Task {
-                    await self.playVideo(card: nextCard, episodeIndex: 0)
+                    await self.playVideo(card: nextCard, episodeIndex: 0, autoAdvancing: true)
                 }
             }
         }

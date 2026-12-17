@@ -79,6 +79,7 @@ type clientRuntime struct {
 	profiles       sdk.ProfileStore
 	sdk            *sdk.Client
 	remoteSDK      *sdk.Client
+	sdkHTTP        *http.Client
 	imgClient      *http.Client
 	commentClient  *http.Client
 	mediaClient    *http.Client
@@ -158,6 +159,20 @@ func (c *Client) MediaClient() *http.Client {
 	return hc
 }
 
+// CloseIdleConnections drops pooled idle HTTP connections across Hongguo's
+// API, SDK, image, and media transports (used on iOS background suspend/resume
+// and network transitions).
+func (c *Client) CloseIdleConnections() {
+	c.mu.RLock()
+	clients := []*http.Client{c.sdkHTTP, c.imgClient, c.commentClient, c.mediaClient, c.fallbackClient}
+	c.mu.RUnlock()
+	for _, hc := range clients {
+		if hc != nil {
+			hc.CloseIdleConnections()
+		}
+	}
+}
+
 func (c *Client) playbackConfigStore() *playbackConfigStore {
 	c.mu.RLock()
 	store := c.playbackCfg
@@ -228,6 +243,7 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		profiles:          localStore,
 		sdk:               localSC,
 		remoteSDK:         remoteSC,
+		sdkHTTP:           transport.client,
 		imgClient:         &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
 		commentClient:     &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
 		mediaClient:       newMediaHTTPClient(cfg.Direct),

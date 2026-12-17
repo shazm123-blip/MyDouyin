@@ -33,6 +33,8 @@ public struct FanqieReaderView: View {
     @State private var showCommentsSheet = false
     @State private var commentParagraph: Int?
     @State private var marks: [ReaderBookmark] = []
+    @State private var cachedChapterIDs: Set<String> = []
+    @State private var isBatchCaching = false
     @State private var tocQuery = ""
     @State private var markError: String?
     @State private var savingMark = false
@@ -57,7 +59,9 @@ public struct FanqieReaderView: View {
                store.activeTTSChapter?.itemId == chapter.itemId
     }
     private var activeTTSParagraph: Int? {
-        isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphIndex : nil
+        (isTTSActiveForCurrentChapter && !store.ttsEngine.isSpeakingTitle)
+            ? store.ttsEngine.currentParagraphIndex
+            : nil
     }
 
     private func toggleNight() {
@@ -256,9 +260,11 @@ public struct FanqieReaderView: View {
             loadID = UUID()
             isLoading = false
             chapter = synced
+            cachedChapterIDs.insert(synced.itemId)
             repaginate(for: containerSize)
             currentPageIndex = 0
             scrollParagraph = 0
+            schedulePrefetch()
         }
         .onChange(of: store.ttsEngine.currentParagraphIndex) { _, _ in
             followTTSPosition(animated: true)
@@ -266,14 +272,23 @@ public struct FanqieReaderView: View {
         .onChange(of: store.ttsEngine.currentParagraphProgress) { _, _ in
             followTTSPosition(animated: true)
         }
+        .onChange(of: store.ttsEngine.isSpeakingTitle) { _, _ in
+            followTTSPosition(animated: true)
+        }
         .onChange(of: store.ttsEngine.isSpeaking) { _, speaking in
             if speaking {
                 followTTSPosition(animated: true)
             }
         }
+        .onChange(of: store.preferences.reader.prefetchChapterCount) { _, _ in
+            schedulePrefetch()
+        }
         .onDisappear {
             resizeTask?.cancel()
             autoReadTask?.cancel()
+            if !isTTSActiveForCurrentChapter {
+                store.cancelFanqiePrefetch()
+            }
             Task {
                 await persistProgress()
                 await store.refreshHistory()
@@ -343,7 +358,7 @@ public struct FanqieReaderView: View {
             LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                 Text(chapter.title)
                     .font(readerFont(size: settings.fontSize + 5, weight: .bold))
-                    .foregroundStyle(theme.textColor)
+                    .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? Color.orange : theme.textColor)
                     .padding(.bottom, 8)
 
                 ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { idx, para in
@@ -474,6 +489,16 @@ public struct FanqieReaderView: View {
                     Label(theme.isDark ? "日间模式" : "夜间模式", systemImage: theme.isDark ? "sun.max" : "moon")
                         .labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
+                Menu {
+                    Button("缓存后 10 章") { startBatchCache(count: 10) }
+                    Button("缓存后 50 章") { startBatchCache(count: 50) }
+                    Button("缓存后 100 章") { startBatchCache(count: 100) }
+                    Button("缓存全本") { startBatchCache(count: nil) }
+                } label: {
+                    Label("缓存章节", systemImage: isBatchCaching ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }
+                .disabled(isBatchCaching || toc.isEmpty)
                 Menu {
                     Button("查看章评") { commentParagraph = nil; showCommentsSheet = true }
                     Toggle("滚动模式显示段评", isOn: Bindable(store).preferences.reader.showParagraphCommentBadges)
@@ -680,6 +705,37 @@ public struct FanqieReaderView: View {
                         set: { store.preferences.reader.showParagraphCommentBadges = $0 }
                     ))
                 }
+
+                Section("离线预缓存") {
+                    Picker("自动预缓存后续章节", selection: Binding(
+                        get: { store.preferences.reader.prefetchChapterCount },
+                        set: { store.preferences.reader.prefetchChapterCount = $0 }
+                    )) {
+                        ForEach(ReaderSettings.prefetchChapterOptions, id: \.self) { count in
+                            Text(count == 0 ? "关闭" : "后 \(count) 章").tag(count)
+                        }
+                    }
+
+                    HStack {
+                        Text("本书已缓存")
+                        Spacer()
+                        Text("\(cachedChapterIDs.count) / \(max(toc.count, chapter?.total ?? cachedChapterIDs.count)) 章")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("缓存后 20 章") { startBatchCache(count: 20) }
+                            .buttonStyle(.bordered)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                        Button("缓存后 50 章") { startBatchCache(count: 50) }
+                            .buttonStyle(.bordered)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                        Button("缓存全本") { startBatchCache(count: nil) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                    }
+                }
             }
             .navigationTitle("阅读排版与听书设置")
             .toolbar {
@@ -750,11 +806,20 @@ public struct FanqieReaderView: View {
                             }
                         }
                     }
-                    Section("章节（\(toc.count)）") {
+                    Section(cachedChapterIDs.isEmpty ? "章节（\(toc.count)）" : "章节（\(toc.count) · 已缓存 \(cachedChapterIDs.count)）") {
                         ForEach(toc.filter { tocQuery.isEmpty || $0.title.localizedStandardContains(tocQuery) }) { ep in
                             Button { goTo(ep.id) } label: {
-                                Text(ep.title).fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
-                                    .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                                HStack {
+                                    Text(ep.title)
+                                        .fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
+                                        .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                                    Spacer()
+                                    if cachedChapterIDs.contains(ep.id) {
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             }.id(ep.id)
                         }
                     }
@@ -883,6 +948,7 @@ public struct FanqieReaderView: View {
     }
 
     private func loadBookAndChapter(itemID: String) async {
+        cachedChapterIDs = await OfflineBookCache.shared.cachedItemIDs(bookId: book.id)
         if itemID.isEmpty, store.ttsEngine.isSpeaking,
            store.activeTTSBookID == book.id,
            let activeChapter = store.activeTTSChapter, !activeChapter.itemId.isEmpty {
@@ -901,10 +967,46 @@ public struct FanqieReaderView: View {
             async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
             if let det = await detTask {
                 toc = det.routes.first?.episodes ?? []
+                schedulePrefetch()
             }
             if let toneResp = await tonesTask {
                 officialTones = toneResp.tones
             }
+        }
+    }
+
+    private func schedulePrefetch() {
+        guard let chapter, !chapter.paragraphs.isEmpty else { return }
+        let count = settings.prefetchChapterCount
+        guard count > 0 else {
+            store.cancelFanqiePrefetch()
+            return
+        }
+        store.prefetchFanqieChapters(
+            book: book,
+            currentChapter: chapter,
+            toc: toc,
+            count: count
+        ) { cachedID in
+            cachedChapterIDs.insert(cachedID)
+        }
+    }
+
+    private func startBatchCache(count: Int?) {
+        guard !isBatchCaching, !toc.isEmpty else { return }
+        let startIdx: Int
+        if let currentID = chapter?.itemId,
+           let pos = toc.firstIndex(where: { $0.id == currentID }) {
+            startIdx = count == nil ? 0 : min(toc.count, pos + 1)
+        } else {
+            startIdx = 0
+        }
+        isBatchCaching = true
+        Task {
+            await store.cacheFanqieChapters(book: book, chapters: toc, startIndex: startIdx, count: count)
+            let targetBookID = (chapter?.bookId.isEmpty == false ? chapter?.bookId : nil) ?? book.id
+            cachedChapterIDs = await OfflineBookCache.shared.cachedItemIDs(bookId: targetBookID)
+            isBatchCaching = false
         }
     }
 
@@ -936,6 +1038,9 @@ public struct FanqieReaderView: View {
                 loadError = loaded.notice.isEmpty ? "本章暂无正文" : loaded.notice
                 return
             }
+            if !loaded.paragraphs.isEmpty {
+                cachedChapterIDs.insert(loaded.itemId)
+            }
             chapter = loaded
             repaginate(for: containerSize)
             let key = "reader.position." + book.id
@@ -955,6 +1060,7 @@ public struct FanqieReaderView: View {
             #endif
             scrollParagraph = landAtEnd ? max(0, loaded.paragraphs.count - 1) : (paragraph > 0 || targetParagraph != nil ? paragraph : nil)
             showHUD = false
+            schedulePrefetch()
         } catch {
             if ticket == loadID && !Task.isCancelled { loadError = error.localizedDescription }
         }

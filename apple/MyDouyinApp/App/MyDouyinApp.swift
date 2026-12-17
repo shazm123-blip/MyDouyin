@@ -8,6 +8,9 @@ import UIKit
 
 @main
 struct MyDouyinAppleApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(IOSAppOrientationDelegate.self) private var orientationDelegate
+    #endif
     @State private var store = AppStore()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -220,3 +223,92 @@ struct MyDouyinAppleApp: App {
         }
     }
 }
+
+#if os(iOS)
+@MainActor
+enum AppOrientationController {
+    private static var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    static var supportedMask: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .phone
+        ? .portrait
+        : .all
+
+    static func updateForVideo(isPortraitVideo: Bool) {
+        let allowLandscape = VideoPlaybackEngine.allowsLandscapeRotation(
+            isPortraitVideo: isPortraitVideo,
+            isPhone: isPhone
+        )
+        let targetMask: UIInterfaceOrientationMask = isPhone
+            ? (allowLandscape ? .allButUpsideDown : .portrait)
+            : .all
+        apply(mask: targetMask, forceOrientation: allowLandscape ? nil : (isPhone ? .portrait : nil))
+    }
+
+    static func setLandscapeFullscreen(_ landscape: Bool, isPortraitVideo: Bool) {
+        guard isPhone else { return }
+        if isPortraitVideo {
+            apply(mask: .portrait, forceOrientation: .portrait)
+            return
+        }
+        apply(
+            mask: .allButUpsideDown,
+            forceOrientation: landscape ? .landscapeRight : .portrait
+        )
+    }
+
+    static func resetToDefault() {
+        let defaultMask: UIInterfaceOrientationMask = isPhone ? .portrait : .all
+        apply(mask: defaultMask, forceOrientation: isPhone ? .portrait : nil)
+    }
+
+    private static func apply(
+        mask: UIInterfaceOrientationMask,
+        forceOrientation: UIInterfaceOrientationMask?
+    ) {
+        let maskChanged = supportedMask != mask
+        supportedMask = mask
+
+        let windowScenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+
+        for scene in windowScenes {
+            for window in scene.windows {
+                notifySupportedOrientationsRecursive(from: window.rootViewController)
+            }
+            if let forceOrientation {
+                let needsForce: Bool
+                if forceOrientation == .portrait {
+                    needsForce = scene.interfaceOrientation.isLandscape || maskChanged
+                } else {
+                    needsForce = !scene.interfaceOrientation.isLandscape
+                }
+                if needsForce {
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: forceOrientation)) { _ in }
+                }
+            }
+        }
+    }
+
+    private static func notifySupportedOrientationsRecursive(from vc: UIViewController?) {
+        guard let vc else { return }
+        vc.setNeedsUpdateOfSupportedInterfaceOrientations()
+        for child in vc.children {
+            notifySupportedOrientationsRecursive(from: child)
+        }
+        if let presented = vc.presentedViewController {
+            notifySupportedOrientationsRecursive(from: presented)
+        }
+    }
+}
+
+final class IOSAppOrientationDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        AppOrientationController.supportedMask
+    }
+}
+#endif

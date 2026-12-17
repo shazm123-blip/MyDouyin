@@ -113,6 +113,12 @@ func newHongguoMode(e *env) (adapter, error) {
 
 func (h *hongguoMode) signedIn() bool { return h.acct != nil && h.acct.LoggedIn() }
 
+func (h *hongguoMode) CloseIdleConnections() {
+	if closer, ok := h.svc.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func (h *hongguoMode) isFavorited(seriesID string) bool {
 	if h.hist.IsFavorited(seriesID) {
 		return true
