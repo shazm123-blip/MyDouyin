@@ -125,6 +125,7 @@ func (c *Client) PlayRemote(ctx context.Context, lib RemoteLibrary, filePath str
 		if res.URL == "" {
 			res.URL = alistDownloadURL(lib, filePath, obj.Sign)
 		}
+		res.Headers = mergeHeaders(parseHeaderValue(obj.Header), parseHeaderValue(obj.Headers))
 		urlFor = func(it remoteItem) string { return alistDownloadURL(lib, it.Path, it.sign) }
 	}
 	if siblings, err := c.listRemote(ctx, lib, path.Dir(filePath)); err == nil {
@@ -184,14 +185,16 @@ func (c *Client) walkSearch(ctx context.Context, lib RemoteLibrary, keyword stri
 // ---------------------------------------------------------------- OpenList
 
 type alistObj struct {
-	Name     string `json:"name"`
-	Parent   string `json:"parent"`
-	Size     int64  `json:"size"`
-	IsDir    bool   `json:"is_dir"`
-	Modified string `json:"modified"`
-	Sign     string `json:"sign"`
-	Thumb    string `json:"thumb"`
-	RawURL   string `json:"raw_url"`
+	Name     string          `json:"name"`
+	Parent   string          `json:"parent"`
+	Size     int64           `json:"size"`
+	IsDir    bool            `json:"is_dir"`
+	Modified string          `json:"modified"`
+	Sign     string          `json:"sign"`
+	Thumb    string          `json:"thumb"`
+	RawURL   string          `json:"raw_url"`
+	Header   json.RawMessage `json:"header"`
+	Headers  json.RawMessage `json:"headers"`
 }
 
 // A zero maxPages reads the whole directory for browsing and playlists.

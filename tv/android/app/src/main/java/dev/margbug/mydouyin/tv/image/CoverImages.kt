@@ -17,12 +17,16 @@ import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.size.pxOrElse
 import dev.margbug.mydouyin.tv.core.CoreClient
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okio.BufferedSource
 import okio.Path.Companion.toOkioPath
 
@@ -72,10 +76,18 @@ object CoverImages {
      */
     fun loader(context: Context, client: CoreClient): ImageLoader {
         val oldDir = context.cacheDir.resolve("covers")
-        thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
-            runCatching { oldDir.deleteRecursively() }
+        if (oldDir.exists()) {
+            thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
+                runCatching { oldDir.deleteRecursively() }
+            }
         }
         val http = client.http.newBuilder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 16
+                maxRequestsPerHost = 6
+            })
+            .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
+            .pingInterval(0, TimeUnit.MILLISECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
                 if (client.isCoreUrl(req.url)) {
@@ -86,6 +98,7 @@ object CoverImages {
             }
             .build()
         return ImageLoader.Builder(context)
+            .allowRgb565(true)
             .components {
                 if (Build.VERSION.SDK_INT >= 28) add(HeifDecoder.Factory())
                 add(OkHttpNetworkFetcherFactory(callFactory = { http }))
@@ -147,6 +160,7 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
         var sampled = false
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
             decoder.allocator = allocator
+            decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
             val w = info.size.width
             val h = info.size.height
             val tw = options.size.width.pxOrElse { w }

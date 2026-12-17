@@ -1,18 +1,25 @@
 import MyDouyinKit
 import SwiftUI
 
-/// Apple Books-caliber native Fanqie Novel Reader:
-/// - Zero idle render loop (ProMotion LTPO naturally drops refresh rate when still)
-/// - Full user customization: 4 page-turn modes, 5 paper/OLED themes, 4 fonts, font size, line/paragraph spacing, margins, auto dual-column
-/// - Auto-read (characters/min), inline paragraph comment badge toggle, chapter comments drawer
-/// - Dual-engine TTS (Apple offline `AVSpeechSynthesizer` + OpenAI-compatible `/audio/speech` with fallback)
-/// - Seamless offline reading from `OfflineBookCache`.
 public struct FanqieReaderView: View {
     @Environment(AppStore.self) private var store
 
     public let book: CoreMediaCard
     public let onClose: () -> Void
 
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    #if os(iOS)
+    @State private var layout: BookLayout?
+    #endif
+    @State private var scrollParagraph: Int?
+    @State private var loadError: String?
+    @AppStorage("reader.showTurnTip") private var showTip = true
+    @AppStorage("reader.dayPaper") private var dayPaper: ReaderPaperTheme = .sepia
+    @State private var requestedID = ""
+    @State private var loadID = UUID()
     @State private var chapter: CoreReadChapter?
     @State private var toc: [CoreEpisode] = []
     @State private var officialTones: [CoreFanqieAudioTone] = []
@@ -22,7 +29,11 @@ public struct FanqieReaderView: View {
     @State private var showTypographySheet = false
     @State private var showTOCSheet = false
     @State private var showCommentsSheet = false
-    @State private var chapterComments: [CoreComment] = []
+    @State private var commentParagraph: Int?
+    @State private var marks: [ReaderBookmark] = []
+    @State private var tocQuery = ""
+    @State private var markError: String?
+    @State private var savingMark = false
     @State private var isAutoReading = false
     @State private var autoReadTask: Task<Void, Never>?
     @State private var isLoading = true
@@ -34,7 +45,17 @@ public struct FanqieReaderView: View {
     }
 
     private var settings: ReaderSettings { store.preferences.reader }
-    private var theme: ReaderPaperTheme { settings.paperTheme }
+    private var theme: ReaderPaperTheme {
+        settings.autoNightDarkTheme && systemScheme == .dark && !settings.paperTheme.isDark ? .charcoal : settings.paperTheme
+    }
+
+    private func toggleNight() {
+        let night = theme.isDark
+        if !settings.paperTheme.isDark { dayPaper = settings.paperTheme }
+        store.preferences.reader.autoNightDarkTheme = false
+        store.preferences.reader.paperTheme = night ? dayPaper : .charcoal
+        showHUD = false
+    }
 
     private func isDualColumn(for width: CGFloat) -> Bool {
         switch settings.columnMode {
@@ -65,10 +86,29 @@ public struct FanqieReaderView: View {
                     } else if settings.pageTurnMode == .verticalScroll {
                         verticalScrollReader(chapter: chapter)
                     } else {
+                        #if os(iOS)
+                        if let layout, !dual, layout.pages.indices.contains(currentPageIndex) {
+                            let mode: ReaderPageTurnMode = reduceMotion ? .instant : settings.pageTurnMode
+                            BookPager(layout: layout, mode: mode, index: $currentPageIndex,
+                                      toggle: { showHUD.toggle() }, boundary: { turnPage(forward: $0) })
+                                .id(ObjectIdentifier(layout))
+                                .id(mode)
+                                .accessibilityAction(named: "阅读菜单") { showHUD.toggle() }
+                                .accessibilityAction(named: "上一页") { turnPage(forward: false) }
+                                .accessibilityAction(named: "下一页") { turnPage(forward: true) }
+                        } else {
+                            pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
+                        }
+                        #else
                         pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
+                        #endif
                     }
                 } else {
-                    ContentUnavailableView("章节加载失败", systemImage: "book.closed")
+                    ContentUnavailableView {
+                        Label("无法打开章节", systemImage: "book.closed")
+                    } description: { Text(loadError ?? "请检查网络后重试") } actions: {
+                        Button("重试") { Task { await retryChapter() } }
+                    }
                 }
 
                 // Minimal persistent footer (chapter + progress)
@@ -85,7 +125,10 @@ public struct FanqieReaderView: View {
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.orange)
                         }
-                        if let ch = chapter, ch.total > 0 {
+                        if settings.pageTurnMode != .verticalScroll && !pages.isEmpty {
+                            Text("\(currentPageIndex + 1) / \(pages.count) 页")
+                                .font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryColor)
+                        } else if let ch = chapter, ch.total > 0 {
                             Text("第 \(ch.index + 1)/\(ch.total) 章")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(theme.secondaryColor)
@@ -96,7 +139,30 @@ public struct FanqieReaderView: View {
                 }
                 .allowsHitTesting(false)
 
-                if showHUD {
+                if showTip && !showHUD && chapter != nil && !isLoading && !pages.isEmpty {
+                    VStack {
+                        Spacer()
+                        Text(settings.pageTurnMode == .verticalScroll ? "轻点正文打开阅读菜单" : "左右翻页 · 轻点中央打开阅读菜单")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.bottom, 40)
+                    }
+                    .allowsHitTesting(false)
+                    .task {
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        showTip = false
+                    }
+                }
+                if isLoading && chapter != nil { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
+                if let loadError, chapter != nil {
+                    VStack {
+                        Text(loadError)
+                        Button("重试") { Task { await retryChapter() } }
+                        Button("取消") { self.loadError = nil }
+                    }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+                if showHUD || chapter == nil || chapter?.paragraphs.isEmpty == true {
                     readerHUDOverlay
                         .transition(.opacity)
                 }
@@ -105,14 +171,49 @@ public struct FanqieReaderView: View {
                 containerSize = newSize
                 repaginate(for: newSize)
             }
-            .onChange(of: store.preferences.reader) { _, _ in
+            .onChange(of: store.preferences.reader) { old, new in
+                let position = old.pageTurnMode == .verticalScroll ? scrollParagraph :
+                    (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : nil)
                 repaginate(for: containerSize)
+                if new.pageTurnMode == .verticalScroll {
+                    scrollParagraph = position
+                    if isAutoReading { toggleAutoRead() }
+                } else if old.pageTurnMode == .verticalScroll {
+                    currentPageIndex = pageIndex(forParagraph: position ?? 0)
+                }
             }
         }
-        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .onChange(of: showHUD) { _, visible in if visible { showTip = false } }
+        .onChange(of: systemScheme) { _, _ in repaginate(for: containerSize) }
+        .onChange(of: scale) { _, _ in repaginate(for: containerSize) }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { Task { await persistProgress() } }
+        }
+        .environment(\.colorScheme, theme.isDark ? .dark : .light)
         .sheet(isPresented: $showTypographySheet) { typographySheet }
         .sheet(isPresented: $showTOCSheet) { tocSheet }
-        .sheet(isPresented: $showCommentsSheet) { commentsSheet }
+        .sheet(isPresented: $showCommentsSheet) {
+            NavigationStack {
+                ScrollView {
+                    FanqieReviews(bookID: book.id, itemID: chapter?.itemId ?? "", paragraph: commentParagraph)
+                        .padding()
+                }
+                .navigationTitle(commentParagraph == nil ? "本章评论" : "段落评论")
+                .toolbar { Button("关闭") { showCommentsSheet = false } }
+            }
+        }
+        .task {
+            do { marks = try await store.client?.bookmarks(book: book.id) ?? [] }
+            catch { if !Task.isCancelled { markError = error.localizedDescription } }
+        }
+        .alert("书签操作失败", isPresented: Binding(get: { markError != nil }, set: { if !$0 { markError = nil } })) {
+            Button("知道了") { markError = nil }
+        } message: { Text(markError ?? "") }
+        .task(id: "\(chapter?.itemId ?? "")-\(currentPageIndex)-\(scrollParagraph ?? 0)") {
+            guard chapter != nil else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            await persistProgress()
+        }
         .task(id: book.id) {
             let initial = store.activeReaderInitialItemID
             store.activeReaderInitialItemID = ""
@@ -124,13 +225,18 @@ public struct FanqieReaderView: View {
                   !newItemID.isEmpty,
                   store.activeTTSBookID == (chapter?.bookId.isEmpty == false ? chapter?.bookId : book.id),
                   synced.itemId != chapter?.itemId else { return }
+            loadID = UUID()
+            isLoading = false
             chapter = synced
-            currentPageIndex = 0
             repaginate(for: containerSize)
+            currentPageIndex = 0
         }
         .onDisappear {
             autoReadTask?.cancel()
-            Task { await persistProgress() }
+            Task {
+                await persistProgress()
+                await store.refreshHistory()
+            }
         }
         .focusable()
         .onKeyPress(.leftArrow) {
@@ -208,6 +314,7 @@ public struct FanqieReaderView: View {
                             .foregroundStyle(speakingThis ? Color.orange : theme.textColor)
                         if settings.showParagraphCommentBadges {
                             Button {
+                                commentParagraph = idx
                                 showCommentsSheet = true
                             } label: {
                                 Image(systemName: "text.bubble")
@@ -225,7 +332,7 @@ public struct FanqieReaderView: View {
                             .buttonStyle(.bordered)
                     }
                     Spacer()
-                    Button("本章评论") { showCommentsSheet = true }
+                    Button("本章评论") { commentParagraph = nil; showCommentsSheet = true }
                         .buttonStyle(.bordered)
                     Spacer()
                     if !chapter.nextId.isEmpty {
@@ -236,9 +343,11 @@ public struct FanqieReaderView: View {
                 .padding(.top, 28)
                 .padding(.bottom, 60)
             }
+            .scrollTargetLayout()
             .padding(.horizontal, settings.horizontalMargin)
             .padding(.top, 28)
         }
+        .scrollPosition(id: $scrollParagraph, anchor: .top)
         .onTapGesture {
             withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
         }
@@ -254,6 +363,9 @@ public struct FanqieReaderView: View {
 
     private var pageTransition: AnyTransition {
         switch settings.pageTurnMode {
+        #if os(iOS)
+        case .curl: .move(edge: .trailing)
+        #endif
         case .instant, .verticalScroll: .identity
         case .slide: .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
         case .cover: .move(edge: .trailing)
@@ -261,9 +373,10 @@ public struct FanqieReaderView: View {
     }
 
     private var readerHUDOverlay: some View {
-        VStack {
+        let compact = containerSize.width < 500
+        return VStack {
             // Top bar
-            HStack(spacing: 12) {
+            HStack(spacing: compact ? 3 : 12) {
                 Button {
                     onClose()
                 } label: {
@@ -272,11 +385,12 @@ public struct FanqieReaderView: View {
                 }
                 .buttonStyle(.bordered)
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(compact ? 2 : 1)
                     if let ch = chapter {
                         Text(ch.title)
                             .font(.caption)
@@ -285,27 +399,27 @@ public struct FanqieReaderView: View {
                     }
                 }
 
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
-                    store.preferences.reader.showParagraphCommentBadges.toggle()
+                    Task { await toggleMark() }
                 } label: {
-                    Label(settings.showParagraphCommentBadges ? "段评开" : "段评隐", systemImage: settings.showParagraphCommentBadges ? "text.bubble.fill" : "text.bubble")
-                        .font(.caption.weight(.medium))
+                    Label(currentMark == nil ? "添加书签" : "移除书签",
+                          systemImage: currentMark == nil ? "bookmark" : "bookmark.fill")
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }.disabled(savingMark || chapter?.paragraphs.isEmpty != false)
+                Button(action: toggleNight) {
+                    Label(theme.isDark ? "日间模式" : "夜间模式", systemImage: theme.isDark ? "sun.max" : "moon")
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
-
-                Button {
-                    showCommentsSheet = true
+                Menu {
+                    Button("查看章评") { commentParagraph = nil; showCommentsSheet = true }
+                    Toggle("滚动模式显示段评", isOn: Bindable(store).preferences.reader.showParagraphCommentBadges)
                 } label: {
-                    Label("章评", systemImage: "bubble.left.and.bubble.right")
-                        .font(.caption.weight(.medium))
+                    Label("评论", systemImage: "text.bubble").labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, compact ? 10 : 20)
             .padding(.vertical, 12)
             .background(.regularMaterial)
 
@@ -327,14 +441,14 @@ public struct FanqieReaderView: View {
                     }
                 }
 
-                HStack(spacing: 18) {
+                HStack(spacing: 4) {
                     Button { showTOCSheet = true } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "list.bullet")
                             Text("目录").font(.caption2)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
 
                     Spacer()
 
@@ -342,28 +456,29 @@ public struct FanqieReaderView: View {
                         VStack(spacing: 4) {
                             Image(systemName: store.ttsEngine.isSpeaking ? "stop.circle.fill" : "headphones")
                                 .foregroundStyle(store.ttsEngine.isSpeaking ? .orange : .primary)
-                            Text(store.ttsEngine.isSpeaking ? "停听书" : "双引擎听书").font(.caption2)
+                            Text(store.ttsEngine.isSpeaking ? "停听书" : "听书").font(.caption2)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
 
                     Spacer()
 
-                    Button { toggleAutoRead() } label: {
+                    Button { toggleAutoRead(); showHUD = false } label: {
                         VStack(spacing: 4) {
                             Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
                                 .foregroundStyle(isAutoReading ? Color.accentColor : .primary)
-                            Text(isAutoReading ? "停自动翻" : "自动阅读").font(.caption2)
+                            Text(isAutoReading ? "暂停" : "自动").font(.caption2)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .disabled(settings.pageTurnMode == .verticalScroll)
 
                     Spacer()
 
                     Button { showTypographySheet = true } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "textformat.size")
-                            Text("排版与主题").font(.caption2)
+                            Text("排版").font(.caption2)
                         }
                     }
                     .buttonStyle(.plain)
@@ -379,10 +494,12 @@ public struct FanqieReaderView: View {
     private var typographySheet: some View {
         NavigationStack {
             Form {
-                Section("纸张与 OLED 主题") {
+                Section("纸张与夜间模式") {
+                    Toggle("跟随系统深色模式", isOn: Bindable(store).preferences.reader.autoNightDarkTheme)
                     HStack(spacing: 10) {
                         ForEach(ReaderPaperTheme.allCases) { item in
                             Button {
+                                store.preferences.reader.autoNightDarkTheme = false
                                 store.preferences.reader.paperTheme = item
                             } label: {
                                 VStack(spacing: 4) {
@@ -391,8 +508,8 @@ public struct FanqieReaderView: View {
                                         .frame(width: 34, height: 34)
                                         .overlay(
                                             Circle().strokeBorder(
-                                                settings.paperTheme == item ? Color.accentColor : Color.primary.opacity(0.2),
-                                                lineWidth: settings.paperTheme == item ? 2.5 : 1
+                                                theme == item ? Color.accentColor : Color.primary.opacity(0.2),
+                                                lineWidth: theme == item ? 2.5 : 1
                                             )
                                         )
                                     Text(item.displayName)
@@ -449,7 +566,7 @@ public struct FanqieReaderView: View {
                     ), in: 12...48, step: 4)
                 }
 
-                Section("自动阅读与双引擎听书") {
+                Section("自动与听书") {
                     Stepper("自动翻页速度：\(settings.autoReadCPM) 字/分", value: Binding(
                         get: { store.preferences.reader.autoReadCPM },
                         set: { store.preferences.reader.autoReadCPM = $0 }
@@ -498,61 +615,91 @@ public struct FanqieReaderView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 520)
+        #endif
+    }
+
+    private var position: Int {
+        if settings.pageTurnMode == .verticalScroll { return scrollParagraph ?? 0 }
+        return pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+    }
+
+    private var currentMark: ReaderBookmark? {
+        marks.first { $0.itemID == chapter?.itemId && $0.paragraph == position }
+    }
+
+    private func toggleMark() async {
+        guard !savingMark, let client = store.client, let chapter,
+              chapter.paragraphs.indices.contains(position) else { return }
+        savingMark = true
+        defer { savingMark = false }
+        do {
+            if let mark = currentMark {
+                try await client.deleteBookmark(book: book.id, id: mark.id)
+                marks.removeAll { $0.id == mark.id }
+            } else {
+                let mark = ReaderBookmark(itemID: chapter.itemId, paragraph: position, title: chapter.title,
+                                          snippet: String(chapter.paragraphs[position].prefix(68)))
+                marks = try await client.addBookmark(book: book.id, mark: mark)
+            }
+        } catch { markError = error.localizedDescription }
+    }
+
+    private func goTo(_ id: String, paragraph: Int = 0) {
+        showTOCSheet = false
+        tocQuery = ""
+        Task { await loadChapter(itemID: id, targetParagraph: paragraph) }
     }
 
     private var tocSheet: some View {
         NavigationStack {
-            List(toc) { ep in
-                Button {
-                    showTOCSheet = false
-                    Task { await loadChapter(itemID: ep.id) }
-                } label: {
-                    HStack {
-                        Text(ep.title)
-                            .fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
-                            .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
-                        Spacer()
-                    }
-                }
-            }
-            .navigationTitle("目录（共 \(toc.count) 章）")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showTOCSheet = false }
-                }
-            }
-        }
-        .frame(minWidth: 380, minHeight: 480)
-    }
-
-    private var commentsSheet: some View {
-        NavigationStack {
-            Group {
-                if chapterComments.isEmpty {
-                    ContentUnavailableView("暂无章评/段评", systemImage: "text.bubble")
-                } else {
-                    List(chapterComments) { c in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(c.author).font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(c.timeText).font(.caption).foregroundStyle(.secondary)
+            ScrollViewReader { proxy in
+                List {
+                    if !marks.isEmpty && tocQuery.isEmpty {
+                        Section("书签") {
+                            ForEach(marks) { mark in
+                                Button { goTo(mark.itemID, paragraph: mark.paragraph) } label: {
+                                    VStack(alignment: .leading) {
+                                        Label(mark.title ?? "书签", systemImage: "bookmark.fill")
+                                        Text(mark.snippet ?? "").lineLimit(2).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                             }
-                            Text(c.text).font(.body)
                         }
-                        .padding(.vertical, 4)
+                    }
+                    if !tocQuery.isEmpty, let chapter {
+                        Section("本章正文") {
+                            ForEach(chapter.paragraphs.indices.filter { chapter.paragraphs[$0].localizedStandardContains(tocQuery) }, id: \.self) { index in
+                                Button { goTo(chapter.itemId, paragraph: index) } label: {
+                                    Text(chapter.paragraphs[index]).lineLimit(3)
+                                }
+                            }
+                        }
+                    }
+                    Section("章节（\(toc.count)）") {
+                        ForEach(toc.filter { tocQuery.isEmpty || $0.title.localizedStandardContains(tocQuery) }) { ep in
+                            Button { goTo(ep.id) } label: {
+                                Text(ep.title).fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
+                                    .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                            }.id(ep.id)
+                        }
                     }
                 }
-            }
-            .navigationTitle("章节与段落评论")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showCommentsSheet = false }
+                .onChange(of: toc.count, initial: true) { _, _ in
+                    if marks.isEmpty, let id = chapter?.itemId { proxy.scrollTo(id, anchor: .center) }
                 }
             }
+            .searchable(text: $tocQuery, prompt: "搜索章节或本章正文")
+            .navigationTitle("目录与书签")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("关闭") { showTOCSheet = false } }
+            }
         }
-        .frame(minWidth: 400, minHeight: 460)
+        .onDisappear { tocQuery = "" }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 480)
+        #endif
     }
 
     private func readerFont(size: Double, weight: Font.Weight) -> Font {
@@ -567,6 +714,17 @@ public struct FanqieReaderView: View {
     private func repaginate(for size: CGSize) {
         guard let chapter, size.width >= 100, size.height >= 160 else { return }
         let dual = isDualColumn(for: size.width)
+        #if os(iOS)
+        if !dual && settings.pageTurnMode != .verticalScroll {
+            let anchor = layout.flatMap { $0.starts.indices.contains(currentPageIndex) ? $0.starts[currentPageIndex] : nil }
+            let next = BookLayout(chapter: chapter, size: size, settings: settings, theme: theme, scale: min(2, scale))
+            layout = next
+            pages = next.pages
+            currentPageIndex = next.starts.lastIndex { $0 <= (anchor ?? 0) } ?? 0
+            return
+        }
+        layout = nil
+        #endif
         let horizontalPad = settings.horizontalMargin * 2 + (dual ? 37 : 0)
         let colWidth = dual ? (size.width - horizontalPad) / 2.0 : (size.width - horizontalPad)
         let colHeight = max(120, size.height - 80)
@@ -583,7 +741,7 @@ public struct FanqieReaderView: View {
     }
 
     private func turnPage(forward: Bool, step: Int = 1) {
-        guard let chapter else { return }
+        guard let chapter, !isLoading else { return }
         let anim: Animation? = settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
         withAnimation(anim) {
             if forward {
@@ -631,6 +789,13 @@ public struct FanqieReaderView: View {
     }
 
     private func loadBookAndChapter(itemID: String) async {
+        let saved = UserDefaults.standard.dictionary(forKey: "reader.position." + book.id)
+        if itemID.isEmpty, let last = saved?["item"] as? String,
+           await OfflineBookCache.shared.chapter(bookId: book.id, itemId: last) != nil {
+            await loadChapter(itemID: last)
+        } else {
+            await loadChapter(itemID: itemID)
+        }
         if let client = store.client {
             async let detTask = try? client.detail(card: book)
             async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
@@ -641,43 +806,53 @@ public struct FanqieReaderView: View {
                 officialTones = toneResp.tones
             }
         }
-        await loadChapter(itemID: itemID)
     }
 
-    private func loadChapter(itemID: String, landAtEnd: Bool = false) async {
+    private func retryChapter() async {
+        await store.checkConnection()
+        await loadChapter(itemID: requestedID)
+    }
+
+    private func loadChapter(itemID: String, landAtEnd: Bool = false, targetParagraph: Int? = nil) async {
+        let ticket = UUID()
+        loadID = ticket
+        requestedID = itemID
         isLoading = true
-        defer { isLoading = false }
-
-        // 1) Try local offline cache first for instant zero-network reading!
-        if !itemID.isEmpty, let cached = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: itemID) {
-            chapter = cached
-            repaginate(for: containerSize)
-            if landAtEnd {
-                currentPageIndex = max(0, pages.count - 1)
-            } else {
-                currentPageIndex = pageIndex(forParagraph: cached.paragraph)
-            }
-            return
-        }
-
-        guard let client = store.client else { return }
+        loadError = nil
+        defer { if ticket == loadID { isLoading = false } }
         do {
-            let loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
+            let loaded: CoreReadChapter
+            if !itemID.isEmpty, let cached = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: itemID) {
+                loaded = cached
+            } else {
+                guard let client = store.client else { throw URLError(.cannotConnectToHost) }
+                loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
+                if !loaded.paragraphs.isEmpty {
+                    await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
+                }
+            }
+            guard ticket == loadID, !Task.isCancelled else { return }
+            guard loaded.locked || !loaded.paragraphs.isEmpty else {
+                loadError = loaded.notice.isEmpty ? "本章暂无正文" : loaded.notice
+                return
+            }
             chapter = loaded
             repaginate(for: containerSize)
-            if landAtEnd {
-                currentPageIndex = max(0, pages.count - 1)
-            } else {
-                currentPageIndex = pageIndex(forParagraph: loaded.paragraph)
+            let key = "reader.position." + book.id
+            let saved = UserDefaults.standard.dictionary(forKey: key)
+            let sameChapter = saved?["item"] as? String == loaded.itemId
+            let paragraph = targetParagraph ?? (sameChapter ? saved?["paragraph"] as? Int : nil) ?? loaded.paragraph
+            currentPageIndex = landAtEnd ? max(0, pages.count - 1) : pageIndex(forParagraph: paragraph)
+            #if os(iOS)
+            if targetParagraph == nil, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int,
+               let index = layout.starts.lastIndex(where: { $0 <= offset }) {
+                currentPageIndex = index
             }
-            if !loaded.paragraphs.isEmpty {
-                await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
-            }
-            if let page = try? await client.comments(mode: .fanqie, id: book.id) {
-                chapterComments = page.items
-            }
+            #endif
+            scrollParagraph = landAtEnd ? max(0, loaded.paragraphs.count - 1) : (paragraph > 0 || targetParagraph != nil ? paragraph : nil)
+            showHUD = false
         } catch {
-            store.showToast(error.localizedDescription)
+            if ticket == loadID && !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 
@@ -690,8 +865,17 @@ public struct FanqieReaderView: View {
     }
 
     private func persistProgress() async {
-        guard let client = store.client, let chapter else { return }
-        let para = pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        guard let chapter, !chapter.paragraphs.isEmpty else { return }
+        let para = settings.pageTurnMode == .verticalScroll ? (scrollParagraph ?? 0) :
+            (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0)
+        var position: [String: Any] = ["item": chapter.itemId, "paragraph": para]
+        #if os(iOS)
+        if settings.pageTurnMode != .verticalScroll, let layout, layout.starts.indices.contains(currentPageIndex) {
+            position["offset"] = layout.starts[currentPageIndex]
+        }
+        #endif
+        UserDefaults.standard.set(position, forKey: "reader.position." + book.id)
+        guard let client = store.client else { return }
         try? await client.saveFanqieProgress(CoreReadProgress(bookId: chapter.bookId, itemId: chapter.itemId, paragraph: para))
     }
 }

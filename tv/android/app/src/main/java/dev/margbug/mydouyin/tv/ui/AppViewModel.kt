@@ -826,9 +826,10 @@ private fun qualityLinesOf(label: String): Int? {
 /**
  * The finest of an on-demand title's [qualities] with fewer lines than the active one, or null when
  * none is known to be lower. VOD lists come in each source's own order (Douyin puts 智能 first).
+ * An active label naming no lines (Douyin's 智能 pick) takes [playingLines], the decoded stream's (#930).
  */
-internal fun lowerResolutionQuality(qualities: List<QualityOption>): QualityOption? {
-    val active = qualities.firstOrNull { it.active }?.let { qualityLinesOf(it.label) } ?: return null
+internal fun lowerResolutionQuality(qualities: List<QualityOption>, playingLines: Int? = null): QualityOption? {
+    val active = qualities.firstOrNull { it.active }?.let { qualityLinesOf(it.label) ?: playingLines } ?: return null
     return qualities
         .mapNotNull { q -> qualityLinesOf(q.label)?.takeIf { it < active }?.let { q to it } }
         .maxByOrNull { it.second }?.first
@@ -1015,6 +1016,7 @@ class AppViewModel internal constructor(
             webdav = view
             if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return@launch
             runCatching { c.webdavRestore() }.onSuccess {
+                webDavDirty = false
                 refreshHistory()
                 refreshAuth()
                 loadModes()
@@ -1023,10 +1025,13 @@ class AppViewModel internal constructor(
     }
 
     private fun silentWebDavPush() {
+        if (!webDavDirty) return
         val c = client ?: return
         val view = webdav
         if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return
-        viewModelScope.launch { runCatching { c.webdavUpload() } }
+        viewModelScope.launch {
+            runCatching { c.webdavUpload() }.onSuccess { webDavDirty = false }
+        }
     }
 
     val playback = PlaybackController(
@@ -1039,8 +1044,12 @@ class AppViewModel internal constructor(
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
+        onVodStreamError = ::onVodStreamError,
+        onFirstFrame = ::onPlayerFirstFrame,
         cinemaPrefs = { cinemaPrefs },
     )
+    private var vodRecoveredSessionId: String? = null
+    private var deferredPostFrameJob: Job? = null
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
@@ -1057,6 +1066,9 @@ class AppViewModel internal constructor(
     private val pendingDislikes = mutableSetOf<String>()
     private val prefetched = LinkedHashMap<String, PlaySession>()
     private val prefetchInFlight = mutableMapOf<String, Deferred<PlaySession>>()
+    private val feedAccessOrder = ArrayDeque<String>()
+    private var webDavDirty = false
+    private var authInitialized = false
     var comments by mutableStateOf<CommentsState?>(null)
         private set
     private var commentsJob: Job? = null
@@ -1066,6 +1078,8 @@ class AppViewModel internal constructor(
         private set
     private var videoDownloadJob: Job? = null
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
+        private set
+    var requestedDrawerTab by mutableStateOf<String?>(null)
         private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
         private set
@@ -1153,18 +1167,23 @@ class AppViewModel internal constructor(
                 is CoreStart.Ready -> {
                     val c = CoreClient(r.endpoint)
                     client = c
+                    imageLoader?.shutdown()
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
                     bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
                     core = CoreUi.Ready
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
-                    settings = runCatching { c.settings() }.getOrDefault(TvSettings())
-                    bridge?.setLocalT3(settings.tvboxLocalT3)
-                    loadModes()
+                    val settingsDeferred = async { runCatching { c.settings() }.getOrDefault(TvSettings()) }
+                    val modesJob = launch { loadModes() }
                     page = Page.HUB
                     refreshHistory()
+                    settings = settingsDeferred.await()
+                    bridge?.setLocalT3(settings.tvboxLocalT3)
+                    modesJob.join()
                     silentWebDavPull()
-                    refreshRemoteUrl()
+                    if (r.endpoint.remoteWebUrl.isBlank() || r.endpoint.remoteWebUrl.contains("127.0.0.1") || r.endpoint.remoteWebUrl.contains("localhost")) {
+                        refreshRemoteUrl()
+                    }
                     pendingWatchNext?.let { openWatchNext(it) }
                 }
             }
@@ -1316,10 +1335,14 @@ class AppViewModel internal constructor(
                 val closing = playback.session
                 closing?.let(::syncDetailWatched)
                 playback.close()
-                if (closing?.source == Mode.HONGGUO) viewModelScope.launch {
-                    playback.hongguoReport?.join()
-                    refreshHongguoHistory()
-                    detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
+                if (closing != null && !closing.isLive) viewModelScope.launch {
+                    playback.lastProgressReport?.join()
+                    if (closing.source == Mode.HONGGUO) {
+                        refreshHongguoHistory()
+                        detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
+                    } else if (page == Page.HUB || page == Page.HISTORY) {
+                        refreshHistory()
+                    }
                 }
                 playbackQueue = null
                 liveList = null
@@ -1329,6 +1352,7 @@ class AppViewModel internal constructor(
                 relatedWorks = null
                 relatedWorksForId = null
                 shortDrawerTab = ShortDrawerTab.EPISODES
+                requestedDrawerTab = null
                 playOrigin = null
                 clearPrefetched()
             }
@@ -1394,6 +1418,7 @@ class AppViewModel internal constructor(
                 if (page == Page.COMPANION) viewModelScope.launch { refreshCompanion() }
             }
             is CoreEvent.AuthUpdated -> {
+                webDavDirty = true
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
                 if (login?.mode == event.mode && event.signedIn) closeLogin()
@@ -1402,6 +1427,7 @@ class AppViewModel internal constructor(
                 invalidateMode(event.mode)
             }
             is CoreEvent.Toast -> showToast(event.message, event.level)
+            is CoreEvent.DownloadUpdated -> Unit // Only phones have an offline download queue.
             is CoreEvent.Unknown -> Unit
         }
     }
@@ -1653,11 +1679,27 @@ class AppViewModel internal constructor(
         val pending = FeedState(Load.Loading, filter)
         if (feeds[key] == pending) return
         feeds[key] = pending
+        touchFeedLru(key)
         viewModelScope.launch {
             val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
                 feeds[key] = FeedState(r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }), filter)
             }
+        }
+    }
+
+    private fun touchFeedLru(key: String) {
+        feedAccessOrder.remove(key)
+        feedAccessOrder.addLast(key)
+        if (feeds.size <= MAX_CACHED_FEEDS) return
+        val activeKey = channelId?.let { feedKey(mode, it) }
+        val playingKey = playbackQueue?.feedKey
+        val iter = feedAccessOrder.iterator()
+        while (feeds.size > MAX_CACHED_FEEDS && iter.hasNext()) {
+            val candidate = iter.next()
+            if (candidate == key || candidate == activeKey || candidate == playingKey) continue
+            feeds.remove(candidate)
+            iter.remove()
         }
     }
 
@@ -1753,7 +1795,7 @@ class AppViewModel internal constructor(
     // ---------------------------------------------------------------- opening things
 
     /** OK on a card. [list] is its row or grid, used for adjacent videos or live channels. */
-    fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
+    fun openCard(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null, startAtSec: Int? = null) {
         if (card.reservationOnly()) {
             showToast("这部短剧还未上线")
             return
@@ -1767,7 +1809,7 @@ class AppViewModel internal constructor(
                 val cards = list.filter { openActionFor(it) == OpenAction.LONG_PLAYER }.ifEmpty { listOf(card) }
                 playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 playOrigin = card
-                play(requestFor(card), live = false)
+                play(requestFor(card), live = false, startAtSec = startAtSec)
             }
             OpenAction.LIVE_PLAYER -> {
                 liveList = liveListFor(card, list)
@@ -2136,11 +2178,14 @@ class AppViewModel internal constructor(
     private fun PlayRequest.withDecodableQuality(): PlayRequest =
         if (quality.isNotEmpty()) this else copy(quality = decodableQualityBySource[source].orEmpty())
 
-    /** Plays the title on at a lower resolution after its stream failed to decode twice (#763). */
-    internal fun onVodDecodeFailure(): Boolean {
+    /**
+     * Plays the title on at a lower resolution after its stream failed to decode twice (#763), or
+     * once when it is beyond every decoder (#930). Later titles from the source start at that quality.
+     */
+    internal fun onVodDecodeFailure(failedLines: Int? = null): Boolean {
         val s = playback.session ?: return false
         val r = playback.request ?: return false
-        val next = lowerResolutionQuality(s.qualities) ?: return false
+        val next = lowerResolutionQuality(s.qualities, failedLines) ?: return false
         decodableQualityBySource[s.source] = next.id
         val resumeSec = (playback.positionMs() / 1000).toInt()
         showToast("当前画质无法解码，已切换至${next.label}")
@@ -2153,7 +2198,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
-            if (request.source == Mode.HONGGUO) playback.hongguoReport?.join()
+            if (request.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             val key = prefetchKey(request)
             var pending = prefetched.remove(key)
             try {
@@ -2185,20 +2230,98 @@ class AppViewModel internal constructor(
         }
     }
 
+    /**
+     * Auto-recovers once per VOD session on IO/parsing failures:
+     * - If alternate routes or Dongpian lines exist, switches to the next healthy candidate.
+     * - If the stream already rendered frames (e.g. mid-playback expired signed URL or CDN drop),
+     *   re-resolves the same request to obtain a fresh URL.
+     */
+    internal fun onVodStreamError(e: PlaybackException, manualRetry: Boolean = false): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        if (s.isLive) return false
+        val sessionKey = s.sessionId.ifBlank { "${s.source.id}:${s.id}:${s.currentEpisodeIndex}:${s.streamUrl}" }
+        if (!manualRetry && vodRecoveredSessionId == sessionKey) return false
+        val resumeSec = (playback.positionMs() / 1000).toInt().coerceAtLeast(0)
+        val activeRouteIdx = s.routes.indexOfFirst { it.active }
+        val nextRoute = if (s.routes.size > 1) {
+            s.routes.getOrNull(if (activeRouteIdx >= 0) (activeRouteIdx + 1) % s.routes.size else 1)
+                ?.takeIf { it.id != r.routeId }
+        } else null
+        val nextQuality = if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
+            val activeQ = s.qualities.indexOfFirst { it.active }
+            s.qualities.getOrNull(if (activeQ >= 0) (activeQ + 1) % s.qualities.size else 1)
+                ?.takeIf { it.id != r.quality }
+        } else null
+        val retryReq = when {
+            nextQuality != null -> {
+                showToast("播放线路异常，已自动切换至 ${nextQuality.label}")
+                r.copy(quality = nextQuality.id)
+            }
+            nextRoute != null -> {
+                showToast("当前线路异常，已自动切换至 ${nextRoute.name}")
+                r.copy(routeId = nextRoute.id, quality = "")
+            }
+            manualRetry || playback.renderedFirstFrame -> {
+                showToast("视频流中断，正在重新获取地址…")
+                r
+            }
+            else -> return false
+        }
+        vodRecoveredSessionId = sessionKey
+        playback.prepareSwitch(playOrigin)
+        resolve(retryReq, startAtSec = resumeSec)
+        return true
+    }
+
+    /** Loads non-critical Hongguo related works only after the first video frame renders so startup bandwidth is uncontested. */
+    private fun onPlayerFirstFrame() {
+        val s = playback.session ?: return
+        if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+            deferredPostFrameJob?.cancel()
+            deferredPostFrameJob = viewModelScope.launch(Dispatchers.Default) {
+                delay(1_200)
+                withContext(Dispatchers.Main) {
+                    if (playback.session?.sessionId == s.sessionId && relatedWorksForId != s.id) {
+                        loadRelatedWorks()
+                    }
+                }
+            }
+        }
+    }
+
     private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
-            playback.open(s, request, startAtSec, playOrigin)
+            deferredPostFrameJob?.cancel()
+            val effectiveReq = if (s.source == Mode.TVBOX && request.id.startsWith("search:") && s.id.isNotBlank()) {
+                val activeRouteId = s.routes.firstOrNull { it.active }?.id
+                request.copy(
+                    id = s.id,
+                    routeId = activeRouteId?.takeIf { it.isNotBlank() } ?: request.routeId,
+                )
+            } else {
+                request
+            }
+            playback.open(s, effectiveReq, startAtSec, playOrigin)
             resetComments()
-            if (remote is RemoteState.ShortFeed) {
-                if (relatedWorksForId != s.id) {
-                    relatedWorksJob?.cancel()
-                    relatedWorks = null
-                    relatedWorksForId = null
-                    shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+            if (relatedWorksForId != s.id) {
+                relatedWorksJob?.cancel()
+                relatedWorks = null
+                relatedWorksForId = null
+                shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+            }
+            if (!s.isLive && relatedWorksForId != s.id) {
+                val cachedDetail = detail?.load?.valueOrNull
+                val cachedCard = cachedDetail?.card ?: detail?.card
+                if (cachedDetail != null && cachedCard?.source == s.source && cachedCard.id == s.id && cachedDetail.related.isNotEmpty()) {
+                    relatedWorksForId = s.id
+                    relatedWorks = Load.Ready(cachedDetail.related)
                 }
-                if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
-                    loadRelatedWorks()
-                }
+            }
+            if (s.source == Mode.HONGGUO && relatedWorksForId != s.id && playback.renderedFirstFrame) {
+                onPlayerFirstFrame()
+            }
+            if (remote is RemoteState.ShortFeed || s.source == Mode.HONGGUO) {
                 prefetchNext()
             }
         } else {
@@ -2239,7 +2362,7 @@ class AppViewModel internal constructor(
                 r.copy(routeId = id, episodeId = current.id)
             s.source == Mode.BILI && current != null && r.routeId == "season" && id != r.routeId ->
                 r.copy(id = current.id, routeId = id, episodeIndex = 0, episodeId = current.ref.toString())
-            else -> r.copy(routeId = id)
+            else -> r.copy(routeId = id, quality = "")
         }
         resolve(request, resumeSec)
     }
@@ -2463,12 +2586,12 @@ class AppViewModel internal constructor(
         if (key in prefetched || key in prefetchInFlight) return
         val c = client ?: return
         val flight = viewModelScope.async(start = CoroutineStart.LAZY) {
-            if (req.source == Mode.HONGGUO) playback.hongguoReport?.join()
+            if (req.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             val result = runCatching { c.play(req) }
             if (prefetchInFlight[key] === coroutineContext[Job]) {
                 prefetchInFlight.remove(key)
                 result.onSuccess { s ->
-                    if (remote is RemoteState.ShortFeed && nextPrefetchRequest()?.let(::prefetchKey) == key) {
+                    if ((remote is RemoteState.ShortFeed || remote is RemoteState.LongPlayer) && nextPrefetchRequest()?.let(::prefetchKey) == key) {
                         storePrefetched(key, s)
                     } else {
                         closeCorePlayAsync(s.sessionId)
@@ -2502,6 +2625,8 @@ class AppViewModel internal constructor(
     }
 
     private fun clearPrefetched() {
+        deferredPostFrameJob?.cancel()
+        deferredPostFrameJob = null
         val flights = prefetchInFlight.values.toList()
         prefetchInFlight.clear()
         flights.forEach { flight ->
@@ -2664,6 +2789,19 @@ class AppViewModel internal constructor(
     }
 
     fun openRelatedWorksDrawer() = openShortDrawer(ShortDrawerTab.RELATED)
+
+    fun openLongDrawerTab(tabName: String? = null) {
+        requestedDrawerTab = tabName
+        intent(UiIntent.OpenBottomDrawer)
+    }
+
+    fun consumeRequestedDrawerTab(): String? {
+        val t = requestedDrawerTab
+        requestedDrawerTab = null
+        return t
+    }
+
+    fun stepVideoBy(delta: Int) = videoStep(delta)
 
     fun loadRelatedWorks(force: Boolean = false) {
         val s = playback.session ?: return
@@ -2892,6 +3030,18 @@ class AppViewModel internal constructor(
             playback.prepareSwitch(playOrigin)
             resolve(r.copy(quality = next.id), startAtSec = null)
             return true
+        }
+        if (s.routes.size > 1 && liveAutoDowngradeCount < MAX_LIVE_AUTO_DOWNGRADES) {
+            val activeIdx = s.routes.indexOfFirst { it.active }
+            val nextIdx = if (activeIdx >= 0) (activeIdx + 1) % s.routes.size else 1
+            val nextRoute = s.routes.getOrNull(nextIdx)
+            if (nextRoute != null && nextRoute.id != r.routeId) {
+                liveAutoDowngradeCount++
+                showToast("直播线路中断，已自动切换至${nextRoute.name}")
+                playback.prepareSwitch(playOrigin)
+                resolve(r.copy(routeId = nextRoute.id, quality = ""), startAtSec = null)
+                return true
+            }
         }
         if (!liveFreshReconnectAttempted) {
             liveFreshReconnectAttempted = true
@@ -3499,7 +3649,11 @@ class AppViewModel internal constructor(
 
     private suspend fun refreshAuth() {
         val c = client ?: return
-        runCatching { c.authStatus() }.onSuccess { auth = it }
+        runCatching { c.authStatus() }.onSuccess {
+            if (authInitialized && it != auth) webDavDirty = true
+            authInitialized = true
+            auth = it
+        }
     }
 
     fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
@@ -3886,9 +4040,10 @@ class AppViewModel internal constructor(
                 webdav = c.saveWebDav(patch)
                 when (action) {
                     "test" -> c.webdavTest().let { "WebDAV 连接正常" }
-                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）"
+                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）".also { webDavDirty = false }
                     else -> {
                         val n = c.webdavRestore().logins
+                        webDavDirty = false
                         refreshAuth()
                         loadModes()
                         invalidateAllModes()
@@ -4299,7 +4454,10 @@ class AppViewModel internal constructor(
     }
 
     fun trimMemory(level: Int) {
-        CoreRuntime.trimMemory(level)
+        viewModelScope.launch(Dispatchers.IO) { CoreRuntime.trimMemory(level) }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            bridge?.releaseSpiderNow()
+        }
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()
         when (plan.imageCache) {
@@ -4316,7 +4474,10 @@ class AppViewModel internal constructor(
                 playingFeedKey = playbackQueue?.feedKey,
                 evictInactiveChannels = plan.evictInactiveChannels,
             )
-            evict.forEach(feeds::remove)
+            evict.forEach { k ->
+                feeds.remove(k)
+                feedAccessOrder.remove(k)
+            }
         }
     }
 
@@ -4324,12 +4485,15 @@ class AppViewModel internal constructor(
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()
+        imageLoader?.shutdown()
+        imageLoader = null
         bridge?.stop()
         CoreRuntime.stop()
     }
 
     companion object {
         internal const val HONGGUO_CLOUD_SYNC_DEBOUNCE_MS = 45_000L
+        private const val MAX_CACHED_FEEDS = 16
     }
 }
 

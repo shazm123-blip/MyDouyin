@@ -218,6 +218,13 @@ func New(cfg Config) *Client {
 	}
 	c.tr = netproxy.NewTransport(c.proxyFor)
 	c.mediaProxyTr = netproxy.NewTransport(c.mediaProxyFor)
+	c.mediaProxyTr.TLSClientConfig = &tls.Config{
+		CipherSuites:       tvboxCipherSuites(),
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			return verifyAllowingExpiry(cs.PeerCertificates, cs.ServerName, nil)
+		},
+	}
 	c.directTr = netproxy.NewTransport(nil)
 	c.directTr.DialTLSContext = tolerantDialTLS(nil)
 	c.directTr.ForceAttemptHTTP2 = true // a custom TLS dial turns HTTP/2 off otherwise
@@ -331,9 +338,11 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	canFallback := req.Method == http.MethodGet || req.Method == http.MethodHead
 	needFallback := err != nil || (resp != nil && resp.StatusCode >= 400)
 	if !canFallback || !needFallback || req.Context().Err() != nil {
+		// Only wrap seekable known-size VOD bodies with slowSwitchReader; endless
+		// live streams (ContentLength < 0) cannot hot-switch via Range: bytes=N-.
 		if err == nil && resp != nil && req.Method == http.MethodGet &&
 			(resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) &&
-			(resp.ContentLength < 0 || resp.ContentLength >= slowDirectMinBodyBytes) &&
+			resp.ContentLength >= slowDirectMinBodyBytes &&
 			resp.Body != nil {
 			resp.Body = newSlowSwitchReader(m.c, req, resp)
 		}
@@ -1152,7 +1161,9 @@ var directMediaRe = regexp.MustCompile(`(?i)\.(m3u8|mp4|mkv|flv|ts|mov|webm|mpd|
 // IsDirectMediaURL reports whether raw looks like a direct playable media stream
 // (HLS/MP4/etc.) rather than an HTML embed or share page.
 func IsDirectMediaURL(raw string) bool {
-	return directMediaRe.MatchString(strings.TrimSpace(raw))
+	u, _ := splitTVBoxImageURL(strings.TrimSpace(raw))
+	u, _ = splitPipeHeaders(u)
+	return directMediaRe.MatchString(strings.TrimSpace(u))
 }
 
 // PickDefaultRoute chooses the best initial route index from routes:
@@ -1214,11 +1225,11 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		}
 	case SiteCMSJSON, SiteCMSXML:
 		res = &PlayResult{URL: epURL, Headers: mergeHeaders(site.Headers, nil), PlayURL: site.PlayURL}
-		res.Parse = !(directMediaRe.MatchString(epURL) && site.PlayURL == "")
+		res.Parse = !(IsDirectMediaURL(epURL) && site.PlayURL == "")
 	default:
 		return nil, unsupported(site)
 	}
-	if res.Parse && res.URL != "" {
+	if (res.Parse || res.JX) && res.URL != "" {
 		c.jsonParse(ctx, flag, res)
 	}
 	if res.URL == "" {
@@ -1238,10 +1249,16 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 				}
 				continue
 			}
-			if len(hdrs) > 0 && len(kept) == 0 {
-				res.Headers = mergeHeaders(res.Headers, hdrs)
-			}
 			st.URL = u
+			if len(hdrs) > 0 {
+				if res.StreamHeaders == nil {
+					res.StreamHeaders = make(map[string]map[string]string)
+				}
+				res.StreamHeaders[u] = hdrs
+				if len(kept) == 0 {
+					res.Headers = mergeHeaders(res.Headers, hdrs)
+				}
+			}
 			kept = append(kept, st)
 		}
 		if len(kept) == 0 {
@@ -1273,7 +1290,8 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 func (c *Client) resolvePlayStreamURL(ctx context.Context, rawURL string, baseHeaders map[string]string) (string, map[string]string, error) {
 	u := unwrapLocalProxyURL(strings.TrimSpace(rawURL))
 	u, inline := splitTVBoxImageURL(u)
-	hdrs := inline
+	u, pipeHdrs := splitPipeHeaders(u)
+	hdrs := mergeHeaders(inline, pipeHdrs)
 	if isDwnzControlURL(u) {
 		reqHdrs := mergeHeaders(baseHeaders, hdrs)
 		resolved, extra, err := c.fetchDwnzControl(ctx, u, reqHdrs)
@@ -1475,25 +1493,27 @@ func (c *Client) jsonParse(ctx context.Context, flag string, res *PlayResult) {
 		return
 	}
 	var pr struct {
-		URL    flexString      `json:"url"`
-		Header json.RawMessage `json:"header"`
-		Data   *struct {
-			URL    flexString      `json:"url"`
-			Header json.RawMessage `json:"header"`
+		URL     flexString      `json:"url"`
+		Header  json.RawMessage `json:"header"`
+		Headers json.RawMessage `json:"headers"`
+		Data    *struct {
+			URL     flexString      `json:"url"`
+			Header  json.RawMessage `json:"header"`
+			Headers json.RawMessage `json:"headers"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &pr) != nil {
 		return
 	}
-	u, h := string(pr.URL), pr.Header
+	u, h, hs := string(pr.URL), pr.Header, pr.Headers
 	if u == "" && pr.Data != nil {
-		u, h = string(pr.Data.URL), pr.Data.Header
+		u, h, hs = string(pr.Data.URL), pr.Data.Header, pr.Data.Headers
 	}
 	if u = strings.TrimSpace(u); !isHTTP(u) {
 		return
 	}
 	res.URL, res.Streams, res.Parse, res.JX = u, nil, false, false
-	res.Headers = mergeHeaders(res.Headers, parseHeaderValue(h))
+	res.Headers = mergeHeaders(res.Headers, mergeHeaders(parseHeaderValue(h), parseHeaderValue(hs)))
 }
 
 // parsePlay decodes a T4 / spider playerContent payload.
@@ -1502,11 +1522,15 @@ func parsePlay(site Site, data []byte) (*PlayResult, error) {
 	if err := json.Unmarshal(bytes.TrimPrefix(bytes.TrimSpace(data), []byte("\ufeff")), &rp); err != nil {
 		return nil, fmt.Errorf("tvbox: %s play response is not JSON: %w", site.Name, err)
 	}
+	playURL := strings.TrimSpace(string(rp.PlayURL))
+	if playURL == "" {
+		playURL = site.PlayURL
+	}
 	res := &PlayResult{
-		Headers: mergeHeaders(site.Headers, parseHeaderValue(rp.Header)),
+		Headers: mergeHeaders(site.Headers, mergeHeaders(parseHeaderValue(rp.Header), parseHeaderValue(rp.Headers))),
 		Parse:   rp.Parse.v == 1,
 		JX:      rp.JX.v == 1,
-		PlayURL: strings.TrimSpace(string(rp.PlayURL)),
+		PlayURL: playURL,
 		Format:  strings.TrimSpace(string(rp.Format)),
 		Message: strings.TrimSpace(string(rp.Msg)),
 	}
@@ -1523,6 +1547,7 @@ func parsePlay(site Site, data []byte) (*PlayResult, error) {
 type rawPlay struct {
 	URL     json.RawMessage `json:"url"`
 	Header  json.RawMessage `json:"header"`
+	Headers json.RawMessage `json:"headers"`
 	Parse   flexInt         `json:"parse"`
 	JX      flexInt         `json:"jx"`
 	PlayURL flexString      `json:"playUrl"`
@@ -2052,7 +2077,7 @@ func parseEpisodes(s string) []Episode {
 			continue
 		}
 		name, u := "", raw
-		if parts := strings.Split(raw, "$"); len(parts) >= 2 {
+		if parts := strings.SplitN(raw, "$", 2); len(parts) == 2 {
 			name, u = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 		}
 		if u == "" {

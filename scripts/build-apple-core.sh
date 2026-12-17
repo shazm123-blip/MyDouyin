@@ -39,13 +39,13 @@ GO="${GO:-$(command -v go || true)}"
 
 MIN_IOS=18.0
 MIN_MACOS=15.0
-SYMBOLS=(_MyDouyinCoreFreeString _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreTrim)
+SYMBOLS=(_MyDouyinCoreFreeString _MyDouyinCoreRequest _MyDouyinCoreResume _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreSuspend _MyDouyinCoreTrim)
 
 check_deps() {
 	local target_goos="$1"
 	echo "==> dependency graph ($target_goos/arm64)"
 	local deps desktop
-	deps="$(CGO_ENABLED=1 GOOS="$target_goos" GOARCH=arm64 "$GO" list -tags coreheadless -deps ./cmd/ioscore)"
+	deps="$(CGO_ENABLED=1 GOOS="$target_goos" GOARCH=arm64 "$GO" list -tags coreheadless,applecore -deps ./cmd/ioscore)"
 	desktop="$(grep -E '^github\.com/(egoist/mygo|ebitengine/purego)(/|$)' <<<"$deps" || true)"
 	if [[ -n "$desktop" ]]; then
 		echo "cmd/ioscore pulls desktop packages into $target_goos build:" >&2
@@ -81,6 +81,9 @@ extern "C" {
 char* MyDouyinCoreStart(const char* dataDir, const char* cacheDir, const char* configJSON);
 void MyDouyinCoreStop(void);
 void MyDouyinCoreTrim(int level);
+void MyDouyinCoreSuspend(void);
+char* MyDouyinCoreResume(void);
+char* MyDouyinCoreRequest(const char* method, const char* target, const char* auth, const void* body, int size, int* status, int* length);
 void MyDouyinCoreFreeString(char* s);
 
 #ifdef __cplusplus
@@ -135,7 +138,7 @@ for slice in "${SLICES[@]}"; do
 	CGO_ENABLED=1 GOOS="$goos" GOARCH=arm64 \
 		CC="$(xcrun --sdk "$sdk" --find clang)" CXX="$(xcrun --sdk "$sdk" --find clang++)" \
 		CGO_CFLAGS="$flags" CGO_CXXFLAGS="$flags" CGO_LDFLAGS="$flags" \
-		"$GO" build -tags coreheadless -trimpath -buildmode=c-archive -ldflags "-s -w" -o "$lib" ./cmd/ioscore
+		"$GO" build -tags coreheadless,applecore -trimpath -buildmode=c-archive -ldflags "-s -w" -o "$lib" ./cmd/ioscore
 	rm -f "$dir/libmydouyin_core.h"
 
 	syms="$(nm -gU "$lib" 2>/dev/null | awk '{print $NF}' | grep '^_MyDouyinCore' | sort -u)"
@@ -145,7 +148,7 @@ for slice in "${SLICES[@]}"; do
 		echo "want:" >&2; echo "$want" >&2
 		exit 1
 	fi
-	echo "    $(du -h "$lib" | cut -f1 | tr -d ' ')  ${lib#$ROOT/}  (4 symbols)"
+	echo "    $(du -h "$lib" | cut -f1 | tr -d ' ')  ${lib#$ROOT/}  (${#SYMBOLS[@]} symbols)"
 	XCF_ARGS+=(-library "$lib" -headers "$HEADERS")
 	WANT_IDS+=("$id")
 done

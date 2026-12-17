@@ -13,6 +13,7 @@ import (
 
 	"douyin/internal/companion"
 	"douyin/internal/netproxy"
+	"douyin/internal/releasecheck"
 )
 
 const maxAdminBodyBytes = 1 << 20 // 1 MiB
@@ -75,6 +76,7 @@ func (s *Server) AdminHandler() http.Handler {
 	apiMux.HandleFunc("POST /admin/api/logout", s.csrfOnly(s.handleLogout))
 
 	// Authenticated Admin REST API endpoints.
+	apiMux.HandleFunc("GET /admin/api/update", s.requireAdmin(releasecheck.New(s.version, "companion-latest.json")))
 	apiMux.HandleFunc("GET /admin/api/status", s.requireAdmin(s.handleStatus))
 	apiMux.HandleFunc("POST /admin/api/pair/code", s.requireAdmin(s.handleNewPairCode))
 	apiMux.HandleFunc("DELETE /admin/api/devices/{id}", s.requireAdmin(s.handleForgetDevice))
@@ -86,6 +88,8 @@ func (s *Server) AdminHandler() http.Handler {
 	apiMux.HandleFunc("POST /admin/api/tvbox/sources", s.requireAdmin(s.handleAddTVBoxSource))
 	apiMux.HandleFunc("POST /admin/api/tvbox/sources/activate", s.requireAdmin(s.handleActivateTVBoxSource))
 	apiMux.HandleFunc("DELETE /admin/api/tvbox/sources", s.requireAdmin(s.handleDeleteTVBoxSource))
+	apiMux.HandleFunc("POST /admin/api/tvbox/libraries", s.requireAdmin(s.handleSaveTVBoxLibrary))
+	apiMux.HandleFunc("DELETE /admin/api/tvbox/libraries", s.requireAdmin(s.handleDeleteTVBoxLibrary))
 	apiMux.HandleFunc("PUT /admin/api/tvbox/tmdb", s.requireAdmin(s.handlePutTVBoxTMDB))
 	apiMux.HandleFunc("POST /admin/api/tvbox/engine", s.requireAdmin(s.handleTVBoxEngine))
 	apiMux.HandleFunc("POST /admin/api/tvbox/probe", s.requireAdmin(s.handleProbeTVBox))
@@ -437,6 +441,29 @@ func (s *Server) handleDeleteTVBoxSource(w http.ResponseWriter, r *http.Request)
 		rawURL = strings.TrimSpace(body.URL)
 	}
 	view, err := s.tvbox.RemoveSource(r.Context(), rawURL)
+	if err != nil {
+		writeAdminErr(w, err)
+		return
+	}
+	writeAdminJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleSaveTVBoxLibrary(w http.ResponseWriter, r *http.Request) {
+	var body TVBoxLibraryInput
+	if err := decodeAdminJSON(r, &body); err != nil {
+		writeAdminError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	view, err := s.tvbox.SaveLibrary(r.Context(), body)
+	if err != nil {
+		writeAdminErr(w, err)
+		return
+	}
+	writeAdminJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleDeleteTVBoxLibrary(w http.ResponseWriter, r *http.Request) {
+	view, err := s.tvbox.RemoveLibrary(r.Context(), r.URL.Query().Get("id"))
 	if err != nil {
 		writeAdminErr(w, err)
 		return

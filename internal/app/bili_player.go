@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/url"
 	"runtime"
 	"strconv"
@@ -97,6 +96,7 @@ type biliReplyThread struct {
 	loading bool
 	err     string
 	gen     int
+	auto    autoPager
 }
 
 func (th *biliReplyThread) appendUnique(items []bili.Comment) {
@@ -204,6 +204,7 @@ func (f *biliCommentFeed) find(rpid int64) *bili.Comment {
 type biliPlayer struct {
 	owner     *biliWindow // non-nil when hosted in an independent multi-window video window (#541)
 	video     bili.Video
+	localPath string
 	frames    *media.Frames // the seek preview's frames of part framesCID (videoshot), nil until they came
 	framesCID int64         // the part frames are for, or are being asked for
 	detail    bili.VideoDetail
@@ -655,6 +656,9 @@ func (a *app) biliApplyVolume(gain float64, muted bool) {
 	if a.bili.player != nil {
 		a.bili.player.applyVolume(gain, muted)
 	}
+	if pv := a.bili.preview; pv != nil {
+		pv.player.applyVolume(gain, muted || !pv.sound)
+	}
 	for _, w := range a.bili.windows {
 		if w != nil && w.player != nil {
 			w.player.applyVolume(w.sound())
@@ -736,18 +740,14 @@ func (a *app) biliNewVideoPlayer(b *biliApp, owner *biliWindow, v bili.Video, re
 		}
 	}
 
-	drawerTab := biliDrawerTabComments
-	if pl != nil {
-		drawerTab = biliDrawerTabPlaylist
-	}
 	bp := &biliPlayer{
 		owner:        owner,
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
 		playlist:     pl,
 		wantQN:       biliPreferredQN(b),
-		drawerTab:    drawerTab,
-		autoTab:      pl == nil && keepDrawerFrom == nil,
+		drawerTab:    biliDrawerTabComments,
+		autoTab:      keepDrawerFrom == nil,
 		activeSubIdx: -1,
 		resume:       max(0, resume),
 		resumeHint:   hint,
@@ -1355,6 +1355,9 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 				return
 			}
 			bp.pb = pb
+			if pb.DASH != nil {
+				a.biliCDN.remember(pb.DASH.Video.URLs)
+			}
 			bp.pl = pl
 			bp.errMsg = ""
 			bp.finished = false
@@ -1419,7 +1422,9 @@ func (a *app) biliEnsurePlayerResumed() {
 	if bp.pl.vp != nil || bp.loading || bp.detailLoading || bp.errMsg != "" || bp.finished || (bp.pgc != nil && !bp.pgcStarted) {
 		return
 	}
-	if cid := bp.currentCID(); cid > 0 {
+	if bp.localPath != "" {
+		a.biliOpenLocalStream(b, bp)
+	} else if cid := bp.currentCID(); cid > 0 {
 		a.biliLoadStream(bp, cid, bp.resume)
 	}
 }
@@ -1717,6 +1722,11 @@ func (a *app) biliTick(bp *biliPlayer, at, dur time.Duration) {
 	if b == nil || bp == nil || bp.pl.vp == nil {
 		return
 	}
+	// Share measurements with other windows during long playbacks.
+	if x := &bp.accel; x.handle != nil && x.record != nil && time.Now().After(x.nextRecord) {
+		x.record(x.handle.Stats().Nodes)
+		x.nextRecord = time.Now().Add(time.Minute)
+	}
 	// Automatic mid-stream fallback if AVPlayer/Media Foundation rejects the
 	// active DASH track (e.g. CoreMedia -12927 after WaitReady) while a safer
 	// fallback track or durl remains available.
@@ -1763,7 +1773,7 @@ func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 	bp.lastAt = donePos
 	bp.resume = donePos
 	a.biliReportProgress(bp, donePos, true)
-	if !a.autoNext {
+	if !a.biliAutoNext {
 		bp.paused = true
 		bp.pauseMedia()
 	} else if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
@@ -2373,7 +2383,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 			top, height := a.danmakuBand(bp.pl.vp, bounds)
 			ui.Box(c.Key("bili-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, a.biliDanmakuLayerKey(bw), !bp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-					if overBar || bp.hud.overlayHovered {
+					if overBar || bp.hud.overlayHovered || !wantControls { // a hidden cursor holds none (#889)
 						pt = dmPointer{}
 					}
 					return a.biliFly(bp, w, h, late, pt)
@@ -2619,7 +2629,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	}
 	hasAudio := bp.pb.DASH != nil && bp.pb.DASH.Audio != nil && len(bp.pb.AcceptAudioQualities) > 1
 	show, dmInputW := biliBarFit(w-fit.width(), base, [biliBarItems]float32{
-		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: drawerW,
+		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarAutoNext: onOff(hasMulti, float32(73), 0), biliBarDrawer: drawerW,
 		biliBarChapters: onOff(hasChapters, chapterBarNeed(w), 0),
 		biliBarDanmaku:  36, biliBarQuality: onOff(bp.audioOnly, float32(0), 82), biliBarAudio: onOff(hasAudio, float32(116), 0),
 		biliBarSplit: onOff(inMain, float32(36), 0), biliBarPip: onOff(inMain && !bp.audioOnly, float32(36), 0), biliBarDownload: 36, biliBarStealth: onOff(inMain, float32(36), 0), biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34,
@@ -2691,6 +2701,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 
 			ui.Box(c).Grow(1)
 
+			if hasMulti && show[biliBarAutoNext] && toggleChip(c.Key("bili-next"), "连播", a.biliAutoNext).Clicked() {
+				a.biliAutoNext = !a.biliAutoNext
+			}
 			if show[biliBarClear] && toggleChip(c.Key("bili-clear"), "清屏", clear).Clicked() {
 				a.biliSetClear(bw, !clear)
 				if a.biliClear(bw) {
@@ -2813,6 +2826,7 @@ func (a *app) biliInlineDanmakuInput(c *ui.Context, bp *biliPlayer, width float3
 const (
 	biliBarDrawer   = iota // the comments and the parts beside, or over, the video
 	biliBarNav             // 上一集 and 下一集
+	biliBarAutoNext        // 连播 (#949), where there is a next to go on to
 	biliBarChapters        // 章节要点 (#513)
 	biliBarQuality
 	biliBarAudio
@@ -3146,27 +3160,9 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 		}
 	}
 	barMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, 48, func() {
-		loud := vol
-		if muted {
-			loud = 0
-		}
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(loud*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := loud
-		sl := ui.SliderBase(c.Key("bili-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+		if v, ok := a.volumeControl(c, "bili-volume", "音量大小", onOff(muted, 0, vol), new(bool)); ok {
 			a.biliSetVolumeFor(bp, v, false)
 		}
-		accent := pal.accent
-		sl.Draw(func(p *ui.Painter, r ui.Rect) {
-			top, foot := r.Y+knob/2, r.Y+r.H-knob/2
-			x := r.X + (r.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
-			p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 		m := iconButton(c.Key("bili-mute"), onOff(muted, iconMuted, iconVolume), 15, vid.text, onOff(muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {
 			nextVol := vol
@@ -3415,8 +3411,13 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				bp.drawerTab = biliDrawerTabParts
 			}
 			tabs = append(tabs, tabSpec{idx: biliDrawerTabDanmaku, key: "danmaku", label: "弹幕"})
+			if a.subPanel.sidebar {
+				tabs = append(tabs, tabSpec{idx: subPanelTab, key: "subs", label: "字幕"})
+			} else if bp.drawerTab == subPanelTab {
+				bp.drawerTab = biliDrawerTabComments
+			}
 
-			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive, 12, 18)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive || a.subPanel.sidebar, 12, 18)).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					on := bp.drawerTab == tb.idx
 					if a.biliUnderlineTab(c, "bili-dtab:"+tb.key, tb.label, on) {
@@ -3458,6 +3459,8 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				a.biliRelatedDrawerBody(c, b, bp)
 			case biliDrawerTabDanmaku:
 				a.biliDanmakuDrawerBody(c, bp)
+			case subPanelTab:
+				a.subtitlePanel(c, "bili-subs")
 			default:
 				a.biliCommentsDrawerBody(c, b, bp.commentPanel())
 			}

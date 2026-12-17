@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"runtime"
 	"slices"
@@ -120,6 +119,7 @@ type hgPlayer struct {
 	epIdx          int
 	epGroup        int
 	preview        *hgSeasonPreview
+	reservation    *hg.Series // upcoming season shown in the reminder dialog
 	drawerOpen     bool
 	drawerInit     bool
 	drawerFull     theaterDrawer
@@ -197,8 +197,10 @@ type hgPlayer struct {
 	dmTotal   int
 	dmLoaded  bool
 	dmLoading bool
+	dmErr     string
 	dmGen     int
 	dmList    ui.ListState
+	dmAuto    autoPager
 	dmDraft   string // the 弹幕 being written in the bar
 	dmBox     ui.Handle
 	dmSending bool
@@ -422,6 +424,7 @@ func (hp *hgPlayer) clearDanmaku() {
 	hp.dmHasMore = false
 	hp.dmTotal = 0
 	hp.dmLoaded = false
+	hp.dmErr = ""
 	hp.dmLoading = false
 	hp.dmList = ui.ListState{}
 }
@@ -675,6 +678,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 	a.hgCheckAuth()
 	a.hgReleasePlayer()
 	h.seenTrackUpdate(series.ID, series.EpisodeCount)
+	hgSettleRelease(h, &series)
 
 	var seasons []hg.Season
 	var (
@@ -876,6 +880,9 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			h.setPlayerEpisodes(hp, eps)
 			if len(eps) == 0 {
 				hp.errInfo = hg.ErrorInfo{}
+				if hgWatched(h, id) {
+					hp.listErr = hgEpisodesMissing
+				}
 				return
 			}
 			idx := 0
@@ -902,7 +909,7 @@ func (h *hgApp) setPlayerEpisodes(hp *hgPlayer, eps []hg.Episode) {
 		if hp.series.IsUpcoming() || hp.series.ReleaseStatus == hg.ReleaseUnknown {
 			hp.series.ReleaseStatus = hg.ReleaseReleased
 		}
-	} else if hp.series.ReleaseStatus == hg.ReleaseUnknown {
+	} else if hp.series.ReleaseStatus == hg.ReleaseUnknown && !hgWatched(h, hp.series.ID) {
 		hp.series.ReleaseStatus = hg.ReleaseUpcoming
 	}
 	if top := h.top(); top != nil && top.kind == hgPagePlayer {
@@ -924,6 +931,7 @@ func (a *app) hgPlayEpisode(idx int) {
 		return
 	}
 
+	hp.reservation = nil
 	delayLoading := hp.hadEpisode
 	hp.hadEpisode = true
 
@@ -1084,7 +1092,7 @@ func (hp *hgPlayer) clearPreview() {
 func (a *app) hgPreviewSeason(hp *hgPlayer, sn hg.Season) {
 	h := a.hg
 	if sn.IsUpcoming() {
-		a.toast = hgSeasonBaseLabel(sn, 0) + "暂未上线"
+		a.hgOfferReservation(hp, sn)
 		return
 	}
 	if sn.SeriesID == "" || h.svc == nil {
@@ -1127,13 +1135,14 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool, eps []hg.Episod
 		return
 	}
 	if sn.IsUpcoming() {
-		a.toast = hgSeasonBaseLabel(sn, 0) + "暂未上线"
+		a.hgOfferReservation(h.player, sn)
 		return
 	}
 	hp := h.player
 	if hp.pl.vp != nil && !hp.finished {
 		a.hgCheckpoint(true)
 	}
+	hp.reservation = nil
 	hp.clearPreview()
 	hp.releasePlayer()
 	h.seenTrackUpdate(sn.SeriesID, sn.EpisodeCount)
@@ -1190,6 +1199,18 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool, eps []hg.Episod
 	}
 }
 
+// hgLeavePlayerPage stops the drama on top and takes its page away for one
+// opened in its place. 刷剧's goes with the stack, so that Back from what
+// opens comes back to 刷剧 on the same drama (hgPop).
+func (a *app) hgLeavePlayerPage() {
+	if hp := a.hg.player; hp != nil && hp.feed {
+		a.hgStopPlayer()
+		a.hg.discardStack()
+		return
+	}
+	a.hgPop()
+}
+
 // hgPlayerSwitchSeries jumps directly from the player drawer's 简介 tab to
 // another adaptation or related work without backing out (#423). Upcoming
 // adaptations open their detail page so the user can view or reserve them.
@@ -1199,12 +1220,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 		return
 	}
 	if target.IsUpcoming() {
-		if h.player.feed {
-			a.hgStopPlayer()
-			h.discardStack()
-		} else {
-			a.hgPop()
-		}
+		a.hgLeavePlayerPage()
 		a.hgOpenDetail(target)
 		return
 	}
@@ -1212,6 +1228,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	if hp.pl.vp != nil && !hp.finished {
 		a.hgCheckpoint(true)
 	}
+	hp.reservation = nil
 	hp.clearPreview()
 	hp.releasePlayer()
 	hp.series = target
@@ -2033,11 +2050,8 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 		if ep, ok := hp.currentEpisode(); ok {
 			if !hp.dmLoaded {
 				a.hgLoadDanmaku(hp, ep, at.Milliseconds(), "")
-			} else if hp.dmHasMore {
-				var maxAt time.Duration
-				if len(hp.danmaku) > 0 {
-					maxAt = hp.danmaku[len(hp.danmaku)-1].At
-				}
+			} else if hp.dmHasMore && hp.dmErr == "" && len(hp.danmaku) > 0 {
+				maxAt := hp.danmaku[len(hp.danmaku)-1].At
 				if at+15*time.Second >= maxAt {
 					a.hgLoadDanmaku(hp, ep, at.Milliseconds(), hp.dmCursor)
 				}
@@ -2081,24 +2095,25 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 				a.hgSyncProgress(hp.series, ep, donePos, dur, true)
 			}
 		}
-		done := "全剧播放完毕"
-		if next, n, ok := hgNextSeason(hp.seasons, hp.series.ID); ok && !hp.feed && !a.hgNextSeasonOff {
+		next, n, ok := hgNextSeason(hp.seasons, hp.series.ID)
+		if ok && !hp.feed && !next.IsUpcoming() && !a.hgNextSeasonOff {
 			label := hgSeasonBaseLabel(next, n)
-			if !next.IsUpcoming() {
-				id := hp.series.ID
-				a.post(func() {
-					if a.hg == h && h.player == hp && hp.series.ID == id {
-						a.hgPlayerSwitchSeason(next, true, nil, 0)
-						a.toast = "已自动连播下一季：" + label
-					}
-				})
-				return
-			}
-			done = "本季播放完毕，" + label + "暂未上线"
+			id := hp.series.ID
+			a.post(func() {
+				if a.hg == h && h.player == hp && hp.series.ID == id {
+					a.hgPlayerSwitchSeason(next, true, nil, 0)
+					a.toast = "已自动连播下一季：" + label
+				}
+			})
+			return
 		}
 		hp.paused = true
 		hp.pauseMedia()
-		a.toast = done
+		if ok && !hp.feed && next.IsUpcoming() && h.player == hp && a.hgPlaying() && !a.hgModalOpen() {
+			a.hgOfferReservation(hp, next)
+			return
+		}
+		a.toast = "全剧播放完毕"
 	}
 }
 
@@ -2108,19 +2123,52 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 		return
 	}
 	hp.dmLoading = true
+	hp.dmErr = ""
 	gen, seriesID, epID, svc := hp.dmGen, hp.series.ID, ep.ID, h.svc
+	empty := len(hp.danmaku) == 0
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
-		page, err := svc.ListDanmaku(ctx, seriesID, epID, startMs, cursor)
-		cancel()
+		defer cancel()
+		// Pages are time windows. Skip empty windows even when playback is
+		// paused or screen danmaku is off, sharing one deadline for the batch.
+		var page hg.DanmakuPage
+		var err error
+		total := 0
+		for n := 1; ; n++ {
+			page, err = svc.ListDanmaku(ctx, seriesID, epID, startMs, cursor)
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			if err != nil {
+				break
+			}
+			total = max(total, page.Total)
+			page.HasMore = page.HasMore && page.Cursor != "" && page.Cursor != cursor
+			if !empty || !page.HasMore || n >= maxEmptySkipBatches || slices.ContainsFunc(page.Items, func(d hg.Danmaku) bool {
+				return strings.TrimSpace(d.Text) != ""
+			}) {
+				break
+			}
+			startMs, cursor = 0, page.Cursor
+		}
 		a.post(func() {
 			if a.hg != h || h.player != hp || hp.dmGen != gen {
 				return
 			}
 			hp.dmLoading = false
 			hp.dmLoaded = true
+			hp.dmTotal = max(hp.dmTotal, total)
 			if err != nil {
-				hp.dmHasMore = false
+				hp.dmCursor = cursor
+				info := hg.ClassifyError(err)
+				switch {
+				case errors.Is(err, context.DeadlineExceeded):
+					hp.dmErr = "请求超时"
+				case info.Kind == hg.ErrKindOther:
+					hp.dmErr = "弹幕加载失败，请重试"
+				default:
+					hp.dmErr = info.Message
+				}
 				return
 			}
 			if len(page.Items) > 0 {
@@ -2150,12 +2198,8 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 					return hp.danmaku[i].At < hp.danmaku[j].At
 				})
 			}
-			if page.Total > hp.dmTotal {
-				hp.dmTotal = page.Total
-			}
-			nextCursor := page.Cursor
-			hp.dmHasMore = page.HasMore && nextCursor != "" && nextCursor != cursor
-			hp.dmCursor = nextCursor
+			hp.dmHasMore = page.HasMore
+			hp.dmCursor = page.Cursor
 		})
 	}()
 }
@@ -2353,7 +2397,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		if !a.pipOn && !a.dmHidden(modeHongguo) { // 小窗 flies them meanwhile; 清屏 leaves danmaku to 弹 (#405)
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
+				if overBar || hp.hud.overlayHovered || !wantControls { // the bar and the controls over the comments take the pointer; a hidden cursor holds none (#889)
 					pt = dmPointer{}
 				}
 				return a.hgFly(hp, w, h, late, pt)
@@ -2413,7 +2457,22 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		AlignItems(ui.Center).Opacity(alpha).
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 	available := row.Bounds().W - padL - padR
-	compact := hp.feed && row.Bounds().W > 0 && available < onOff(uiEnglish.Load(), float32(940), 760)
+	var season string
+	if hp.feed && len(hp.seasons) > 1 {
+		for i, sn := range hp.seasons {
+			if sn.SeriesID == hp.series.ID || sn.Current {
+				season = fmt.Sprintf("第 %d/%d 季", i+1, len(hp.seasons))
+				break
+			}
+		}
+	}
+	// Reserve room for the season pill and its gap before choosing a single-row layout.
+	singleRow := available
+	if season != "" {
+		singleRow -= onOff(uiEnglish.Load(), float32(140), 100)
+	}
+	compact := hp.feed && row.Bounds().W > 0 && singleRow < onOff(uiEnglish.Load(), float32(940), 760)
+	stacked := season != "" && compact && singleRow < onOff(uiEnglish.Load(), float32(720), 620)
 	if compact {
 		row.Gap(5)
 	}
@@ -2423,7 +2482,7 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		row.DragWindow()
 	}
 	hovered := false
-	row.Children(func() {
+	info := func() {
 		if a.theater {
 			back := iconButton(c.Key("hg-theater-back"), iconBack, 18, white, "退出网页全屏")
 			if back.Hovered() {
@@ -2443,9 +2502,12 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		case len(hp.episodes) > 0:
 			episode = fmt.Sprintf("第 %d 集", hp.episodeNumber(hp.epIdx))
 		}
-		if episode != "" {
+		for _, label := range []string{episode, season} {
+			if label == "" {
+				continue
+			}
 			ui.Row(c).Height(24).PaddingX(9).Radius(12).Shrink(0).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-				ui.Text(c, tl(episode)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				ui.Text(c, tl(label)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
 		}
 		if cover := hp.coverOf(hp.epIdx); cover != "" {
@@ -2455,6 +2517,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 				a.downloadCover(cover, platformHongguo, hp.series.Title, hp.series.ID, h.img.fetch)
 			}
 		}
+	}
+	actions := func() {
 		if hp.feed && a.hgFeedBar(c, compact) {
 			hovered = true
 		}
@@ -2484,7 +2548,18 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 				hgFollowCount(c, hp.series.FollowCount, 12, ui.RGBA(255, 255, 255, 0.78))
 			}
 		}
-	})
+	}
+	if stacked {
+		row.Column().AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(info)
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(actions)
+		})
+	} else {
+		row.Children(func() {
+			info()
+			actions()
+		})
+	}
 	return hovered
 }
 
@@ -3062,26 +3137,9 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 		}
 	}
 	barMenu(c, "hg-volume-menu", b, &hp.volumeOpen, 48, func() {
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(a.loudness()*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := a.volume
-		if a.muted {
-			v = 0
-		}
-		sl := ui.SliderBase(c.Key("hg-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+		if v, ok := a.volumeControl(c, "hg-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-		accent := pal.accent
-		sl.Draw(func(p *ui.Painter, r ui.Rect) {
-			top, foot := r.Y+knob/2, r.Y+r.H-knob/2
-			x := r.X + (r.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
-			p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 		m := iconButton(c.Key("hg-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {
 			if a.volume == 0 {
@@ -3166,6 +3224,14 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				{idx: hgDrawerTabComments, key: "comments", label: cmLabel},
 				{idx: hgDrawerTabDanmaku, key: "danmaku", label: dmLabel},
 			}
+			if a.subPanel.sidebar {
+				tabs = append(tabs, struct {
+					idx        int
+					key, label string
+				}{subPanelTab, "subs", "字幕"})
+			} else if hp.drawerTab == subPanelTab {
+				hp.drawerTab = hgDrawerTabEpisodes
+			}
 			for _, tb := range tabs {
 				on := hp.drawerTab == tb.idx
 				b := ui.ButtonBase(c.Key("hg-dtab:" + tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl(tb.label))
@@ -3212,6 +3278,9 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			return
 		case hgDrawerTabDanmaku:
 			a.hgDanmakuDrawerBody(c, hp)
+			return
+		case subPanelTab:
+			a.subtitlePanel(c, "hg-subs")
 			return
 		}
 
@@ -3340,7 +3409,7 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 	ui.Row(c.Key("hg-dm-toolbar")).Padding(10, 14, 8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 		info := fmt.Sprintf("已加载 %d 条", len(hp.danmaku))
 		if hp.dmTotal > len(hp.danmaku) {
-			info = fmt.Sprintf("已加载 %d / %s 条", len(hp.danmaku), count(hp.dmTotal))
+			info = fmt.Sprintf("共 %s 条 · 已获取 %d 条", count(hp.dmTotal), len(hp.danmaku))
 		}
 		ui.Text(c, tl(info)).FontSize(11.5).TextColor(pal.faint).SingleLine().Grow(1)
 		screenOn := !a.dmHidden(modeHongguo)
@@ -3360,13 +3429,27 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 		}
 	})
 
+	more := func() { a.hgLoadDanmaku(hp, ep, at.Milliseconds(), hp.dmCursor) }
 	if len(hp.danmaku) == 0 {
 		ui.Column(c.Key("hg-dm-empty")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
-			msg := "本集暂无弹幕"
-			if hp.dmLoading {
+			msg, action := "本集暂无弹幕", ""
+			switch {
+			case hp.dmLoading:
 				msg = "正在加载弹幕…"
+			case hp.dmErr != "":
+				msg, action = hp.dmErr, "重试"
+			case hp.dmHasMore || hp.dmTotal > 0:
+				msg = "暂未获取到可显示的弹幕"
+				action = onOff(hp.dmHasMore, "加载更多弹幕", "重新加载")
 			}
 			ui.Text(c, tl(msg)).FontSize(12.5).TextColor(pal.faint)
+			if hasEp && action != "" && ui.Button(c.Key("hg-dm-retry"), tl(action)).Clicked() {
+				cursor := ""
+				if hp.dmHasMore || hp.dmErr != "" {
+					cursor = hp.dmCursor
+				}
+				a.hgLoadDanmaku(hp, ep, 0, cursor)
+			}
 		})
 		return
 	}
@@ -3385,20 +3468,26 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 		return fmt.Sprintf("%d:%d", row, d.At.Milliseconds())
 	}
 
+	canMore := hasEp && hp.dmHasMore && !hp.dmLoading && hp.dmErr == ""
+	loadOnListEnd(&hp.dmList, canMore, more)
 	ui.List(c.Key("hg-dm-list"), &hp.dmList, totalRows, func(row int) {
 		if row == nItems {
-			ui.Row(c.Key("hg-dm-foot")).Padding(10, 14, 18, 14).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+			foot := ui.Row(c.Key("hg-dm-foot")).Padding(10, 14, 18, 14).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 				switch {
 				case hp.dmLoading:
 					ui.Text(c, tl("正在加载更多弹幕…")).FontSize(12).TextColor(pal.faint)
-				case hp.dmHasMore && hasEp:
-					if ui.Button(c.Key("hg-dm-more"), tl("加载更多弹幕")).Clicked() {
-						a.hgLoadDanmaku(hp, ep, at.Milliseconds(), hp.dmCursor)
+				case (hp.dmHasMore || hp.dmErr != "") && hasEp:
+					if hp.dmErr != "" {
+						ui.Text(c, tl(hp.dmErr)).FontSize(12).TextColor(pal.faint).Shrink(1)
+					}
+					if ui.Button(c.Key("hg-dm-more"), tl(onOff(hp.dmErr != "", "重试", "加载更多弹幕"))).Clicked() {
+						more()
 					}
 				default:
 					ui.Text(c, tl("点击任意弹幕可跳转到对应时间")).FontSize(11.5).TextColor(pal.faint)
 				}
 			})
+			hp.dmAuto.load(c, foot, nItems, canMore, more)
 			return
 		}
 

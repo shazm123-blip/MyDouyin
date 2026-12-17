@@ -113,9 +113,23 @@ class RemoteMachineTest {
     }
 
     @Test
-    fun longPlayerTapsStepVideoAndTogglePlaybackOnce() {
+    fun longPlayerInfuseControlsOpenQuickBarDrawerAndStepViaChannelKeys() {
         val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent))
-        d.down(DOWN).down(DOWN, repeat = 1).up(DOWN).tap(UP).tap(OK).tap(OK)
+        // ↓ opens BottomDrawer; Back dismisses; ↑ opens QuickBar; ↓ dismisses QuickBar.
+        d.down(DOWN)
+        assertEquals(LongPhase.BottomDrawer, (d.state as RemoteState.LongPlayer).phase)
+        d.tap(BACK)
+        assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
+        d.down(UP)
+        assertEquals(LongPhase.QuickBar, (d.state as RemoteState.LongPlayer).phase)
+        d.down(DOWN)
+        assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
+        // QuickBar -> MENU jumps directly into BottomDrawer.
+        d.down(UP).down(MENU)
+        assertEquals(LongPhase.BottomDrawer, (d.state as RemoteState.LongPlayer).phase)
+        d.tap(BACK)
+        // CH+/CH- step episodes directly; OK tap toggles play/pause.
+        d.down(CHANNEL_DOWN).down(CHANNEL_DOWN, repeat = 1).down(RemoteKey.CHANNEL_UP).tap(OK).tap(OK)
         assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
         assertEquals(listOf(Effect.VideoStep(1), Effect.VideoStep(-1), Effect.TogglePlayPause, Effect.TogglePlayPause), d.effects)
     }
@@ -145,8 +159,16 @@ class RemoteMachineTest {
     }
 
     @Test
-    fun heldOkOpensDrawerAndDrawerKeysStayWithCompose() {
-        val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(OK).down(OK, repeat = 1).up(OK)
+    fun heldOkBoostsVodSpeedAndDownOrMenuOpensDrawer() {
+        val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(OK).down(OK, repeat = 1)
+        assertEquals(LongPhase.Boost2x, (d.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.Boost(true)), d.effects)
+        d.up(OK)
+        assertEquals(LongPhase.Playing, (d.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.Boost(true), Effect.Boost(false)), d.effects)
+        d.effects.clear()
+
+        d.down(DOWN)
         assertEquals(LongPhase.BottomDrawer, (d.state as RemoteState.LongPlayer).phase)
         listOf(UP, DOWN, OK).forEach { d.down(it); assertFalse(it.name, d.lastConsumed) }
         assertTrue(d.effects.isEmpty())
@@ -264,8 +286,10 @@ class RemoteMachineTest {
         assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.DOUYIN, live = true)))
         assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.BILI, live = true)))
         assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.LIVE)))
-        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.HONGGUO)))
-        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.YOUTUBE, vertical = true)))
+        assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.HONGGUO)))
+        assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.YOUTUBE, vertical = true)))
+        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.DOUYIN)))
+        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.TIKTOK)))
         assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.BILI)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.BILI, episodes = 12)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.TVBOX)))

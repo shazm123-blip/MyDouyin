@@ -362,3 +362,32 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleDirectRenditions(t *testing.T) {
+	makeVideo := func(id, h int, codec, mime string) yt.Format {
+		return yt.Format{Itag: id, Width: h * 16 / 9, Height: h, IsVideo: true, FPS: 60, Codecs: codec, MimeType: mime, URL: "https://example.test/video"}
+	}
+	formats := []yt.Format{makeVideo(315, 2160, "vp09.00", "video/webm"), makeVideo(701, 2160, "av01.0", "video/mp4"), makeVideo(308, 1440, "vp09.00", "video/webm"), makeVideo(299, 1080, "avc1.64", "video/mp4"), makeVideo(337, 2160, "vp09.02", "video/webm")}
+	for _, tc := range []struct {
+		want        int
+		av1, audio  bool
+		itag, count int
+	}{{0, false, true, 315, 3}, {2160, true, true, 701, 3}, {1440, true, true, 308, 3}, {1080, false, true, 299, 3}, {0, false, false, 299, 1}, {1600, false, true, 308, 3}} {
+		video, options := appleDirectVideo(formats, tc.want, tc.av1, tc.audio)
+		if video == nil || video.Itag != tc.itag || len(options) != tc.count {
+			t.Fatalf("%+v: %v %v", tc, video, options)
+		}
+		active := 0
+		for _, v := range options {
+			if v.Active {
+				active++
+				if v.ID != fmt.Sprint(video.Res()) {
+					t.Fatal(v)
+				}
+			}
+		}
+		if active != 1 {
+			t.Fatal(options)
+		}
+	}
+}

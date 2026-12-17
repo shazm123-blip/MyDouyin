@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"douyin/internal/companion"
-	"douyin/internal/fq"
+	"douyin/internal/dy"
 	"douyin/internal/hub"
-	"douyin/internal/live"
+	"douyin/internal/tvbox"
 )
 
 // companionState is the TV's side of the desktop companion: the client, its
@@ -705,8 +705,16 @@ func (c *Core) updateCompanionSnapshotCaps(peerID string, caps []string) {
 }
 
 func isAdditiveOrSettingsPath(rel string) bool {
-	return rel == "Douyin/settings.json" || rel == "Douyin/live-follows.json" || rel == "Douyin/fanqie/fanqie-shelf.json"
+	return rel == "Douyin/settings.json" || rel == "Douyin/live-follows.json" || rel == "Douyin/fanqie/fanqie-shelf.json" ||
+		rel == douyinLoginsPath || rel == tvboxStatePath
 }
+
+// tvboxStatePath holds the TVBox sources and the network-drive libraries a
+// user may have added on this device alone (#872).
+const tvboxStatePath = "Douyin/tvbox/tvbox-state.json"
+
+// douyinLoginsPath is where Douyin's other accounts come in (#787).
+const douyinLoginsPath = "Douyin/" + dy.LoginsFile
 
 func extractCompanionSnapshotData(files []companion.File) ([]companion.File, companionDesktopSettings, error) {
 	valid := make([]companion.File, 0, len(files))
@@ -730,8 +738,8 @@ func extractCompanionSnapshotData(files []companion.File) ([]companion.File, com
 
 // syncCompanion brings the desktop's config, sessions and history over:
 // its files land under the TV's config dir as on the desktop, the modes
-// using them are rebuilt, and its proxy, TikTok region and blocked words
-// go into the TV's settings.
+// using them are rebuilt, and the TV imports the TikTok region and blocked
+// words. The desktop proxy only fills an empty device proxy.
 func (c *Core) syncCompanion(ctx context.Context) (syncResult, error) {
 	c.comp.syncMu.Lock()
 	defer c.comp.syncMu.Unlock()
@@ -884,6 +892,26 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 			n++
 			continue
 		}
+		if rel == tvboxStatePath {
+			if err := importTVBoxState(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+			n++
+			continue
+		}
+		if rel == douyinLoginsPath {
+			if err := mergeDouyinLogins(root, dy.ParseLogins(f.Data)); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+			n++
+			continue
+		}
+		if rel == "Douyin/cookies.json" {
+			// The login in use here stays one tap away once another replaces it.
+			if err := keepDouyinLogin(root, f.Data); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+		}
 		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
 			return n, managed, setProxy, setTTS, err
 		}
@@ -899,6 +927,62 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		setTTS = st
 	}
 	return n, managed, setProxy, setTTS, nil
+}
+
+// mergeDouyinLogins merges the accounts another device keeps into this
+// one's: its logins are the newer, and accounts only here stay (#787).
+func mergeDouyinLogins(root string, incoming []dy.SavedLogin) error {
+	file := filepath.Join(root, filepath.FromSlash(douyinLoginsPath))
+	var kept []dy.SavedLogin
+	if b, err := os.ReadFile(file); err == nil {
+		kept = dy.ParseLogins(b)
+	}
+	merged := dy.MergeLogins(kept, incoming)
+	if len(merged) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(file, b)
+}
+
+// importTVBoxState writes the synced TVBox state over file, keeping the
+// network-drive libraries only this device has (#872). The synced bytes land
+// unchanged when there are none.
+func importTVBoxState(file string, synced []byte) error {
+	var cur, in tvbox.State
+	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &cur) == nil && len(cur.Libraries) > 0 &&
+		json.Unmarshal(synced, &in) == nil {
+		if libs := tvbox.MergeLibraries(cur.Libraries, in.Libraries); !slices.Equal(libs, in.Libraries) {
+			in.Libraries = libs
+			merged, err := json.MarshalIndent(in, "", "  ")
+			if err != nil {
+				return err
+			}
+			synced = merged
+		}
+	}
+	return writeFileAtomic(file, synced)
+}
+
+// keepDouyinLogin keeps the login cookies.json holds among the accounts
+// before next, another login's cookies.json, replaces it.
+func keepDouyinLogin(root string, next []byte) error {
+	b, err := os.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
+	if err != nil {
+		return nil
+	}
+	var cur, incoming []dy.Cookie
+	if json.Unmarshal(b, &cur) != nil || !dy.LoggedIn(cur) {
+		return nil
+	}
+	_ = json.Unmarshal(next, &incoming)
+	if dy.SessionOf(cur) == dy.SessionOf(incoming) {
+		return nil
+	}
+	return mergeDouyinLogins(root, []dy.SavedLogin{{Cookies: cur}})
 }
 
 // importPath allows only the desktop's own data: a clean relative path in
@@ -943,18 +1027,16 @@ func parseDesktopSettings(raw []byte) (companionDesktopSettings, error) {
 	}, nil
 }
 
-// applyDesktopSettings takes from the desktop's settings what the TV shares
-// with it, clearing a previously companion-managed proxy or TTS config when
-// switching to a companion without one.
+// applyDesktopSettings runs under profileMu. Even if an older manifest marks
+// the proxy as managed, sync never replaces or clears a device proxy.
 func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedProxy, clearManagedTTS bool) (bool, bool, error) {
 	patch := map[string]any{}
 	setProxy := false
 	if ds.HasSettings {
-		if ds.ProxyURL != "" {
-			patch["proxyUrl"] = ds.ProxyURL
-			setProxy = true
-		} else if clearManagedProxy {
-			patch["proxyUrl"] = ""
+		// Keep the manifest flag for the existing empty blocklist behavior.
+		setProxy = ds.ProxyURL != ""
+		if proxy := strings.TrimSpace(ds.ProxyURL); proxy != "" && strings.TrimSpace(c.env.settings.Get().ProxyURL) == "" {
+			patch["proxyUrl"] = proxy
 		}
 		if ds.TikTokRegion != "" {
 			patch["tiktokRegion"] = ds.TikTokRegion
@@ -964,8 +1046,6 @@ func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedPro
 		} else if clearManagedProxy && ds.DanmakuBlock != nil {
 			patch["danmakuBlock"] = ds.DanmakuBlock
 		}
-	} else if clearManagedProxy {
-		patch["proxyUrl"] = ""
 	}
 	if len(patch) > 0 {
 		b, _ := json.Marshal(patch)
@@ -1013,39 +1093,4 @@ func (c *Core) applyDesktopTTSSettings(ds companionDesktopSettings, clearManaged
 		return hasTTS, err
 	}
 	return hasTTS, nil
-}
-
-// importFanqieShelf merges desktop Fanqie shelf and reading progress into the
-// TV's fanqie-shelf.json without discarding newer TV-local reading progress.
-func (c *Core) importFanqieShelf(shelfPath string, raw []byte) error {
-	st, err := fq.NewStore(filepath.Dir(shelfPath), nil)
-	if err != nil {
-		return err
-	}
-	_, _, err = st.ImportJSON(raw)
-	return err
-}
-
-// importLiveFollows merges desktop live subscriptions additively into the TV's
-// live-follows.json so TV-local follows, remarks and custom groups are kept.
-func (c *Core) importLiveFollows(followsPath string, raw []byte) error {
-	if l := c.lazyModeOf(ModeLive); l != nil {
-		if a := l.loaded(); a != nil {
-			if lm, ok := a.(*liveMode); ok && lm.hub != nil && lm.hub.Follows() != nil {
-				_, err := lm.hub.Follows().ImportBackup(raw)
-				return err
-			}
-		}
-	}
-	st, err := live.NewFollowStore(followsPath)
-	if err != nil {
-		return err
-	}
-	if _, err := st.ImportBackup(raw); err != nil {
-		return err
-	}
-	if _, statErr := os.Stat(followsPath); errors.Is(statErr, os.ErrNotExist) {
-		return st.Save()
-	}
-	return nil
 }

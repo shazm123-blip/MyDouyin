@@ -311,7 +311,7 @@ class TvVideoScaleAndApi23SurfaceTest {
             }
             val label = "短视频画面缩放"
             val vertical = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
-            compose.onNodeWithText("平台与账号").performScrollTo().performClick()
+            compose.onNodeWithText("账号与同步").performScrollTo().performClick()
             compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText("红果偏好分辨率"))
             compose.onNodeWithText("红果偏好分辨率").assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { saved.lastOrNull()?.hongguoResolution == 1080 }

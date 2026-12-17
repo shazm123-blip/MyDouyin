@@ -26,6 +26,10 @@ public final class AppStore {
     public private(set) var runtimeState: CoreRuntimeState = .stopped
     public private(set) var client: CoreClient?
 
+    public private(set) var browseErrors: [String: String] = [:]
+    private var starting = false
+    private var checkingConnection = false
+
     // Hub (0-network local state)
     public private(set) var history: [CoreMediaCard] = []
     public private(set) var downloads: [CoreDownloadItem] = []
@@ -61,10 +65,13 @@ public final class AppStore {
 
     // Active full-screen presentations
     public var activeVideoSession: CorePlaySession?
+    private var videoRequestID = UUID()
+    private var automaticVideoQuality = false
     public var activeReaderCard: CoreMediaCard?
     public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
+    public var playerSidePaneToggleNonce: Int = 0
     public var toastMessage: String?
 
     private var eventTask: Task<Void, Never>?
@@ -72,8 +79,13 @@ public final class AppStore {
     private var toastTask: Task<Void, Never>?
     private var pendingDeepLinkURL: URL?
     private var pendingHandoffPayload: HandoffPayload?
+    private var hasDirtySyncState: Bool = false
+    private var lastWebDAVUploadAt: Date = .distantPast
+    private var feedLRUOrder: [String] = []
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
+    private static let maxCachedFeeds = 8
+    private static let maxItemsPerFeed = 300
 
     public init() {
         if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
@@ -88,14 +100,22 @@ public final class AppStore {
     // MARK: - Cold start (0 outbound network requests)
 
     public func bootstrap() async {
-        guard client == nil else { return }
+        guard client == nil, !starting else { return }
+        starting = true
+        defer { starting = false }
         let state = await CoreRuntime.shared.start()
         runtimeState = state
         guard case .running(let endpoint) = state,
-              let coreClient = try? CoreClient(endpoint: endpoint) else {
-            if case .failed(let msg) = state {
-                showToast("内核启动失败：\(msg)")
-            }
+              let coreClient = try? CoreClient(endpoint: endpoint, embedded: true) else {
+            if case .failed = state { return }
+            runtimeState = .failed("本机服务未能启动")
+            return
+        }
+        do {
+            guard try await coreClient.health().ok else { throw CoreClientError.invalidResponse }
+        } catch {
+            await CoreRuntime.shared.stop()
+            runtimeState = .failed("本机服务连接失败，请重试。")
             return
         }
         self.client = coreClient
@@ -122,7 +142,9 @@ public final class AppStore {
         offlineBooks = await books
 
         startEventStream(client: coreClient)
-        await silentWebDAVRestoreIfConfigured()
+        Task { [weak self] in
+            await self?.silentWebDAVRestoreIfConfigured()
+        }
 
         if let pendingURL = pendingDeepLinkURL {
             pendingDeepLinkURL = nil
@@ -142,7 +164,8 @@ public final class AppStore {
         videoEngine.teardown()
         audioEngine.stop()
         ttsEngine.stop()
-        await silentWebDAVUploadIfConfigured()
+        await silentWebDAVUploadIfConfigured(force: hasDirtySyncState)
+        client = nil
         await CoreRuntime.shared.stop()
     }
 
@@ -178,6 +201,10 @@ public final class AppStore {
 
         let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
         let hasActiveDownloads = downloads.contains { $0.phase == .active }
+        if !hasActiveDownloads {
+            eventTask?.cancel()
+            eventTask = nil
+        }
         guard !hasActiveAudio && !hasActiveDownloads else { return }
 
         backgroundTrimTask = Task { [weak self] in
@@ -190,6 +217,7 @@ public final class AppStore {
                 if self.activeVideoSession == nil {
                     self.videoEngine.teardown()
                 }
+                self.evictInactiveFeeds()
             }
         }
     }
@@ -197,8 +225,26 @@ public final class AppStore {
     public func handleEnterForeground() {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
-        if let client {
+        Task { await checkConnection() }
+    }
+
+    public func checkConnection() async {
+        guard !checkingConnection, !starting else { return }
+        checkingConnection = true
+        defer { checkingConnection = false }
+        guard let client else { await bootstrap(); return }
+        do {
+            guard try await client.health().ok else { throw CoreClientError.invalidResponse }
             startEventStream(client: client)
+        } catch {
+            // Only restart for a dead local listener, never for a remote site failure.
+            guard !Task.isCancelled, self.client === client,
+                  let failure = error as? URLError, failure.code == .cannotConnectToHost else { return }
+            eventTask?.cancel()
+            self.client = nil
+            runtimeState = .stopped
+            await CoreRuntime.shared.stop()
+            await bootstrap()
         }
     }
 
@@ -215,6 +261,7 @@ public final class AppStore {
     public func removeHistoryItem(_ card: CoreMediaCard) async {
         guard let client else { return }
         try? await client.deleteHistory(source: card.source, id: card.id)
+        hasDirtySyncState = true
         history.removeAll { $0.source == card.source && $0.id == card.id }
     }
 
@@ -228,15 +275,23 @@ public final class AppStore {
             }
             return
         }
+        let key = feedKey(mode: mode, channel: "")
+        browseErrors[key] = nil
         do {
             let channels = try await client.channels(mode: mode)
+            guard !channels.isEmpty else {
+                browseErrors[key] = "暂无可用频道，请稍后刷新。"
+                return
+            }
             channelsByMode[mode] = channels
             if let first = channels.first {
                 activeChannelByMode[mode] = first.id
                 await ensureFeedLoaded(mode: mode, channel: first.id)
             }
         } catch {
-            showToast(error.localizedDescription)
+            guard !Task.isCancelled, self.client === client else { return }
+            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
+                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
         }
     }
 
@@ -267,6 +322,7 @@ public final class AppStore {
         if !forceRefresh, feedByModeChannel[key] != nil { return }
         guard !loadingFeedKeys.contains(key) else { return }
 
+        browseErrors[key] = nil
         loadingFeedKeys.insert(key)
         defer { loadingFeedKeys.remove(key) }
 
@@ -274,8 +330,11 @@ public final class AppStore {
             let filters = activeFiltersByFeed[key] ?? [:]
             let page = try await client.feed(mode: mode, channel: channel, filter: filters)
             feedByModeChannel[key] = page
+            touchFeedLRU(key)
         } catch {
-            showToast(error.localizedDescription)
+            guard !Task.isCancelled, self.client === client else { return }
+            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
+                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
         }
     }
 
@@ -296,11 +355,35 @@ public final class AppStore {
             for item in next.items where seen.insert(item.stableKey).inserted {
                 merged.items.append(item)
             }
+            if merged.items.count > Self.maxItemsPerFeed {
+                merged.items.removeFirst(merged.items.count - Self.maxItemsPerFeed)
+            }
             merged.nextCursor = next.nextCursor
             merged.hasMore = next.hasMore
             feedByModeChannel[key] = merged
+            touchFeedLRU(key)
         } catch {
             showToast(error.localizedDescription)
+        }
+    }
+
+    private func touchFeedLRU(_ key: String) {
+        feedLRUOrder.removeAll { $0 == key }
+        feedLRUOrder.append(key)
+        while feedByModeChannel.count > Self.maxCachedFeeds, let oldest = feedLRUOrder.first {
+            feedLRUOrder.removeFirst()
+            if oldest != key {
+                feedByModeChannel.removeValue(forKey: oldest)
+            }
+        }
+    }
+
+    private func evictInactiveFeeds() {
+        let activeKeys = Set(activeChannelByMode.map { feedKey(mode: $0.key, channel: $0.value) })
+        let removable = feedByModeChannel.keys.filter { !activeKeys.contains($0) }
+        for k in removable {
+            feedByModeChannel.removeValue(forKey: k)
+            feedLRUOrder.removeAll { $0 == k }
         }
     }
 
@@ -377,6 +460,10 @@ public final class AppStore {
         routeId: String = "",
         quality: String = ""
     ) async {
+        if card.isReservationOnly {
+            showToast("这部短剧还未上线")
+            return
+        }
         guard let mode = card.appleMode else { return }
         switch mode {
         case .fanqie:
@@ -409,9 +496,12 @@ public final class AppStore {
         routeId: String = "",
         quality: String = "",
         audioTrack: String = "",
-        resumeAtSec: Int? = nil
+        resumeAtSec: Int? = nil,
+        recovering: Bool = false
     ) async {
         guard let client else { return }
+        let requestID = UUID()
+        videoRequestID = requestID
         let previousSession = videoEngine.session
         let previousPos = Int(videoEngine.currentTimeSec)
         let previousDur = Int(videoEngine.durationSec)
@@ -419,10 +509,11 @@ public final class AppStore {
         ttsEngine.stop()
 
         // Check offline completed download first for zero-network playback.
-        if let completed = downloads.first(where: {
+        if quality.isEmpty, audioTrack.isEmpty, let completed = downloads.first(where: {
             $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
             await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+            guard requestID == videoRequestID, !Task.isCancelled else { return }
             let offlineSession = CorePlaySession(
                 sessionId: "offline-\(completed.jobId)",
                 source: card.source,
@@ -453,15 +544,27 @@ public final class AppStore {
                 routeId: routeId,
                 episodeIndex: episodeIndex,
                 episodeId: episodeId,
-                quality: quality.isEmpty ? coreSettings.preferredQuality : quality,
+                quality: quality,
                 audioQuality: coreSettings.biliAudioQuality,
                 audioTrack: audioTrack,
                 extra: card.extra
             )
             let session = try await client.play(request: req)
-            if previousSession?.sessionId != session.sessionId {
-                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+            guard requestID == videoRequestID, !Task.isCancelled else {
+                try? await client.closePlay(sessionId: session.sessionId)
+                return
             }
+            if recovering, let actual = session.qualities.first(where: \.active) {
+                showToast("播放中断，已切换到 " + actual.label)
+            } else if !quality.isEmpty, let actual = session.qualities.first(where: \.active), actual.id != quality {
+                showToast("所选画质不可用，当前播放 " + actual.label)
+            }
+            if previousSession?.sessionId != session.sessionId {
+                Task { [weak self] in
+                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                }
+            }
+            automaticVideoQuality = quality.isEmpty || recovering
             activeVideoSession = session
             await videoEngine.load(
                 session: session,
@@ -483,7 +586,39 @@ public final class AppStore {
         }
     }
 
+    public func stepVideoEpisode(delta: Int) async {
+        guard let session = videoEngine.session, session.episodes.count > 1 else { return }
+        let currentPos = session.episodes.firstIndex(where: { $0.index == session.currentEpisodeIndex }) ?? 0
+        guard let nextPos = VideoPlaybackEngine.stepEpisodePosition(
+            currentPos: currentPos,
+            totalCount: session.episodes.count,
+            delta: delta
+        ) else {
+            showToast(delta < 0 ? "已经是第一集" : "已经是最后一集")
+            return
+        }
+        let target = session.episodes[nextPos]
+        await playVideo(card: session.asCard, episodeIndex: target.index, episodeId: target.id)
+    }
+
+    public func togglePlayerSidePane() {
+        playerSidePaneToggleNonce &+= 1
+    }
+
+    /// Only automatic playback steps down. Never silently override a manual choice.
+    public func recoverWebMIfNeeded(_ session: CorePlaySession) async {
+        guard automaticVideoQuality, session.sessionId == activeVideoSession?.sessionId,
+              session.streamType == "webm-vp9", videoEngine.errorMessage != nil,
+              let index = session.qualities.firstIndex(where: \.active),
+              session.qualities.indices.contains(index + 1) else { return }
+        automaticVideoQuality = false
+        await playVideo(card: session.asCard, quality: session.qualities[index + 1].id,
+                        audioTrack: session.audioTracks.first(where: \.active)?.id ?? "",
+                        resumeAtSec: Int(videoEngine.currentTimeSec), recovering: true)
+    }
+
     public func closeVideoPlayer() async {
+        videoRequestID = UUID()
         let session = videoEngine.session
         let pos = Int(videoEngine.currentTimeSec)
         let dur = Int(videoEngine.durationSec)
@@ -510,7 +645,9 @@ public final class AppStore {
             )
             let session = try await client.play(request: req)
             if previousSession?.sessionId != session.sessionId {
-                await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                Task { [weak self] in
+                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
+                }
             }
             let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
             await audioEngine.load(session: session, client: client, albumRule: rule)
@@ -535,6 +672,18 @@ public final class AppStore {
             closeSession: closeSession,
             flush: flush
         )
+    }
+
+    public func closeAudioPlayer() {
+        // stop() clears the session and time. Capture both before dismissing the bar.
+        guard let session = audioEngine.session else { return }
+        let position = Int(audioEngine.currentTimeSec)
+        let duration = Int(audioEngine.durationSec)
+        audioEngine.stop()
+        Task {
+            await flushAndCloseSession(session, pos: position, dur: duration, closeSession: true)
+            await refreshHistory()
+        }
     }
 
     public func reportAudioProgress(flush: Bool, closeSession: Bool) async {
@@ -571,6 +720,7 @@ public final class AppStore {
             card: session.asCard
         )
         try? await client.reportProgress(report)
+        hasDirtySyncState = true
         if closeSession {
             try? await client.closePlay(sessionId: session.sessionId)
         }
@@ -637,15 +787,24 @@ public final class AppStore {
         guard !slice.isEmpty else { return }
         showToast("开始缓存 \(slice.count) 章到本地…")
         var cachedCount = 0
+        var savedAny = false
+        var lastTitle = book.title
+        var lastTotal = chapters.count
         for ep in slice {
             if let existing = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: ep.id), !existing.paragraphs.isEmpty {
                 cachedCount += 1
                 continue
             }
             if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
-                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover)
+                await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true)
+                if !ch.bookTitle.isEmpty { lastTitle = ch.bookTitle }
+                lastTotal = max(lastTotal, ch.total)
+                savedAny = true
                 cachedCount += 1
             }
+        }
+        if savedAny {
+            await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
         }
         offlineBooks = await OfflineBookCache.shared.listBooks()
         showToast("已离线缓存《\(book.title)》\(cachedCount) 章")
@@ -655,9 +814,12 @@ public final class AppStore {
 
     public func refreshAuthAndSettings() async {
         guard let client else { return }
-        if let a = try? await client.authStatus() { authStatus = a }
-        if let s = try? await client.settings() { coreSettings = s }
-        if let w = try? await client.webdav() { webdavView = w }
+        async let a = try? client.authStatus()
+        async let s = try? client.settings()
+        async let w = try? client.webdav()
+        if let loadedAuth = await a { authStatus = loadedAuth }
+        if let loadedSettings = await s { coreSettings = loadedSettings }
+        if let loadedDAV = await w { webdavView = loadedDAV }
     }
 
     public func syncWebDAVNow(upload: Bool) async {
@@ -687,9 +849,15 @@ public final class AppStore {
         }
     }
 
-    private func silentWebDAVUploadIfConfigured() async {
+    private func silentWebDAVUploadIfConfigured(force: Bool = false) async {
         guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
-        _ = try? await client.uploadWebDAV()
+        if !force {
+            guard hasDirtySyncState, Date().timeIntervalSince(lastWebDAVUploadAt) >= 300 else { return }
+        }
+        if (try? await client.uploadWebDAV()) != nil {
+            hasDirtySyncState = false
+            lastWebDAVUploadAt = Date()
+        }
     }
 
     // MARK: - Helpers
@@ -897,6 +1065,7 @@ public final class AppStore {
             guard let self else { return }
             Task { @MainActor [weak self] in
                 await self?.reportAudioProgress(flush: true, closeSession: false)
+                await self?.refreshHistory()
             }
         }
 

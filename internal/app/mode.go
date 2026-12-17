@@ -113,10 +113,17 @@ func parseBuiltinAppMode(s string) (appMode, bool) {
 	return modeDouyin, false
 }
 
+// legacyModeNames maps names that settings saved for former built-in modes
+// to the plugin that replaced them.
+var legacyModeNames = map[string]string{
+	"myweread": "weread", // MyWXRead's desktop face, now only the weread plugin
+}
+
 func parseModeWith(s string, reg *plugin.Registry) appMode {
 	if m, ok := parseBuiltinAppMode(s); ok {
 		return m
 	}
+	s = legacyModeName(s)
 	if reg != nil {
 		if pm, ok := reg.FindByAlias(s); ok {
 			internPluginManifest(pm)
@@ -393,6 +400,9 @@ func (a *app) hgSuspend() {
 		if a.hg.player != nil {
 			hp := a.hg.player
 			a.hgCheckpoint(true)
+			if hp.pl.vp != nil && !hp.finished {
+				hp.resume = hp.currentPos()
+			}
 			hp.releasePlayer()
 			hp.closePrefetch()
 		}
@@ -441,6 +451,9 @@ func (a *app) ensureBili() *biliApp {
 	}
 	cfg := a.biliConfig()
 	b := newBiliApp(cfg)
+	if a.biliSidebar.hidden["home"] {
+		b.root = a.firstBiliRoot()
+	}
 	newSvc := a.newBiliService
 	if newSvc == nil {
 		newSvc = func(c bili.Config) bili.Service {
@@ -457,6 +470,7 @@ func (a *app) ensureBili() *biliApp {
 // keeping the player page on the stack so returning resumes cleanly.
 func (a *app) biliSuspend() {
 	if a.bili != nil {
+		a.bili.stopPreview()
 		a.biliCloseLogin()
 		a.bili.accountOpen = false
 		if a.bili.player != nil {
@@ -479,6 +493,9 @@ func (a *app) biliSuspend() {
 
 // biliClose cleans up Bilibili resources on window close.
 func (a *app) biliClose() {
+	if a.biliCDN.cancel != nil {
+		a.biliCDN.cancel()
+	}
 	a.biliCloseAllWindows()
 	a.biliSuspend()
 	a.bili = nil
@@ -803,7 +820,7 @@ func (a *app) xmSuspendKeepAudio(keepAudio bool) {
 		a.xmCheckpoint(true)
 		if !keepAudio {
 			a.xmSuspendAudio()
-			a.xmClearNowPlaying(a.xm)
+			a.syncNowPlaying()
 		}
 		if a.xm.img != nil {
 			a.xm.img.clear()
@@ -826,8 +843,26 @@ func (a *app) xmClose() {
 // switchMode transitions cleanly between built-in modes and registered plugins,
 // releasing active media from the outgoing mode and lazily initializing the target mode.
 func (a *app) switchMode(next appMode) {
+	returningToBili := next == modeBili && a.mode != modeBili
+	a.changeMainMode(next, true)
+	if returningToBili && a.biliMultiWindow() && !a.settingsSave.biliFocusMainOnReturn {
+		if bw := a.bili.recentWindow(); bw != nil {
+			focusBiliOSWindow(bw)
+		}
+	}
+}
+
+// Explicit navigation (browse, search, downloads) keeps the main window in front.
+func (a *app) switchMainMode(next appMode) {
+	a.changeMainMode(next, false)
+}
+
+func (a *app) changeMainMode(next appMode, returning bool) {
 	a.brandMenuOpen = false
 	if next == a.mode && (!next.isPlugin() || a.resolvePluginID(next) == a.activePluginID) {
+		if !returning {
+			a.applyModeStage(modeMemory{})
+		}
 		return
 	}
 	if next == modeTikTok && a.ensureTikTokClient() == nil {
@@ -844,9 +879,7 @@ func (a *app) switchMode(next appMode) {
 	if a.liveChat != nil {
 		a.liveChat.gifts.open = false
 	}
-	if a.theater || a.fullScreen() {
-		a.setFullScreen(false)
-	}
+	a.rememberModeStage()
 
 	out := a.mode
 	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
@@ -888,7 +921,7 @@ func (a *app) switchMode(next appMode) {
 		a.win.SetTitle(tl(a.windowTitle()))
 	}
 	a.syncSplitWindowTitle()
-	a.enterMode(next)
+	a.resumeMainMode(next, returning)
 	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
 		a.fill()
@@ -909,6 +942,7 @@ func (a *app) switchMode(next appMode) {
 	}
 	a.saveSettings()
 	a.scheduleHeapTrim()
+	a.syncNowPlaying() // the media keys go to what the new mode plays (#786)
 	a.redraw()
 }
 
@@ -1349,18 +1383,28 @@ func parseModeLayout(order, hidden []string) modeLayout {
 	return parseModeLayoutWithRegistry(order, hidden, nil)
 }
 
+// legacyModeName trims a saved mode name and renames a former built-in mode
+// to its plugin, so saved order and hiding carry over.
+func legacyModeName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if id, ok := legacyModeNames[strings.ToLower(s)]; ok {
+		return id
+	}
+	return s
+}
+
 func parseModeLayoutWithRegistry(order, hidden []string, reg *plugin.Registry) modeLayout {
 	l := modeLayout{reg: reg}
 	seenOrder := map[string]bool{}
 	for _, raw := range order {
-		s := strings.TrimSpace(raw)
+		s := legacyModeName(raw)
 		if s != "" && !seenOrder[s] {
 			seenOrder[s] = true
 			l.order = append(l.order, s)
 		}
 	}
 	for _, raw := range hidden {
-		s := strings.TrimSpace(raw)
+		s := legacyModeName(raw)
 		if s != "" {
 			if l.hidden == nil {
 				l.hidden = map[string]bool{}
@@ -1452,6 +1496,10 @@ func (a *app) enterMode(m appMode) {
 	case modeBili:
 		a.ensureBili()
 		a.biliEnsureActiveLoaded()
+		if lp := a.bili.live; a.biliLivePlaying() && lp != nil && lp.pl.vp == nil && !lp.loading {
+			a.biliLoadLiveStream(lp)
+			a.biliConnectLiveWS(lp)
+		}
 	case modeYouTube:
 		a.ensureYT()
 		a.ytEnsureActiveLoaded()
@@ -1704,7 +1752,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 

@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -76,7 +78,10 @@ import dev.margbug.mydouyin.tv.core.PostBlock
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.image.downloadImages
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
+import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import dev.margbug.mydouyin.tv.ui.theme.TvDims
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -363,24 +368,19 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                                 onOpenFullscreen = { vm.setDynamicPostFullscreen(true) },
                                 modifier = Modifier.weight(1.35f).fillMaxHeight(),
                             )
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            DpadScrollableTextColumn(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                isTv = isTv,
                             ) {
                                 DynamicPostTextSection(post = post)
                             }
                         }
                     }
                     images.isNotEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        DpadScrollableTextColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            isTv = isTv,
+                            spacing = 14.dp,
                         ) {
                             DynamicPostTextSection(post = post)
                             DynamicImageGalleryPane(
@@ -396,12 +396,9 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                         }
                     }
                     else -> {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        DpadScrollableTextColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            isTv = isTv,
                         ) {
                             DynamicPostTextSection(post = post)
                         }
@@ -482,12 +479,16 @@ private fun DynamicPostHeader(
                     fontWeight = FontWeight.SemiBold,
                     color = TvColors.text,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Text(
                     text = post.kindLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = accent,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .background(accent.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -499,6 +500,7 @@ private fun DynamicPostHeader(
                     style = MaterialTheme.typography.bodySmall,
                     color = TvColors.textDim,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -723,7 +725,7 @@ private fun DynamicImageGalleryPane(
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                 ) {
                     itemsIndexed(images, key = { idx, url -> "$idx:$url" }) { idx, url ->
                         val active = idx == selectedIndex
@@ -774,73 +776,75 @@ internal fun FullscreenImageOverlay(
         }
     }
 
-    OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false, touchPadding = 0.dp) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (e.key) {
-                        Key.DirectionLeft -> {
-                            if (images.size > 1) onStep(-1)
-                            true
-                        }
-                        Key.DirectionRight -> {
-                            if (images.size > 1) onStep(+1)
-                            true
-                        }
-                        Key.Back, Key.Escape -> {
-                            onClose()
-                            true
-                        }
-                        else -> false
-                    }
-                },
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = !isTv && images.size > 1,
+    MyDouyinTvTheme(LocalAccent.current, darkTheme = true) {
+        OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false, touchPadding = 0.dp) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(vertical = 56.dp, horizontal = if (isTv) 48.dp else 8.dp),
-            ) { page ->
-                GalleryPhoto(
-                    url = images[page],
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionLeft -> {
+                                if (images.size > 1) onStep(-1)
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                if (images.size > 1) onStep(+1)
+                                true
+                            }
+                            Key.Back, Key.Escape -> {
+                                onClose()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isTv && images.size > 1,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(onClose) { detectTapGestures { onClose() } },
-                    contentScale = ContentScale.Fit,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (images.size > 1) {
-                    PillButton("上一张", { onStep(-1) })
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "${selectedIndex + 1} / ${images.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        .padding(vertical = 56.dp, horizontal = if (isTv) 48.dp else 8.dp),
+                ) { page ->
+                    GalleryPhoto(
+                        url = images[page],
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(onClose) { detectTapGestures { onClose() } },
+                        contentScale = ContentScale.Fit,
                     )
-                    Spacer(Modifier.width(12.dp))
-                    PillButton("下一张", { onStep(+1) })
-                    Spacer(Modifier.width(16.dp))
                 }
-                PillButton(closeLabel, onClose, Modifier.focusRequester(closeFocus))
-            }
-            if (!isTv && onSave != null) {
                 Row(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PillButton("保存图片", { onSave(listOf(images[selectedIndex.coerceIn(images.indices)])) }, leading = "↓")
-                    if (images.size > 1) PillButton("保存全部", { onSave(images) })
+                    if (images.size > 1) {
+                        PillButton("上一张", { onStep(-1) })
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "${selectedIndex + 1} / ${images.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        PillButton("下一张", { onStep(+1) })
+                        Spacer(Modifier.width(16.dp))
+                    }
+                    PillButton(closeLabel, onClose, Modifier.focusRequester(closeFocus))
+                }
+                if (!isTv && onSave != null) {
+                    Row(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PillButton("保存图片", { onSave(listOf(images[selectedIndex.coerceIn(images.indices)])) }, leading = "↓")
+                        if (images.size > 1) PillButton("保存全部", { onSave(images) })
+                    }
                 }
             }
         }
@@ -875,4 +879,50 @@ private fun GalleryPhoto(
         filterQuality = FilterQuality.High,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun DpadScrollableTextColumn(
+    modifier: Modifier,
+    isTv: Boolean,
+    spacing: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    val tvMod = if (isTv) {
+        Modifier
+            .border(
+                width = if (focused) TvDims.focusBorder else 0.dp,
+                color = if (focused) TvColors.focusRing else Color.Transparent,
+                shape = RoundedCornerShape(10.dp),
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val step = (scroll.viewportSize * 0.75f).coerceAtLeast(120f)
+                when {
+                    e.key == Key.DirectionDown && scroll.canScrollForward -> {
+                        scope.launch { scroll.animateScrollBy(step) }
+                        true
+                    }
+                    e.key == Key.DirectionUp && scroll.canScrollBackward -> {
+                        scope.launch { scroll.animateScrollBy(-step) }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable()
+            .padding(6.dp)
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = modifier.then(tvMod).verticalScroll(scroll),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        content()
+    }
 }

@@ -147,6 +147,10 @@ class TvNavigationAndModalTest {
                 }
             }
             pumpFrames()
+            // Cold start on Cinema Hub lands directly in content (collapsed rail); Back opens the left rail.
+            assertEquals(RemoteState.BrowseContent, vm.remote)
+            composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+            pumpFrames()
             assertEquals(RemoteState.BrowseRail, vm.remote)
 
             // Confirming "设置" on the left rail immediately transfers focus into SettingsPane.
@@ -189,7 +193,9 @@ class TvNavigationAndModalTest {
         }
         pumpFrames()
 
-        // Enter Settings and open the Sleep Timer modal.
+        // Open the left rail via Back, enter Settings, and open the Sleep Timer modal.
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        pumpFrames()
         composeRule.onNodeWithText("设置").performClick()
         pumpFrames()
         composeRule.onNodeWithText("定时关闭").performClick()
@@ -236,7 +242,9 @@ class TvNavigationAndModalTest {
         }
         pumpFrames()
 
-        // 1. Open PhoneRemoteModal from the rail.
+        // 1. Open the left rail via Back, then open PhoneRemoteModal from the rail.
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        pumpFrames()
         composeRule.onAllNodes(hasText("手机扫码助手") and hasClickAction()).onLast().performClick()
         pumpFrames()
         assertEquals(ModalKind.PHONE_REMOTE, (vm.remote as? RemoteState.Modal)?.kind)

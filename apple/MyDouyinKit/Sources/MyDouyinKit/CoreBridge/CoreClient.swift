@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MyDouyinCore)
+import MyDouyinCore
+#endif
 
 public enum CoreClientError: Error, Sendable, Equatable, LocalizedError {
     case server(status: Int, detail: CoreErrorDetail)
@@ -24,7 +27,10 @@ public final class CoreClient: Sendable {
     public let apiBaseURL: URL
     public let session: URLSession
 
-    public init(endpoint: CoreEndpoint, configuration: URLSessionConfiguration = .ephemeral) throws {
+    private let embedded: Bool
+
+    public init(endpoint: CoreEndpoint, configuration: URLSessionConfiguration = .ephemeral, embedded: Bool = false) throws {
+        self.embedded = embedded
         let trimmed = endpoint.apiBaseUrl.hasSuffix("/") ? String(endpoint.apiBaseUrl.dropLast()) : endpoint.apiBaseUrl
         guard let base = URL(string: trimmed), base.host != nil else {
             throw CoreClientError.invalidURL(endpoint.apiBaseUrl)
@@ -68,7 +74,9 @@ public final class CoreClient: Sendable {
     // MARK: - Modes & browsing
 
     public func health() async throws -> CoreHealth {
-        try await get(["health"])
+        var probe = request(try url(["health"]), method: "GET")
+        probe.timeoutInterval = 3
+        return try decode(await execute(probe))
     }
 
     public func modes() async throws -> [CoreModeInfo] {
@@ -98,10 +106,33 @@ public final class CoreClient: Sendable {
         ])
     }
 
-    public func comments(mode: AppleMode, id: String, cursor: String = "", replyId: String = "") async throws -> CoreCommentPage {
+    private struct BookmarkList: Decodable {
+        var items: [ReaderBookmark]?
+    }
+
+    public func bookmarks(book: String) async throws -> [ReaderBookmark] {
+        let result: BookmarkList = try await get(["fanqie", "bookmarks"], query: ["book": book])
+        return result.items ?? []
+    }
+
+    public func addBookmark(book: String, mark: ReaderBookmark) async throws -> [ReaderBookmark] {
+        let result: BookmarkList = try await send("POST", ["fanqie", "bookmarks"], query: ["book": book], body: mark)
+        return result.items ?? []
+    }
+
+    public func deleteBookmark(book: String, id: String) async throws {
+        try await send("DELETE", ["fanqie", "bookmarks"], query: ["book": book, "id": id])
+    }
+
+    public func comments(mode: AppleMode, id: String, cursor: String = "", replyId: String = "", item: String = "", paragraph: Int? = nil, sort: Int = 1) async throws -> CoreCommentPage {
         var query = ["id": id, "cursor": cursor]
         if !replyId.isEmpty {
             query["replyId"] = replyId
+        }
+        if mode == .fanqie {
+            query["item"] = item
+            query["paragraph"] = paragraph.map(String.init)
+            query["sort"] = String(sort)
         }
         return try await get(["modes", mode.rawValue, "comments"], query: query)
     }
@@ -406,17 +437,82 @@ public final class CoreClient: Sendable {
         return req
     }
 
+    #if canImport(MyDouyinCore)
+    // Bound concurrent blocking C calls and keep them off Swift's cooperative pool.
+    private static let workers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 6
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    // A slow artwork host must not monopolize the workers needed for navigation.
+    private static let artworkWorkers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .utility
+        return queue
+    }()
+
+    static func embeddedData(for request: URLRequest) async throws -> (Data, Int) {
+        guard let url = request.url, let method = request.httpMethod,
+              let auth = request.value(forHTTPHeaderField: "Authorization") else {
+            throw CoreClientError.invalidResponse
+        }
+        let body = request.httpBody ?? Data()
+        guard body.count <= 4 << 20 else { throw URLError(.dataLengthExceedsMaximum) }
+        try Task.checkCancellation()
+        let result: (Data, Int) = try await withCheckedThrowingContinuation { continuation in
+            let queue = url.path == "/api/v1/image" ? artworkWorkers : workers
+            queue.addOperation {
+                var status: Int32 = 0
+                var length: Int32 = 0
+                let raw = body.withUnsafeBytes { bytes in
+                    MyDouyinCoreRequest(method, url.absoluteString, auth, bytes.baseAddress, Int32(body.count), &status, &length)
+                }
+                guard let raw else {
+                    continuation.resume(throwing: URLError(.cannotConnectToHost))
+                    return
+                }
+                defer { MyDouyinCoreFreeString(raw) }
+                continuation.resume(returning: (Data(bytes: raw, count: Int(length)), Int(status)))
+            }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+    #endif
+
     private func execute(_ req: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: req)
+        #if canImport(MyDouyinCore)
+        if embedded, let url = req.url, isCoreURL(url), url.path.hasPrefix("/api/v1/") {
+            let (data, status) = try await Self.embeddedData(for: req)
+            return try validate(data, status: status)
+        }
+        #endif
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch let error as URLError where req.httpMethod == "GET"
+            && [.cannotConnectToHost, .networkConnectionLost].contains(error.code)
+            && req.url?.host == "127.0.0.1" {
+            // Suspended sockets can fail on the first read after waking. Never replay writes.
+            try await Task.sleep(for: .milliseconds(250))
+            (data, response) = try await session.data(for: req)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw CoreClientError.invalidResponse
         }
-        guard (200..<300).contains(http.statusCode) else {
+        return try validate(data, status: http.statusCode)
+    }
+
+    private func validate(_ data: Data, status: Int) throws -> Data {
+        guard (200..<300).contains(status) else {
             if let envelope = try? CoreJSON.decoder().decode(CoreErrorEnvelope.self, from: data) {
-                throw CoreClientError.server(status: http.statusCode, detail: envelope.error)
+                throw CoreClientError.server(status: status, detail: envelope.error)
             }
             let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw CoreClientError.server(status: http.statusCode, detail: CoreErrorDetail(message: message))
+            throw CoreClientError.server(status: status, detail: CoreErrorDetail(message: message))
         }
         return data
     }

@@ -198,7 +198,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
 
                 let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
                 let item = AVPlayerItem(asset: asset)
+                item.preferredForwardBufferDuration = 60
                 let player = AVPlayer(playerItem: item)
+                player.preventsDisplaySleepDuringVideoPlayback = false
                 self.streamPlayer = player
 
                 let itemID = ObjectIdentifier(item)

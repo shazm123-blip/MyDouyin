@@ -141,6 +141,7 @@ export interface LineOption {
   resolve_required?: boolean;
   preference_weight?: number;
   quality?: string;
+  headers?: Record<string, string>;
 }
 
 export interface EpisodeResolve {
@@ -489,7 +490,16 @@ async function doSignedRequestText(
   bodyText?: string,
   extraHeaders?: Record<string, string>,
 ): Promise<{ status: number; rawText: string }> {
-  let { resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders);
+  const canRetryNet = method.toUpperCase() === "GET";
+  let resp: Response;
+  let preReadErrorBody: string | undefined;
+  try {
+    ({ resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders));
+  } catch (err) {
+    if (!canRetryNet) throw err;
+    await sleepMs(250);
+    ({ resp, preReadErrorBody } = await openSignedStream(method, pathAndQuery, bodyText, extraHeaders));
+  }
   let rawText = preReadErrorBody !== undefined ? preReadErrorBody : await resp.text();
   if (isRetryableGatewayStatus(resp.status)) {
     await sleepMs(250);
@@ -1026,6 +1036,34 @@ export async function allEpisodes(variantID: string): Promise<EpisodeItem[]> {
   return all;
 }
 
+function normalizeURLKind(rawKind: string, streamURL: string): string {
+  const k = trimStr(rawKind).toLowerCase();
+  if (k === "m3u8" || k === "hls" || k === "live_hls") {
+    return "m3u8";
+  }
+  if (k === "mp4") {
+    return "mp4";
+  }
+  return streamURL.toLowerCase().includes(".m3u8") ? "m3u8" : "mp4";
+}
+
+function extractStringHeaders(raw: any): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    const key = trimStr(k);
+    const val = trimStr(v);
+    if (key && val) {
+      out[key] = val;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 function wireToLineOption(w: any): LineOption {
   const u = trimStr(w?.url);
   let kind = trimStr(w?.url_kind);
@@ -1033,11 +1071,11 @@ function wireToLineOption(w: any): LineOption {
   if (!kind) {
     if (u.startsWith("resolve://")) {
       kind = "resolve_ticket";
-    } else if (u.toLowerCase().includes(".m3u8")) {
-      kind = "m3u8";
     } else {
-      kind = "mp4";
+      kind = normalizeURLKind("", u);
     }
+  } else if (!resolveReq) {
+    kind = normalizeURLKind(kind, u);
   }
   const label = trimStr(w?.label);
   let quality = trimStr(w?.quality);
@@ -1048,6 +1086,7 @@ function wireToLineOption(w: any): LineOption {
     else if (upper.includes("720")) quality = "720P";
     else if (label.includes("高清")) quality = "HD";
   }
+  const headers = extractStringHeaders(w?.headers ?? w?.header);
   return {
     id: trimStr(w?.id),
     provider_id: trimStr(w?.provider_id),
@@ -1057,6 +1096,7 @@ function wireToLineOption(w: any): LineOption {
     resolve_required: resolveReq,
     preference_weight: parseFlexibleInt(w?.preference_weight),
     quality,
+    headers,
   };
 }
 
@@ -1627,6 +1667,8 @@ function isGlobalOfficialBlockError(err: unknown): boolean {
     msg.includes("HTTP 401") ||
     msg.includes("HTTP 402") ||
     msg.includes("HTTP 429") ||
+    msg.includes("rate_limit_exceeded") ||
+    msg.includes("请求过于频繁") ||
     msg.includes("token_quota_exceeded") ||
     msg.includes("playback_token_insufficient") ||
     msg.includes("insufficient_quota") ||
@@ -1647,13 +1689,25 @@ async function resolveLineRaw(ticket: string): Promise<LineOption> {
   }
   const bodyText = JSON.stringify({ ticket: clean });
   let res = await doSignedRequestText("POST", "/v1/playback/resolve-line?view=compact", bodyText);
-  if (isSessionRequiredResponse(res.status, res.rawText) && !hasActiveSessionCookie()) {
-    try {
-      await ensureSessionCookie();
-      if (hasActiveSessionCookie()) {
-        res = await doSignedRequestText("POST", "/v1/playback/resolve-line?view=compact", bodyText);
-      }
-    } catch {}
+  if (isSessionRequiredResponse(res.status, res.rawText)) {
+    const isAuthenticatedUser = host.kvGet("__session_authenticated") === "true";
+    if (!hasActiveSessionCookie()) {
+      try {
+        await ensureSessionCookie(false);
+        if (hasActiveSessionCookie()) {
+          res = await doSignedRequestText("POST", "/v1/playback/resolve-line?view=compact", bodyText);
+        }
+      } catch {}
+    } else if (!isAuthenticatedUser) {
+      // Stale/expired guest session cookie: clear and re-bootstrap once so
+      // official lines are not permanently disabled until manual logout.
+      try {
+        await ensureSessionCookie(true);
+        if (hasActiveSessionCookie()) {
+          res = await doSignedRequestText("POST", "/v1/playback/resolve-line?view=compact", bodyText);
+        }
+      } catch {}
+    }
   }
   if (res.status < 200 || res.status >= 300) {
     throw parseAPIError(res.status, res.rawText);
@@ -1664,9 +1718,7 @@ async function resolveLineRaw(ticket: string): Promise<LineOption> {
   if (!isHTTPStreamURL(lo.url)) {
     throw new Error("dongpian: resolved line missing stream URL");
   }
-  if (lo.url_kind !== "mp4" && lo.url_kind !== "m3u8") {
-    lo.url_kind = lo.url.toLowerCase().includes(".m3u8") ? "m3u8" : "mp4";
-  }
+  lo.url_kind = normalizeURLKind(lo.url_kind, lo.url);
   lo.resolve_required = false;
   return lo;
 }
@@ -1811,15 +1863,17 @@ export async function resolvePlayable(
       lastErr = new Error("dongpian: invalid stream URL");
       continue;
     }
-    let kind = resolved.url_kind;
-    if (kind !== "mp4" && kind !== "m3u8") {
-      kind = resolved.url.toLowerCase().includes(".m3u8") ? "m3u8" : "mp4";
-    }
+    const kind = normalizeURLKind(resolved.url_kind, resolved.url);
+    const streamHeaders: Record<string, string> = {
+      "User-Agent": DEFAULT_USER_AGENT,
+      ...(resolved.headers ?? {}),
+    };
     const outStream: ResolvedStream = {
       stream_url: resolved.url,
       url_kind: kind,
       provider_id: resolved.provider_id,
       label: resolved.label,
+      headers: streamHeaders,
       sniff_container_magic: true,
       episode_id: ep.episode_id,
       episode_token: ep.episode_token,
@@ -2171,8 +2225,11 @@ function hasActiveSessionCookie(): boolean {
   return trimStr(host.kvGet("guest_session_token")) !== "";
 }
 
-async function ensureSessionCookie(): Promise<void> {
-  if (hasActiveSessionCookie()) {
+async function ensureSessionCookie(forceRefresh = false): Promise<void> {
+  if (forceRefresh) {
+    host.kvSet("guest_session_token", null);
+    host.clearCookies();
+  } else if (hasActiveSessionCookie()) {
     return;
   }
   let anonID = trimStr(host.kvGet("anonymous_id"));

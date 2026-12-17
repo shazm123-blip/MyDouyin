@@ -2,13 +2,16 @@ package dev.margbug.mydouyin.tv.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +40,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,7 +51,9 @@ import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.remote.UiIntent
+import dev.margbug.mydouyin.tv.ui.designsystem.LocalMyDouyinColors
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
@@ -62,6 +65,7 @@ import kotlinx.coroutines.delay
  * - Middle: "继续观看" horizontal lane (local history + WebDAV synced state).
  * - Bottom: Flat 5-platform entry cards (Bili / YouTube / TVBox / Renren / Hongguo).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HubHomePane(vm: AppViewModel) {
     val historyItems = (vm.history as? Load.Ready)?.value.orEmpty()
@@ -70,17 +74,23 @@ fun HubHomePane(vm: AppViewModel) {
     var focusedHero by remember { mutableStateOf<MediaCard?>(null) }
     var shownHero by remember(heroFallback?.id, heroFallback?.source) { mutableStateOf(heroFallback) }
     val resumeFocus = remember { FocusRequester() }
+    val ground = TvColors.ground
+    val isDark = TvColors.isDark
+
+    LaunchedEffect(historyItems) {
+        val current = focusedHero ?: return@LaunchedEffect
+        focusedHero = historyItems.firstOrNull { it.id == current.id && it.source == current.source }
+    }
 
     LaunchedEffect(focusedHero, heroFallback) {
         val target = focusedHero ?: heroFallback
-        if (target?.id == shownHero?.id && target?.source == shownHero?.source) return@LaunchedEffect
-        delay(TvDims.HERO_DEBOUNCE_MS)
+        if (target?.id != shownHero?.id || target?.source != shownHero?.source) delay(TvDims.HERO_DEBOUNCE_MS)
         shownHero = target
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Right-aligned natural 16:9 cinema artwork with 4-edge feathered fade into pure OLED black
-        // (prevents ultra-wide 3.3:1 crop distortion and never chops off faces).
+    Box(Modifier.fillMaxSize().background(ground)) {
+        // Right-aligned natural 16:9 cinema artwork with 4-edge fully opaque feathered fade into ground
+        // (prevents ultra-wide crop distortion and eliminates top/right rectangular seams).
         Crossfade(
             targetState = shownHero?.let { LocalCoverUrl.current(it) }.orEmpty(),
             animationSpec = tween(280),
@@ -98,30 +108,32 @@ fun HubHomePane(vm: AppViewModel) {
                             url = cover,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
-                            alpha = 0.78f,
+                            alpha = if (isDark) 0.78f else 0.32f,
                             alignment = Alignment.TopCenter,
+                            maxDecodeWidthPx = 1280,
+                            maxDecodeHeightPx = 720,
                         )
-                        // Left feather into pure black
+                        // Left + right feather sealed to 100% opaque ground
                         Box(
                             Modifier.fillMaxSize().background(
                                 Brush.horizontalGradient(
-                                    0f to Color.Black,
-                                    0.32f to Color(0xCC000000),
-                                    0.65f to Color(0x33000000),
-                                    0.92f to Color.Transparent,
-                                    1f to Color(0xCC000000),
+                                    0f to ground,
+                                    0.34f to ground.copy(alpha = 0.85f),
+                                    0.66f to ground.copy(alpha = 0.22f),
+                                    0.90f to Color.Transparent,
+                                    1f to ground,
                                 ),
                             ),
                         )
-                        // Top + bottom vertical feather into pure black
+                        // Top + bottom vertical feather sealed to 100% opaque ground
                         Box(
                             Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
-                                    0f to Color(0x88000000),
-                                    0.14f to Color.Transparent,
-                                    0.58f to Color(0x44000000),
-                                    0.86f to Color(0xE0000000),
-                                    1f to Color.Black,
+                                    0f to ground,
+                                    0.18f to Color.Transparent,
+                                    0.58f to ground.copy(alpha = 0.28f),
+                                    0.86f to ground.copy(alpha = 0.90f),
+                                    1f to ground,
                                 ),
                             ),
                         )
@@ -130,90 +142,97 @@ fun HubHomePane(vm: AppViewModel) {
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().focusGroup(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
-        ) {
-            item(key = "hero") {
-                val hero = shownHero
-                if (hero != null) {
-                    HubHeroSection(
-                        card = hero,
-                        vm = vm,
-                        primaryFocus = resumeFocus,
-                        onPlay = { vm.openCard(hero, listOf(hero)) },
-                        onDetail = { vm.openDetail(hero) },
-                    )
-                } else {
-                    HubEmptyOnboarding(vm, resumeFocus)
-                }
-            }
-
-            if (historyItems.isNotEmpty()) {
-                item(key = "continue_lane") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            "继续观看",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = TvColors.text,
+        val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
+        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.50f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().focusRestorer(resumeFocus).focusGroup(),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                item(key = "hero") {
+                    val hero = shownHero
+                    if (hero != null) {
+                        HubHeroSection(
+                            card = hero,
+                            vm = vm,
+                            primaryFocus = resumeFocus,
+                            onPlay = { vm.openCard(hero, listOf(hero), startAtSec = hero.historyStartSec()) },
+                            onDetail = { vm.openDetail(hero) },
                         )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().focusRestorer(),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                        ) {
-                            items(historyItems.take(20), key = { "${it.source.id}:${it.id}" }) { card ->
-                                val focusKey = "hub:${card.source.id}:${card.id}"
-                                MediaCardView(
-                                    card = card,
-                                    aspect = Aspect.LANDSCAPE,
-                                    width = 224.dp,
-                                    onClick = { vm.openCard(card, historyItems) },
-                                    onLongClick = { vm.openCardMenu(card, focusKey, historyItems, null) },
-                                    onFocused = {
-                                        focusedHero = card
-                                        vm.onCardFocused(card, focusKey, historyItems, null)
-                                    },
-                                    restoreFocus = vm.restoreFocusKey == focusKey,
-                                    onRestored = { vm.restoreFocusKey = null },
-                                )
+                    } else {
+                        HubEmptyOnboarding(vm, resumeFocus)
+                    }
+                }
+
+                if (historyItems.isNotEmpty()) {
+                    item(key = "continue_lane") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "继续观看",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = TvColors.text,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().focusRestorer(),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                items(historyItems.take(20), key = { "${it.source.id}:${it.id}" }) { card ->
+                                    val focusKey = "hub:${card.source.id}:${card.id}"
+                                    MediaCardView(
+                                        card = card,
+                                        aspect = Aspect.LANDSCAPE,
+                                        width = 224.dp,
+                                        onClick = { vm.openCard(card, historyItems, startAtSec = card.historyStartSec()) },
+                                        onLongClick = { vm.openCardMenu(card, focusKey, historyItems, null) },
+                                        onFocused = {
+                                            focusedHero = card
+                                            vm.onCardFocused(card, focusKey, historyItems, null)
+                                        },
+                                        restoreFocus = vm.restoreFocusKey == focusKey,
+                                        onRestored = { vm.restoreFocusKey = null },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            item(key = "platforms_lane") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "进入平台",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = TvColors.text,
-                    )
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().focusRestorer(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                    ) {
-                        items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
-                            val info = vm.modeInfo(m)
-                            PlatformEntryCard(
-                                mode = m,
-                                label = info.label,
-                                subtitle = when {
-                                    m == Mode.TVBOX -> "多源点播 · 字幕"
-                                    m == Mode.DONGPIAN -> "电影 · 剧集 · 综艺"
-                                    info.signedIn -> "已登录"
-                                    m == Mode.HONGGUO -> "免登录追短剧"
-                                    else -> "进入浏览"
-                                },
-                                accent = accentOf(m, info, darkTheme = true),
-                                onClick = {
-                                    vm.chooseMode(m)
-                                    vm.intent(UiIntent.EnterContent)
-                                },
-                            )
+                item(key = "platforms_lane") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "进入平台",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = TvColors.text,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().focusRestorer(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
+                                val info = vm.modeInfo(m)
+                                PlatformEntryCard(
+                                    mode = m,
+                                    info = info,
+                                    apiBaseUrl = apiBaseUrl,
+                                    label = info.label,
+                                    subtitle = when {
+                                        m == Mode.TVBOX -> "多源点播 · 字幕"
+                                        m == Mode.DONGPIAN -> "影视 · 综艺"
+                                        info.signedIn -> "已登录"
+                                        m == Mode.HONGGUO -> "免登录追短剧"
+                                        else -> "进入浏览"
+                                    },
+                                    accent = accentOf(m, info, darkTheme = isDark),
+                                    onClick = {
+                                        vm.chooseMode(m)
+                                        vm.intent(UiIntent.EnterContent)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -231,12 +250,13 @@ private fun HubHeroSection(
     onDetail: () -> Unit,
 ) {
     val info = vm.modeInfo(card.source)
-    val accent = accentOf(card.source, info, darkTheme = true)
+    val isDark = TvColors.isDark
+    val accent = accentOf(card.source, info, darkTheme = isDark)
     val progressRatio = if (card.durationSec > 0) {
         (card.progressSec.toFloat() / card.durationSec.toFloat()).coerceIn(0f, 1f)
     } else 0f
     Column(
-        modifier = Modifier.fillMaxWidth(0.68f).padding(top = 18.dp, bottom = 6.dp),
+        modifier = Modifier.fillMaxWidth(0.68f).padding(start = 4.dp, top = 18.dp, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -247,18 +267,24 @@ private fun HubHeroSection(
                 },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = accent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
             val audioBadge = vm.playback.audioCapabilities.takeIf { it.hasBitstreamSupport }?.let { "eARC 就绪" }
             if (audioBadge != null) {
+                val gold = LocalMyDouyinColors.current.scoreGold
                 Text(
                     audioBadge,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color(0xFFF5B742),
+                    color = gold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
-                        .background(Color(0x29F5B742), RoundedCornerShape(999.dp))
+                        .background(gold.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -273,31 +299,43 @@ private fun HubHeroSection(
         val meta = buildList {
             if (card.author.isNotBlank()) add(card.author)
             if (card.progressSec > 0 && card.durationSec > 0) {
-                add("已看 ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
+                val verb = if (card.source == Mode.XIMALAYA) "已听" else "已看"
+                add("$verb ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
             } else if (card.subtitle.isNotBlank()) {
                 add(card.subtitle)
             }
         }.joinToString(" · ")
         if (meta.isNotBlank()) {
-            Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                meta,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TvColors.textDim,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (progressRatio > 0f) {
-            Box(Modifier.width(260.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF))) {
-                Box(Modifier.fillMaxWidth(progressRatio).height(4.dp).background(Color(0xF2FFFFFF)))
+            Box(Modifier.width(260.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(TvColors.border)) {
+                Box(Modifier.fillMaxWidth(progressRatio).height(4.dp).background(accent))
             }
         }
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusRestorer(primaryFocus)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).focusRestorer(primaryFocus),
+        ) {
             PillButton("继续播放", onPlay, Modifier.focusRequester(primaryFocus), leading = "▶", selected = true)
             PillButton("详情 / 选集", onDetail)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
     Column(
-        modifier = Modifier.fillMaxWidth(0.75f).padding(top = 24.dp, bottom = 12.dp),
+        modifier = Modifier.fillMaxWidth(0.75f).padding(start = 4.dp, top = 24.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
@@ -310,7 +348,11 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
             style = MaterialTheme.typography.bodyMedium,
             color = TvColors.textDim,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.focusRestorer(primaryFocus)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(vertical = 4.dp).focusRestorer(primaryFocus),
+        ) {
             PillButton("同步 WebDAV 登录账号", {
                 vm.settingsCategory = SettingsCategory.PLATFORM_ACCOUNTS
                 vm.showPage(Page.SETTINGS)
@@ -329,6 +371,8 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
 @Composable
 private fun PlatformEntryCard(
     mode: Mode,
+    info: ModeInfo,
+    apiBaseUrl: String?,
     label: String,
     subtitle: String,
     accent: Color,
@@ -339,38 +383,32 @@ private fun PlatformEntryCard(
     TvSurface(
         onClick = onClick,
         shape = shape,
-        container = Color(0xFF12151E),
-        focusedContainer = Color(0xFF1B1F2A),
+        container = TvColors.surface,
+        focusedContainer = TvColors.surfaceHigh,
         onFocus = { focused = it },
         modifier = Modifier
-            .width(156.dp)
+            .width(176.dp)
             .height(84.dp)
-            .then(
-                if (focused) Modifier
-                    .border(TvDims.focusBorder, Color(0xF2FFFFFF), shape)
-                    .padding(TvDims.focusBorder)
-                    .border(TvDims.focusGap, Color.Black, RoundedCornerShape(12.dp))
-                else Modifier.border(1.dp, Color(0x1AFFFFFF), shape),
-            ),
+            .then(if (!focused) Modifier.border(1.dp, TvColors.border, shape) else Modifier),
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (mode.icon != 0) {
-                Image(
-                    painter = painterResource(mode.icon),
-                    contentDescription = label,
-                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ModeIcon(
+                mode = mode,
+                info = info,
+                apiBaseUrl = apiBaseUrl,
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     label,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (focused) Color(0xF5FFFFFF) else TvColors.text,
+                    color = TvColors.text,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -378,9 +416,15 @@ private fun PlatformEntryCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (focused) accent else TvColors.textDim,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
+}
+
+// YouTube sessions have no server resume point. Episode-based sources resolve their own.
+internal fun MediaCard.historyStartSec(): Int? = progressSec.takeIf {
+    source == Mode.YOUTUBE && !isLive && it > 0 && (durationSec <= 0 || it < durationSec)
 }

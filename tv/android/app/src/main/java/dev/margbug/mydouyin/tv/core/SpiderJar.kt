@@ -15,7 +15,11 @@ import okio.ByteString.Companion.toByteString
 
 /** Go resolves subscription-relative paths before sending the companion RPC. */
 internal class SpiderJar(private val directory: File) {
-    private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
     private val locks = Array(16) { Any() }
     private val publish = Any()
 
@@ -24,8 +28,14 @@ internal class SpiderJar(private val directory: File) {
         val url = parts.first().trim().toHttpUrl()
         require(url.username.isEmpty() && url.password.isEmpty())
         val md5 = if (parts.size == 1) null else {
-            require(parts.size == 3 && parts[1].equals("md5", true) && parts[2].matches(Regex("[a-fA-F0-9]{32}")))
-            parts[2].lowercase()
+            val md5Idx = parts.indexOfFirst { it.trim().equals("md5", true) }
+            if (md5Idx > 0 && md5Idx + 1 < parts.size) {
+                val digest = parts[md5Idx + 1].trim()
+                require(digest.matches(Regex("[a-fA-F0-9]{32}")))
+                digest.lowercase()
+            } else {
+                null
+            }
         }
         val name = ref.encodeUtf8().sha256().hex() + ".jar"
         val target = File(directory, name)
@@ -37,7 +47,12 @@ internal class SpiderJar(private val directory: File) {
             ) return target
             val tmp = File.createTempFile("download-", ".tmp", directory)
             try {
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                client.newCall(
+                    Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; TV) AppleWebKit/537.36")
+                        .build(),
+                ).execute().use { response ->
                     check(response.isSuccessful)
                     val body = checkNotNull(response.body)
                     require(body.contentLength() <= MAX_JAR)

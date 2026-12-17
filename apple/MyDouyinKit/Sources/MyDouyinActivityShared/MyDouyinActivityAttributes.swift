@@ -17,6 +17,8 @@ public struct MyDouyinActivityAttributes: ActivityAttributes {
         public var isPlaying: Bool
         public var trailingText: String
         public var accentHex: UInt32
+        public var timerStartDate: Date?
+        public var timerEndDate: Date?
 
         public init(
             title: String,
@@ -24,7 +26,9 @@ public struct MyDouyinActivityAttributes: ActivityAttributes {
             progress: Double,
             isPlaying: Bool,
             trailingText: String,
-            accentHex: UInt32
+            accentHex: UInt32,
+            timerStartDate: Date? = nil,
+            timerEndDate: Date? = nil
         ) {
             self.title = title
             self.subtitle = subtitle
@@ -32,6 +36,8 @@ public struct MyDouyinActivityAttributes: ActivityAttributes {
             self.isPlaying = isPlaying
             self.trailingText = trailingText
             self.accentHex = accentHex
+            self.timerStartDate = timerStartDate
+            self.timerEndDate = timerEndDate
         }
     }
 

@@ -30,7 +30,7 @@ public final class AudioSessionCoordinator {
     }
 
     public func activate(_ context: AudioContext) {
-        guard activeContext != context || context != .idle else { return }
+        guard activeContext != context else { return }
         activeContext = context
         #if os(iOS)
         audioQueue.async {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,9 @@ const (
 	pluginPageSize            = 24
 	pluginShortPageSize       = 12
 	pluginAISearchTimeout     = 6 * time.Second
-	pluginCoreLiveOpenTimeout = 12 * time.Second
+	pluginCoreLiveOpenTimeout     = 12 * time.Second
+	pluginCoreVodOpenTimeout      = 15 * time.Second
+	pluginCoreFallbackOpenTimeout = 5 * time.Second
 
 	// Aspect1x1 is the square card shape used by audio / radio stations.
 	Aspect1x1 = "1:1"
@@ -37,18 +40,35 @@ var (
 	pluginCoreDirectInst *http.Client
 )
 
+func pluginCoreCipherSuites() []uint16 {
+	base := tls.CipherSuites()
+	out := make([]uint16, 0, len(base)+2)
+	for _, cs := range base {
+		out = append(out, cs.ID)
+	}
+	out = append(out,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+	return out
+}
+
 func pluginCoreDirectClient() *http.Client {
 	pluginCoreDirectOnce.Do(func() {
 		pluginCoreDirectInst = &http.Client{
 			Transport: &http.Transport{
 				Proxy: nil,
 				DialContext: (&net.Dialer{
-					Timeout:   2500 * time.Millisecond,
+					Timeout:   5 * time.Second,
 					KeepAlive: 30 * time.Second,
 				}).DialContext,
-				ResponseHeaderTimeout: 5 * time.Second,
+				TLSClientConfig: &tls.Config{
+					CipherSuites: pluginCoreCipherSuites(),
+				},
+				ResponseHeaderTimeout: 10 * time.Second,
 				MaxIdleConns:          32,
-				MaxIdleConnsPerHost:   16,
+				MaxIdleConnsPerHost:   32,
+				MaxConnsPerHost:       32,
 				IdleConnTimeout:       60 * time.Second,
 			},
 		}
@@ -79,6 +99,17 @@ func isDomesticPluginMediaHost(rawURL string) bool {
 		"ximalaya.com",
 		"fm891.net",
 		"alicdn.com",
+		"byteimg.com",
+		"bytetos.com",
+		"bytevcloudapi.com",
+		"volccdn.com",
+		"toutiaovod.com",
+		"snssdk.com",
+		"zjcdn.com",
+		"qcloudcdn.com",
+		"myqcloud.com",
+		"hdslb.com",
+		"bilivideo.com",
 	} {
 		if host == suf || strings.HasSuffix(host, "."+suf) {
 			return true
@@ -103,8 +134,17 @@ func isLoopbackPluginMediaURL(rawURL string) bool {
 }
 
 func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool) (string, error) {
-	if seekable || isLoopbackPluginMediaURL(rawURL) {
-		return scope.Stream(ctx, rawURL, media.StreamOptions{Headers: headers, Client: base}, seekable)
+	timeout := pluginCoreLiveOpenTimeout
+	if seekable {
+		timeout = pluginCoreVodOpenTimeout
+	}
+	return openPluginCoreStreamWithTimeout(ctx, scope, rawURL, headers, base, seekable, timeout)
+}
+
+func openPluginCoreStreamWithTimeout(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool, timeout time.Duration) (string, error) {
+	opts := media.StreamOptions{Headers: headers, Client: base, FilterAds: seekable}
+	if isLoopbackPluginMediaURL(rawURL) {
+		return scope.Stream(ctx, rawURL, opts, seekable)
 	}
 	direct := pluginCoreDirectClient()
 	var clients []*http.Client
@@ -120,12 +160,16 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 		}
 	}
 	var lastErr error
-	for _, cl := range clients {
+	for i, cl := range clients {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, pluginCoreLiveOpenTimeout)
-		su, err := scope.Stream(attemptCtx, rawURL, media.StreamOptions{Headers: headers, Client: cl}, false)
+		attemptCtx, cancel := ctx, context.CancelFunc(func() {})
+		if timeout > 0 && (i < len(clients)-1 || !seekable || timeout < pluginCoreVodOpenTimeout) {
+			attemptCtx, cancel = context.WithTimeout(ctx, timeout)
+		}
+		opts.Client = cl
+		su, err := scope.Stream(attemptCtx, rawURL, opts, seekable)
 		cancel()
 		if err == nil {
 			return su, nil
@@ -276,6 +320,9 @@ func (p *pluginMode) Trim() {
 	p.mu.Lock()
 	clear(p.activePlays)
 	p.mu.Unlock()
+	if tr, ok := p.inst.(interface{ Trim() }); ok {
+		tr.Trim()
+	}
 }
 
 func (p *pluginMode) Close() {
@@ -379,6 +426,8 @@ func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, err
 	}
 	var out FeedPage
 	for _, sec := range hf.Sections {
+		// TV opens works only; a list card (a reader plugin's category) has no page there.
+		sec.Cards = slices.DeleteFunc(slices.Clone(sec.Cards), func(c plugin.CatalogCard) bool { return c.ContentKind == plugin.ContentKindList })
 		if len(sec.Cards) == 0 {
 			continue
 		}
@@ -620,6 +669,7 @@ func pluginCardMeta(c plugin.CatalogCard) string {
 func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	isVert := c.ContentKind == "short_drama" || p.manifest().IsVertical
 	aspect := p.cardAspect(c.ContentKind)
+	kind := strings.ToLower(strings.TrimSpace(c.ContentKind))
 	author := strings.Join(c.Directors, " / ")
 	if author == "" && len(c.Actors) > 0 {
 		author = strings.Join(c.Actors[:min(3, len(c.Actors))], " / ")
@@ -636,6 +686,7 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 		Aspect:      aspect,
 		Badge:       c.Remarks,
 		Score:       c.Score,
+		IsLive:      kind == "tv_live" || kind == "radio" || plugin.IsLiveURLKind(kind),
 		IsVertical:  isVert,
 		Extra: map[string]any{
 			"contentKind": c.ContentKind,
@@ -935,6 +986,24 @@ func pluginStreamType(urlKind, streamURL string) string {
 	}
 }
 
+// resolvedPluginStreamType prefers the loopback proxy's container-sniffed type
+// when it detected HLS/DASH or normalized a mislabeled VOD MP4, preventing
+// ExoPlayer from feeding an M3U8 playlist into ProgressiveMediaSource.
+func resolvedPluginStreamType(urlKind, rawURL, proxiedURL string) string {
+	switch pluginURLStreamType(proxiedURL) {
+	case "hls":
+		return "hls"
+	case "dash":
+		return "dash"
+	case "mp4":
+		k := strings.ToLower(strings.TrimSpace(urlKind))
+		if k == "m3u8" || k == "hls" || k == "mp4" || k == "" {
+			return "mp4"
+		}
+	}
+	return pluginStreamType(urlKind, rawURL)
+}
+
 func pluginQualities(res plugin.ResolvedStream) []Quality {
 	seen := map[string]bool{}
 	var out []Quality
@@ -1036,19 +1105,44 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 	mc := p.inst.MediaClient()
 	seekable := !res.IsLiveStream()
 	streamURL, err := openPluginCoreStream(ctx, scope, res.StreamURL, res.Headers, mc, seekable)
-	if err == nil || preferredProvider != "" || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil {
 		return res, streamURL, err
 	}
 
 	triedURL := strings.TrimSpace(res.StreamURL)
 	triedProvider := strings.TrimSpace(res.ProviderID)
 	triedLabel := strings.TrimSpace(res.Label)
-	maxAttempts := 3
+	triedDirect := isPluginDirectLine(triedProvider, res.Lines)
+
+	// Order fallback candidates so that if the initial failure was already a
+	// direct line (meaning official lines were skipped/exhausted in the plugin)
+	// or preferredProvider == "direct", we try the remaining direct lines first
+	// instead of burning attempts re-resolving dead official tickets.
+	var directCands, officialCands []plugin.LineOption
+	for _, ln := range res.Lines {
+		if ln.ResolveRequired {
+			officialCands = append(officialCands, ln)
+		} else {
+			directCands = append(directCands, ln)
+		}
+	}
+	var ordered []plugin.LineOption
+	if triedDirect || strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
+		ordered = append(ordered, directCands...)
+		if !strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
+			ordered = append(ordered, officialCands...)
+		}
+	} else {
+		ordered = append(ordered, officialCands...)
+		ordered = append(ordered, directCands...)
+	}
+
+	maxAttempts := 8
 	if !seekable {
 		maxAttempts = 5
 	}
 	attempts := 0
-	for _, ln := range res.Lines {
+	for _, ln := range ordered {
 		if ctx.Err() != nil || attempts >= maxAttempts {
 			break
 		}
@@ -1082,7 +1176,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			attempts++
 		}
 		candSeekable := seekable && !cand.IsLiveStream()
-		su, serr := openPluginCoreStream(ctx, scope, cand.URL, res.Headers, mc, candSeekable)
+		su, serr := openPluginCoreStreamWithTimeout(ctx, scope, cand.URL, res.Headers, mc, candSeekable, pluginCoreFallbackOpenTimeout)
 		if serr == nil {
 			res.StreamURL = cand.URL
 			if cand.URLKind != "" {
@@ -1209,7 +1303,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			IsVertical:        true,
 			AspectRatio:       9.0 / 16.0,
 			StreamURL:         streamURL,
-			StreamType:        pluginStreamType(res.URLKind, res.StreamURL),
+			StreamType:        resolvedPluginStreamType(res.URLKind, res.StreamURL, streamURL),
 			ResumePositionSec: resumePos,
 			Qualities:         pluginQualities(res),
 			Routes:            p.routeRefs(routeSpec.ID),
@@ -1309,12 +1403,16 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		IsVertical:          isVert,
 		AspectRatio:         aspectRatio,
 		StreamURL:           streamURL,
-		StreamType:          pluginStreamType(res.URLKind, res.StreamURL),
+		StreamType:          resolvedPluginStreamType(res.URLKind, res.StreamURL, streamURL),
 		ResumePositionSec:   resumePos,
 		Qualities:           pluginQualities(res),
 		Routes:              p.routeRefs(routeSpec.ID),
 		Episodes:            eps,
 		CurrentEpisodeIndex: idx,
+	}
+	if isLive {
+		sess.Description = adaptFirst(bundle.Detail.Description, card.Description)
+		sess.Subtitle = adaptFirst(card.Remarks, subtitle)
 	}
 	if realEpID != "" && p.supportsDanmaku() {
 		sess.Danmaku = DanmakuInfo{
@@ -1608,16 +1706,57 @@ func (p *pluginMode) Auth(ctx context.Context) AuthState {
 	}
 	m := p.manifest()
 	canImport := len(m.Capabilities) == 0 || m.HasCapability(plugin.CapCookieAuth)
+	canQR := m.HasCapability(plugin.CapQRLogin)
+	if _, ok := p.inst.(plugin.QRAuthenticator); !ok {
+		canQR = false
+	}
 	return AuthState{
 		SignedIn:  signedIn,
 		Account:   account,
-		CanQR:     false,
+		CanQR:     canQR,
 		CanImport: canImport,
 	}
 }
 
-func (p *pluginMode) QRStart(context.Context) (QRStart, error) {
-	return QRStart{}, ErrUnsupported(p.label() + "不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+func (p *pluginMode) QRStart(ctx context.Context) (QRStart, error) {
+	qa, ok := p.inst.(plugin.QRAuthenticator)
+	if !ok || !p.manifest().HasCapability(plugin.CapQRLogin) {
+		return QRStart{}, ErrUnsupported(p.label() + "不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+	}
+	s, err := qa.QRSessionStart(ctx)
+	if err != nil {
+		return QRStart{}, err
+	}
+	return QRStart{
+		SessionID:       s.SessionID,
+		QRURL:           s.QRURL,
+		ExpiresInSec:    s.ExpiresInSec,
+		PollIntervalSec: s.PollIntervalSec,
+		Hint:            adaptFirst(s.Hint, "打开"+p.label()+" App 扫码登录"),
+	}, nil
+}
+
+func (p *pluginMode) QRPoll(ctx context.Context, sessionID string) (QRPoll, error) {
+	qa, ok := p.inst.(plugin.QRAuthenticator)
+	if !ok || !p.manifest().HasCapability(plugin.CapQRLogin) {
+		return QRPoll{}, ErrUnsupported(p.label() + "不支持扫码登录")
+	}
+	r, err := qa.QRSessionPoll(ctx, sessionID)
+	if err != nil {
+		return QRPoll{}, err
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Status)) {
+	case QRConfirmed:
+		return QRPoll{Status: QRConfirmed, Account: r.Account, Message: r.Message}, nil
+	case QRScanned:
+		return QRPoll{Status: QRScanned, Message: adaptFirst(r.Message, "已扫码，请在手机上确认")}, nil
+	case QRExpired:
+		return QRPoll{Status: QRExpired, Message: adaptFirst(r.Message, "二维码已过期，请刷新")}, nil
+	case QRFailed:
+		return QRPoll{Status: QRFailed, Message: adaptFirst(r.Message, "扫码登录失败")}, nil
+	default:
+		return QRPoll{Status: QRWaiting, Message: adaptFirst(r.Message, "等待扫码…")}, nil
+	}
 }
 
 func (p *pluginMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error) {
@@ -1918,4 +2057,50 @@ func decodePluginBundle(raw []byte) (plugin.Bundle, error) {
 		ManifestJSON: manifestBytes,
 		Files:        files,
 	}, nil
+}
+
+// --- reader capability (manifest "reader") ---
+
+// chapterReader exposes the instance when it implements plugin.ChapterReader.
+func (p *pluginMode) chapterReader() (plugin.ChapterReader, error) {
+	r, ok := p.inst.(plugin.ChapterReader)
+	if !ok {
+		return nil, ErrUnsupported("该插件不支持章节阅读")
+	}
+	return r, nil
+}
+
+// Chapter reads one text chapter through the plugin's readChapter hook.
+func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error) {
+	r, err := p.chapterReader()
+	if err != nil {
+		return ReadChapter{}, err
+	}
+	cc, err := r.ReadChapter(ctx, bookID, itemID)
+	if err != nil {
+		return ReadChapter{}, err
+	}
+	// The clients here draw no pictures: a picture inside the text (U+FFFC,
+	// a rare character set as an image) would show as a box.
+	paras := make([]string, len(cc.Paragraphs))
+	for i, s := range cc.Paragraphs {
+		paras[i] = strings.ReplaceAll(s, "\uFFFC", "")
+	}
+	return ReadChapter{
+		BookID: cc.BookID, ItemID: cc.ItemID, Title: cc.Title,
+		Paragraphs: paras, Locked: cc.Locked, Notice: cc.Notice,
+		Index: cc.Index, Total: cc.Total, PrevID: cc.PrevID, NextID: cc.NextID,
+		Paragraph: cc.Paragraph,
+	}, nil
+}
+
+// SaveProgress uploads the reading position through the plugin hook.
+func (p *pluginMode) SaveProgress(ctx context.Context, rp ReadProgress) error {
+	r, err := p.chapterReader()
+	if err != nil {
+		return err
+	}
+	return r.SaveChapterProgress(ctx, plugin.ChapterProgress{
+		BookID: rp.BookID, ItemID: rp.ItemID, Paragraph: rp.Paragraph, Offset: rp.Offset,
+	})
 }

@@ -43,9 +43,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,8 +145,12 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
 @Composable
 private fun CoreProblem(title: String, detail: String, retry: () -> Unit, log: Boolean = false) {
     val focus = remember { FocusRequester() }
+    val isTv = LocalIsTv.current
     Column(
-        Modifier.fillMaxSize().padding(horizontal = if (LocalIsTv.current) 120.dp else 24.dp),
+        Modifier.fillMaxSize().padding(
+            horizontal = if (isTv) 120.dp else 24.dp,
+            vertical = if (isTv) TvDims.overscanV else 24.dp,
+        ),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -175,14 +182,20 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     val isTv = LocalIsTv.current
     val remote = vm.remote
     val base = baseOf(remote)
-    val sleepExpired = vm.sleepTimer.state.isExpired
+    val sleepExpired = vm.sleepTimer.isExpired
     val holder = rememberSaveableStateHolder()
     val railFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
 
     if (isTv) LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { railFocus.requestFocus() }
+        withFrameNanos { }
+        // On the Cinema Hub landing page, place initial D-pad focus directly on the Hero primary CTA
+        // so the left rail stays cleanly collapsed on cold start instead of covering the Hero.
+        val focusedHub = vm.page == Page.HUB && runCatching { contentFocus.requestFocus() }.getOrDefault(false)
+        if (!focusedHub) {
+            runCatching { railFocus.requestFocus() }
+        }
         vm.focusEffects.collect { effect ->
             // The target layer may be composing in this very frame.
             withFrameNanos { }
@@ -209,8 +222,20 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
     if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
-    if (base is RemoteState.LongPlayer) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { LongPlayerScreen(vm, base) }
-    if (base is RemoteState.ShortFeed) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { ShortFeedScreen(vm, base) }
+    if (base is RemoteState.LongPlayer) {
+        MyDouyinTvTheme(
+            accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
+            darkTheme = true,
+            onAccent = onAccentInkOf(vm.mode, darkTheme = true),
+        ) { LongPlayerScreen(vm, base) }
+    }
+    if (base is RemoteState.ShortFeed) {
+        MyDouyinTvTheme(
+            accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
+            darkTheme = true,
+            onAccent = onAccentInkOf(vm.mode, darkTheme = true),
+        ) { ShortFeedScreen(vm, base) }
+    }
     if (remote is RemoteState.Modal) {
         when (remote.kind) {
             ModalKind.PHONE_REMOTE -> PhoneRemoteModal(vm)
@@ -267,7 +292,12 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(start = TvDims.overscanH + TvDims.railCollapsed + TvDims.gap, end = TvDims.overscanH, top = TvDims.overscanV)
+                .padding(
+                    start = TvDims.overscanH + TvDims.railCollapsed + TvDims.gap,
+                    end = TvDims.overscanH,
+                    top = TvDims.overscanV,
+                    bottom = TvDims.overscanV,
+                )
                 .focusRequester(contentFocus)
                 .focusRestorer()
                 .onFocusChanged { if (it.hasFocus) vm.intent(UiIntent.FocusedContent) }
@@ -391,6 +421,7 @@ private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
                     verticalArrangement = Arrangement.spacedBy(MODE_PICKER_V_SPACING),
                 ) {
                     rows.forEach { row ->
+                        val rowHasSubPills = row.any { it.visibleModes(vm.hiddenModes, vm.modes).size > 1 }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(MODE_PICKER_H_SPACING),
                             verticalAlignment = Alignment.Top,
@@ -401,6 +432,7 @@ private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
                                     group = group,
                                     requester = requesters.getValue(group),
                                     subPillHeight = subPillHeight,
+                                    rowHasSubPills = rowHasSubPills,
                                     onPick = ::pick,
                                 )
                             }
@@ -430,6 +462,7 @@ private fun ModeGroupTile(
     group: ModeGroup,
     requester: FocusRequester,
     subPillHeight: Dp,
+    rowHasSubPills: Boolean,
     onPick: (Mode) -> Unit,
 ) {
     val hidden = vm.hiddenModes
@@ -440,8 +473,10 @@ private fun ModeGroupTile(
     val sibling = group.siblingOf(primary, hidden, vm.modes)
     val primaryInfo = vm.modeInfo(primary)
     val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
-    val accent = accentOf(primary, primaryInfo)
+    val isDark = TvColors.isDark
+    val accent = accentOf(primary, primaryInfo, darkTheme = isDark)
     val isActiveGroup = vm.mode in visibleModes
+    var tileFocused by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.width(MODE_PICKER_CARD_WIDTH),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -449,6 +484,7 @@ private fun ModeGroupTile(
         CompositionLocalProvider(LocalAccent provides accent) {
             TvSurface(
                 onClick = { onPick(primary) },
+                onFocus = { tileFocused = it },
                 modifier = Modifier
                     .size(width = MODE_PICKER_CARD_WIDTH, height = MODE_PICKER_CARD_HEIGHT)
                     .focusRequester(requester),
@@ -502,22 +538,30 @@ private fun ModeGroupTile(
                         Text(
                             text = if (isMulti) group.title else primaryInfo.label,
                             style = MaterialTheme.typography.titleSmall,
-                            color = TvColors.text,
+                            color = if (tileFocused) TvColors.focusText else TvColors.text,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (isMulti) "${primaryInfo.label} · ${primaryInfo.name}" else primaryInfo.name,
                             style = MaterialTheme.typography.labelSmall,
-                            color = TvColors.textDim,
+                            color = if (tileFocused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = modeStatusText(primaryInfo),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (primaryInfo.signedIn) TvColors.ok else TvColors.textFaint,
+                            color = when {
+                                tileFocused -> TvColors.focusText.copy(alpha = 0.72f)
+                                primaryInfo.signedIn -> TvColors.ok
+                                else -> TvColors.textFaint
+                            },
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -531,15 +575,17 @@ private fun ModeGroupTile(
             ) {
                 visibleModes.forEach { m ->
                     val subInfo = vm.modeInfo(m)
-                    val subAccent = accentOf(m, subInfo)
+                    val subAccent = accentOf(m, subInfo, darkTheme = isDark)
                     val selected = m == primary
+                    var subFocused by remember { mutableStateOf(false) }
                     CompositionLocalProvider(LocalAccent provides subAccent) {
                         TvSurface(
                             onClick = { onPick(m) },
+                            onFocus = { subFocused = it },
                             modifier = Modifier.weight(1f).height(subPillHeight),
                             shape = RoundedCornerShape(10.dp),
                             container = if (selected) subAccent.copy(alpha = 0.28f) else TvColors.surfaceHigh,
-                            focusedContainer = if (selected) subAccent.copy(alpha = 0.5f) else TvColors.focusFill,
+                            focusedContainer = TvColors.focusFill,
                         ) {
                             Box(
                                 Modifier.fillMaxSize().padding(horizontal = if (visibleModes.size > 2) 2.dp else 4.dp),
@@ -548,8 +594,13 @@ private fun ModeGroupTile(
                                 Text(
                                     text = subInfo.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) TvColors.text else TvColors.textDim,
+                                    color = when {
+                                        subFocused -> TvColors.focusText
+                                        selected -> TvColors.text
+                                        else -> TvColors.textDim
+                                    },
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,
                                 )
@@ -558,7 +609,7 @@ private fun ModeGroupTile(
                     }
                 }
             }
-        } else {
+        } else if (rowHasSubPills) {
             Spacer(Modifier.height(MODE_PICKER_SUB_PILL_GAP + subPillHeight))
         }
     }
@@ -601,7 +652,11 @@ internal fun OverlayFrame(
         } else {
             Box(backdrop.pointerInput(Unit) { detectTapGestures {} })
         }
-        Box(if (isTv) Modifier else Modifier.safeDrawingPadding().padding(touchPadding), contentAlignment = alignment) {
+        Box(
+            if (isTv) Modifier.padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)
+            else Modifier.safeDrawingPadding().padding(touchPadding),
+            contentAlignment = alignment,
+        ) {
             content()
         }
     }
@@ -616,7 +671,7 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
             Modifier.widthIn(max = 620.dp).fillMaxWidth().background(TvColors.surface, RoundedCornerShape(20.dp))
                 .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
-                .then(if (isTv) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .verticalScroll(rememberScrollState())
                 .padding(if (isTv) 28.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -648,12 +703,14 @@ private fun AccountModal(vm: AppViewModel) {
         // Several logins kept (#758): one tap switches, 移除 forgets one, 添加账号 signs another in.
         Text("点账号即可切换，切换后重新加载推荐与媒体库", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
         saved.forEach { a ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
                     listOf(a.name, a.handle).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     { if (!a.active) vm.switchAccount(mode, a) },
+                    modifier = Modifier.weight(1f),
                     selected = a.active,
                     leading = if (a.active) "✓" else null,
+                    marqueeOnFocus = true,
                 )
                 PillButton("移除", { vm.removeAccount(mode, a) })
             }
@@ -983,9 +1040,14 @@ private fun SmsInputField(
 
 @Composable
 private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.dp) {
+    val isTv = LocalIsTv.current
     AnimatedVisibility(
         toast != null,
-        modifier.padding(bottom = (if (LocalIsTv.current) 48.dp else 16.dp) + bottomExtra),
+        modifier.padding(
+            start = if (isTv) TvDims.overscanH else 16.dp,
+            end = if (isTv) TvDims.overscanH else 16.dp,
+            bottom = (if (isTv) 48.dp else 16.dp) + bottomExtra,
+        ),
         enter = fadeIn(),
         exit = fadeOut(),
     ) {
@@ -994,7 +1056,10 @@ private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.d
             t.message,
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
+                .widthIn(max = 680.dp)
                 .background(
                     when (t.level) {
                         ToastLevel.ERROR -> Color(0xF0B3261E)
@@ -1012,7 +1077,7 @@ private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.d
 fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail, autoFocus: Boolean = false, retry: () -> Unit) {
     if (error.code == NEED_SOURCE) {
         StatusMessage(
-            error.message.ifEmpty { "还没有添加片源" }, Modifier.fillMaxWidth().height(240.dp),
+            error.message.ifEmpty { "还没有添加片源" }, Modifier.fillMaxWidth().heightIn(min = 180.dp),
             "一键接入内置源",
             {
                 vm.addSource(
@@ -1031,7 +1096,7 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     }
     if (error.code == NEED_LOCAL_T3) {
         StatusMessage(
-            error.message + "\n" + LOCAL_T3_OFFER, Modifier.fillMaxWidth().height(240.dp),
+            error.message + "\n" + LOCAL_T3_OFFER, Modifier.fillMaxWidth().heightIn(min = 180.dp),
             "本机解析 T3", { vm.enableLocalT3(retry) }, autoFocus,
             secondLabel = "连接桌面伴侣", onSecond = { vm.showPage(Page.COMPANION) },
         )
@@ -1041,7 +1106,7 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     if ((vm.mode == Mode.DONGPIAN || msg.contains("dongpian", ignoreCase = true)) && msg.contains("403")) {
         StatusMessage(
             "懂片帝服务器拒绝当前地区或代理节点访问（HTTP 403）\n请切换代理节点或直连网络后重试",
-            Modifier.fillMaxWidth().height(260.dp),
+            Modifier.fillMaxWidth().heightIn(min = 200.dp),
             actionLabel = "重试",
             onAction = retry,
             focusAction = autoFocus,
@@ -1064,5 +1129,5 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
         dev.margbug.mydouyin.tv.core.ErrorAction.COMPANION -> "去配对桌面伴侣" to { vm.showPage(Page.COMPANION) }
         else -> "重试" to retry
     }
-    StatusMessage(error.message.ifEmpty { "加载失败" }, Modifier.fillMaxWidth().height(240.dp), label, action, autoFocus)
+    StatusMessage(error.message.ifEmpty { "加载失败" }, Modifier.fillMaxWidth().heightIn(min = 180.dp), label, action, autoFocus)
 }

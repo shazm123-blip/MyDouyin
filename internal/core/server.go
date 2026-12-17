@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/dy"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 )
@@ -79,8 +81,10 @@ func (c *Core) routes() http.Handler {
 	h("POST /api/v1/play/progress", c.progress)
 	mode("POST /api/v1/play/interact", c.interact)
 	mode("GET /api/v1/danmaku", c.danmaku)
+	mode("GET /api/v1/seek-preview", c.seekPreview)
 	mux.HandleFunc("GET /api/v1/subtitle", c.subtitle)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
+	mode("POST /api/v1/live/comment", c.liveComment)
 	h("GET /api/v1/downloads", c.listDownloads)
 	h("POST /api/v1/downloads", c.addDownload)
 	h("POST /api/v1/downloads/{jobId}/cancel", c.cancelDownloadJob)
@@ -97,6 +101,15 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
+	mode("GET /api/v1/fanqie/bookmarks", c.fqBookmarks)
+	mode("POST /api/v1/fanqie/bookmarks", c.fqBookmarks)
+	mode("DELETE /api/v1/fanqie/bookmarks", c.fqBookmarks)
+	// Legacy pre-plugin weread routes: forward to the generic chapter endpoints
+	// so older TV clients keep working once the weread plugin is installed.
+	mux.HandleFunc("GET /api/v1/weread/chapter", c.handle(c.legacyWeReadChapter))
+	mux.HandleFunc("POST /api/v1/weread/progress", c.handle(c.legacyWeReadProgress))
+	mux.HandleFunc("GET /api/v1/modes/{mode}/chapter", c.handle(c.modeChapter))
+	mux.HandleFunc("POST /api/v1/modes/{mode}/progress", c.handle(c.modeProgress))
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
@@ -112,6 +125,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/auth/{mode}/sms/verify", c.smsVerify)
 	mode("POST /api/v1/auth/{mode}/import", c.authImport)
 	mode("POST /api/v1/auth/{mode}/logout", c.logout)
+	mode("POST /api/v1/auth/{mode}/verified", c.verified)
 	mode("GET /api/v1/auth/{mode}/accounts", c.accounts)
 	mode("POST /api/v1/auth/{mode}/accounts/{id}/switch", c.switchAccount)
 	mode("DELETE /api/v1/auth/{mode}/accounts/{id}", c.removeAccount)
@@ -150,7 +164,13 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, err := fn(r)
 		if err != nil {
-			writeError(w, asError(err))
+			e := asError(err)
+			// A refused write or login is what a report needs (#864); polling GETs would bury it.
+			// The message is the core's own answer: never the request's body.
+			if r.Method != http.MethodGet {
+				log.Printf("core: %s %s -> %d %s: %s", r.Method, r.URL.Path, e.Status, e.Code, e.Message)
+			}
+			writeError(w, e)
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
@@ -221,10 +241,17 @@ func (c *Core) modeInfo(ctx context.Context, m Mode) ModeInfo {
 
 func (c *Core) listModes(r *http.Request) (any, error) {
 	all := c.allModes()
-	out := make([]ModeInfo, 0, len(all))
-	for _, m := range all {
-		out = append(out, c.modeInfo(r.Context(), m))
+	out := make([]ModeInfo, len(all))
+	var wg sync.WaitGroup
+	ctx := r.Context()
+	for i, m := range all {
+		wg.Add(1)
+		go func(idx int, mode Mode) {
+			defer wg.Done()
+			out[idx] = c.modeInfo(ctx, mode)
+		}(i, m)
 	}
+	wg.Wait()
 	return map[string]any{"modes": out}, nil
 }
 
@@ -277,6 +304,63 @@ func (c *Core) detail(r *http.Request) (any, error) {
 	return d, nil
 }
 
+// chapterServer is implemented by adapters serving long-form text chapters
+// (fanqie/weread built-ins and reader-capable plugins).
+type chapterServer interface {
+	Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error)
+	SaveProgress(ctx context.Context, p ReadProgress) error
+}
+
+// legacyWeReadChapter serves the pre-plugin /api/v1/weread/chapter route by
+// forwarding to the weread mode's generic chapter handler.
+func (c *Core) legacyWeReadChapter(r *http.Request) (any, error) {
+	r2 := r.Clone(r.Context())
+	*r2.URL = *r.URL
+	r2.SetPathValue("mode", "weread")
+	return c.modeChapter(r2)
+}
+
+func (c *Core) legacyWeReadProgress(r *http.Request) (any, error) {
+	r2 := r.Clone(r.Context())
+	*r2.URL = *r.URL
+	r2.SetPathValue("mode", "weread")
+	return c.modeProgress(r2)
+}
+
+// modeChapter serves GET /api/v1/modes/{mode}/chapter for any text mode.
+func (c *Core) modeChapter(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	cs, ok := a.(chapterServer)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持章节阅读")
+	}
+	q := r.URL.Query()
+	return cs.Chapter(r.Context(), q.Get("book"), q.Get("item"))
+}
+
+// modeProgress serves POST /api/v1/modes/{mode}/progress for text modes.
+func (c *Core) modeProgress(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	cs, ok := a.(chapterServer)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持章节阅读")
+	}
+	var p ReadProgress
+	if err := decodeBody(r, &p); err != nil {
+		return nil, err
+	}
+	if err := cs.SaveProgress(r.Context(), p); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
 // fillResume puts the hub's record of the item into a detail the site
 // gave no resume point for.
 func (c *Core) fillResume(m Mode, d *Detail) {
@@ -311,6 +395,9 @@ func (c *Core) comments(r *http.Request) (any, error) {
 			return replier.CommentReplies(r.Context(), q.Get("id"), replyID, q.Get("cursor"))
 		}
 		return nil, ErrUnsupported("当前模式不支持展开二级回复")
+	}
+	if f, ok := a.(*fanqieMode); ok {
+		return f.reviews(r.Context(), q.Get("id"), q.Get("item"), q.Get("paragraph"), q.Get("cursor"), adaptAtoi(q.Get("sort")))
 	}
 	return a.Comments(r.Context(), q.Get("id"), q.Get("cursor"))
 }
@@ -557,6 +644,19 @@ func (c *Core) play(r *http.Request) (any, error) {
 		scope.release()
 		return nil, r.Context().Err()
 	}
+	// Over the cap, ask again for the finest quality within it, before a byte
+	// of the stream is read (#875). Should that fail, the first answer plays.
+	if q := cappedQuality(s.Qualities, req.MaxHeight); q != "" && req.Quality == "" && !s.IsLive {
+		capped := req
+		capped.Quality = q
+		next := newScope(c.env)
+		if cs, err := a.Play(r.Context(), next, capped); err == nil && r.Context().Err() == nil {
+			scope.release()
+			scope, s = next, cs
+		} else {
+			next.release()
+		}
+	}
 	if s.IsLive {
 		scope.markLive()
 	}
@@ -704,6 +804,33 @@ func (c *Core) danmaku(r *http.Request) (any, error) {
 		items = []DanmakuItem{}
 	}
 	return map[string]any{"items": items}, nil
+}
+
+// seekPreview answers a PlaySession's SeekPreviewEndpoint; Count 0 when the
+// video has no frames.
+func (c *Core) seekPreview(r *http.Request) (any, error) {
+	q := r.URL.Query()
+	m, ok := c.parseMode(q.Get("source"))
+	if !ok {
+		return nil, errBadRequest("缺少 source")
+	}
+	a, err := c.modeLocked(m)
+	if err != nil {
+		return nil, err
+	}
+	sp, ok := a.(seekPreviewer)
+	if !ok {
+		return nil, ErrUnsupported("这个平台没有进度预览")
+	}
+	ep, _ := strconv.Atoi(q.Get("ep"))
+	p, err := sp.SeekPreview(r.Context(), q.Get("id"), ep)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		p = &SeekPreview{Sheets: []string{}}
+	}
+	return p, nil
 }
 
 func (c *Core) subtitle(w http.ResponseWriter, r *http.Request) {
@@ -899,18 +1026,28 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 }
 
 func (c *Core) authStatus(r *http.Request) (any, error) {
-	out := map[Mode]AuthState{}
-	for _, m := range c.allModes() {
-		if a := c.signInMode(m); a != nil {
-			out[m] = a.Auth(r.Context())
-		} else if m == ModeFanqie {
-			out[m] = AuthState{CanSMS: true, CanImport: true}
-		} else if m == ModeHongguo {
-			hasProfile := c.env.profileDir != ""
-			out[m] = AuthState{CanQR: hasProfile, CanSMS: hasProfile}
-		} else {
-			out[m] = AuthState{}
-		}
+	all := c.allModes()
+	states := make([]AuthState, len(all))
+	var wg sync.WaitGroup
+	ctx := r.Context()
+	for i, m := range all {
+		wg.Add(1)
+		go func(idx int, mode Mode) {
+			defer wg.Done()
+			if a := c.signInMode(mode); a != nil {
+				states[idx] = a.Auth(ctx)
+			} else if mode == ModeFanqie {
+				states[idx] = AuthState{CanSMS: true, CanImport: true}
+			} else if mode == ModeHongguo {
+				hasProfile := c.env.profileDir != ""
+				states[idx] = AuthState{CanQR: hasProfile, CanSMS: hasProfile}
+			}
+		}(i, m)
+	}
+	wg.Wait()
+	out := make(map[Mode]AuthState, len(all))
+	for i, m := range all {
+		out[m] = states[i]
 	}
 	return map[string]any{"modes": out}, nil
 }
@@ -1008,6 +1145,27 @@ func (c *Core) logout(r *http.Request) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
+// verifier is a mode whose reads can be held back for a verification the
+// app shows (Error.Verify); POST /auth/{mode}/verified says it passed.
+type verifier interface {
+	Verified(ctx context.Context) error
+}
+
+func (c *Core) verified(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	v, ok := a.(verifier)
+	if !ok {
+		return nil, ErrUnsupported("该平台没有可在本机完成的验证")
+	}
+	if err := v.Verified(r.Context()); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
 func (c *Core) emitAuth(ctx context.Context, m Mode, a adapter) {
 	st := a.Auth(ctx)
 	c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": st.SignedIn, "account": st.Account})
@@ -1062,14 +1220,36 @@ func (c *Core) changeAccount(r *http.Request, change func(accountSwitcher, conte
 	return accountsResponse{Accounts: as.Accounts(r.Context())}, nil
 }
 
-func (c *Core) getSettings(*http.Request) (any, error) { return c.env.settings.Get(), nil }
+func dyPicksFilter(tabs []dy.Tab) FilterGroup {
+	opts := make([]FilterOption, 0, len(tabs))
+	for _, t := range tabs {
+		v := ""
+		if t.ID != 0 {
+			v = strconv.Itoa(t.ID)
+		}
+		opts = append(opts, FilterOption{Value: v, Label: t.Name})
+	}
+	return FilterGroup{Key: "tab", Label: "分类", Options: opts}
+}
+
+// The category catalog includes hidden tabs so the client can show them again.
+// Keep it out of Settings so a PUT cannot replace or persist the catalog.
+type settingsResponse struct {
+	Settings
+	DouyinPickTabs []FilterOption `json:"douyinPickTabs"`
+}
+
+func (c *Core) getSettings(*http.Request) (any, error) {
+	return settingsResponse{c.env.settings.Get(), dyPicksFilter(dy.Tabs).Options}, nil
+}
 
 func (c *Core) putSettings(r *http.Request) (any, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
-	return c.applySettings(raw)
+	s, err := c.applySettings(raw)
+	return settingsResponse{s, dyPicksFilter(dy.Tabs).Options}, err
 }
 
 // applySettings patches the settings and hands a changed proxy to the
@@ -1100,16 +1280,21 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 			}
 		}
 	}
+	type tvboxSettingsTarget interface {
+		applyLocalT3()
+		applyProxySettings(Settings) error
+		Trim()
+	}
 	if old.TVBoxLocalT3 != cur.TVBoxLocalT3 {
 		if l := c.lazyModeOf(ModeTVBox); l != nil {
-			if tv, ok := l.loaded().(*tvboxMode); ok {
+			if tv, ok := l.loaded().(tvboxSettingsTarget); ok {
 				tv.applyLocalT3()
 			}
 		}
 	}
 	if old.ProxyURL != cur.ProxyURL || old.TVBoxUseProxy != cur.TVBoxUseProxy {
 		if l := c.lazyModeOf(ModeTVBox); l != nil {
-			if tv, ok := l.loaded().(*tvboxMode); ok {
+			if tv, ok := l.loaded().(tvboxSettingsTarget); ok {
 				_ = tv.applyProxySettings(cur)
 				if old.TVBoxUseProxy != cur.TVBoxUseProxy {
 					tv.Trim()

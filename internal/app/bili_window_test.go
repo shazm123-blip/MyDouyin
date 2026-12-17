@@ -425,15 +425,20 @@ func TestBiliMultiWindowSideBySideOpenCloseAndIsolation(t *testing.T) {
 	start := fp1.Position()
 	w1T.KeyDown(ui.KeyRight)
 	w1T.Advance(time.Second)
+	if w1.player.paused || !fp1.Playing() || w1.rate() != 2 || w2.rate() != 1 {
+		t.Fatalf("paused hold: playing=%v rates=%g/%g", fp1.Playing(), w1.rate(), w2.rate())
+	}
 	w1T.KeyUp(ui.KeyRight)
 	w1T.Frame()
-	if !w1.player.paused || fp1.Position() != start+5*time.Second || len(fp2.seekLog()) != 0 {
+	if w1.player.paused || w1.rate() != 1 || fp1.Position() != start || len(fp2.seekLog()) != 0 {
 		t.Fatalf("paused hold in w1: w1 seeks=%v w2 seeks=%v", fp1.seekLog(), fp2.seekLog())
 	}
 	w1T.Key(0, ui.KeySpace)
 	w1T.Frame()
-	if w1.player.paused {
-		t.Fatal("second Space in w1 did not resume w1")
+	w1T.Key(0, ui.KeyRight)
+	w1T.Frame()
+	if w1.player.paused || !fp1.Playing() || fp1.Position() != start+5*time.Second {
+		t.Fatal("paused tap in w1 did not seek and resume")
 	}
 
 	w1T.Key(0, ui.KeyM)
@@ -744,6 +749,56 @@ func TestBiliMultiWindowPGCEpisodesPartsAndRelatedInsideChildWindow(t *testing.T
 	if len(a.bili.windows) != 1 || a.bili.windows[0] != wVid || wVid.closed {
 		t.Fatalf("Cmd+W on wPGC disrupted wVid: len=%d wVid.closed=%v", len(a.bili.windows), wVid.closed)
 	}
+}
+
+func TestBiliMultiWindowReturnFocus(t *testing.T) {
+	a, _, _ := newBiliTestApp(t, &stubBiliService{})
+	a.setBiliWindowMode(biliWindowModeMulti)
+	var focused []*biliWindow
+	orig := focusBiliOSWindow
+	focusBiliOSWindow = func(bw *biliWindow) { focused = append(focused, bw) }
+	t.Cleanup(func() { focusBiliOSWindow = orig })
+	check := func(step string, want *biliWindow) {
+		t.Helper()
+		if want == nil && len(focused) != 0 || want != nil && (len(focused) != 1 || focused[0] != want) {
+			t.Fatalf("%s: focus requests %v, want %p", step, focused, want)
+		}
+		focused = nil
+	}
+	a.switchMode(modeBili)
+	check("no windows", nil)
+	first, second, third := a.biliNewWindow(), a.biliNewWindow(), a.biliNewWindow()
+	for _, bw := range []*biliWindow{third, first, second} {
+		bw.player = &biliPlayer{owner: bw}
+		bw.recordFocus()
+	}
+	a.switchMode(modeBili)
+	check("already browsing", nil)
+	a.switchMode(modeDouyin)
+	check("leaving Bili", nil)
+	a.switchMode(modeBili)
+	check("most recent", second)
+	second.close()
+	a.switchMode(modeDouyin)
+	a.switchMode(modeBili)
+	check("previous after close", first)
+	a.settingsSave.biliFocusMainOnReturn = true
+	a.switchMode(modeDouyin)
+	a.switchMode(modeBili)
+	check("disabled", nil)
+	a.settingsSave.biliFocusMainOnReturn = false
+	a.setBiliWindowMode(biliWindowModeSingle)
+	a.switchMode(modeDouyin)
+	a.switchMode(modeBili)
+	check("single window", nil)
+	a.setBiliWindowMode(biliWindowModeMulti)
+	a.switchMode(modeDouyin)
+	// Exercise the browse callback without requiring a native event loop.
+	biliSwitchToBili(a)
+	if a.mode != modeBili {
+		t.Fatal("browse did not return to Bili")
+	}
+	check("browse from child", nil)
 }
 
 func TestBiliMultiWindowModeSwitchSurvivalAndAppQuitCleanup(t *testing.T) {

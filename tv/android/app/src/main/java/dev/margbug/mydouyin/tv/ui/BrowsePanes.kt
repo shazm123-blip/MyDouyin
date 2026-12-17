@@ -34,13 +34,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -113,6 +117,7 @@ internal fun ModeSearchBar(
         .filterNot { vm.mode == Mode.TVBOX && it.kind == ChannelKind.LIVE }
     val channelRowState = rememberLazyListState()
     val selectedIndex = allChannels.indexOfFirst { it.id == tab.id }
+    val activeChannelFocus = remember(vm.mode, tab.id) { FocusRequester() }
     LaunchedEffect(vm.mode, selectedIndex) {
         if (selectedIndex >= 0) {
             runCatching { channelRowState.animateScrollToItem(selectedIndex) }
@@ -131,21 +136,24 @@ internal fun ModeSearchBar(
             fontWeight = FontWeight.SemiBold,
             color = TvColors.text,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
         if (allChannels.isNotEmpty()) {
             Box(Modifier.width(1.dp).height(20.dp).background(TvColors.border))
             LazyRow(
                 state = channelRowState,
-                modifier = Modifier.weight(1f).focusRestorer(),
+                modifier = Modifier.weight(1f).focusRestorer(activeChannelFocus),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
+                contentPadding = PaddingValues(vertical = 6.dp, horizontal = 8.dp),
             ) {
                 itemsIndexed(allChannels, key = { i, t -> "${t.id}:$i" }) { _, ch ->
+                    val isCurrent = ch.id == tab.id
                     PillButton(
                         text = ch.title,
                         onClick = { vm.selectChannel(ch) },
-                        selected = ch.id == tab.id,
+                        modifier = if (isCurrent) Modifier.focusRequester(activeChannelFocus) else Modifier,
+                        selected = isCurrent,
                         onFocus = { if (it) vm.onNonCardContentFocused() },
                     )
                 }
@@ -159,7 +167,7 @@ internal fun ModeSearchBar(
             PillButton(
                 text = modeSearchButtonLabel(info),
                 onClick = { vm.openModeSearch() },
-                leading = "⌕",
+                leadingIcon = TvIcons.Search,
                 onFocus = { if (it) vm.onNonCardContentFocused() },
             )
         }
@@ -217,9 +225,12 @@ fun HeroBackdrop(vm: AppViewModel) {
                 Modifier.fillMaxWidth(0.68f).fillMaxHeight(0.62f).align(Alignment.TopEnd),
                 alpha = if (TvColors.isDark) 0.55f else 0.28f,
                 alignment = Alignment.TopCenter,
+                maxDecodeWidthPx = 1280,
+                maxDecodeHeightPx = 720,
             )
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.25f to ground, 0.6f to ground.copy(alpha = 0.6f), 1f to Color.Transparent)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.62f to ground)))
+            // Keep horizontal scrim 100% opaque past the backdrop's left edge (x = 0.32) to prevent a visible seam.
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.0f to ground, 0.36f to ground, 0.72f to ground.copy(alpha = 0.45f), 1.0f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.0f to ground.copy(alpha = 0.14f), 0.30f to Color.Transparent, 0.62f to ground)))
         }
     }
 }
@@ -229,13 +240,12 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
     Column(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) 112.dp else 136.dp)
-            .padding(top = 2.dp, bottom = 8.dp, end = 240.dp)
-            .clipToBounds(),
+            .heightIn(min = if (compact) 96.dp else 120.dp)
+            .padding(top = 4.dp, bottom = 8.dp, end = 240.dp),
         verticalArrangement = Arrangement.Bottom,
     ) {
         if (card == null) return@Column
-        Text(card.title, style = MaterialTheme.typography.headlineMedium, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(card.title, style = MaterialTheme.typography.headlineMedium, color = TvColors.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         val meta = listOf(card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" }, card.badge, card.author, card.subtitle)
             .filter { !it.isNullOrEmpty() }.joinToString("  ·  ")
         if (meta.isNotEmpty()) {
@@ -244,6 +254,7 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = TvColors.textDim,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp),
             )
@@ -255,6 +266,8 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
                 style = MaterialTheme.typography.labelMedium,
                 color = TvColors.text,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -268,9 +281,10 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
     val isTv = LocalIsTv.current
     val horizontal = !vm.modeInfo().isVertical
     val continueRow = vm.history.valueOrNull?.filter { it.source == vm.mode && it.progressSec > 0 }.orEmpty()
+    val showContinue = horizontal && continueRow.isNotEmpty()
     val shelves = buildList {
-        if (horizontal && continueRow.isNotEmpty()) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
-        addAll(page.shelves.filter { it.items.isNotEmpty() })
+        if (showContinue) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
+        addAll(page.shelves.filter { it.items.isNotEmpty() && !(showContinue && it.id == "history" && it.title == "继续观看") })
         if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
     }
     if (shelves.isEmpty()) {
@@ -309,7 +323,7 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
             LazyRow(
                 Modifier.focusRestorer(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
+                contentPadding = PaddingValues(vertical = 10.dp, horizontal = 10.dp),
             ) {
                 itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
                     val focusKey = "$key/${shelf.id}/${card.id}/$i"
@@ -385,11 +399,19 @@ internal fun GridFilters(
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
-    Column(Modifier.padding(bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.padding(top = 4.dp, bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         @Composable
         fun FilterRow(group: FilterGroup, showToggle: Boolean = false) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(group.label, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim, modifier = Modifier.width(56.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    group.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.textDim,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(56.dp),
+                )
                 if (showToggle) {
                     val count = activeExtraFilterCount(groups, filter)
                     val label = when {
@@ -399,7 +421,11 @@ internal fun GridFilters(
                     }
                     PillButton(label, toggleFilters, selected = filtersExpanded || count > 0)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp)) {
+                LazyRow(
+                    modifier = Modifier.weight(1f).focusRestorer(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp, horizontal = 8.dp),
+                ) {
                     itemsIndexed(group.options, key = { i, opt -> "${opt.value}:$i" }) { _, opt ->
                         val selected = (filter[group.key] ?: group.options.first().value) == opt.value
                         PillButton(opt.label, { onSelect(group.key, opt.value) }, selected = selected)
@@ -454,7 +480,7 @@ private fun GridFeed(
             return@Column
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val inset = 6.dp
+            val inset = if (youtubeList) 14.dp else 10.dp
             val list = hongguo && vm.hongguoList
             val spacing = if (isTv) 20.dp else 12.dp
             val columns = feedGridColumns(mode, maxWidth, inset, aspect, isTv, vm.hongguoList, vm.youtubeList, spacing)

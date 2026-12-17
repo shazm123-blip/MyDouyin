@@ -879,6 +879,34 @@ func TestSettingsDecoupledHongguoMyTVAndCoexistingShortAccounts(t *testing.T) {
 	}
 }
 
+func TestSettingsTrayHints(t *testing.T) {
+	defer setUILang("")
+	for _, lang := range []string{"", langEnglish} {
+		setUILang(lang)
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}, c: &dy.Client{}})
+		a.openSettings(settingsLook)
+		a.settingsQuery = "托盘"
+		tt := newTester(a)
+		tt.Frame()
+		for _, note := range []string{
+			"关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出",
+			"最小化时可按设置暂停或打开小窗。缩到托盘后，任务栏图标会隐藏，第三方 Dock 也可能不再显示窗口",
+			"适合听音乐。关闭或最小化到托盘后继续在后台播放，不会自动暂停或打开小窗",
+		} {
+			want := note
+			if lang == langEnglish {
+				want = enText[note]
+				if want == "" || hasHan(want) {
+					t.Fatalf("missing English translation for %q", note)
+				}
+			}
+			if !tt.HasText(want) {
+				t.Errorf("language %q missing tray hint %q in %q", lang, want, tt.Texts())
+			}
+		}
+	}
+}
+
 // Typing into the sidebar global search box finds matching rows across all
 // modes and global pages with source breadcrumbs, and clicking a nav tab clears search.
 func TestSettingsGlobalSearch(t *testing.T) {
@@ -1193,5 +1221,30 @@ func TestSettingsLoadFailureDoesNotClobberExistingFile(t *testing.T) {
 	b.loadSettings(file)
 	if !b.autoNext || b.orbit.theme != "dark" || b.volume != 0.66 {
 		t.Fatalf("unreadable primary did not recover from backup: autoNext=%v theme=%q volume=%v", b.autoNext, b.orbit.theme, b.volume)
+	}
+}
+
+func TestSaveSettingsTimerDoesNotRecreateRemovedDir(t *testing.T) {
+	origDelay := settingsSaveDelay
+	settingsSaveDelay = 20 * time.Millisecond
+	t.Cleanup(func() { settingsSaveDelay = origDelay })
+
+	parent := t.TempDir()
+	root := filepath.Join(parent, "case")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "Douyin", "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, settingsFile: file})
+	a.autoNext = true
+	a.saveSettings()
+
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("debounced save recreated removed directory %s (stat err=%v)", root, err)
 	}
 }

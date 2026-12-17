@@ -1,3 +1,5 @@
+//go:build !applecore && !tvcore
+
 package core
 
 import (
@@ -14,6 +16,8 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/tiktok"
 )
+
+type webCookie = dy.Cookie
 
 // Each platform's page, where a script gets the site's signing.
 var webHome = map[string]string{
@@ -97,6 +101,21 @@ func (w *brokerWeb) run(ctx context.Context, op, js string) (WebResult, error) {
 		}
 	}
 	return r, err
+}
+
+// dyPageHere tells whether a Douyin page read runs in this device's own
+// WebView, as brokerWeb.run picks it: a login made here, or no desktop
+// paired at all. Only then can a verification passed here help.
+func (e *env) dyPageHere() bool {
+	if e.bridge == nil || !e.bridge.Connected() {
+		return false
+	}
+	if slices.ContainsFunc(e.seedCookies("douyin", webHome["douyin"]), func(c dy.Cookie) bool {
+		return c.Name == "sessionid" && c.LocalWeb
+	}) {
+		return true
+	}
+	return e.companion() == nil && (e.paired == nil || !e.paired())
 }
 
 // Read the current profile for each local call: an import or account switch

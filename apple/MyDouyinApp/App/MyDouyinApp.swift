@@ -72,6 +72,16 @@ struct MyDouyinAppleApp: App {
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command])
 
+                Button("上一集") {
+                    Task { await store.stepVideoEpisode(delta: -1) }
+                }
+                .keyboardShortcut("[", modifiers: [.command])
+
+                Button("下一集") {
+                    Task { await store.stepVideoEpisode(delta: 1) }
+                }
+                .keyboardShortcut("]", modifiers: [.command])
+
                 Divider()
 
                 Button(store.preferences.danmaku.enabled ? "关闭弹幕" : "开启弹幕") {
@@ -79,9 +89,8 @@ struct MyDouyinAppleApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [.command])
 
-                Button("切换红果纯黑居中") {
-                    store.preferences.hongguoLandscapeLayout =
-                        store.preferences.hongguoLandscapeLayout == .centeredPureBlack ? .splitPane : .centeredPureBlack
+                Button("切换选集与分季侧栏") {
+                    store.togglePlayerSidePane()
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
             }
@@ -123,7 +132,10 @@ struct MyDouyinAppleApp: App {
             }
             .environment(store)
         } label: {
-            Image(systemName: (store.audioEngine.isPlaying || store.ttsEngine.isSpeaking) ? "waveform" : "headphones")
+            Label(
+                "MyDouyin 听书播控",
+                systemImage: (store.audioEngine.isPlaying || store.ttsEngine.isSpeaking) ? "waveform" : "headphones"
+            )
         }
         .menuBarExtraStyle(.window)
         #else
@@ -146,6 +158,50 @@ struct MyDouyinAppleApp: App {
                 .onContinueUserActivity(HandoffPayload.Kind.listen.rawValue) { act in
                     Task { await store.handleHandoff(act) }
                 }
+        }
+        .commands {
+            CommandMenu("播放") {
+                Button("播放 / 暂停") {
+                    if store.activeVideoSession != nil {
+                        store.videoEngine.togglePlayPause()
+                    } else if store.audioEngine.hasActiveSession {
+                        store.audioEngine.togglePlayPause()
+                    }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+
+                Button("快退 \(store.preferences.seekStepSeconds) 秒") {
+                    store.videoEngine.skip(by: -Double(store.preferences.seekStepSeconds))
+                }
+                .keyboardShortcut(.leftArrow, modifiers: [.command])
+
+                Button("快进 \(store.preferences.seekStepSeconds) 秒") {
+                    store.videoEngine.skip(by: Double(store.preferences.seekStepSeconds))
+                }
+                .keyboardShortcut(.rightArrow, modifiers: [.command])
+
+                Button("上一集") {
+                    Task { await store.stepVideoEpisode(delta: -1) }
+                }
+                .keyboardShortcut("[", modifiers: [.command])
+
+                Button("下一集") {
+                    Task { await store.stepVideoEpisode(delta: 1) }
+                }
+                .keyboardShortcut("]", modifiers: [.command])
+
+                Divider()
+
+                Button(store.preferences.danmaku.enabled ? "关闭弹幕" : "开启弹幕") {
+                    store.preferences.danmaku.enabled.toggle()
+                }
+                .keyboardShortcut("d", modifiers: [.command])
+
+                Button("切换选集与分季侧栏") {
+                    store.togglePlayerSidePane()
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             handleScenePhase(phase)

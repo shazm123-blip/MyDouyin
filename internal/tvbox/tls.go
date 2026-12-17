@@ -16,8 +16,23 @@ import (
 // expired on 2026-11-16), which TVBox on Android plays as it does not check
 // certificates at all. The chain and the host name dialled still have to
 // be right, so a forged certificate fails. roots nil means the system's.
+func tvboxCipherSuites() []uint16 {
+	base := tls.CipherSuites()
+	out := make([]uint16, 0, len(base)+2)
+	for _, cs := range base {
+		out = append(out, cs.ID)
+	}
+	// Legacy Chinese CDN edges often negotiate TLS 1.2 RSA-GCM suites disabled by default in Go 1.22+.
+	out = append(out,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+	return out
+}
+
 func tolerantDialTLS(roots *x509.CertPool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	suites := tvboxCipherSuites()
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -30,6 +45,7 @@ func tolerantDialTLS(roots *x509.CertPool) func(ctx context.Context, network, ad
 		conn := tls.Client(raw, &tls.Config{
 			ServerName:         host,
 			NextProtos:         []string{"h2", "http/1.1"},
+			CipherSuites:       suites,
 			InsecureSkipVerify: true, // VerifyConnection below does the checking
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				return verifyAllowingExpiry(cs.PeerCertificates, host, roots)

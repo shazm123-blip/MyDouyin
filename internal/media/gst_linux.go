@@ -1,4 +1,4 @@
-//go:build linux && !android
+//go:build !coreheadless && linux && !android && !mydouyin_web
 
 // Linux decodes and renders video natively via GStreamer through mygo/ui/video
 // paired with the in-memory loopback HTTP/HLS header proxy (proxy.go).

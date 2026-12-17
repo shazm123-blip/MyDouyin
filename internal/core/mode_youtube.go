@@ -54,7 +54,7 @@ type ytMode struct {
 }
 
 func newYTMode(e *env) (adapter, error) {
-	av1 := media.SupportsAV1Hardware()
+	av1 := media.SupportsAV1Hardware() || (e.applePlayback && e.appleAV1)
 	cfg := yt.Config{
 		ProfileDir: e.profileDir, // where a companion's youtube-session.json lands
 		ProxyURL:   strings.TrimSpace(e.settings.Get().ProxyURL),
@@ -590,9 +590,9 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		return PlaySession{}, ErrUnsupported("没拿到 YouTube 的播放流（可能是受 DRM 保护或受限的视频）")
 	}
 	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
-	vf, af := yt.PickFormatsWithAudio(ws.Formats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && wantH > 1080)
+	vf, af := yt.PickFormatsWithAudio(ws.Formats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && (wantH > 1080 || m.e.applePlayback))
 	if vf == nil {
-		return PlaySession{}, ErrUnsupported("这个视频没有电视能硬解的画质")
+		return PlaySession{}, ErrUnsupported("这个视频没有当前设备支持的画质")
 	}
 	solved, po, err := m.sign.prepare(ctx, ws)
 	if err != nil {
@@ -693,7 +693,35 @@ func (m *ytMode) playDirectSession(
 		}
 	}
 	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
-	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && wantH > 1080)
+	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && (wantH > 1080 || m.e.applePlayback))
+	var choices []Quality
+	if m.e.applePlayback && !isLive {
+		vf, choices = appleDirectVideo(directFormats, wantH, m.allowAV1, af != nil)
+		if vf != nil && isWebMVideo(*vf) && af != nil {
+			opts.RangeChunk = 2 << 20
+			opts.MediaDuration = time.Duration(d.DurationSec) * time.Second
+			video, err := scope.Stream(ctx, vf.URL, opts, true)
+			if err != nil {
+				return PlaySession{}, m.err(err)
+			}
+			opts.RangeChunk = 256 << 10
+			audio, err := scope.Stream(ctx, af.URL, opts, true)
+			if err != nil {
+				return PlaySession{}, m.err(err)
+			}
+			s.StreamURL, s.AudioURL, s.StreamType, s.VideoCodec = video, audio, "webm-vp9", vf.Codecs
+			s.AspectRatio = float64(vf.Width) / float64(vf.Height)
+			s.IsVertical = vf.Height > vf.Width
+			s.Qualities = choices
+			s.AudioTracks = ytAudioTracks(directFormats, af)
+			subs := meta.Subtitles
+			if len(subs) == 0 {
+				subs = dws.Subtitles
+			}
+			s.Subtitles = m.subtitles(scope, subs)
+			return s, nil
+		}
+	}
 	var dashErr error
 	if vf != nil {
 		dashOpts := opts
@@ -711,6 +739,9 @@ func (m *ytMode) playDirectSession(
 			}
 			for _, h := range yt.AvailableHeights(directFormats, m.allowAV1) {
 				s.Qualities = append(s.Qualities, Quality{ID: strconv.Itoa(h), Label: yt.QualityLabel(h, 0), Active: h == vf.Res()})
+			}
+			if len(choices) > 0 {
+				s.Qualities = choices
 			}
 			s.AudioTracks = ytAudioTracks(directFormats, af)
 		} else {
@@ -1110,5 +1141,82 @@ func (m *ytMode) SetProxy(raw string) error { return m.svc.SetProxy(strings.Trim
 func (m *ytMode) Trim() {
 	m.mu.Lock()
 	clear(m.comments)
+	clear(m.replies)
+	clear(m.devCodes)
 	m.mu.Unlock()
+	if m.sign != nil {
+		m.sign.local.trim()
+	}
+}
+
+// WebM has a cue index, not an MP4 sidx. Never feed it to the DASH remuxer.
+func isWebMVideo(f yt.Format) bool {
+	return f.IsVideo && f.Itag > 0 && f.Width > 0 && f.Height > 0 && strings.HasPrefix(f.MimeType, "video/webm") &&
+		(strings.HasPrefix(f.Codecs, "vp09") || strings.HasPrefix(f.Codecs, "vp9"))
+}
+
+// Select the best rendition at each real resolution. Favor native playback
+// when possible and profile 0 over HDR VP9 on older devices.
+func appleDirectVideo(formats []yt.Format, want int, av1, audio bool) (*yt.Format, []Quality) {
+	byHeight := map[int]yt.Format{}
+	scores := map[int]int{}
+	var heights []int
+	for _, f := range formats {
+		h := f.Res()
+		if h <= 0 || f.URL == "" || !f.IsVideo || f.Itag <= 0 {
+			continue
+		}
+		rank := 0
+		switch {
+		case strings.HasPrefix(f.Codecs, "avc1"), strings.HasPrefix(f.Codecs, "avc3"):
+			rank = 5
+		case av1 && strings.HasPrefix(f.Codecs, "av01") && strings.HasPrefix(f.MimeType, "video/mp4"):
+			rank = 4
+		case audio && isWebMVideo(f):
+			rank = 3
+			if f.IsHDR || strings.HasPrefix(f.Codecs, "vp09.02") {
+				rank = 2
+			}
+		default:
+			continue
+		}
+		old, ok := byHeight[h]
+		if !ok {
+			heights = append(heights, h)
+		}
+		if !ok || rank > scores[h] || (rank == scores[h] && (f.FPS > old.FPS || f.FPS == old.FPS && f.Bitrate > old.Bitrate)) {
+			byHeight[h], scores[h] = f, rank
+		}
+	}
+	if len(heights) == 0 {
+		return nil, nil
+	}
+	slices.Sort(heights)
+	slices.Reverse(heights)
+	selected := heights[len(heights)-1]
+	for _, h := range heights {
+		if want <= 0 || h <= want {
+			selected = h
+			break
+		}
+	}
+	var choices []Quality
+	for _, h := range heights {
+		f := byHeight[h]
+		label := strconv.Itoa(h) + "p"
+		if h == 2160 {
+			label += " · 4K"
+		} else if h == 4320 {
+			label += " · 8K"
+		}
+		if f.FPS > 30 {
+			label += fmt.Sprintf(" · %d fps", f.FPS)
+		}
+		if f.IsHDR {
+			label += " · HDR"
+		}
+		choices = append(choices, Quality{ID: strconv.Itoa(h), Label: label, Active: h == selected})
+	}
+	result := byHeight[selected]
+	return &result, choices
 }

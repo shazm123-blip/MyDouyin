@@ -27,7 +27,11 @@ func (c *Client) playbackIDs(id, ct string) []string {
 	ids := []string{id}
 	for len(ids) < playbackBatchSize {
 		id = c.nextEpisode[id]
-		if id == "" || strconv.Itoa(c.contentTypes[id]) != ct {
+		if id == "" {
+			break
+		}
+		epCT := c.contentTypes[id]
+		if epCT != 0 && strconv.Itoa(epCT) != ct {
 			break
 		}
 		ids = append(ids, id)

@@ -48,8 +48,15 @@ func watchMainThread(ctx context.Context, post func(func()), file string, after 
 		}
 		written = true
 		still = still.Round(100 * time.Millisecond)
-		buf := make([]byte, 16<<20)
-		buf = buf[:runtime.Stack(buf, true)]
+		var buf []byte
+		for size := 256 << 10; ; size *= 2 {
+			buf = make([]byte, size)
+			n := runtime.Stack(buf, true)
+			if n < len(buf) || size >= 16<<20 {
+				buf = buf[:n]
+				break
+			}
+		}
 		head := fmt.Sprintf("%s: the main thread has not answered for %v\n\n", time.Now().Format(time.RFC3339), still)
 		if err := os.WriteFile(file, append([]byte(head), buf...), 0o644); err != nil {
 			log.Printf("douyin: main thread stalled %v: %v", still, err)

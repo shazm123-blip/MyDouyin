@@ -18,6 +18,7 @@ type Music struct {
 	start, end time.Duration // the part looped; end 0 for to the end
 	loop       bool
 	stop       chan struct{}
+	wake       chan struct{}
 	done       chan struct{}
 	closeOnce  sync.Once
 
@@ -66,7 +67,7 @@ func openMusic(ctx context.Context, url string, opts StreamOptions, start, end t
 	} else if end <= start {
 		end = 0
 	}
-	m := &Music{l: l, start: max(0, start), end: end, loop: loop, stop: make(chan struct{}), done: make(chan struct{})}
+	m := &Music{l: l, start: max(0, start), end: end, loop: loop, stop: make(chan struct{}), wake: make(chan struct{}, 1), done: make(chan struct{})}
 	wait, cancel := context.WithTimeout(ctx, musicReadyWait)
 	defer cancel()
 	if err := l.waitAudio(wait); err != nil {
@@ -77,6 +78,9 @@ func openMusic(ctx context.Context, url string, opts StreamOptions, start, end t
 		// Pause after AVPlayerItem reaches ReadyToPlay (it stayed muted during load).
 		l.Pause()
 	}
+	// openAsset muted the load; paused now, the music sounds once played, as
+	// on Linux and Windows.
+	l.SetMuted(false)
 	if loop {
 		if dur := l.Duration(); dur > 0 {
 			if m.start >= dur {
@@ -128,6 +132,13 @@ func (l *Live) audioReady() (bool, error) {
 	return false, nil
 }
 
+func (m *Music) signalWake() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
 // run services the player as Next does a video's, which nothing calls for
 // sound alone: seeks finishing, stalls, the tap, and the loop.
 func (m *Music) run() {
@@ -135,13 +146,27 @@ func (m *Music) run() {
 	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
 	for {
+		m.mu.Lock()
+		ended := m.ended
+		m.mu.Unlock()
+		if ended || (!m.Playing() && !m.l.Seeking()) {
+			t.Stop()
+			select {
+			case <-m.stop:
+				return
+			case <-m.wake:
+				t.Reset(100 * time.Millisecond)
+			}
+			continue
+		}
 		select {
 		case <-m.stop:
 			return
+		case <-m.wake:
 		case <-t.C:
 		}
 		m.mu.Lock()
-		ended := m.ended
+		ended = m.ended
 		m.mu.Unlock()
 		if ended {
 			continue
@@ -174,7 +199,10 @@ func (m *Music) run() {
 	}
 }
 
-func (m *Music) Play()                   { m.l.Play() }
+func (m *Music) Play() {
+	m.l.Play()
+	m.signalWake()
+}
 func (m *Music) Pause()                  { m.l.Pause() }
 func (m *Music) SetMuted(muted bool)     { m.l.SetMuted(muted) }
 func (m *Music) SetVolume(v float64)     { m.l.SetVolume(v) }
@@ -187,6 +215,7 @@ func (m *Music) Seek(at time.Duration) {
 	m.mu.Lock()
 	m.ended = false
 	m.mu.Unlock()
+	m.signalWake()
 }
 
 func (m *Music) SetSpeed(rate float64) {
@@ -216,8 +245,12 @@ func (m *Music) Err() error {
 	return m.err
 }
 
-// Close stops the music and lets AVPlayer go.
+// Close stops the music and lets AVPlayer go. A nil Music has nothing to
+// close.
 func (m *Music) Close() {
+	if m == nil {
+		return
+	}
 	m.closeOnce.Do(func() {
 		close(m.stop)
 		<-m.done

@@ -48,6 +48,7 @@ type rrReplyThread struct {
 	loading bool
 	err     string
 	gen     int
+	auto    autoPager
 }
 
 func (th *rrReplyThread) appendUnique(items []rr.Comment) int {
@@ -1890,7 +1891,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 			top, height := a.danmakuBand(rp.pl.vp, bounds)
 			ui.Box(c.Key("rr-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, "rr-danmaku-layer", !rp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-					if overBar || rp.hud.overlayHovered {
+					if overBar || rp.hud.overlayHovered || !wantControls { // a hidden cursor holds none (#889)
 						pt = dmPointer{}
 					}
 					return a.rrFly(rp, w, h, late, pt)
@@ -2375,26 +2376,9 @@ func (a *app) rrVolumeButton(c *ui.Context, rp *rrPlayer) {
 		}
 	}
 	barMenu(c, "rr-volume-menu", btn, &rp.volumeOpen, 48, func() {
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(a.loudness()*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := a.volume
-		if a.muted {
-			v = 0
-		}
-		sl := ui.SliderBase(c.Key("rr-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+		if v, ok := a.volumeControl(c, "rr-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-		accent := pal.accent
-		sl.Draw(func(p *ui.Painter, rect ui.Rect) {
-			top, foot := rect.Y+knob/2, rect.Y+rect.H-knob/2
-			x := rect.X + (rect.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
-			p.Fill(ui.Rect{X: rect.X + (rect.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 		m := iconButton(c.Key("rr-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {
 			if a.volume == 0 {
@@ -2465,6 +2449,14 @@ func (a *app) rrDrawer(c *ui.Context, r *rrApp, rp *rrPlayer, width float32) {
 				{rrPlayerTabDanmaku, "dm", dmLbl},
 				{rrPlayerTabRecommend, "rec", "推荐"},
 			}
+			if a.subPanel.sidebar {
+				tabs = append(tabs, struct {
+					idx        int
+					key, label string
+				}{subPanelTab, "subs", "字幕"})
+			} else if rp.drawerTab == subPanelTab {
+				rp.drawerTab = rrPlayerTabComments
+			}
 			ui.Row(c.Key("rr-drawer-tabs")).Height(42).PaddingX(14).Gap(16).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					if a.rrUnderlineTab(c, "rr-dtab:"+tb.key, tb.label, rp.drawerTab == tb.idx) {
@@ -2497,6 +2489,8 @@ func (a *app) rrDrawer(c *ui.Context, r *rrApp, rp *rrPlayer, width float32) {
 				a.rrDanmakuDrawerBody(c, rp)
 			case rrPlayerTabRecommend:
 				a.rrRecommendDrawerBody(c, r, rp)
+			case subPanelTab:
+				a.subtitlePanel(c, "rr-subs")
 			default:
 				a.rrCommentsDrawerBody(c, r, rp)
 			}
@@ -2875,12 +2869,15 @@ func (a *app) rrCommentReplies(c *ui.Context, r *rrApp, f *rrCommentFeed, cm rr.
 				})
 			})
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		row := ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case open && th.loading:
 				ui.Text(c, tl("正在加载回复…")).FontSize(cmLink).TextColor(pal.faint)
 			case open && th.err != "":
 				ui.Text(c, tl(th.err)).FontSize(cmLink).TextColor(pal.accent).Shrink(1)
+				if biliTextButton(c, "rrcm-retry:"+cm.ID, "重试") {
+					a.rrLoadReplies(f, cm.ID, th)
+				}
 			case open && th.hasMore:
 				if biliTextButton(c, "rrcm-more:"+cm.ID, "加载更多回复") {
 					a.rrLoadReplies(f, cm.ID, th)
@@ -2896,6 +2893,9 @@ func (a *app) rrCommentReplies(c *ui.Context, r *rrApp, f *rrCommentFeed, cm rr.
 				}
 			}
 		})
+		if open {
+			th.auto.load(c, row, len(th.items), th.hasMore && !th.loading && th.err == "", func() { a.rrLoadReplies(f, cm.ID, th) })
+		}
 	})
 }
 

@@ -284,6 +284,7 @@ type PlayResult struct {
 	URL              string
 	Streams          []PlayStream
 	Headers          map[string]string
+	StreamHeaders    map[string]map[string]string
 	Parse            bool
 	JX               bool
 	PlayURL          string

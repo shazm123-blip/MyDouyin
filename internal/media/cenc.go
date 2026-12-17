@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	cencProbeSize    = 512 << 10 // 512 KiB initial HTTP Range probe (covers typical moov + opening frames in 1 RTT)
+	cencProbeSize    = 192 << 10 // 192 KiB initial HTTP Range probe (covers typical faststart moov in 1 RTT without stalling TV startup)
 	cencMaxMoovBytes = 64 << 20  // 64 MiB safety cap for moov
 	cencMaxMoofBytes = 16 << 20  // 16 MiB safety cap for a single moof
 	cencMaxAuxBytes  = 16 << 20  // 16 MiB safety cap for saio aux info

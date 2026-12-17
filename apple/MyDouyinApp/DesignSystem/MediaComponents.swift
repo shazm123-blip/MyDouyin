@@ -9,9 +9,14 @@ public struct AsyncCoverImage: View {
     public var maxPixels: Int = 520
     public var alignment: Alignment = .top
 
+    private let mediaID: String
+    private let previous: String
     @State private var image: CGImage?
+    @State private var loadedID = ""
 
-    public init(url: String, source: String, maxPixels: Int = 520, alignment: Alignment = .top) {
+    public init(url: String, source: String, mediaID: String = "", previous: String = "", maxPixels: Int = 520, alignment: Alignment = .top) {
+        self.mediaID = mediaID
+        self.previous = previous
         self.url = url
         self.source = source
         self.maxPixels = maxPixels
@@ -19,26 +24,30 @@ public struct AsyncCoverImage: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.appSurfaceControl
-            if let image {
-                Image(decorative: image, scale: 1.0)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-            } else {
-                Image(systemName: AppleMode(rawValue: source)?.sfSymbol ?? "film")
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
+        // The parent owns the size. A decoded image must not widen its cell.
+        Color.appSurfaceControl
+            .overlay(alignment: alignment) {
+                if let image {
+                    Image(decorative: image, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: AppleMode(rawValue: source)?.sfSymbol ?? "film")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-        }
-        .clipped()
-        .task(id: "\(source)|\(maxPixels)|\(url)") {
-            guard !url.isEmpty else {
-                image = nil
-                return
-            }
-            image = await ImagePipeline.shared.loadImage(rawURL: url, source: source, maxPixelDimension: maxPixels)
+            .clipped()
+            .contentShape(Rectangle())
+        .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
+            let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
+            if identity != loadedID { image = nil }
+            loadedID = identity
+            let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
+                                                              previous: previous, maxPixels: maxPixels)
+            guard !Task.isCancelled else { return }
+            if let result { image = result }
         }
     }
 }
@@ -76,6 +85,7 @@ public struct MediaCardView: View {
 
     @State private var isHovering = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         card: CoreMediaCard,
@@ -102,21 +112,17 @@ public struct MediaCardView: View {
     public var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .bottomLeading) {
-                    AsyncCoverImage(
-                        url: card.cover,
-                        source: card.source,
-                        maxPixels: ratio >= 1.3 ? 640 : 480,
-                        alignment: .top
-                    )
-                    .aspectRatio(ratio, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(isHovering ? 0.28 : 0.08), lineWidth: isHovering ? 1.0 : 0.5)
-                    )
-
-                    // Top-left mode badge & top-right duration/badge
+                AsyncCoverImage(
+                    url: card.cover,
+                    source: card.source,
+                    mediaID: card.id,
+                    maxPixels: ratio >= 1.3 ? 640 : 480,
+                    alignment: .top
+                )
+                .aspectRatio(ratio, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    // Top-left mode badge, top-right duration/badge, bottom progress bar
                     VStack {
                         HStack {
                             if showModeBadge, let mode = card.appleMode {
@@ -145,7 +151,7 @@ public struct MediaCardView: View {
                             }
                         }
                         .padding(8)
-                        Spacer()
+                        Spacer(minLength: 0)
                         if card.progressFraction > 0.01 {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -161,8 +167,12 @@ public struct MediaCardView: View {
                         }
                     }
                 }
-                .scaleEffect(isHovering ? 1.02 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isHovering)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isHovering ? 0.28 : 0.08), lineWidth: isHovering ? 1.0 : 0.5)
+                )
+                .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(card.title)
@@ -183,7 +193,9 @@ public struct MediaCardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .buttonStyle(.plain)
         #if os(macOS)

@@ -47,6 +47,30 @@ public struct ModeBrowseView: View {
         }
     }
 
+    private func cardGrid(_ items: [CoreMediaCard]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16, alignment: .top)], spacing: 20) {
+            ForEach(items, id: \.stableKey) { card in
+                MediaCardView(
+                    card: card,
+                    onSelect: { onOpenDetail(card) },
+                    onPlayDirect: {
+                        Task { await store.openCardForPlayback(card) }
+                    },
+                    onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
+                )
+            }
+        }
+    }
+
+    private func refresh() async {
+        if store.browseErrors[feedKey] != nil || store.client == nil { await store.checkConnection() }
+        if channels.isEmpty {
+            await store.ensureChannelsLoaded(for: mode)
+        } else {
+            await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true)
+        }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             if !channels.isEmpty {
@@ -63,23 +87,17 @@ public struct ModeBrowseView: View {
                     if let page = currentFeed {
                         if !page.shelves.isEmpty {
                             ForEach(page.shelves) { shelf in
-                                shelfSection(shelf)
+                                if page.shelves.count == 1 && page.items.isEmpty {
+                                    Text(shelf.title).font(.title3.weight(.semibold))
+                                    cardGrid(shelf.items)
+                                } else {
+                                    shelfSection(shelf)
+                                }
                             }
                         }
 
                         if !page.items.isEmpty {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16)], spacing: 20) {
-                                ForEach(page.items, id: \.stableKey) { card in
-                                    MediaCardView(
-                                        card: card,
-                                        onSelect: { onOpenDetail(card) },
-                                        onPlayDirect: {
-                                            Task { await store.openCardForPlayback(card) }
-                                        },
-                                        onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
-                                    )
-                                }
-                            }
+                            cardGrid(page.items)
 
                             if page.hasMore {
                                 HStack {
@@ -107,6 +125,13 @@ public struct ModeBrowseView: View {
                             )
                             .padding(.top, 60)
                         }
+                    } else if let message = store.browseErrors[feedKey] {
+                        ContentUnavailableView {
+                            Label("加载失败", systemImage: "exclamationmark.circle")
+                        } description: { Text(message) } actions: {
+                            Button("重新加载") { Task { await refresh() } }
+                                .buttonStyle(.borderedProminent)
+                        }
                     } else if isLoading {
                         VStack(spacing: 12) {
                             ProgressView()
@@ -128,8 +153,16 @@ public struct ModeBrowseView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
+            .safeAreaInset(edge: .top) {
+                if currentFeed != nil, let message = store.browseErrors[feedKey] {
+                    HStack {
+                        Text(message).font(.footnote)
+                        Button("重试") { Task { await refresh() } }
+                    }.padding().background(.regularMaterial)
+                }
+            }
             .refreshable {
-                await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true)
+                await refresh()
             }
         }
         .background(Color.appCanvasPrimary)
@@ -137,7 +170,7 @@ public struct ModeBrowseView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
-                    Task { await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true) }
+                    Task { await refresh() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
@@ -158,15 +191,17 @@ public struct ModeBrowseView: View {
                     } label: {
                         Text(ch.title)
                             .font(.subheadline.weight(active ? .semibold : .regular))
-                            .foregroundStyle(active ? Color.white : Color.primary)
+                            .foregroundStyle(active ? mode.onAccentColor(for: scheme) : Color.primary)
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 36)
                             .background(
                                 active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
                                 in: Capsule()
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 24)

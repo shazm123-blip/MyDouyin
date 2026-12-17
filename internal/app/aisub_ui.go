@@ -447,6 +447,8 @@ func (a *app) aiSubMenuItems(c *ui.Context, keyPrefix string, closeMenu, onEnabl
 		}
 		a.openAISubSettings()
 	}
+	title, cues, _ := a.subSource()
+	a.subExportRow(c, keyPrefix+"-export", true, title, cues)
 }
 
 // syncAndDrawAISubtitle advances the active AI subtitle session for src and
@@ -472,9 +474,12 @@ func (a *app) syncAndDrawAISubtitle(c *ui.Context, keyPrefix string, src aisub.S
 	if needStart {
 		a.closeAISubSession()
 		ctx, cancel := context.WithCancel(context.Background())
-		sess, err := a.aiSubEngine().Start(ctx, cfg, src, func() {
-			a.post(func() {})
-		})
+		sess, err := a.keptAISubs(src), error(nil)
+		if sess == nil {
+			sess, err = a.aiSubEngine().Start(ctx, cfg, src, func() {
+				a.post(func() {})
+			})
+		}
 		a.aiSub.activeKey = src.Key
 		a.aiSub.activeMedia = playback
 		a.aiSub.activeCfg = cfg
@@ -493,6 +498,7 @@ func (a *app) syncAndDrawAISubtitle(c *ui.Context, keyPrefix string, src aisub.S
 	if a.aiSub.session != nil {
 		a.aiSub.session.UpdatePlayhead(at, paused)
 		st, cue, ok := a.aiSub.session.Snapshot(at)
+		a.keepAISubs(src, at)
 		if !a.clear {
 			if ok {
 				a.drawAISubCue(c, keyPrefix, cue, st.Detail, cfg.Bilingual, inset, stageH)

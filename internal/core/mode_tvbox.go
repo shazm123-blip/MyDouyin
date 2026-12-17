@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package core
 
 import (
@@ -6,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +25,16 @@ import (
 // so what a paired desktop exports reads as the desktop wrote it.
 
 func init() { constructors[ModeTVBox] = newTVBoxMode }
+
+func seedDefaultTVBoxSubscription(profileDir string) {
+	tvboxDir := filepath.Join(profileDir, "tvbox")
+	if _, err := os.Stat(filepath.Join(tvboxDir, "tvbox-state.json")); os.IsNotExist(err) {
+		st := tvbox.NewStore(tvboxDir)
+		if len(st.LoadState().Subscriptions) == 0 {
+			_, _, _ = st.AddSubscription(tvbox.BuiltinCineFlowName, tvbox.BuiltinCineFlowURL)
+		}
+	}
+}
 
 const (
 	tvboxRequestTimeout    = 20 * time.Second
@@ -524,6 +537,14 @@ func tvJoin(vals ...string) string {
 	return strings.Join(parts, " · ")
 }
 
+func tvboxCleanScore(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "0" || s == "0.0" || s == "0.00" {
+		return ""
+	}
+	return s
+}
+
 // vodCard is a site's item as a poster. An item without an id (a
 // recommendation wall's) opens by searching its title.
 func (t *tvboxMode) vodCard(v tvbox.Vod) MediaCard {
@@ -534,7 +555,7 @@ func (t *tvboxMode) vodCard(v tvbox.Vod) MediaCard {
 	c := MediaCard{
 		Source: ModeTVBox, ID: id, Title: v.Title, Subtitle: tvJoin(v.Year, v.Area, v.TypeName),
 		Author: v.SiteName, AuthorID: v.SiteKey, Cover: t.e.ImageURL(ModeTVBox, v.CoverURL), CoverFormat: "auto",
-		Aspect: Aspect2x3, Badge: v.Remarks, Score: v.Score,
+		Aspect: Aspect2x3, Badge: v.Remarks, Score: tvboxCleanScore(v.Score),
 		Extra: map[string]any{"siteKey": v.SiteKey, "vodId": v.ID},
 	}
 	if v.Folder {
@@ -566,7 +587,7 @@ func (t *tvboxMode) discoverCard(it tvbox.DiscoverItem) MediaCard {
 	return MediaCard{
 		Source: ModeTVBox, ID: tvboxID(tvboxSearchPrefix+it.Source, it.Title), Title: it.Title,
 		Subtitle: tvJoin(it.Year, it.Area, strings.Join(it.Genres, "/")), Cover: t.e.ImageURL(ModeTVBox, it.CoverURL),
-		CoverFormat: "auto", Aspect: Aspect2x3, Score: it.Score,
+		CoverFormat: "auto", Aspect: Aspect2x3, Score: tvboxCleanScore(it.Score),
 		Extra: map[string]any{"query": it.Title, "overview": it.Overview},
 	}
 }

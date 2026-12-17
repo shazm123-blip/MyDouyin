@@ -23,14 +23,22 @@ type m3u8Segment struct {
 
 // filterM3U8Ads removes short inserted ad bursts from a VOD HLS media playlist
 // (SCTE-35/CUE-OUT spans and short #EXT-X-DISCONTINUITY groups). Master
-// playlists and playlists where filtering would drop too much content are
-// returned untouched so playback never breaks.
+// playlists, AES-128 streams using implicit media-sequence IVs, and playlists
+// where filtering would drop too much content are returned untouched so
+// playback never breaks.
 func filterM3U8Ads(body string) (string, int) {
 	if !strings.Contains(body, "#EXTINF:") || strings.Contains(body, "#EXT-X-STREAM-INF") {
 		return body, 0
 	}
 	norm := strings.ReplaceAll(body, "\r\n", "\n")
 	lines := strings.Split(norm, "\n")
+
+	// RFC 8216 §5.2: an #EXT-X-KEY without an explicit IV= derives the AES IV
+	// from the segment's media sequence number. Dropping any segment shifts all
+	// subsequent sequence numbers and corrupts decryption of the rest of the video.
+	if hasImplicitIVKey(lines) {
+		return body, 0
+	}
 
 	var head, tail, pending []string
 	var segments []m3u8Segment
@@ -52,7 +60,7 @@ func filterM3U8Ads(body string) (string, int) {
 			mode = "body"
 			if inCueOut {
 				cueDropped++
-				pending = nil
+				pending = keepStateTags(pending)
 				continue
 			}
 			segments = append(segments, m3u8Segment{
@@ -77,6 +85,8 @@ func filterM3U8Ads(body string) (string, int) {
 			tail = append(tail, line)
 		} else if !inCueOut {
 			pending = append(pending, line)
+		} else if isStickyMediaTag(trimmed) {
+			pending = append(pending, line)
 		}
 	}
 
@@ -89,13 +99,23 @@ func filterM3U8Ads(body string) (string, int) {
 		origTotalDur += s.duration
 	}
 
-	// Tier 1: drop segments carrying explicit SCTE-35 / ad marker tags.
+	// Tier 1: drop segments carrying explicit SCTE-35 / ad marker tags while
+	// preserving any #EXT-X-KEY / #EXT-X-MAP state tags they carried.
 	var afterHint []m3u8Segment
+	var carry []string
 	hintDropped := 0
 	for _, s := range segments {
 		if hasAdHintTag(s.tags) {
 			hintDropped++
+			carry = append(carry, keepStateTags(s.tags)...)
 			continue
+		}
+		if len(carry) > 0 {
+			tags := make([]string, 0, len(carry)+len(s.tags))
+			tags = append(tags, carry...)
+			tags = append(tags, s.tags...)
+			s.tags = tags
+			carry = nil
 		}
 		afterHint = append(afterHint, s)
 	}
@@ -129,8 +149,13 @@ func filterM3U8Ads(body string) (string, int) {
 			}
 		}
 		mainDur := groups[mainIdx].dur
-		if mainDur > 0 {
+		// Only strip short discontinuity bursts when the playlist is not a
+		// multi-chapter stream made of many small equal-sized discontinuity
+		// blocks (e.g. rym3u8's 70+ regular 30s blocks).
+		isMultiChapter := len(groups) >= 8 && origTotalDur > 0 && mainDur < origTotalDur*0.3
+		if mainDur > 0 && !isMultiChapter {
 			var kept []m3u8Segment
+			var grpCarry []string
 			for i, g := range groups {
 				isAdBurst := i != mainIdx &&
 					g.dur > 0 && g.dur <= 120 &&
@@ -138,9 +163,22 @@ func filterM3U8Ads(body string) (string, int) {
 					len(g.segs) <= 12
 				if isAdBurst {
 					discontDropped += len(g.segs)
+					for _, seg := range g.segs {
+						grpCarry = append(grpCarry, keepStateTags(seg.tags)...)
+					}
 					continue
 				}
-				kept = append(kept, g.segs...)
+				segs := g.segs
+				if len(segs) > 0 && len(grpCarry) > 0 {
+					first := segs[0]
+					tags := make([]string, 0, len(grpCarry)+len(first.tags))
+					tags = append(tags, grpCarry...)
+					tags = append(tags, first.tags...)
+					first.tags = tags
+					segs = append([]m3u8Segment{first}, segs[1:]...)
+					grpCarry = nil
+				}
+				kept = append(kept, segs...)
 			}
 			if len(kept) >= 2 {
 				segments = kept
@@ -196,6 +234,37 @@ func filterM3U8Ads(body string) (string, int) {
 		out.WriteByte('\n')
 	}
 	return out.String(), totalDropped
+}
+
+func hasImplicitIVKey(lines []string) bool {
+	for _, line := range lines {
+		upper := strings.ToUpper(strings.TrimSpace(line))
+		if !strings.HasPrefix(upper, "#EXT-X-KEY:") {
+			continue
+		}
+		if strings.Contains(upper, "METHOD=NONE") {
+			continue
+		}
+		if !strings.Contains(upper, "IV=") {
+			return true
+		}
+	}
+	return false
+}
+
+func isStickyMediaTag(trimmed string) bool {
+	upper := strings.ToUpper(trimmed)
+	return strings.HasPrefix(upper, "#EXT-X-KEY:") || strings.HasPrefix(upper, "#EXT-X-MAP:")
+}
+
+func keepStateTags(tags []string) []string {
+	var out []string
+	for _, tag := range tags {
+		if isStickyMediaTag(strings.TrimSpace(tag)) {
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 func isSegmentStartTag(trimmed string) bool {

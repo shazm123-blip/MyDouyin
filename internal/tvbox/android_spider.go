@@ -11,7 +11,10 @@ import (
 // NativeSpiderRPC carries the companion protocol on the app's private WebSocket.
 type NativeSpiderRPC func(context.Context, string, any) (json.RawMessage, error)
 
-const androidCallLimit = 15 * time.Second
+const (
+	androidCallLimit     = 15 * time.Second
+	androidPlayCallLimit = 30 * time.Second
+)
 
 type androidSpider struct {
 	rpc    NativeSpiderRPC
@@ -90,7 +93,11 @@ func (a *androidSpider) call(ctx context.Context, site Site, method string, fiel
 	if _, failed := a.result(site); failed {
 		return nil, ErrUnsupportedType3
 	}
-	ctx, cancel := context.WithTimeout(ctx, androidCallLimit)
+	limit := androidCallLimit
+	if method == "playerContent" || method == "homeContent" || method == "detailContent" {
+		limit = androidPlayCallLimit
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	id := newRPCID()
@@ -116,7 +123,10 @@ func (a *androidSpider) call(ctx context.Context, site Site, method string, fiel
 	}
 	var rep spiderReply
 	ok := err == nil && json.Unmarshal(data, &rep) == nil && rep.Code.v == 0 && len(rep.Data) != 0
-	if rep.Stage != "busy" && rep.Stage != "cancel" {
+	// Do not poison the entire site for 60s when a single episode's playerContent
+	// fails — other episodes or routes on the same spider often still work.
+	shouldCache := rep.Stage != "busy" && rep.Stage != "cancel" && (ok || method != "playerContent")
+	if shouldCache {
 		a.mu.Lock()
 		if len(a.sites) >= 512 {
 			clear(a.sites)

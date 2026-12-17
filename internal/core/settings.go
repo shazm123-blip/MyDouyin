@@ -9,7 +9,47 @@ import (
 	"sync"
 
 	"douyin/internal/bili"
+	"douyin/internal/dy"
 )
+
+// qualityRank orders the definitions internal/dy and internal/tiktok name a
+// video's qualities in; the names are also Settings.PreferredQuality's values.
+var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
+
+var dyChannels = []ChannelTab{
+	{ID: "recommend", Title: "推荐", Kind: "short_feed"},
+	{ID: "picks", Title: "精选", Kind: "grid"},
+	{ID: "follow", Title: "关注", Kind: "grid"},
+	{ID: "follow_live", Title: "关注直播", Kind: "live"},
+	{ID: "live", Title: "直播", Kind: "live"},
+	{ID: "history", Title: "历史", Kind: "grid"},
+	{ID: "mine", Title: "我的", Kind: "mine"},
+}
+
+// dyHiddenChannels is hidden as dyChannels IDs, once each, in their order. It
+// fails on an ID dyChannels lacks or on hiding them all (#753).
+func dyHiddenChannels(hidden []string) ([]string, error) {
+	var out []string
+	for _, ch := range dyChannels {
+		if slices.Contains(hidden, ch.ID) {
+			out = append(out, ch.ID)
+		}
+	}
+	var err error
+	for _, id := range hidden {
+		if !slices.ContainsFunc(dyChannels, func(ch ChannelTab) bool { return ch.ID == id }) {
+			err = errBadRequest("未知抖音栏目：" + id)
+			break
+		}
+	}
+	if len(out) == len(dyChannels) {
+		out = out[1:]
+		if err == nil {
+			err = errBadRequest("至少保留一个抖音栏目")
+		}
+	}
+	return out, err
+}
 
 // Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
 const (
@@ -91,6 +131,8 @@ type Settings struct {
 	// HiddenDouyinChannels are the 抖音 tabs, by dyChannels ID, left out of
 	// its top bar; one always stays (#753). It took over hideDouyinPicks.
 	HiddenDouyinChannels []string `json:"hiddenDouyinChannels,omitempty"`
+	// HiddenDouyinPickTabs only affects the categories within 精选 (#790).
+	HiddenDouyinPickTabs []int `json:"hiddenDouyinPickTabs,omitempty"`
 	// HideDouyinHot leaves 热搜 out of 抖音's search (#753).
 	HideDouyinHot bool `json:"hideDouyinHot,omitempty"`
 	// TapToPause is the phone player's pause tap: double | single.
@@ -128,6 +170,7 @@ func openSettings(path string) *settingsStore {
 		}
 	}
 	st.s.HiddenDouyinChannels, _ = dyHiddenChannels(st.s.HiddenDouyinChannels)
+	st.s.HiddenDouyinPickTabs, _ = dy.NormalizeHiddenTabs(st.s.HiddenDouyinPickTabs)
 	if st.s.TikTokRegion == "" { // saved empty before it had a default
 		st.s.TikTokRegion = defaultSettings.TikTokRegion
 	}
@@ -223,6 +266,7 @@ func cloneSettings(s Settings) Settings {
 	s.HiddenModes = append([]Mode(nil), s.HiddenModes...)
 	s.KnownModes = append([]Mode(nil), s.KnownModes...)
 	s.HiddenDouyinChannels = append([]string(nil), s.HiddenDouyinChannels...)
+	s.HiddenDouyinPickTabs = slices.Clone(s.HiddenDouyinPickTabs)
 	return s
 }
 
@@ -288,12 +332,18 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 		return old, old, err
 	}
 	next.HiddenDouyinChannels = hiddenDY
+	next.HiddenDouyinPickTabs, err = dy.NormalizeHiddenTabs(next.HiddenDouyinPickTabs)
+	if err != nil {
+		return old, old, errBadRequest(err.Error())
+	}
 	if len(next.HiddenModes) > 0 {
 		dedup := make([]Mode, 0, len(next.HiddenModes))
 		for _, m := range next.HiddenModes {
 			valid, ok := parseModeIn(string(m), all)
 			if !ok {
-				return old, old, errBadRequest("未知模式：" + string(m))
+				// A client that saves its whole settings may still hold a plugin
+				// removed since; hiding what is gone changes nothing (#879).
+				continue
 			}
 			if !slices.Contains(dedup, valid) {
 				dedup = append(dedup, valid)
@@ -303,6 +353,9 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 			return old, old, errBadRequest("至少保留一个启用的平台")
 		}
 		next.HiddenModes = dedup
+		if len(dedup) == 0 {
+			next.HiddenModes = nil
+		}
 	} else {
 		next.HiddenModes = nil
 	}

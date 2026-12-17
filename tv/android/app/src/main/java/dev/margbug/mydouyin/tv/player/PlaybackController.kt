@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -24,6 +25,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -57,6 +59,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -114,10 +117,14 @@ class PlaybackController(
     /** The notification's 上一个 (-1) / 下一个 (+1) during background video: the owner steps the feed or episodes. */
     private val onSkip: (Int) -> Unit = {},
     /**
-     * An on-demand stream failed to decode again after a rebuild: return true if the owner switched
-     * to a quality the device can decode (#763).
+     * An on-demand stream failed to decode again after a rebuild, or at once when it is beyond every
+     * decoder (#930): return true if the owner switched to a quality the device can decode (#763).
+     * The argument is the failed video's lines (its short side) when known, for a 智能 pick that
+     * names none.
      */
-    private val onVodDecodeFailure: () -> Boolean = { false },
+    private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
+    private val onVodStreamError: (PlaybackException, Boolean) -> Boolean = { _, _ -> false },
+    private val onFirstFrame: () -> Unit = {},
     private val cinemaPrefs: () -> TvCinemaPrefs = { TvCinemaPrefs() },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
@@ -193,6 +200,7 @@ class PlaybackController(
     private val liveStallTracker = LiveStallTracker()
     private var behindLiveWindowRecoveries = 0
     private var lastBehindLiveWindowAtMs = Long.MIN_VALUE
+    private var forcePcmFallback = false
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -388,6 +396,7 @@ class PlaybackController(
         endedFired = false
         behindLiveWindowRecoveries = 0
         lastBehindLiveWindowAtMs = Long.MIN_VALUE
+        if (!sameEpisode) forcePcmFallback = false
         liveStallTracker.reset(clearCooldown = !sameItem)
         placeholderAspect = session.aspectRatio.takeIf { it > 0f }
             ?: this.origin?.let { expectedAspectFor(it) }
@@ -432,8 +441,7 @@ class PlaybackController(
     private fun releasePlayerAndSession() {
         runCatching { mediaSession?.release() }
         mediaSession = null
-        player?.removeListener(listener)
-        player?.release()
+        player?.let(::releaseForRebuild)
         player = null
     }
 
@@ -446,15 +454,22 @@ class PlaybackController(
     internal val diagnostics = PlaybackDiagnostics { session }
     private var recoveredSessionId: String? = null
 
-    private fun onVodCodecOrFreezeError(s: PlaySession, reason: String): Boolean {
+    private fun onVodCodecOrFreezeError(
+        s: PlaySession,
+        reason: String,
+        failed: Format? = player?.videoFormat,
+        beyondDevice: Boolean = false,
+    ): Boolean {
         if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
-        if (recoveredSessionId != s.sessionId) {
+        // A format past every decoder's declared profile or level fails the same way on a fresh
+        // player, as High@5.2 AVC on MTK tablets (#930): step down at once instead.
+        if (!beyondDevice && recoveredSessionId != s.sessionId) {
             recoveredSessionId = s.sessionId
             return rebuildPlayer(s, "codec_recovery $reason")
         }
         // Media3 already tried every decoder for this format, so the rebuild failing too means the
         // stream is beyond this device, as 1080P High@5.1 AVC on old Amlogic boxes (#763).
-        if (!onVodDecodeFailure()) return false
+        if (!onVodDecodeFailure(failed?.lines())) return false
         diagnostics.record("quality_fallback $reason")
         return true
     }
@@ -476,6 +491,17 @@ class PlaybackController(
         return true
     }
 
+    /**
+     * The player is about to be replaced while the view still shows it: the old codec lets go of the
+     * surface before the new player attaches, so the new codec's `setOutputSurface` does not find it
+     * still connected (#930).
+     */
+    private fun releaseForRebuild(p: ExoPlayer) {
+        p.removeListener(listener)
+        p.clearVideoSurface()
+        p.release()
+    }
+
     internal fun handlePlayerError(e: PlaybackException) {
         if (switching) return
         player?.let(diagnostics::sample)
@@ -483,10 +509,40 @@ class PlaybackController(
         val s = session
         if (s != null && !s.isLive) {
             when (e.errorCode) {
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED -> {
+                    if (!forcePcmFallback && cinemaPrefs().earcPassthrough) {
+                        forcePcmFallback = true
+                        if (rebuildPlayer(s, "earc_pcm_fallback", play = true)) return
+                    }
+                }
                 PlaybackException.ERROR_CODE_DECODING_FAILED,
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-                PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
-                    if (onVodCodecOrFreezeError(s, e.errorCodeName)) return
+                PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> {
+                    val video = (e as? ExoPlaybackException)
+                        ?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER && MimeTypes.isVideo(it.rendererFormat?.sampleMimeType) }
+                    val failed = video?.rendererFormat ?: player?.videoFormat
+                    val beyondDevice = video?.rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES
+                    if (onVodCodecOrFreezeError(s, e.errorCodeName, failed, beyondDevice)) return
+                }
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> {
+                    if (onVodStreamError(e, false)) {
+                        diagnostics.record("vod_stream_recovery ${e.errorCodeName}")
+                        error = null
+                        buffering = true
+                        return
+                    }
+                }
             }
         }
         if (s?.isLive == true) {
@@ -603,6 +659,11 @@ class PlaybackController(
         preserveSeriesFrame = false
         firstFrameJob?.cancel()
         firstFrameJob = null
+        val s = session
+        if (s != null && s.danmaku.supported && s.danmaku.mode == DanmakuMode.VOD && settings().danmakuEnabled) {
+            loadSegmentFor(positionMs())
+        }
+        onFirstFrame()
     }
 
     internal fun checkFirstFrameFallback(isPlayingNow: Boolean, playbackState: Int, currentPositionMs: Long): Boolean {
@@ -627,7 +688,11 @@ class PlaybackController(
         // Play on a failed or stalled on-demand stream starts it again instead of toggling a dead
         // player (#735). A switch that failed to resolve leaves the old player stopped: not that one.
         val playerFailed = p.playerError != null || p.playbackState != Player.STATE_IDLE
-        if (error != null && playerFailed && s != null && !s.isLive && rebuildPlayer(s, "manual_retry", play = true)) return
+        if (error != null && playerFailed && s != null && !s.isLive) {
+            val err = p.playerError
+            if (err != null && onVodStreamError(err, true)) return
+            if (rebuildPlayer(s, "manual_retry", play = true)) return
+        }
         val next = !p.playWhenReady
         if (next) pausedForSleep = false
         p.playWhenReady = next
@@ -717,7 +782,8 @@ class PlaybackController(
         if (track == null) return
         scope.launch {
             val text = runCatching { client()?.subtitleText(track.url) }.getOrNull() ?: return@launch
-            if (subtitleId == track.id) cues = CueTrack(SubtitleParser.parse(text), track.bilingual)
+            val parsed = withContext(Dispatchers.Default) { SubtitleParser.parse(text) }
+            if (subtitleId == track.id) cues = CueTrack(parsed, track.bilingual)
         }
     }
 
@@ -726,7 +792,7 @@ class PlaybackController(
     private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
             val cinema = cinemaPrefs()
-            val allowPassthrough = cinema.earcPassthrough && abs(rate - 1.0f) < 0.01f
+            val allowPassthrough = !forcePcmFallback && cinema.earcPassthrough && abs(rate - 1.0f) < 0.01f
             val processor = LoudnessAudioProcessor().apply {
                 bypassed = allowPassthrough
             }
@@ -785,11 +851,16 @@ class PlaybackController(
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLive = session?.isLive == true
         val load = DefaultLoadControl.Builder()
-            // Interleaved audio can fill the byte target before the video track can resume.
-            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
+            .setBufferDurationsMs(
+                if (isLive) 4_000 else 10_000,
+                if (isLive) 12_000 else 25_000,
+                500,
+                if (isLive) 1_500 else 1_500,
+            )
             .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
@@ -825,7 +896,7 @@ class PlaybackController(
     private fun mediaSource(s: PlaySession): MediaSource {
         // Streams come from the core's loopback media server: its client skips the system proxy.
         val core = checkNotNull(client()) { "core stopped" }
-        val http = OkHttpDataSource.Factory(core.http).setDefaultRequestProperties(s.headers)
+        val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
         val item = MediaItem.Builder().setUri(s.streamUrl).apply {
             when (s.streamKind) {
                 StreamType.HLS -> setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -835,7 +906,9 @@ class PlaybackController(
             if (s.isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
         }.build()
         val video = when (s.streamKind) {
-            StreamType.HLS -> HlsMediaSource.Factory(http).setAllowChunklessPreparation(true).createMediaSource(item)
+            StreamType.HLS -> HlsMediaSource.Factory(http)
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(item)
             StreamType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
             StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(http).createMediaSource(item)
         }
@@ -852,7 +925,7 @@ class PlaybackController(
         danmaku.density = prefs.danmakuDensity
         if (s.danmaku.supported && prefs.danmakuEnabled) {
             when (s.danmaku.mode) {
-                DanmakuMode.VOD -> loadSegmentFor(resumeAtMs)
+                DanmakuMode.VOD -> if (renderedFirstFrame) loadSegmentFor(resumeAtMs)
                 DanmakuMode.LIVE -> openLiveDanmaku(s)
                 DanmakuMode.NONE -> Unit
             }
@@ -868,8 +941,11 @@ class PlaybackController(
     /** VOD danmaku come in 6-minute segments (`seg` = position / 360 s). */
     private fun loadSegmentFor(positionMs: Long) {
         val s = session ?: return
+        if (!settings().danmakuEnabled) return
         val seg = (positionMs / SEGMENT_MS).toInt()
-        for (i in seg..seg + 1) {
+        val durMs = (s.durationSec.toLong() * 1000L).takeIf { it > 0L }
+        val maxSeg = if (durMs != null && (seg + 1) * SEGMENT_MS >= durMs) seg else seg + 1
+        for (i in seg..maxSeg) {
             if (!loadedSegments.add(i)) continue
             scope.launch {
                 val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull() ?: run {
@@ -943,7 +1019,9 @@ class PlaybackController(
                 delay(1_000)
                 val p = player ?: continue
                 val s = session ?: continue
-                if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
+                if (settings().danmakuEnabled && s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) {
+                    loadSegmentFor(p.currentPosition)
+                }
                 diagnostics.sample(p)
                 if (s.isLive) {
                     if (checkLiveStall(p.playbackState, p.playWhenReady)) diagnostics.record("live_stall_recovery")
@@ -1000,8 +1078,10 @@ class PlaybackController(
         if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
     }
 
-    internal var hongguoReport: Job? = null
+    internal var lastProgressReport: Job? = null
         private set
+    private var lastWatchNextSyncMs = 0L
+    private var lastWatchNextKey = ""
 
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
         val s = session ?: return
@@ -1038,14 +1118,28 @@ class PlaybackController(
             card = card,
         )
         // Keep a periodic report from landing after a later seek, switch or close.
-        val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
+        // Run Android TV WatchNext ContentProvider IPC on a separate fire-and-forget job
+        // so Hongguo episode switches waiting on lastProgressReport never stall behind WatchNext.
+        val previous = lastProgressReport
+        val watchNextKey = "${s.source.id}:${s.id}:${report.episodeIndex}"
+        val nowMs = SystemClock.elapsedRealtime()
+        val syncWatchNext = finished || flush || watchNextKey != lastWatchNextKey ||
+            (nowMs - lastWatchNextSyncMs) >= WATCH_NEXT_SYNC_INTERVAL_MS
+        if (syncWatchNext) {
+            lastWatchNextSyncMs = nowMs
+            lastWatchNextKey = watchNextKey
+        }
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
-            val poster = WatchNextManager.sanitizePosterUri(card.cover)
-            WatchNextManager.sync(context, report, poster)
         }
-        if (s.source == Mode.HONGGUO) hongguoReport = saved
+        lastProgressReport = saved
+        if (syncWatchNext) {
+            scope.launch(Dispatchers.IO) {
+                val poster = WatchNextManager.sanitizePosterUri(card.cover)
+                WatchNextManager.sync(context, report, poster)
+            }
+        }
     }
 
     companion object {
@@ -1059,6 +1153,7 @@ class PlaybackController(
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
+        private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
@@ -1143,3 +1238,6 @@ internal class LiveStallTracker(
         const val COOLDOWN_MS = 20_000L
     }
 }
+
+/** A video format's lines (its short side: 1080 for 1922×1080), or null when it has no size. */
+private fun Format.lines(): Int? = minOf(width, height).takeIf { it > 0 }

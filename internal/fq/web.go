@@ -750,7 +750,11 @@ func extractPrimaryCategoryV2(catV2 string) string {
 
 // Ranks fetches and parses SSR /rank (decoding PUA book titles & authors).
 func (w *webClient) Ranks(ctx context.Context) (*RanksResult, error) {
-	body, err := w.get(ctx, w.webBaseURL+"/rank", false, maxPageBytes)
+	return w.rankPage(ctx, "/rank")
+}
+
+func (w *webClient) rankPage(ctx context.Context, path string) (*RanksResult, error) {
+	body, err := w.get(ctx, w.webBaseURL+path, false, maxPageBytes)
 	if err != nil {
 		return nil, err
 	}

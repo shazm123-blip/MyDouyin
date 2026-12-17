@@ -16,7 +16,6 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hub"
 	"douyin/internal/media"
-	"douyin/internal/tiktok"
 )
 
 func init() { constructors[ModeFanqie] = newFanqieMode }
@@ -232,19 +231,28 @@ func parseFanqieImportCookies(raw []byte) (map[string]string, error) {
 	if parsed, err := fq.ParseCookieString(trimmed); err == nil && len(parsed) > 0 {
 		return parsed, nil
 	}
-	if cs, err := tiktok.ParseImportedCookies(trimmed); err == nil && len(cs) > 0 {
-		out := make(map[string]string, len(cs))
-		for _, c := range cs {
-			k, v := strings.TrimSpace(c.Name), strings.TrimSpace(c.Value)
+	if out := parseNetscapeCookieLines(trimmed); len(out) > 0 {
+		return out, nil
+	}
+	return nil, errors.New("未识别到有效的番茄小说 Cookie")
+}
+
+func parseNetscapeCookieLines(raw string) map[string]string {
+	out := make(map[string]string)
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) >= 7 {
+			k, v := strings.TrimSpace(parts[5]), strings.TrimSpace(parts[6])
 			if k != "" && v != "" {
 				out[k] = v
 			}
 		}
-		if len(out) > 0 {
-			return out, nil
-		}
 	}
-	return nil, errors.New("未识别到有效的番茄小说 Cookie")
+	return out
 }
 
 func (f *fanqieMode) Close() { _ = f.svc.Close() }
@@ -268,6 +276,9 @@ func (f *fanqieMode) Channels(context.Context) ([]ChannelTab, error) {
 	// 推荐 first: a new reader's shelf is empty, and the TV remembers the channel last used.
 	return []ChannelTab{
 		{ID: fqChDiscover, Title: "推荐", Kind: "grid"},
+		{ID: "hot", Title: "热门", Kind: "grid"},
+		{ID: "publication", Title: "出版", Kind: "grid"},
+		{ID: "category", Title: "分类", Kind: "grid"},
 		{ID: fqChShelf, Title: "书架", Kind: "grid"},
 		{ID: fqChRecent, Title: "最近在读", Kind: "grid"},
 		{ID: fqChRank, Title: "排行", Kind: "shelves"},
@@ -276,6 +287,8 @@ func (f *fanqieMode) Channels(context.Context) ([]ChannelTab, error) {
 
 func (f *fanqieMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch q.Channel {
+	case "hot", "publication", "category", "charts":
+		return f.bookstore(ctx, q)
 	case fqChShelf:
 		filters := []FilterGroup{{
 			Key:   "kind",
@@ -624,6 +637,7 @@ type ReadProgress struct {
 	BookID    string `json:"bookId"`
 	ItemID    string `json:"itemId"`
 	Paragraph int    `json:"paragraph"`
+	Offset    int    `json:"offset,omitempty"`
 }
 
 // Chapter reads itemID of bookID; an empty itemID is where the book was
@@ -847,6 +861,9 @@ func fqAudioError(err error) error {
 		return ErrNeedLogin("请先登录番茄小说账号后再使用逐句流式合成")
 	case errors.Is(err, fq.ErrStreamTTSAccountGate):
 		return ErrNeedLogin("当前番茄账号暂未开放逐句流式合成，请使用整章官方朗读")
+	case errors.Is(err, fq.ErrNoChapterAudio):
+		// The client streams such a chapter instead (POST .../audio/stream).
+		return &Error{Status: http.StatusNotFound, Code: "no_chapter_audio", Message: "这一章暂无该音色的整章音频", Action: ActionNone}
 	case errors.Is(err, fq.ErrNotFound), errors.Is(err, fq.ErrNoAudioProduct), errors.Is(err, fq.ErrToneNotFound):
 		return errNotFound(err.Error())
 	default:
@@ -1094,3 +1111,6 @@ func (c *Core) fqAudioStream(r *http.Request) (any, error) {
 	}
 	return res, nil
 }
+
+// chapterServer conformance (server.go generic chapter endpoints).
+var _ chapterServer = (*fanqieMode)(nil)

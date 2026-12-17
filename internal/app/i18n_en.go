@@ -11,6 +11,7 @@ var enText = mergeEnText(
 	enTextCore,
 	enTextDouyin,
 	enTextBili,
+	enTextBiliCDN,
 	enTextHongguo,
 	enTextFanqie,
 	enTextLive,

@@ -77,25 +77,30 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         }
     }
 
-    /// Restrained light-mode brand accent hex (used only for small badges/icons, never full backgrounds).
+    /// Restrained light-mode brand accent hex (WCAG AA >= 4.9:1 with white foreground).
     public var lightAccentHex: UInt32 {
         switch self {
-        case .bili: 0xE84C7A
+        case .bili: 0xC22758
         case .youtube: 0xD70015
-        case .hongguo: 0xE04322
-        case .fanqie: 0xD96800
-        case .ximalaya: 0xD64226
+        case .hongguo: 0xC93314
+        case .fanqie: 0xB35200
+        case .ximalaya: 0xC63A1F
         }
     }
 
-    /// Restrained dark-mode brand accent hex.
+    /// Restrained dark-mode brand accent hex (WCAG AA >= 5.8:1 with dark ink foreground).
     public var darkAccentHex: UInt32 {
         switch self {
         case .bili: 0xFB7299
-        case .youtube: 0xFF453A
+        case .youtube: 0xFF5A52
         case .hongguo: 0xFF6947
         case .fanqie: 0xFF9F0A
         case .ximalaya: 0xFF6347
         }
+    }
+
+    /// High-contrast foreground ink for active filled accent pills (WCAG AA >= 4.9:1 in both modes).
+    public func onAccentHex(isDark: Bool) -> UInt32 {
+        isDark ? 0x121214 : 0xFFFFFF
     }
 }

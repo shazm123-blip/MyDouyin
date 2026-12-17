@@ -49,6 +49,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /** Creator profile header and paginated works grid (e.g. Douyin author page). */
 @OptIn(ExperimentalFoundationApi::class)
@@ -75,8 +76,8 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
     val handle = hero?.extra?.get("handle")?.jsonPrimitive?.contentOrNull.orEmpty()
     val place = hero?.extra?.get("place")?.jsonPrimitive?.contentOrNull.orEmpty()
     val signature = hero?.extra?.get("signature")?.jsonPrimitive?.contentOrNull.orEmpty()
-    val followers = hero?.extra?.get("followers")?.jsonPrimitive?.intOrNull ?: 0
-    val liked = hero?.extra?.get("liked")?.jsonPrimitive?.intOrNull ?: 0
+    val followers = hero?.extra?.get("followers")?.jsonPrimitive?.longOrNull ?: 0L
+    val liked = hero?.extra?.get("liked")?.jsonPrimitive?.longOrNull ?: 0L
     val works = hero?.extra?.get("works")?.jsonPrimitive?.intOrNull ?: 0
     val canFollow = hero?.extra?.get("canFollow")?.jsonPrimitive?.booleanOrNull == true
     val followed = ui.followedOverride ?: hero?.extra?.get("followed")?.jsonPrimitive?.booleanOrNull ?: false
@@ -125,7 +126,12 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                     columns = GridCells.Fixed(columns),
                     state = grid,
                     modifier = Modifier.fillMaxSize().focusRestorer(),
-                    contentPadding = PaddingValues(top = if (isTv) 12.dp else 8.dp, bottom = if (isTv) 120.dp else 28.dp),
+                    contentPadding = PaddingValues(
+                        start = if (isTv) 10.dp else 4.dp,
+                        end = if (isTv) 10.dp else 4.dp,
+                        top = if (isTv) 12.dp else 8.dp,
+                        bottom = if (isTv) 120.dp else 28.dp,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -162,7 +168,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                     StatusMessage("该用户暂无可播放的视频作品")
                                 }
                             } else {
-                                itemsIndexed(items, key = { _, c -> "${c.source.id}:${c.id}" }) { i, card ->
+                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
                                     val focusKey = "$key/creator/${card.id}/$i"
                                     MediaCardView(
                                         card = card,
@@ -239,12 +245,12 @@ private fun CreatorHeader(
                 Modifier.size(if (isTv) 76.dp else 64.dp).clip(CircleShape),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name, style = MaterialTheme.typography.headlineSmall, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, style = MaterialTheme.typography.headlineSmall, color = TvColors.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 if (identityLine.isNotEmpty()) {
-                    Text(identityLine, style = MaterialTheme.typography.bodySmall, color = TvColors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(identityLine, style = MaterialTheme.typography.bodySmall, color = TvColors.textFaint, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 if (statLine.isNotEmpty()) {
-                    Text(statLine, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(statLine, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 if (signature.isNotEmpty()) {
                     Text(signature, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -276,14 +282,19 @@ private fun CreatorHeader(
     }
 }
 
-internal fun formatCreatorStats(followers: Int, liked: Int, works: Int): String = listOfNotNull(
-    followers.takeIf { it > 0 }?.let { "${formatCountCN(it)} 粉丝" },
-    liked.takeIf { it > 0 }?.let { "${formatCountCN(it)} 获赞" },
+internal fun formatCreatorStats(followers: Int, liked: Int, works: Int): String =
+    formatCreatorStats(followers.toLong(), liked.toLong(), works)
+
+internal fun formatCreatorStats(followers: Long, liked: Long, works: Int): String = listOfNotNull(
+    followers.takeIf { it > 0L }?.let { "${formatCountCN(it)} 粉丝" },
+    liked.takeIf { it > 0L }?.let { "${formatCountCN(it)} 获赞" },
     works.takeIf { it > 0 }?.let { "$it 作品" },
 ).joinToString("  ·  ")
 
-internal fun formatCountCN(n: Int): String = when {
-    n >= 100_000_000 -> String.format(java.util.Locale.US, "%.1f亿", n / 100_000_000.0)
-    n >= 10_000 -> String.format(java.util.Locale.US, "%.1f万", n / 10_000.0)
+internal fun formatCountCN(n: Int): String = formatCountCN(n.toLong())
+
+internal fun formatCountCN(n: Long): String = when {
+    n >= 100_000_000L -> String.format(java.util.Locale.US, "%.1f亿", n / 100_000_000.0)
+    n >= 10_000L -> String.format(java.util.Locale.US, "%.1f万", n / 10_000.0)
     else -> n.toString()
 }

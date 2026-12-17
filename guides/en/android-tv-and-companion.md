@@ -34,10 +34,9 @@ Android TV covers all ten built-in modes organized into six groups (Short Video,
 
 ### 1. Pick the right build
 
-Download from Cloudflare R2 (`https://dl.imclawd.tech/mydouyin/`) or [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest):
+Download from the [website mirror](https://mydouyin.pages.dev/#install), Cloudflare R2 (`https://dl.imclawd.tech/mydouyin/`), or **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)**:
 
-- **Standard (Android 6.0+)**: If unsure of CPU ABI, install `mydouyin-tv-<version>-universal.apk`. If confirmed 64-bit OS, use the smaller `arm64-v8a`; for 32-bit OS, use `armeabi-v7a` (many TVs have 64-bit chips running 32-bit Android). x86 TV boxes are not supported.
-- **Android 5.1 (API 22) legacy TVs**: Install `mydouyin-tv-api22-<version>-<abi>.apk` (separate package ID `dev.margbug.mydouyin.tv.legacy`, can coexist with standard builds). Because legacy system WebViews are outdated, web login and YouTube may be unavailable; use QR sign-in or companion sync instead.
+- **Android TV 9+ in this fork** uses one `mydouyin-tv-<version>-universal.apk` for both 32-bit and 64-bit ARM. See the [build guide](../../tv/android/README.md).
 
 ### 2. Installation and TCL / Thunderbird China TV notes
 
@@ -47,7 +46,7 @@ Install via USB drive, LAN file transfer (with unknown sources enabled), or `adb
 
 ```bash
 adb shell pm disable-user --user 0 com.android.packageinstaller
-adb install -r mydouyin-tv-<version>-armeabi-v7a.apk
+adb install -r mydouyin-tv-<version>-universal.apk
 adb shell pm enable --user 0 com.android.packageinstaller
 ```
 

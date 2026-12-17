@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.core.TvDownload
 import dev.margbug.mydouyin.tv.core.TvUpdate
+import dev.margbug.mydouyin.tv.core.runningAbi
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -72,8 +73,8 @@ internal fun downloadStep(update: TvUpdate, d: TvDownload): UpdateUi = when (d.s
 internal fun plainNotes(notes: String): String = notes.replace("**", "").replace("`", "").trim()
 
 /** 0.3.16 · 影院原生版 · arm64-v8a */
-fun appVersionLine(): String =
-    listOfNotNull(BuildConfig.VERSION_NAME.substringBefore('-'), "影院原生版", Build.SUPPORTED_ABIS.firstOrNull()).joinToString(" · ")
+fun appVersionLine(context: Context): String =
+    listOfNotNull(BuildConfig.VERSION_NAME.substringBefore('-'), "影院原生版", runningAbi(context)).joinToString(" · ")
 
 /** Immediate outcome of handing a downloaded APK to Android's installer. */
 sealed interface ApkInstallResult {

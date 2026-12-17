@@ -10,15 +10,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -56,6 +60,7 @@ import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -104,7 +109,7 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WideDetailScreen(
     vm: AppViewModel,
@@ -118,6 +123,8 @@ private fun WideDetailScreen(
     val card = det?.card ?: ui.card
     val play = remember { FocusRequester() }
     val ground = TvColors.ground
+    val scoreGold = MyDouyinColors.current.scoreGold
+    val listState = remember(ui.card.source.id, ui.card.id) { androidx.compose.foundation.lazy.LazyListState() }
     Box(
         Modifier
             .fillMaxSize()
@@ -130,81 +137,123 @@ private fun WideDetailScreen(
             Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd),
             alpha = if (TvColors.isDark) 0.5f else 0.26f,
             alignment = Alignment.TopCenter,
+            maxDecodeWidthPx = 1280,
+            maxDecodeHeightPx = 720,
         )
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.3f to ground, 0.75f to ground.copy(alpha = 0.5f), 1f to Color.Transparent)))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.8f to ground)))
+        // Keep horizontal scrim 100% opaque past the backdrop's left edge (x = 0.38f) so no hard vertical seam ever appears.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.0f to ground,
+                    0.42f to ground,
+                    0.78f to ground.copy(alpha = 0.45f),
+                    1.0f to Color.Transparent,
+                ),
+            ),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 0.80f to ground)))
         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-            LazyColumn(
-                modifier = if (isTv) Modifier.fillMaxSize().padding(start = TvDims.overscanH + 24.dp, end = TvDims.overscanH)
-                else Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(top = if (isTv) TvDims.overscanV + 24.dp else 8.dp, bottom = if (isTv) 120.dp else 20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+            Box(
+                modifier = if (isTv) Modifier.fillMaxSize().padding(top = TvDims.overscanV, bottom = TvDims.overscanV)
+                else Modifier.fillMaxSize().safeDrawingPadding(),
             ) {
-                if (!isTv) item("back") {
-                    PillButton("返回", { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }, leading = "‹")
-                }
-                item("head") {
-                    Column(Modifier.width(620.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val metaPills = buildList {
-                            card.score.takeIf { it.isNotEmpty() }?.let { add("★ $it" to Color(0xFFF5B742)) }
-                            det?.year?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.text) }
-                            det?.area?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
-                            card.badge.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
-                            det?.tags.orEmpty().take(4).forEach { add(it to TvColors.textDim) }
-                        }
-                        if (metaPills.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            ) {
-                                metaPills.forEach { (label, ink) ->
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ink,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .background(TvColors.surface.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
+                LazyColumn(
+                    state = listState,
+                    modifier = if (isTv) Modifier.fillMaxSize().padding(horizontal = (TvDims.overscanH - 12.dp).coerceAtLeast(0.dp))
+                    else Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = if (isTv) 16.dp else 8.dp,
+                        bottom = if (isTv) 96.dp else 20.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    if (!isTv) item("back") {
+                        PillButton("返回", { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }, leading = "‹")
+                    }
+                    item("head") {
+                        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val metaPills = buildList {
+                                card.score.takeIf { it.isNotEmpty() }?.let { add("★ $it" to scoreGold) }
+                                det?.year?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.text) }
+                                det?.area?.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
+                                card.badge.takeIf { it.isNotEmpty() }?.let { add(it to TvColors.textDim) }
+                                det?.tags.orEmpty().distinct().take(4).forEach { add(it to TvColors.textDim) }
+                            }.distinctBy { it.first }
+                            if (metaPills.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    metaPills.forEach { (label, ink) ->
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ink,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .background(TvColors.surface.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        if (det != null && det.description.isNotEmpty()) {
-                            Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (det != null && det.actors.isNotEmpty()) {
-                            val roleLabel = if (card.source == Mode.XIMALAYA) "主播：" else "主演："
-                            Text(roleLabel + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (det != null && det.description.isNotEmpty()) {
+                                Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (det != null && det.actors.isNotEmpty()) {
+                                val roleLabel = if (card.source == Mode.XIMALAYA) "主播：" else "主演："
+                                Text(
+                                    roleLabel + det.actors.take(6).joinToString(" / "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TvColors.textDim,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
+                    when (val load = ui.load) {
+                        Load.Loading -> item("loading") { StatusMessage("加载详情…") }
+                        is Load.Failed -> item("error") { ErrorPane(vm, load.error, autoFocus = true) { vm.openDetail(ui.card) } }
+                        is Load.Ready -> detailBody(
+                            vm = vm,
+                            ui = ui,
+                            det = load.value,
+                            play = play,
+                            isTv = isTv,
+                            episodesReversed = episodesReversed,
+                            onToggleEpisodeOrder = onToggleEpisodeOrder,
+                        )
+                    }
                 }
-                when (val load = ui.load) {
-                    Load.Loading -> item("loading") { StatusMessage("加载详情…") }
-                    is Load.Failed -> item("error") { ErrorPane(vm, load.error, autoFocus = true) { vm.openDetail(ui.card) } }
-                    is Load.Ready -> detailBody(
-                        vm = vm,
-                        ui = ui,
-                        det = load.value,
-                        play = play,
-                        isTv = isTv,
-                        episodesReversed = episodesReversed,
-                        onToggleEpisodeOrder = onToggleEpisodeOrder,
+                // Soft top fade prevents scrolled lines from looking hard-sliced at the top overscan boundary.
+                if (isTv) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .background(Brush.verticalGradient(listOf(ground.copy(alpha = 0.92f), Color.Transparent))),
                     )
                 }
             }
         }
     }
-    if (isTv) LaunchedEffect(det != null, blocked) {
-        if (det != null && !blocked) {
+    if (isTv) LaunchedEffect(det != null, blocked, ui.card.source.id, ui.card.id) {
+        if (det != null && !blocked && vm.restoreFocusKey == null) {
             withFrameNanos { }
             runCatching { play.requestFocus() }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
     vm: AppViewModel,
     ui: DetailUi,
@@ -225,8 +274,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
     val audio = source == Mode.XIMALAYA
     val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() else det.resumePositionSec > 0
     item("actions") {
-        val modifier = if (LocalIsTv.current) Modifier.focusRestorer() else Modifier.horizontalScroll(rememberScrollState())
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = if (LocalIsTv.current) Modifier.fillMaxWidth().focusRestorer() else Modifier.fillMaxWidth(),
+        ) {
             PillButton(
                 when {
                     book && canResume -> "继续阅读 ${resumeEp.title}"
@@ -239,9 +291,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                     else -> "播放"
                 },
                 { vm.playFromDetail(resumeEp?.index ?: episodes.firstOrNull()?.index ?: 0, resume = canResume) },
-                Modifier.focusRequester(play),
+                Modifier.focusRequester(play).widthIn(max = 380.dp),
                 selected = true,
                 leading = "▶",
+                marqueeOnFocus = true,
             )
             if (collection && (canResume || det.resumeEpisodeIndex > 0)) {
                 PillButton("从头全部播放", { vm.playFromDetail(episodes.first().index, resume = false) })
@@ -256,7 +309,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                 }
                 PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
             }
-            if (card.cover.isNotBlank()) {
+            if (!isTv && card.cover.isNotBlank()) {
                 PillButton("下载封面", { vm.downloadCover(vm.coverUrl(card)) }, leading = "↓")
             }
             if (det.canFollow) {
@@ -273,7 +326,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
         item("routes") {
             Column {
                 SectionTitle(if (audio) "选集区间" else "线路")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp), modifier = Modifier.focusRestorer()) {
                     itemsIndexed(det.routes, key = { i, r -> "${r.id}:$i" }) { _, r ->
                         PillButton("${r.name.ifEmpty { r.id }} (${r.episodes.size})", { vm.selectRoute(r.id) }, selected = r.id == route?.id)
                     }
@@ -311,7 +364,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                     LazyRow(
                         state = groupRowState,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(4.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         modifier = Modifier.focusRestorer(),
                     ) {
                         itemsIndexed(episodeGroups, key = { i, g -> "${g.label}:$i" }) { g, group ->
@@ -319,9 +372,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                         }
                     }
                 }
-                if (isTv || !book) {
-                    // Infuse cinema 8-column episode grid (replaces tedious single-line horizontal scroll).
-                    val epCols = if (isTv) 8 else 4
+                if (!book) {
+                    // Adapt column count to episode label length so variety dates ("第20100711期")
+                    // and multi-part titles never truncate down to a single character.
+                    val epCols = detailEpisodeColumns(shown, isTv = isTv, isAudio = audio)
                     val rows = shown.chunked(epCols)
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusRestorer(),
@@ -340,6 +394,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                                         modifier = Modifier.weight(1f),
                                         selected = here,
                                         watched = ep.watched,
+                                        horizontalPadding = 10.dp,
+                                        marqueeOnFocus = true,
                                     )
                                 }
                                 repeat(epCols - rowEps.size) {
@@ -351,16 +407,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                 }
             }
         }
-        if (!isTv && book) {
+        if (book) {
             itemsIndexed(shown, key = { i, e -> "book_ch:${e.index}:$i" }) { _, ep ->
                 val here = canResume && ep.index == det.resumeEpisodeIndex
                 val accent = LocalAccent.current
+                var rowFocused by remember { mutableStateOf(false) }
                 TvSurface(
                     onClick = { vm.playFromDetail(ep.index, resume = here) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     container = if (here) accent.copy(alpha = 0.24f) else TvColors.surface.copy(alpha = 0.85f),
-                    focusedContainer = if (here) accent.copy(alpha = 0.44f) else TvColors.focusFill,
+                    focusedContainer = TvColors.focusFill,
+                    onFocus = { rowFocused = it },
+                    focusScale = 1.015f,
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -370,15 +429,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                         Text(
                             "${ep.index + 1}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (here) accent else TvColors.textDim,
+                            color = when {
+                                rowFocused -> TvColors.focusText
+                                here -> accent
+                                else -> TvColors.textDim
+                            },
                             maxLines = 1,
+                            softWrap = false,
                         )
                         Text(
                             ep.title.ifEmpty { "第${ep.index + 1}章" },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
-                            color = TvColors.text,
-                            maxLines = 2,
+                            color = if (rowFocused) TvColors.focusText else TvColors.text,
+                            maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -386,8 +451,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                             Text(
                                 "正在读",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = accent,
+                                color = if (rowFocused) TvColors.focusText else accent,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -421,6 +487,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                                 onClick = { vm.openDetail(c) },
                                 onLongClick = { vm.openCardMenu(c, key, sameWork, null) },
                                 onFocused = { vm.onCardFocused(c, key, sameWork) },
+                                restoreFocus = vm.restoreFocusKey == key,
+                                onRestored = { vm.restoreFocusKey = null },
                             )
                         }
                     }
@@ -447,11 +515,30 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                                 onClick = { vm.openDetail(c) },
                                 onLongClick = { vm.openCardMenu(c, key, recommends, null) },
                                 onFocused = { vm.onCardFocused(c, key, recommends) },
+                                restoreFocus = vm.restoreFocusKey == key,
+                                onRestored = { vm.restoreFocusKey = null },
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Picks TV episode grid columns based on the longest episode title in the current group
+ * so variety dates ("第20100711期") and long titles never collapse to a single character.
+ */
+internal fun detailEpisodeColumns(episodes: List<Episode>, isTv: Boolean, isAudio: Boolean): Int {
+    if (!isTv) return if (isAudio) 2 else 4
+    if (isAudio) return 3
+    val maxLen = episodes.maxOfOrNull { ep ->
+        ep.title.ifEmpty { "第${ep.index + 1}集" }.length
+    } ?: 0
+    return when {
+        maxLen <= 5 -> 6
+        maxLen <= 10 -> 4
+        else -> 3
     }
 }

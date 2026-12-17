@@ -82,6 +82,13 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
         service = CompletableDeferred()
     }
 
+    @Synchronized override fun onBindingDied(name: ComponentName) {
+        service.cancel()
+        service = CompletableDeferred()
+        if (bound) runCatching { context.unbindService(this) }
+        bound = false
+    }
+
     @Synchronized fun close() {
         closed = true
         service.cancel()
@@ -107,7 +114,7 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
             }
             val fd = client.fileDescriptor
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val timeout = StructTimeval.fromMillis(16_000)
+                val timeout = StructTimeval.fromMillis(32_000)
                 Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
                 Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
                 FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
@@ -117,7 +124,7 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
             } else {
                 coroutineScope {
                     val watchdog = launch(Dispatchers.IO) {
-                        delay(16_000)
+                        delay(32_000)
                         runCatching { client.close() }
                     }
                     try {

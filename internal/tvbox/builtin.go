@@ -22,13 +22,13 @@ type builtinSiteSpec struct {
 // domestic and overseas/proxy networks without hitting geo-blocked CDNs.
 var cineFlowSpecs = []builtinSiteSpec{
 	{key: "zy360", name: "360资源", api: "https://360zy.com/api.php/provide/vod"},
-	{key: "ruyi", name: "如意资源", api: "https://cj.rycjapi.com/api.php/provide/vod"},
-	{key: "zuid", name: "最大资源", api: "https://api.zuidapi.com/api.php/provide/vod"},
-	{key: "wujin", name: "无尽资源", api: "https://api.wujinapi.me/api.php/provide/vod"},
 	{key: "aqyzy", name: "爱奇艺资源", api: "https://iqiyizyapi.com/api.php/provide/vod/"},
 	{key: "myzy", name: "猫眼资源", api: "https://api.maoyanapi.top/api.php/provide/vod/"},
-	{key: "dyttzy", name: "电影天堂", api: "http://caiji.dyttzyapi.com/api.php/provide/vod"},
+	{key: "zuid", name: "最大资源", api: "https://api.zuidapi.com/api.php/provide/vod"},
+	{key: "ruyi", name: "如意资源", api: "https://cj.rycjapi.com/api.php/provide/vod"},
 	{key: "ffzy", name: "非凡资源", api: "http://ffzy5.tv/api.php/provide/vod"},
+	{key: "wujin", name: "无尽资源", api: "https://api.wujinapi.me/api.php/provide/vod"},
+	{key: "dyttzy", name: "电影天堂", api: "http://caiji.dyttzyapi.com/api.php/provide/vod"},
 	{key: "1080zyk", name: "1080资源", api: "https://api.1080zyku.com/inc/apijson.php/"},
 	{key: "bfzy", name: "暴风资源", api: "https://bfzyapi.com/api.php/provide/vod"},
 	{key: "lzi", name: "量子资源", api: "https://cj.lziapi.com/api.php/provide/vod"},

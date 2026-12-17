@@ -1359,6 +1359,7 @@ func TestDouyinFollowLivePlayAndHistoryMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = hlog.Flush() })
 	m.e.hub = hlog
 
 	// 1. 关注 page 1 prepends live followed creator with 直播中 badge ahead of videos.
@@ -1660,6 +1661,87 @@ func TestDouyinHiddenChannelsAndHotSearch(t *testing.T) {
 	}
 }
 
+func TestDouyinPickTabSettings(t *testing.T) {
+	c := startCore(t, Config{})
+	const path = "/api/v1/settings"
+	var saved struct {
+		Hidden []int          `json:"hiddenDouyinPickTabs"`
+		Tabs   []FilterOption `json:"douyinPickTabs"`
+	}
+	patch := map[string]any{"hiddenDouyinPickTabs": []int{300205, 0, 300205}, "douyinPickTabs": []FilterOption{}}
+	if st := call(t, c, "PUT", path, patch, &saved); st != 200 || !slices.Equal(saved.Hidden, []int{0, 300205}) || len(saved.Tabs) != len(dy.Tabs) {
+		t.Fatalf("PUT status %d, saved %+v", st, saved)
+	}
+	if got := openSettings(c.env.settings.path).Get().HiddenDouyinPickTabs; !slices.Equal(got, saved.Hidden) {
+		t.Fatalf("reopened hidden tabs = %v", got)
+	}
+	var all []int
+	for _, tab := range dy.Tabs {
+		all = append(all, tab.ID)
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	data, err := json.Marshal(Settings{HiddenDouyinPickTabs: all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(file).Get().HiddenDouyinPickTabs; !slices.Equal(got, all[1:]) {
+		t.Fatalf("recovery from all hidden = %v", got)
+	}
+	for _, hidden := range [][]int{all, {-1}} {
+		if st := call(t, c, "PUT", path, map[string]any{"hiddenDouyinPickTabs": hidden}, nil); st != 400 {
+			t.Fatalf("hiding %v returned %d", hidden, st)
+		}
+	}
+	saved.Hidden, saved.Tabs = nil, nil
+	call(t, c, "GET", path, nil, &saved)
+	if !slices.Equal(saved.Hidden, []int{0, 300205}) || len(saved.Tabs) != len(dy.Tabs) || saved.Tabs[0] != (FilterOption{Value: "", Label: "全部"}) {
+		t.Fatalf("GET after rejected updates = %+v", saved)
+	}
+	var reset Settings
+	if st := call(t, c, "PUT", path, map[string]any{"hiddenDouyinPickTabs": []int{}}, &reset); st != 200 || len(reset.HiddenDouyinPickTabs) != 0 {
+		t.Fatalf("reset returned %d, hidden %v", st, reset.HiddenDouyinPickTabs)
+	}
+}
+
+func TestDouyinPicksHiddenCategoryFallback(t *testing.T) {
+	api := &fakeDYAPI{picksPages: map[int][][]dy.Video{
+		0:      {{{ID: "all"}}},
+		100000: {{{ID: "course"}}},
+		300205: {{{ID: "game"}}, {{ID: "more-games"}}},
+	}}
+	m := newTestDYMode(t, api, false)
+	q := FeedQuery{Channel: "picks", Filter: url.Values{"tab": {"300205"}}}
+	page, err := m.Feed(t.Context(), q)
+	if err != nil || page.NextCursor == "" {
+		t.Fatalf("games page = %+v, %v", page, err)
+	}
+	q.Cursor = page.NextCursor
+	for _, tc := range []struct {
+		hidden, video, first string
+		count                int
+	}{
+		{"[300205]", "all", "全部", len(dy.Tabs) - 1},
+		{"[0,300205]", "course", "公开课", len(dy.Tabs) - 2},
+		{"[]", "game", "全部", len(dy.Tabs)},
+	} {
+		if _, _, err := m.e.settings.Patch([]byte(`{"hiddenDouyinPickTabs":` + tc.hidden + `}`)); err != nil {
+			t.Fatal(err)
+		}
+		page, err := m.Feed(t.Context(), q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != tc.video || len(page.Filters) != 1 {
+			t.Fatalf("hidden %s: page = %+v, %v", tc.hidden, page, err)
+		}
+		opts := page.Filters[0].Options
+		if len(opts) != tc.count || opts[0].Label != tc.first || (tc.hidden != "[]" && slices.ContainsFunc(opts, func(o FilterOption) bool { return o.Value == "300205" })) {
+			t.Fatalf("hidden %s: options = %v", tc.hidden, opts)
+		}
+		q.Cursor = ""
+	}
+}
+
 func TestDouyinPicksFeedCategoriesPaginationAndLandscapeCards(t *testing.T) {
 	allPage1 := []dy.Video{
 		{
@@ -1799,5 +1881,44 @@ func TestDouyinShortMetadataFields(t *testing.T) {
 	liveSess := shortSession(e, ModeDouyin, dy.Video{ID: "l1", Author: "刚子", Live: &dy.Live{WebRID: "123", Viewers: "1019"}}, true)
 	if !liveSess.IsLive || liveSess.Subtitle != "1019 在看" {
 		t.Fatalf("live shortSession = %+v", liveSess)
+	}
+}
+
+// #864: on a slow phone every page outlives its 12s eval. Creator and SSO fall
+// through, and the last page, still loading in the WebView, must get the next
+// poll instead of failing the login with "context deadline exceeded".
+func TestDouyinQRSlowLastPageKeepsWaiting(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	webCalls := 0
+	m := &dyMode{
+		e:       &env{profileDir: dir, settings: openSettings(filepath.Join(dir, "settings.json"))},
+		pages:   newCursorPages[dy.Video](),
+		notes:   newCursorPages[dy.Comment](),
+		videos:  newVideoCache(),
+		users:   newUserCache(),
+		nowFunc: func() time.Time { return now },
+		qrEval: func(_ context.Context, pageURL, _ string) (WebResult, error) {
+			now = now.Add(dyQRStageEvalTimeout)
+			if pageURL == dy.LoginURL {
+				webCalls++
+				if webCalls > 1 {
+					return WebResult{Value: []byte(`{"src":"data:image/png;base64,U0xPVw==","scanned":false,"expired":false,"verify":false}`)}, nil
+				}
+			}
+			return WebResult{}, context.DeadlineExceeded
+		},
+	}
+	start, err := m.QRStart(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || first.Status != QRWaiting {
+		t.Fatalf("first poll = %+v, %v; want waiting while the last page loads", first, err)
+	}
+	second, err := m.QRPoll(t.Context(), start.SessionID)
+	if err != nil || second.Status != QRWaiting || second.QRURL != "data:image/png;base64,U0xPVw==" {
+		t.Fatalf("second poll = %+v, %v; want the QR code", second, err)
 	}
 }

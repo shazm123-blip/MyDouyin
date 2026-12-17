@@ -52,9 +52,10 @@ func (a *app) setBiliWindowMode(mode string) {
 // multiple videos can play side by side without interfering with one another
 // or with the main browse window.
 type biliWindow struct {
-	id  uint64
-	app *app
-	win *mygo.Window // nil in headless tests; driven directly via bw.view
+	id        uint64
+	lastFocus uint64
+	app       *app
+	win       *mygo.Window // nil in headless tests; driven directly via bw.view
 
 	player *biliPlayer
 	video  nativeSurface
@@ -320,13 +321,14 @@ func (a *app) biliIndicate(bw *biliWindow, label, value string) {
 // Wired in init() to break static package-var init cycles between keyActions,
 // bili player helpers, switchMode, and biliWindow.view.
 var (
-	newBiliOSWindow  func(*biliWindow)
-	biliSwitchToBili func(*app)
+	newBiliOSWindow   func(*biliWindow)
+	focusBiliOSWindow = (*biliWindow).focus
+	biliSwitchToBili  func(*app)
 )
 
 func init() {
 	newBiliOSWindow = (*biliWindow).ensureOSWindow
-	biliSwitchToBili = func(a *app) { a.switchMode(modeBili) }
+	biliSwitchToBili = func(a *app) { a.switchMainMode(modeBili) }
 }
 
 // biliFocusMainForBrowse brings the main window to the foreground on MyBili
@@ -659,6 +661,25 @@ func (bw *biliWindow) invalidate() {
 	}
 }
 
+func (bw *biliWindow) recordFocus() {
+	if b := bw.app.bili; b != nil && !bw.closed {
+		b.focusSeq++
+		bw.lastFocus = b.focusSeq
+	}
+}
+
+// Keep the window manager in creation order. Closing a window removes it
+// from this list, so the previous focus target becomes eligible again.
+func (b *biliApp) recentWindow() *biliWindow {
+	var recent *biliWindow
+	for _, bw := range b.windows {
+		if !bw.closed && bw.player != nil && (recent == nil || bw.lastFocus >= recent.lastFocus) {
+			recent = bw
+		}
+	}
+	return recent
+}
+
 func (bw *biliWindow) focus() {
 	if bw == nil || bw.win == nil {
 		return
@@ -742,7 +763,7 @@ func (bw *biliWindow) sound() (float64, bool) {
 }
 
 func (bw *biliWindow) setVolume(v float64, muted bool) {
-	bw.volume = max(0, min(1, v))
+	bw.volume = max(0, min(bw.app.maxVolume(), v))
 	bw.muted = muted
 	if bw.player != nil {
 		bw.player.applyVolume(bw.sound())
@@ -950,6 +971,7 @@ func (bw *biliWindow) ensureOSWindow() {
 		a.syncFollowAway()
 	})
 	w.OnFocus(func() {
+		bw.recordFocus()
 		bw.awayOff = false
 		a.cameBack()
 		a.syncFollowAway()
@@ -1082,16 +1104,23 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 			case bw.fwd.boosted:
 				bw.fwd.boosted = false
 				bw.applyRate()
-			case bp != nil && bp.pl.vp != nil:
+			case bp != nil && bp.pl.vp != nil && !bp.finished:
+				paused := bp.paused
 				a.biliSeek(bp, bp.currentPos()+5*time.Second)
+				if paused {
+					a.biliTogglePlayFor(bp)
+				}
 				bw.indicate("快进", "+5秒")
 			}
 			bw.fwd.held = false
 			bw.fwd.downAt = time.Time{}
-		} else if !bw.fwd.boosted && !blocked && bp != nil && bp.pl.vp != nil {
+		} else if !bw.fwd.boosted && !blocked && bp != nil && bp.pl.vp != nil && !bp.finished {
 			if left := bw.fwd.downAt.Add(boostHoldDelay).Sub(c.Now()); left <= 0 {
 				bw.fwd.boosted = true
 				bw.applyRate()
+				if bp.paused {
+					a.biliTogglePlayFor(bp)
+				}
 			} else {
 				c.After(left)
 			}
@@ -1214,11 +1243,6 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 		}
 		forward := func() {
 			if !c.ShortcutRepeated() && !bw.fwd.held {
-				if bp.paused {
-					a.biliSeek(bp, bp.currentPos()+5*time.Second)
-					bw.indicate("快进", "+5秒")
-					return
-				}
 				bw.fwd.held = true
 				bw.fwd.downAt = c.Now()
 				c.After(boostHoldDelay)

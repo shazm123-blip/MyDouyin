@@ -246,4 +246,99 @@ struct MyDouyinKitTests {
         let text = String(decoding: encoded, as: UTF8.self)
         #expect(text.contains("\"episodeId\":\"ep-7003\""))
     }
+
+    @Test("Hongguo unreleased season cards are flagged as reservationOnly and blocked before playback")
+    @MainActor
+    func hongguoReservationOnlyGuard() async {
+        let unreleasedByBadge = CoreMediaCard(source: "hongguo", id: "hg-s3", title: "守庙结缘3", badge: "待上线")
+        let unreleasedBySubtitle = CoreMediaCard(source: "hongguo", id: "hg-s4", title: "守庙结缘4", subtitle: "同系列 · 待上线")
+        let unreleasedByExtra = CoreMediaCard(source: "hongguo", id: "hg-s5", title: "守庙结缘5", extra: ["reservationOnly": .bool(true)])
+        let releasedSeason = CoreMediaCard(source: "hongguo", id: "hg-s2", title: "守庙结缘2", badge: "第2季", totalEpisodes: 324)
+
+        #expect(unreleasedByBadge.isReservationOnly == true)
+        #expect(unreleasedBySubtitle.isReservationOnly == true)
+        #expect(unreleasedByExtra.isReservationOnly == true)
+        #expect(releasedSeason.isReservationOnly == false)
+
+        let store = AppStore()
+        await store.openCardForPlayback(unreleasedByBadge)
+        #expect(store.activeVideoSession == nil)
+        #expect(store.toastMessage == "这部短剧还未上线")
+    }
+
+    @Test("Adaptive player aspect detection distinguishes 16:9 Hongguo anime from 9:16 vertical dramas")
+    func adaptiveAspectRatioAndCanvasPolicy() {
+        // Real decoded 16:9 presentationSize overrides isVertical=true metadata on Hongguo landscape anime.
+        #expect(VideoPlaybackEngine.isPortraitVideo(naturalAspectRatio: 16.0 / 9.0, sessionAspectRatio: 9.0 / 16.0, isVerticalFallback: true) == false)
+        // True 9:16 vertical short drama stays portrait.
+        #expect(VideoPlaybackEngine.isPortraitVideo(naturalAspectRatio: 9.0 / 16.0, sessionAspectRatio: 0, isVerticalFallback: true) == true)
+        // Before first frame, falls back cleanly to sessionAspectRatio / isVertical.
+        #expect(VideoPlaybackEngine.isPortraitVideo(naturalAspectRatio: 0, sessionAspectRatio: 0, isVerticalFallback: true) == true)
+        #expect(VideoPlaybackEngine.isPortraitVideo(naturalAspectRatio: 0, sessionAspectRatio: 0, isVerticalFallback: false) == false)
+
+        // Wide split canvas excludes iPhone Portrait & iPhone Landscape (height < 540), allows iPad Landscape & macOS.
+        #expect(VideoPlaybackEngine.isWideSplitCanvas(width: 402, height: 874) == false)   // iPhone 17 Portrait
+        #expect(VideoPlaybackEngine.isWideSplitCanvas(width: 874, height: 402) == false)   // iPhone 17 Landscape
+        #expect(VideoPlaybackEngine.isWideSplitCanvas(width: 744, height: 1133) == false)  // iPad mini Portrait
+        #expect(VideoPlaybackEngine.isWideSplitCanvas(width: 1133, height: 744) == true)   // iPad mini Landscape
+        #expect(VideoPlaybackEngine.isWideSplitCanvas(width: 1180, height: 760) == true)   // macOS window
+    }
+
+    @Test("30-episode grouping and episode stepping handle 216-episode dramas and boundary guards")
+    func episodeGroupingAndStepping() {
+        // 216 episodes -> 8 groups (0..7), last group is 210..<216 (Ep 211..216).
+        #expect(VideoPlaybackEngine.episodeGroupIndex(forPosition: 0, totalCount: 216) == 0)
+        #expect(VideoPlaybackEngine.episodeGroupIndex(forPosition: 29, totalCount: 216) == 0)
+        #expect(VideoPlaybackEngine.episodeGroupIndex(forPosition: 30, totalCount: 216) == 1)
+        #expect(VideoPlaybackEngine.episodeGroupIndex(forPosition: 215, totalCount: 216) == 7)
+        #expect(VideoPlaybackEngine.episodeGroupIndex(forPosition: 999, totalCount: 216) == 7)
+
+        #expect(VideoPlaybackEngine.episodeGroupSlice(totalCount: 216, groupIndex: 0) == 0..<30)
+        #expect(VideoPlaybackEngine.episodeGroupSlice(totalCount: 216, groupIndex: 7) == 210..<216)
+        #expect(VideoPlaybackEngine.episodeGroupSlice(totalCount: 216, groupIndex: 99) == 210..<216)
+        #expect(VideoPlaybackEngine.episodeGroupSlice(totalCount: 0, groupIndex: 0) == 0..<0)
+
+        // Episode stepping respects bounds cleanly.
+        #expect(VideoPlaybackEngine.stepEpisodePosition(currentPos: 0, totalCount: 216, delta: -1) == nil)
+        #expect(VideoPlaybackEngine.stepEpisodePosition(currentPos: 0, totalCount: 216, delta: 1) == 1)
+        #expect(VideoPlaybackEngine.stepEpisodePosition(currentPos: 215, totalCount: 216, delta: 1) == nil)
+        #expect(VideoPlaybackEngine.stepEpisodePosition(currentPos: 215, totalCount: 216, delta: -1) == 214)
+        #expect(VideoPlaybackEngine.stepEpisodePosition(currentPos: 0, totalCount: 1, delta: 1) == nil)
+    }
+
+    @Test("AppStore togglePlayerSidePane increments nonce for keyboard ⇧⌘B sync")
+    @MainActor
+    func sidePaneToggleNonce() {
+        let store = AppStore()
+        let before = store.playerSidePaneToggleNonce
+        store.togglePlayerSidePane()
+        #expect(store.playerSidePaneToggleNonce == before &+ 1)
+    }
+
+    @Test func readerPageTurnsPreserveSavedChoices() throws {
+        let decoder = JSONDecoder()
+        let defaults = try decoder.decode(ReaderSettings.self, from: Data("{}".utf8))
+        #if os(iOS)
+        #expect(defaults.pageTurnMode == .curl)
+        #else
+        #expect(defaults.pageTurnMode == .slide)
+        #endif
+        for mode in ReaderPageTurnMode.allCases {
+            var settings = ReaderSettings()
+            settings.pageTurnMode = mode
+            let encoded = try JSONEncoder().encode(settings)
+            let decoded = try decoder.decode(ReaderSettings.self, from: encoded)
+            #expect(decoded.pageTurnMode == mode)
+        }
+    }
+
+    @Test func youtubeDetailCoverFallback() {
+        let id = "LXb3EKWsInQ"
+        let listing = "https://i.ytimg.com/vi/LXb3EKWsInQ/hqdefault.jpg"
+        let small = "https://i.ytimg.com/vi/LXb3EKWsInQ/mqdefault.jpg"
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: id, previous: listing) == [listing, small])
+        #expect(ImagePipeline.coverCandidates("expired", source: "youtube", mediaID: id, previous: "feed") == ["expired", "feed", listing, small])
+        #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: "../bad/path", previous: "").isEmpty)
+        #expect(ImagePipeline.coverCandidates("", source: "bili", mediaID: id, previous: "").isEmpty)
+    }
 }

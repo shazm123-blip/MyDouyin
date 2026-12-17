@@ -1,5 +1,7 @@
 # MyDouyin 客厅伴侣服务 Docker 与 NAS 部署指南
 
+要在手机、平板或电脑浏览器上直接看片，请使用独立的 [mydouyin-web 部署指南](web.md)（默认端口 `8080`）。本页介绍为 Android TV 等设备提供同步和引擎服务的 `mydouyin-companion`，端口 `43221` 用于管理伴侣。两项服务可以独立部署，也能通过配对同步，须使用各自的数据卷。
+
 `mydouyin-companion` 是面向 Linux 服务器、家庭 NAS 与软路由的无头客厅伴侣服务端，同时支持 `linux/amd64`（x86_64 NAS / 软路由）与 `linux/arm64`（ARM64 NAS / 树莓派 / 电视盒子）。部署后无需保持 macOS 或 Windows 桌面客户端开机，Android TV 即可 24 小时同步配置、账号登录态、观看历史并调用 TVBox T3 源引擎。
 
 ## 功能范围与边界
@@ -112,6 +114,8 @@ curl -fsSL https://dl.imclawd.tech/mydouyin/install-companion.sh | sudo sh
 > ```
 >
 > 安装完成后在管理台 TVBox 页点击一键安装引擎即可自动拉取 Linux/JVM 引擎包并启动。
+>
+> 引擎默认有 60 秒启动就绪时间。低功耗 NAS（如 Celeron J4025）仍报「T3 引擎 … 内未就绪」时，可设置环境变量 `MYDOUYIN_TVBOX_READY_TIMEOUT=120`（秒，也可写 `2m`）。
 
 ### 方式三：本地源码构建（支持大陆镜像加速）
 

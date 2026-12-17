@@ -5,7 +5,7 @@
 //go:debug x509usefallbackroots=1
 
 // Command ioscore is libmydouyin_core.a, the Apple apps' (iOS, iPadOS and
-// Apple Silicon macOS) Go core: four C functions start, stop and trim
+// Apple Silicon macOS) Go core: C functions start, stop and trim
 // internal/core in the app's process. Build it with scripts/build-apple-core.sh
 // (-buildmode=c-archive), which wraps it in MyDouyinCore.xcframework with the
 // header mydouyin_core.h.
@@ -33,7 +33,7 @@ import (
 )
 
 var (
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	running *core.Core
 )
 
@@ -78,8 +78,9 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 	}
 	// Never overwrite the host Apple app's HOME / XDG_* environment variables.
 	cfg.PreserveEnv = true
-	// Keep the Go heap tight beside AVPlayer and decoded cover textures.
-	debug.SetGCPercent(25)
+	// Let SetMemoryLimit throttle GC dynamically under pressure instead of running
+	// aggressive mark-sweep cycles at low RSS.
+	debug.SetGCPercent(100)
 	if runtime.GOOS == "ios" {
 		debug.SetMemoryLimit(96 << 20)
 	} else {
@@ -113,6 +114,40 @@ func MyDouyinCoreTrim(level C.int) {
 	} else {
 		debug.FreeOSMemory()
 	}
+}
+
+//export MyDouyinCoreSuspend
+func MyDouyinCoreSuspend() {
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c != nil {
+		c.Suspend()
+	}
+}
+
+// MyDouyinCoreResume recovers the running core after iOS background suspension
+// and returns its updated core.Info as JSON, in a C string the caller frees
+// with MyDouyinCoreFreeString.
+//
+//export MyDouyinCoreResume
+func MyDouyinCoreResume() *C.char {
+	return C.CString(resumeCore())
+}
+
+func resumeCore() (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = infoJSON(core.Info{Error: fmt.Sprint("core panic: ", r)})
+		}
+	}()
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c == nil {
+		return infoJSON(core.Info{Error: "core not running"})
+	}
+	return infoJSON(c.Resume())
 }
 
 //export MyDouyinCoreFreeString

@@ -46,6 +46,10 @@ sealed interface LongPhase {
     data object Playing : LongPhase
     /** ←/→ held: [offsetSec] is the pending seek, committed when [held] is released or OK is pressed. */
     data class SeekPreview(val offsetSec: Int, val held: RemoteKey) : LongPhase
+    /** OK held during VOD playback: temporary 2× speed boost until OK is released. */
+    data object Boost2x : LongPhase
+    /** ↑ pressed during VOD playback: top info + quick actions (prev/next ep, seasons, episodes, detail). */
+    data object QuickBar : LongPhase
     data object BottomDrawer : LongPhase
     data object ChannelList : LongPhase
 }
@@ -69,8 +73,10 @@ sealed interface UiIntent {
     data class PlayLong(val live: Boolean) : UiIntent
     data object PlayShort : UiIntent
     data object PlayerSurfaceClick : UiIntent
-    /** An item in the bottom drawer or channel list was chosen. */
+    /** An item in the bottom drawer, quick bar, or channel list was chosen. */
     data object PickedFromList : UiIntent
+    /** Opens the unified player's bottom drawer (e.g. from the top QuickBar's 选季/选集 shortcuts). */
+    data object OpenBottomDrawer : UiIntent
     /** ← in the short feed's side drawer found nothing left of the focus to move to. */
     data object LeftDrawerEdge : UiIntent
     /** The vertical feed's 「画质 · 倍速」 button. */
@@ -172,6 +178,10 @@ object RemoteMachine {
             is RemoteState.ShortFeed -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
             else -> Transition(state)
         }
+        UiIntent.OpenBottomDrawer -> when (state) {
+            is RemoteState.LongPlayer -> Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+            else -> Transition(state)
+        }
         UiIntent.LeftDrawerEdge ->
             if (state is RemoteState.ShortFeed && state.phase == ShortPhase.SIDE_DRAWER) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else Transition(state)
         UiIntent.OpenPlaybackOptions ->
@@ -226,8 +236,8 @@ object RemoteMachine {
         is RemoteState.LongPlayer -> when (state.phase) {
             LongPhase.Playing -> if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
                 else Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
-            LongPhase.BottomDrawer, LongPhase.ChannelList -> Transition(state.copy(phase = LongPhase.Playing))
-            is LongPhase.SeekPreview -> Transition(state)
+            LongPhase.BottomDrawer, LongPhase.ChannelList, LongPhase.QuickBar -> Transition(state.copy(phase = LongPhase.Playing))
+            is LongPhase.SeekPreview, LongPhase.Boost2x -> Transition(state)
         }
         is RemoteState.ShortFeed -> when (state.phase) {
             ShortPhase.FEED_PLAYING -> Transition(state, listOf(Effect.TogglePlayPause))
@@ -262,8 +272,13 @@ object RemoteMachine {
 
     private fun longPlayer(state: RemoteState.LongPlayer, input: KeyInput): Transition {
         val key = input.key
-        // A tap of OK pauses, or on live opens the channel list; held, it opens the playback settings,
-        // which live reached by ↓ before ↑↓ changed channels (#352).
+        // Infuse-style unified VOD controls:
+        // - OK tap: play/pause (or ChannelList on live)
+        // - OK hold: temporary 2× speed boost on VOD (or settings drawer on live)
+        // - ←/→: ±10s seek tap, accelerated seek preview on hold (or ChannelList on live)
+        // - ↓ / MENU: open unified bottom drawer (episodes, seasons, quality, audio, subtitles...)
+        // - ↑: open top info + quick bar (prev/next episode, seasons, detail; prevents accidental skips)
+        // - CH+/CH- & NEXT/PREV: direct episode/channel step
         if (state.phase == LongPhase.Playing && key == RemoteKey.OK) {
             return when {
                 input.phase == KeyPhase.UP && state.pendingOk ->
@@ -271,7 +286,8 @@ object RemoteMachine {
                     else Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
                 input.phase == KeyPhase.UP -> pass(state)
                 input.repeat > 0 && state.pendingOk ->
-                    Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+                    if (state.live) Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+                    else Transition(state.copy(phase = LongPhase.Boost2x, pendingOk = false), listOf(Effect.Boost(true)))
                 input.repeat > 0 -> Transition(state)
                 else -> Transition(state.copy(pendingOk = true))
             }
@@ -282,8 +298,18 @@ object RemoteMachine {
                     RemoteKey.LEFT, RemoteKey.RIGHT ->
                         if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
                         else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * SEEK_STEP_SEC, key), pendingOk = false))
-                    RemoteKey.UP, RemoteKey.DOWN ->
-                        Transition(state, if (input.repeat == 0) listOf(step(state.live, if (key == RemoteKey.UP) -1 else 1)) else emptyList())
+                    RemoteKey.UP ->
+                        if (state.live) {
+                            Transition(state, if (input.repeat == 0) listOf(Effect.ChannelStep(-1)) else emptyList())
+                        } else {
+                            if (input.repeat == 0) Transition(state.copy(phase = LongPhase.QuickBar, pendingOk = false)) else Transition(state)
+                        }
+                    RemoteKey.DOWN ->
+                        if (state.live) {
+                            Transition(state, if (input.repeat == 0) listOf(Effect.ChannelStep(+1)) else emptyList())
+                        } else {
+                            if (input.repeat == 0) Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false)) else Transition(state)
+                        }
                     RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
                     RemoteKey.OK -> Transition(state) // handled above
                     RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
@@ -296,6 +322,24 @@ object RemoteMachine {
                     RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
                         Transition(state, if (input.repeat == 0) listOf(step(state.live, +1)) else emptyList())
                     RemoteKey.BACK -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
+                }
+            }
+            LongPhase.Boost2x -> when {
+                key == RemoteKey.OK && input.phase == KeyPhase.UP ->
+                    Transition(state.copy(phase = LongPhase.Playing), listOf(Effect.Boost(false)))
+                key == RemoteKey.BACK && input.phase == KeyPhase.DOWN ->
+                    Transition(state.copy(phase = LongPhase.Playing), listOf(Effect.Boost(false)))
+                else -> Transition(state)
+            }
+            LongPhase.QuickBar -> onDown(state, input) {
+                when (key) {
+                    RemoteKey.BACK, RemoteKey.DOWN -> Transition(state.copy(phase = LongPhase.Playing))
+                    RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer))
+                    RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS ->
+                        Transition(state, if (input.repeat == 0) listOf(Effect.VideoStep(-1)) else emptyList())
+                    RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
+                        Transition(state, if (input.repeat == 0) listOf(Effect.VideoStep(+1)) else emptyList())
+                    else -> pass(state)
                 }
             }
             is LongPhase.SeekPreview -> when {
@@ -429,7 +473,8 @@ fun openActionFor(card: MediaCard): OpenAction = when {
     card.isUserCard -> OpenAction.CREATOR
     card.isLive || card.source == Mode.LIVE -> OpenAction.LIVE_PLAYER
     card.isCollection -> OpenAction.DETAIL
-    card.source.vertical || card.isVertical -> OpenAction.SHORT_FEED
+    card.source == Mode.DOUYIN || card.source == Mode.TIKTOK -> OpenAction.SHORT_FEED
+    card.source == Mode.HONGGUO -> OpenAction.LONG_PLAYER
     card.source == Mode.BILI || card.source == Mode.YOUTUBE ->
         if (card.totalEpisodes > 1) OpenAction.DETAIL else OpenAction.LONG_PLAYER
     else -> OpenAction.DETAIL

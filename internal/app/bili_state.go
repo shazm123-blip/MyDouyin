@@ -240,6 +240,7 @@ type biliApp struct {
 	cfg bili.Config
 	img *images
 
+	preview *biliPreview
 	sponsor *bili.SponsorClient // 空降助手's, made when first asked (#278)
 
 	root  biliRootKind
@@ -292,6 +293,7 @@ type biliApp struct {
 
 	// Search & suggest & hot words
 	searchBox     ui.Handle
+	revealSearch  bool
 	searchFieldEl ui.Element
 	sugs          []string
 	sugFor        string
@@ -306,6 +308,7 @@ type biliApp struct {
 	player    *biliPlayer
 	windows   []*biliWindow
 	nextWinID uint64
+	focusSeq  uint64
 
 	// Authentication & QR login state
 	authChecked    bool

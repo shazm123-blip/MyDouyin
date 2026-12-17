@@ -74,4 +74,14 @@ class HongguoRelatedWorksTest {
         assertFalse(rec.isHongguoSameWork)
         assertFalse(legacyRec.isHongguoSameWork)
     }
+
+    @Test
+    fun unifiedLongDrawerExposesEpisodesSeasonsAndCommentsForHongguo() {
+        val tabs = drawerTabs(hgSession(episodeCount = 120))
+        assertEquals(DrawerTab.EPISODES, tabs[0])
+        assertEquals(DrawerTab.SEASONS, tabs[1])
+        assertTrue(DrawerTab.COMMENTS in tabs)
+        assertEquals("选季", DrawerTab.SEASONS.labelFor(Mode.HONGGUO))
+        assertEquals("系列 / 推荐", DrawerTab.SEASONS.labelFor(Mode.RENREN))
+    }
 }

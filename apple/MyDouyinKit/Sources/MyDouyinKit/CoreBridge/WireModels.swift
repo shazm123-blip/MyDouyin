@@ -1,4 +1,5 @@
 import Foundation
+import VideoToolbox
 
 // Wire JSON types matching Go Core's loopback API (internal/core/model.go & server.go).
 // Uses @Lenient so Go's `null` slices/maps and omitted `omitempty` fields decode safely.
@@ -129,6 +130,8 @@ public struct CoreErrorEnvelope: Codable, Sendable, Hashable {
 }
 
 public struct CoreStartConfig: Codable, Sendable, Hashable {
+    public var applePlayback = true
+    public var appleAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
     public var deviceId: String
     public var deviceName: String
     public var appVersion: String
@@ -277,6 +280,21 @@ public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable {
             return kind != "recommend"
         }
         return extra["kind"]?.stringValue == "adaptation"
+    }
+
+    /// True when a Hongguo season/adaptation card is announced but not yet released ("待上线").
+    public var isReservationOnly: Bool {
+        if badge == "待上线" || subtitle.contains("待上线") {
+            return true
+        }
+        for key in ["reservationOnly", "isReservation", "reservation"] {
+            guard let value = extra[key] else { continue }
+            if value.boolValue == true { return true }
+            if let raw = value.stringValue?.lowercased(), raw == "true" || raw == "1" {
+                return true
+            }
+        }
+        return false
     }
 
     /// When a Hongguo drama carries an associated Fanqie original book ID.
@@ -1072,5 +1090,25 @@ public enum CoreJSON {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
+    }
+}
+
+public struct ReaderBookmark: Codable, Identifiable, Sendable {
+    public var id = ""
+    public var itemID: String
+    public var paragraph: Int
+    public var title: String?
+    public var snippet: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, snippet
+        case itemID = "item_id", paragraph = "paragraph_index", title = "chapter_title"
+    }
+
+    public init(itemID: String, paragraph: Int, title: String, snippet: String) {
+        self.itemID = itemID
+        self.paragraph = paragraph
+        self.title = title
+        self.snippet = snippet
     }
 }
