@@ -20,8 +20,8 @@ func export(_ path: String, size: Int, banner: Bool = false, inset: CGFloat = 0)
     var tile = bounds.insetBy(dx: width * inset, dy: width * inset)
     if banner {
         let gradient = CGGradient(colorsSpace: ctx.colorSpace,
-            colors: [CGColor(red: 0.025, green: 0.12, blue: 0.32, alpha: 1),
-                     CGColor(red: 0.01, green: 0.02, blue: 0.09, alpha: 1)] as CFArray,
+            colors: [CGColor(red: 0.36, green: 0.075, blue: 0.045, alpha: 1),
+                     CGColor(red: 0.09, green: 0.025, blue: 0.045, alpha: 1)] as CFArray,
             locations: nil)!
         ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height),
                                end: CGPoint(x: width, y: 0), options: [])
@@ -34,7 +34,7 @@ func export(_ path: String, size: Int, banner: Bool = false, inset: CGFloat = 0)
         }
         label("MyMedia", y: 168, font: .systemFont(ofSize: 64, weight: .bold), color: .white)
         label("TV", y: 120, font: .systemFont(ofSize: 36, weight: .semibold),
-              color: NSColor(srgbRed: 0.38, green: 0.86, blue: 1, alpha: 1))
+              color: NSColor(srgbRed: 1, green: 0.69, blue: 0.36, alpha: 1))
         NSGraphicsContext.restoreGraphicsState()
     }
     let radius = tile.width * 0.223
@@ -92,6 +92,6 @@ try export("docs/mymedia-icon.png", size: 256)
 for (density, size) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
     try export("\(android)/mipmap-\(density)/ic_launcher.png", size: size)
 }
-// Center the luminous M inside the 66dp adaptive safe zone and feather edges into ic_launcher_background.
+// Center the play symbol inside the 66dp adaptive safe zone and feather edges into ic_launcher_background.
 try exportAdaptiveForeground("\(android)/drawable-xxxhdpi/ic_launcher_foreground.png", size: 432, inset: 0.185)
 try export("\(android)/drawable-xhdpi/tv_banner.png", size: 640, banner: true)
