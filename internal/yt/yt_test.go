@@ -547,8 +547,9 @@ func TestAudioTrackHeuristicsAndFallbackNames(t *testing.T) {
 	}
 }
 
-func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
+func TestWatchDirectPrefersVisionOSAndFallsBackCleanly(t *testing.T) {
 	var seenClients []string
+	var seenCPN string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/youtubei/v1/visitor_id":
@@ -558,8 +559,11 @@ func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			cname := asString(getPath(req, "context", "client", "clientName"))
 			seenClients = append(seenClients, cname)
-			if cname == "IOS" {
-				_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in"}}`))
+			if seenCPN == "" {
+				seenCPN = asString(req["cpn"])
+			}
+			if cname == "VISIONOS" || cname == "IOS_PRODUCER" {
+				_, _ = w.Write([]byte(`{"playabilityStatus":{"status":"UNPLAYABLE","reason":"This video is unavailable"}}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{
@@ -583,7 +587,10 @@ func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WatchDirect: %v", err)
 	}
-	if len(seenClients) != 2 || seenClients[0] != "IOS" || seenClients[1] != "ANDROID_VR" {
+	if len(seenCPN) != 16 {
+		t.Fatalf("expected 16-char cpn, got %q", seenCPN)
+	}
+	if len(seenClients) != 3 || seenClients[0] != "VISIONOS" || seenClients[1] != "IOS_PRODUCER" || seenClients[2] != "ANDROID_VR" {
 		t.Fatalf("seenClients = %v", seenClients)
 	}
 	if hdrs["User-Agent"] != androidVRUA {
@@ -592,11 +599,10 @@ func TestWatchDirectFallsBackToAndroidVRAndParsesByteRanges(t *testing.T) {
 	if len(sess.Formats) != 2 || sess.Formats[0].InitRange != "0-741" || sess.Formats[0].IndexRange != "742-1229" {
 		t.Fatalf("formats = %+v", sess.Formats)
 	}
-	// A failed iOS media URL should request the alternate client first and
-	// carry that client's media headers alongside the new, matching revision.
+	// Demoting a failing client should try the remaining clients before repeating it.
 	seenClients = nil
-	refreshed, nextHeaders, err := cl.watchDirect(context.Background(), "dQw4w9WgXcQ", true)
-	if err != nil || refreshed == nil || len(seenClients) != 1 || seenClients[0] != "ANDROID_VR" || nextHeaders["User-Agent"] != androidVRUA {
+	refreshed, nextHeaders, err := cl.watchDirect(context.Background(), "dQw4w9WgXcQ", "VISIONOS")
+	if err != nil || refreshed == nil || len(seenClients) != 2 || seenClients[0] != "IOS_PRODUCER" || seenClients[1] != "ANDROID_VR" || nextHeaders["User-Agent"] != androidVRUA {
 		t.Fatalf("renewal: clients=%v err=%v", seenClients, err)
 	}
 }
@@ -737,22 +743,43 @@ func TestCollectSubscribedChannelsParsesGuideAndTiles(t *testing.T) {
 }
 
 func TestTVDirectHeightFallback(t *testing.T) {
-	for _, alternate := range []bool{true, false} {
-		t.Run(map[bool]string{true: "higher", false: "unavailable"}[alternate], func(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		visionOK    bool
+		androidVROK bool
+		wantH       int
+		wantUA      string
+	}{
+		{"visionos-direct-1080", true, false, 1080, visionOSUA},
+		{"producer-upgraded-by-vr", false, true, 2160, androidVRUA},
+		{"producer-kept-without-ios", false, false, 1080, iosProducerUA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var iosProbed bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/youtubei/v1/player" {
 					w.Write([]byte(`{"responseContext":{"visitorData":"test"}}`))
 					return
 				}
-				if r.Header.Get("User-Agent") == androidVRUA {
-					if !alternate {
+				switch r.Header.Get("User-Agent") {
+				case visionOSUA:
+					if !tc.visionOK {
+						w.Write([]byte(`{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Made for kids"}}`))
+						return
+					}
+					w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":248,"mimeType":"video/webm; codecs=\"vp9\"","width":1920,"height":1080,"url":"https://video.example/248"}]}}`))
+				case iosProducerUA:
+					w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.64\"","width":1920,"height":1080,"url":"https://video.example/137"}]}}`))
+				case androidVRUA:
+					if !tc.androidVROK {
 						http.Error(w, "unavailable", 503)
 						return
 					}
 					w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":315,"mimeType":"video/webm; codecs=\"vp9\"","width":3840,"height":2160,"url":"https://video.example/315"}]}}`))
-					return
+				case iosUA:
+					iosProbed = true
+					w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":315,"mimeType":"video/webm; codecs=\"vp9\"","width":3840,"height":2160,"url":"https://video.example/ios315"}]}}`))
 				}
-				w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.64\"","width":1920,"height":1080,"url":"https://video.example/137"}]}}`))
 			}))
 			defer srv.Close()
 			cl := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), DirectHeight: func(f []Format) int {
@@ -762,12 +789,11 @@ func TestTVDirectHeightFallback(t *testing.T) {
 				return f[0].Res()
 			}})
 			sess, h, err := cl.WatchDirect(context.Background(), "dQw4w9WgXcQ")
-			want, ua := 1080, iosUA
-			if alternate {
-				want, ua = 2160, androidVRUA
-			}
-			if err != nil || sess == nil || len(sess.Formats) != 1 || sess.Formats[0].Res() != want || h["User-Agent"] != ua {
+			if err != nil || sess == nil || len(sess.Formats) != 1 || sess.Formats[0].Res() != tc.wantH || h["User-Agent"] != tc.wantUA {
 				t.Fatalf("session=%v headers=%v err=%v", sess, h, err)
+			}
+			if iosProbed {
+				t.Fatal("should not fall back to PO-token-restricted IOS client when seek-safe client succeeded")
 			}
 		})
 	}

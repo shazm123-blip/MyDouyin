@@ -231,10 +231,13 @@ func (t *directTransport) renew(ctx context.Context, key, failed string) string 
 	)
 	if c, ok := t.watcher.(*Client); ok {
 		u, _ := url.Parse(failed)
-		preferVR := u != nil && u.Query().Get("c") == "IOS"
-		session, headers, err = c.watchDirect(ctx, t.id, preferVR)
-		// If the alternate client returned formats that do not include the exact
-		// playing representation, fall back to the original client family too.
+		avoidClient := ""
+		if u != nil {
+			avoidClient = u.Query().Get("c")
+		}
+		session, headers, err = c.watchDirect(ctx, t.id, avoidClient)
+		// If alternate clients returned formats that do not include the exact
+		// playing representation, retry with default priority (including same client).
 		hasTarget := false
 		if err == nil && session != nil && session.VideoID == t.id && session.PlayabilityErr == "" && !session.IsLive {
 			for _, f := range session.Formats {
@@ -244,8 +247,8 @@ func (t *directTransport) renew(ctx context.Context, key, failed string) string 
 				}
 			}
 		}
-		if !hasTarget && ctx.Err() == nil {
-			if s2, h2, e2 := c.watchDirect(ctx, t.id, !preferVR); e2 == nil && s2 != nil {
+		if !hasTarget && avoidClient != "" && ctx.Err() == nil {
+			if s2, h2, e2 := c.watchDirect(ctx, t.id, ""); e2 == nil && s2 != nil {
 				session, headers, err = s2, h2, nil
 			}
 		}

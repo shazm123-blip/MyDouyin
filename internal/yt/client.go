@@ -1049,11 +1049,24 @@ func findAll(node any, key string) []map[string]any {
 }
 
 const (
-	iosClientVersion       = "20.10.4"
-	iosUA                  = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-	androidVRClientVersion = "1.62.27"
-	androidVRUA            = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+	visionOSClientVersion    = "1.02"
+	visionOSUA               = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+	iosProducerClientVersion = "0.147.945"
+	iosProducerUA            = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+	iosClientVersion         = "20.10.4"
+	iosUA                    = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+	androidVRClientVersion   = "1.62.27"
+	androidVRUA              = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 )
+
+func generateCPN() string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var buf [16]byte
+	for i := range buf {
+		buf[i] = alphabet[rand.IntN(len(alphabet))]
+	}
+	return string(buf[:])
+}
 
 func (c *Client) ensureVisitorData(ctx context.Context) string {
 	c.mu.RLock()
@@ -1072,18 +1085,18 @@ func (c *Client) ensureVisitorData(ctx context.Context) string {
 	return c.visitorData
 }
 
-// WatchDirect fetches direct adaptive MP4/HLS streams via pure-Go mobile
-// InnerTube clients (IOS first, ANDROID_VR fallback) without requiring a
-// WebView or BotGuard poToken.
+// WatchDirect fetches direct adaptive WebM/MP4/HLS streams via pure-Go
+// InnerTube clients (VISIONOS first, IOS_PRODUCER fallback for Made-for-Kids,
+// then ANDROID_VR / IOS) without requiring a WebView or BotGuard poToken.
 func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error) {
-	return c.fetchDirect(ctx, videoID, false, true)
+	return c.fetchDirect(ctx, videoID, "", true)
 }
 
-func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool) (*WatchSession, map[string]string, error) {
-	return c.fetchDirect(ctx, videoID, preferVR, false)
+func (c *Client) watchDirect(ctx context.Context, videoID, avoidClient string) (*WatchSession, map[string]string, error) {
+	return c.fetchDirect(ctx, videoID, avoidClient, false)
 }
 
-func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, compareQuality bool) (*WatchSession, map[string]string, error) {
+func (c *Client) fetchDirect(ctx context.Context, videoID, avoidClient string, compareQuality bool) (*WatchSession, map[string]string, error) {
 	height := c.cfg.DirectHeight
 	id := ExtractVideoID(videoID)
 	if id == "" {
@@ -1091,18 +1104,35 @@ func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, comp
 	}
 	vis := c.ensureVisitorData(ctx)
 	type directClient struct {
-		name    string
-		id      string
-		version string
-		ua      string
-		client  map[string]any
+		name        string
+		id          string
+		version     string
+		ua          string
+		fullFormats bool // exposes VP9/AV1/4K/HDR directly, no need to probe lower clients
+		seekSafe    bool // GVS serves mid/late byte-range seeks with 206 without a PO token
+		client      map[string]any
 	}
 	candidates := []directClient{
 		{
-			name: "IOS", id: "5", version: iosClientVersion, ua: iosUA,
+			name: "VISIONOS", id: "101", version: visionOSClientVersion, ua: visionOSUA,
+			fullFormats: true, seekSafe: true,
 			client: map[string]any{
-				"clientName":    "IOS",
-				"clientVersion": iosClientVersion,
+				"clientName":    "VISIONOS",
+				"clientVersion": visionOSClientVersion,
+				"deviceMake":    "Apple",
+				"deviceModel":   "RealityDevice17,1",
+				"osName":        "visionOS",
+				"osVersion":     "26.5.23O471",
+				"hl":            "zh-CN",
+				"gl":            "US",
+			},
+		},
+		{
+			name: "IOS_PRODUCER", id: "92", version: iosProducerClientVersion, ua: iosProducerUA,
+			fullFormats: false, seekSafe: true,
+			client: map[string]any{
+				"clientName":    "IOS_PRODUCER",
+				"clientVersion": iosProducerClientVersion,
 				"deviceMake":    "Apple",
 				"deviceModel":   "iPhone16,2",
 				"osName":        "iPhone",
@@ -1113,6 +1143,7 @@ func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, comp
 		},
 		{
 			name: "ANDROID_VR", id: "28", version: androidVRClientVersion, ua: androidVRUA,
+			fullFormats: true, seekSafe: false,
 			client: map[string]any{
 				"clientName":        "ANDROID_VR",
 				"clientVersion":     androidVRClientVersion,
@@ -1125,18 +1156,46 @@ func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, comp
 				"gl":                "US",
 			},
 		},
+		{
+			name: "IOS", id: "5", version: iosClientVersion, ua: iosUA,
+			fullFormats: true, seekSafe: false,
+			client: map[string]any{
+				"clientName":    "IOS",
+				"clientVersion": iosClientVersion,
+				"deviceMake":    "Apple",
+				"deviceModel":   "iPhone16,2",
+				"osName":        "iPhone",
+				"osVersion":     "18.3.2.22D82",
+				"hl":            "zh-CN",
+				"gl":            "US",
+			},
+		},
 	}
-	// A valid first segment does not guarantee that later ranges are available.
-	// For renewal only, try the other supported source before repeating the same one.
-	if preferVR {
-		candidates[0], candidates[1] = candidates[1], candidates[0]
+	// On renewal after a 403, demote the failing client so healthier clients run first.
+	if avoid := strings.ToUpper(strings.TrimSpace(avoidClient)); avoid != "" {
+		var front, back []directClient
+		for _, cand := range candidates {
+			if cand.name == avoid {
+				back = append(back, cand)
+			} else {
+				front = append(front, cand)
+			}
+		}
+		candidates = append(front, back...)
 	}
 	var fallback *WatchSession
 	var fallbackUA string
+	var fallbackSeekSafe bool
 	fallbackHeight := 0
 	var lastSess *WatchSession
 	var lastErr error
+	cpn := generateCPN()
 	for _, cand := range candidates {
+		// Never replace a working seek-safe stream with IOS, which rejects
+		// mid-video seeks with HTTP 403 without a PO token.
+		if fallback != nil && fallbackSeekSafe && cand.name == "IOS" {
+			continue
+		}
 		cl := make(map[string]any, len(cand.client)+1)
 		for k, v := range cand.client {
 			cl[k] = v
@@ -1146,6 +1205,7 @@ func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, comp
 		}
 		payload := map[string]any{
 			"videoId":        id,
+			"cpn":            cpn,
 			"context":        map[string]any{"client": cl},
 			"contentCheckOk": true,
 			"racyCheckOk":    true,
@@ -1200,14 +1260,14 @@ func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, comp
 			}
 			if height != nil && !sess.IsLive && sess.PlayabilityErr == "" {
 				h := height(directFormats)
-				if h > 1080 || !compareQuality && (h > 0 || hasDirect) {
+				if h > 1080 || (cand.fullFormats || !compareQuality) && (h > 0 || hasDirect) {
 					return sess, map[string]string{"User-Agent": cand.ua}, nil
 				}
-				// An iOS response can stop at AVC even when the alternate client
-				// offers VP9. Keep its URL and headers together if the probe fails.
+				// AVC-only clients (IOS_PRODUCER) stop at 1080p; keep their working URL
+				// as fallback while briefly checking if a higher-resolution client succeeds.
 				if h > fallbackHeight || fallback == nil && hasDirect {
-					fallback, fallbackUA, fallbackHeight = sess, cand.ua, h
-					if cand.name == "IOS" {
+					fallback, fallbackUA, fallbackHeight, fallbackSeekSafe = sess, cand.ua, h, cand.seekSafe
+					if !cand.fullFormats {
 						var cancel context.CancelFunc
 						ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
 						defer cancel()
