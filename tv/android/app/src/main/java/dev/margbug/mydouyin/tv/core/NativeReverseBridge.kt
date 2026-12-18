@@ -20,7 +20,7 @@ import okhttp3.WebSocketListener
  * Pure-native Android TV reverse bridge (0 WebView):
  * - Publishes system HTTP proxy changes to `POST /api/v1/native/proxy`.
  * - Bridges local TVBox JAR spider calls (`/health`, `/spider/call`, `/spider/cancel`, `/spider/reset`)
- *   to `:tvbox_dex` [SpiderService] on demand, and automatically releases the isolated process after
+ *   to `:tvbox_dex` [SpiderService] on demand, and automatically releases the separate process after
  *   [idleReclaimMs] away from TVBox.
  * - Rejects any `webview.*` method immediately without loading Chromium/WebView.
  */

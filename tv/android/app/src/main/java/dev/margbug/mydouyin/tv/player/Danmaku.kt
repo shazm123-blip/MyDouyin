@@ -19,7 +19,7 @@ class DanmakuScheduler(
     /** Width of one character as a fraction of the screen width, for lane spacing. */
     private val charFraction: Float = 0.022f,
 ) {
-    private data class Entry(val timeMs: Long, val item: DanmakuItem)
+    internal data class Entry(val timeMs: Long, val item: DanmakuItem)
 
     private val entries = ArrayList<Entry>()
     private val seen = HashSet<Pair<Long, String>>()
@@ -55,16 +55,51 @@ class DanmakuScheduler(
         if (lastPosMs != Long.MIN_VALUE) cursor = firstAtOrAfter(lastPosMs + 1)
     }
 
-    /** Live danmaku have no media time; they enter at [nowMs] on the caller's clock. */
-    fun pushLive(item: DanmakuItem, nowMs: Long) {
-        if (seen.isEmpty() && cursor >= LIVE_COMPACT_THRESHOLD && cursor * 2 >= entries.size) {
-            entries.subList(0, cursor).clear()
-            cursor = 0
+    // OkHttp writes directly to a bounded per-subscription inbox. No unbounded
+    // queue of main-thread callbacks can form when rendering is suspended.
+    internal class LiveInbox {
+        private val pending = ArrayDeque<Entry>()
+
+        private var closed = false
+
+        @Synchronized
+        fun close() {
+            closed = true
+            pending.clear()
         }
-        entries.add(Entry(nowMs, item))
+
+        @Synchronized
+        fun offer(items: List<DanmakuItem>, nowMs: Long) {
+            if (closed) return
+            while (pending.isNotEmpty() && nowMs - pending.first().timeMs >= CATCH_UP_MS) {
+                pending.removeFirst()
+            }
+            for (i in (items.size - MAX_LIVE_PENDING).coerceAtLeast(0) until items.size) {
+                if (pending.size == MAX_LIVE_PENDING) pending.removeFirst()
+                pending.addLast(Entry(nowMs, items[i]))
+            }
+        }
+
+        @Synchronized
+        fun poll(nowMs: Long): Entry? {
+            while (pending.isNotEmpty() && pending.first().timeMs <= nowMs) {
+                val e = pending.removeFirst()
+                if (nowMs - e.timeMs < CATCH_UP_MS) return e
+            }
+            return null
+        }
+    }
+
+    private var live: LiveInbox? = null
+
+    internal fun beginLive(): LiveInbox {
+        clear()
+        return LiveInbox().also { live = it }
     }
 
     fun clear() {
+        live?.close()
+        live = null
         entries.clear()
         seen.clear()
         reset(Long.MIN_VALUE)
@@ -80,6 +115,9 @@ class DanmakuScheduler(
             val e = entries[cursor++]
             if (posMs - e.timeMs >= CATCH_UP_MS) continue
             place(e)
+        }
+        live?.let { inbox ->
+            for (i in 0 until MAX_LIVE_PENDING) place(inbox.poll(posMs) ?: break)
         }
         active.removeAll { posMs - it.startMs > if (it.kind == BulletKind.SCROLL) scrollMs else fixedMs }
         lastPosMs = posMs
@@ -139,7 +177,7 @@ class DanmakuScheduler(
 
     companion object {
         const val CATCH_UP_MS = 1_000L
-        private const val LIVE_COMPACT_THRESHOLD = 256
+        internal const val MAX_LIVE_PENDING = 256
 
         /** Bilibili modes 4/5 are bottom/top fixed; words are accepted too. */
         fun kindOf(mode: String): BulletKind = when (mode.lowercase()) {

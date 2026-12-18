@@ -17,6 +17,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import coil3.ImageLoader
+import dev.margbug.mydouyin.tv.isPlayerRemoteState
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthModeStatus
 import dev.margbug.mydouyin.tv.core.AuthStatus
@@ -62,6 +63,7 @@ import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.SourceEntry
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.WebDavPatch
 import dev.margbug.mydouyin.tv.core.WebDavView
@@ -108,11 +110,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -632,11 +637,18 @@ data class SearchUi(
     val submission: SearchSubmission? = null,
     /** When non-null, search is locked strictly to this single platform (#469). */
     val lockedMode: Mode? = null,
+    val editingResults: Boolean = false,
 ) {
+    // A hardware digit can open the picker directly over collapsed results.
+    val keyboardOpen: Boolean get() = submission == null || editingResults || picking != null
+
     fun press(key: String): SearchUi =
         if (layout == KeyboardLayout.T9 && T9.options(key).isNotEmpty()) copy(picking = key) else copy(text = text + key, picking = null)
 
-    fun pick(char: String) = copy(text = text + char, picking = null)
+    fun pick(char: String): SearchUi =
+        if (picking != null && char in T9.options(picking)) copy(text = text + char, picking = null) else this
+    fun leavePane() = if (lockedMode == null && picking == null && !editingResults) this
+        else copy(lockedMode = null, picking = null, editingResults = false)
     fun cancelPick() = copy(picking = null)
     fun backspace() = copy(text = text.dropLast(1), picking = null)
     fun withText(value: String) = copy(text = value, picking = null)
@@ -717,22 +729,27 @@ const val NEED_SOURCE = "need_source"
 const val NEED_LOCAL_T3 = "need_local_t3"
 
 /** What turning 本机解析 T3 on costs, said wherever the app offers it. */
-const val LOCAL_T3_OFFER = "也可以让这台设备自己解析其中含 classes.dex 的 JAR 源（实验）：会下载并运行订阅里的代码，请只对可信订阅开启。Python / JS 源仍要桌面伴侣。"
+const val LOCAL_T3_OFFER = "本机解析会运行第三方代码，仅支持安装包已登记的 HTTPS 地址和 SHA-256 校验通过的 DEX 插件。请只使用可信订阅。"
 
 /** [AppViewModel.restoreFocusKey] value asking the page's first card to take focus once it exists. */
 const val FOCUS_FIRST = "\u0000first"
+
+private const val PREF_START_ON_HUB = "startOnHub"
+private const val STARTUP_ROUTE_BUDGET_MS = 750L
+
+internal fun startupPlatforms(modes: List<ModeInfo>, hidden: Set<Mode>): List<Mode> =
+    Mode.TV_PROFILE_MODES.filter { mode -> mode !in hidden && modes.any { it.id == mode } }
 
 internal fun startupMode(
     lastModeId: String?,
     defaultMode: Mode,
     modes: List<ModeInfo>,
     hiddenModes: Set<Mode> = emptySet(),
-): Mode {
-    val available = modes.map { it.id }.filter { it !in hiddenModes }.ifEmpty { modes.map { it.id } }
-    return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
-        ?: defaultMode.takeIf { it in available }
+): Mode? {
+    val available = startupPlatforms(modes, hiddenModes)
+    return defaultMode.takeIf { it in available }
+        ?: available.firstOrNull { it.id == lastModeId }
         ?: available.firstOrNull()
-        ?: Mode.TVBOX
 }
 
 internal data class ModeVisibilityUpdate(
@@ -868,6 +885,19 @@ class AppViewModel internal constructor(
     // --- browsing ---
     private val isTv: Boolean = isTvDevice(app)
     private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
+    // Legacy settings used TVBOX for both fresh installs and explicit TVBOX selections.
+    private var startOnHub by mutableStateOf(modePreferences.all[PREF_START_ON_HUB] as? Boolean)
+    internal val startupPlatform: Mode?
+        get() = if (startOnHub ?: (settings.defaultMode == Mode.TVBOX)) null else
+            startupMode(modePreferences.all["lastMode"] as? String, settings.defaultMode, modes, hiddenModes)
+
+    internal fun cycleStartupPlatform() {
+        val choices = startupPlatforms(modes, hiddenModes)
+        if (choices.isEmpty()) return
+        val next = choices.getOrNull(choices.indexOf(startupPlatform) + 1)
+        saveSettings({ it.copy(defaultMode = next ?: it.defaultMode) }, hub = next == null) {}
+    }
+
     private var channelsJob: Job? = null
 
     var hongguoList by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_LIST, false))
@@ -949,8 +979,17 @@ class AppViewModel internal constructor(
         private set
 
     // --- playback ---
-    var settings by mutableStateOf(TvSettings())
-        private set
+    private val settingsWrites = Mutex()
+    private var settingsRevision = 0L
+    private var confirmedSettings = TvSettings()
+    private var currentSettings by mutableStateOf(confirmedSettings)
+    var settings: TvSettings
+        get() = currentSettings
+        private set(value) {
+            val toggle = currentSettings.danmakuEnabled != value.danmakuEnabled
+            currentSettings = value
+            if (toggle) playback.syncLiveDanmaku()
+        }
     var cinemaPrefs by mutableStateOf(TvCinemaPrefs.load(app))
         private set
     private var pendingWatchNext: WatchNextLaunch? = null
@@ -1002,9 +1041,7 @@ class AppViewModel internal constructor(
     }
 
     fun onAppBackgrounded() {
-        val keepAlive = playback.shouldKeepAliveOnSuspend()
-        playback.suspend()
-        if (!keepAlive) bridge?.releaseSpiderNow()
+        onStop()
         silentWebDavPush()
     }
 
@@ -1062,6 +1099,20 @@ class AppViewModel internal constructor(
     private var liveAutoDowngradeCount = 0
     private var liveFreshReconnectAttempted = false
     private var resolveJob: Job? = null
+    private var activityStopped = false
+    private var playbackStopped = false
+    // Preserve the intended target across Home, even before the first session or mid-switch.
+    private class PendingPlay(
+        val request: PlayRequest, val startAtSec: Int?, val playWhenReady: Boolean,
+        val beforeOpen: (() -> Unit)?,
+    )
+    private var pendingPlay: PendingPlay? = null
+
+    private fun cancelResolve() {
+        pendingPlay = null
+        resolveJob?.cancel()
+    }
+
     private val douyinRecommendations = listOf("recommend", "picks").associateBy { feedKey(Mode.DOUYIN, it) }
     private val pendingDislikes = mutableSetOf<String>()
     private val prefetched = LinkedHashMap<String, PlaySession>()
@@ -1171,22 +1222,48 @@ class AppViewModel internal constructor(
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
                     bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
-                    core = CoreUi.Ready
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
-                    val settingsDeferred = async { runCatching { c.settings() }.getOrDefault(TvSettings()) }
-                    val modesJob = launch { loadModes() }
-                    page = Page.HUB
                     refreshHistory()
-                    settings = settingsDeferred.await()
-                    bridge?.setLocalT3(settings.tvboxLocalT3)
-                    modesJob.join()
+                    initializeBrowsing(c)
                     silentWebDavPull()
                     if (r.endpoint.remoteWebUrl.isBlank() || r.endpoint.remoteWebUrl.contains("127.0.0.1") || r.endpoint.remoteWebUrl.contains("localhost")) {
                         refreshRemoteUrl()
                     }
-                    pendingWatchNext?.let { openWatchNext(it) }
                 }
             }
+        }
+    }
+
+    /** Commit one landing page. Slow local reads must not take over an interactive Hub. */
+    internal suspend fun initializeBrowsing(c: CoreClient) = coroutineScope {
+        val revision = settingsRevision
+        page = Page.HUB
+        fun reveal() {
+            core = CoreUi.Ready
+            pendingWatchNext?.let(::openWatchNext)
+        }
+        if (pendingWatchNext != null) reveal()
+        val fallback = launch {
+            delay(STARTUP_ROUTE_BUDGET_MS)
+            if (core != CoreUi.Ready) reveal()
+        }
+        val catalogJob = async { runCatching { c.modes() }.getOrNull() }
+        val saved = runCatching { c.settings() }.getOrNull()
+        ensureActive()
+        if (revision == settingsRevision && saved != null) {
+            confirmedSettings = saved
+            settings = saved
+            bridge?.setLocalT3(saved.tvboxLocalT3)
+        }
+        val catalog = catalogJob.await()
+        ensureActive()
+        fallback.cancel()
+        if (!catalog.isNullOrEmpty()) modes = catalog
+        if (core != CoreUi.Ready) {
+            if (pendingWatchNext == null && saved != null && !catalog.isNullOrEmpty()) {
+                startupPlatform?.let(::selectMode)
+            }
+            reveal()
         }
     }
 
@@ -1280,6 +1357,7 @@ class AppViewModel internal constructor(
         page == Page.COMPANION && pairing != null -> { cancelPairing(); true }
         page == Page.COMPANION && companionManualOpen -> { closeCompanionManual(); true }
         page == Page.SEARCH && search.picking != null -> { cancelPick(); true }
+        page == Page.SEARCH && search.editingResults -> { setKeyboardOpen(false); true }
         page == Page.SEARCH && search.lockedMode != null -> exitModeSearch()
         page == Page.FEED && currentChannel()?.kind == ChannelKind.DISK && disk != null -> diskUp()
         else -> false
@@ -1287,6 +1365,7 @@ class AppViewModel internal constructor(
 
     /** Number keys on remotes that have them: the pairing code, else the T9 keyboard. */
     fun onDigit(digit: String): Boolean = when {
+        digit !in T9.KEYS || sleepTimer.state.isExpired || diagnosticsOpen || remote !is RemoteState.Browse -> false
         page == Page.COMPANION && pairing != null -> { pairDigit(digit); true }
         page == Page.SEARCH && remote == RemoteState.BrowseContent -> { pressKey(digit); true }
         else -> false
@@ -1335,7 +1414,7 @@ class AppViewModel internal constructor(
             }
             Effect.ClosePlayer -> {
                 audioPlayerMinimized = false
-                resolveJob?.cancel()
+                cancelResolve()
                 relatedWorksJob?.cancel()
                 val closing = playback.session
                 closing?.let(::syncDetailWatched)
@@ -1521,7 +1600,7 @@ class AppViewModel internal constructor(
             suggestJob?.cancel()
             searchReturnPage = null
             searchReturnFocusKey = null
-            search = search.copy(suggest = SuggestResponse(), submission = null, lockedMode = null)
+            search = SearchUi(text = search.text, layout = search.layout)
             mode = m
             hero = null
             channelId = null
@@ -1536,8 +1615,9 @@ class AppViewModel internal constructor(
             suggestJob?.cancel()
             searchReturnPage = null
             searchReturnFocusKey = null
-            search = search.copy(suggest = SuggestResponse(), submission = null, lockedMode = null)
+            search = SearchUi(text = search.text, layout = search.layout)
         }
+        if (page == Page.SEARCH) search = search.leavePane()
         if (m != mode || channels !is Load.Ready) {
             mode = m
             hero = null
@@ -1569,7 +1649,7 @@ class AppViewModel internal constructor(
         if (showFeed) {
             searchReturnPage = null
             searchReturnFocusKey = null
-            if (search.lockedMode != null) search = search.copy(lockedMode = null)
+            search = search.leavePane()
             page = Page.FEED
         }
         if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
@@ -1586,7 +1666,7 @@ class AppViewModel internal constructor(
         if (p != Page.SEARCH) {
             searchReturnPage = null
             searchReturnFocusKey = null
-            if (search.lockedMode != null) search = search.copy(lockedMode = null)
+            search = search.leavePane()
         }
         if (focusedTarget is FocusedTarget.Card && (focusedTarget as FocusedTarget.Card).fromPage != p) {
             focusedTarget = FocusedTarget.ContentOther
@@ -2169,7 +2249,7 @@ class AppViewModel internal constructor(
 
     fun stopBackgroundAudio() {
         audioPlayerMinimized = false
-        resolveJob?.cancel()
+        cancelResolve()
         playback.close()
     }
 
@@ -2200,9 +2280,16 @@ class AppViewModel internal constructor(
         return true
     }
 
-    private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
+    private fun resolve(
+        request: PlayRequest, startAtSec: Int? = null, playWhenReady: Boolean = true,
+        beforeOpen: (() -> Unit)? = null,
+    ) {
         val c = client ?: return
-        resolveJob?.cancel()
+        cancelResolve()
+        if (sleepTimer.state.isExpired) return
+        val target = PendingPlay(request, startAtSec, playWhenReady, beforeOpen)
+        pendingPlay = target
+        if (playbackStopped) return
         resolveJob = viewModelScope.launch {
             if (request.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             val key = prefetchKey(request)
@@ -2224,6 +2311,7 @@ class AppViewModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
+                pendingPlay = null
                 val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
                 playback.diagnostics.record("play_resolve $code")
                 showError(e)
@@ -2231,8 +2319,14 @@ class AppViewModel internal constructor(
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
                 return@launch
             }
+            val session = checkNotNull(pending)
+            if (pendingPlay !== target || playbackStopped || sleepTimer.state.isExpired) {
+                closeCorePlayAsync(session.sessionId)
+                return@launch
+            }
+            pendingPlay = null
             if (remote is RemoteState.ShortFeed) beforeOpen?.invoke()
-            onSessionResolved(checkNotNull(pending), request, startAtSec)
+            onSessionResolved(session, request, startAtSec, playWhenReady)
         }
     }
 
@@ -2303,8 +2397,8 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
-        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) {
+    private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?, playWhenReady: Boolean = true) {
+        if (!playbackStopped && !sleepTimer.state.isExpired && isPlayerRemoteState(remote)) {
             deferredPostFrameJob?.cancel()
             val effectiveReq = if (s.source == Mode.TVBOX && request.id.startsWith("search:") && s.id.isNotBlank()) {
                 val activeRouteId = s.routes.firstOrNull { it.active }?.id
@@ -2315,7 +2409,7 @@ class AppViewModel internal constructor(
             } else {
                 request
             }
-            playback.open(s, effectiveReq, startAtSec, playOrigin)
+            playback.open(s, effectiveReq, startAtSec, playOrigin, playWhenReady)
             resetComments()
             if (relatedWorksForId != s.id) {
                 relatedWorksJob?.cancel()
@@ -2394,6 +2488,7 @@ class AppViewModel internal constructor(
     }
 
     fun playEpisode(index: Int) {
+        if (playbackStopped || sleepTimer.state.isExpired) return
         val s = playback.session ?: return
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
@@ -2401,7 +2496,7 @@ class AppViewModel internal constructor(
         val start = if (s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
         if (cached != null) {
-            resolveJob?.cancel()
+            cancelResolve()
             onSessionResolved(cached, req, startAtSec = start)
             return
         }
@@ -2445,26 +2540,32 @@ class AppViewModel internal constructor(
     fun dismissSleepExpired() {
         if (!sleepTimer.state.isExpired) return
         sleepTimer.dismissExpired()
-        when (remote) {
-            is RemoteState.LongPlayer, is RemoteState.ShortFeed -> {
+        when {
+            isPlayerRemoteState(remote) -> {
+                val target = pendingPlay
                 val reopen = playback.reopenRequestAfterSuspend()
-                if (reopen != null) resolve(reopen.first, reopen.second) else playback.resumeFromSleep()
+                when {
+                    target != null -> resolve(target.request, target.startAtSec, beforeOpen = target.beforeOpen)
+                    reopen != null -> resolve(reopen.first, reopen.second)
+                    else -> playback.resumeFromSleep()
+                }
             }
-            RemoteState.BrowseRail -> run(Effect.FocusRail)
-            RemoteState.BrowseContent -> run(Effect.FocusContent)
+            remote == RemoteState.BrowseRail -> run(Effect.FocusRail)
+            remote == RemoteState.BrowseContent -> run(Effect.FocusContent)
             else -> Unit
         }
     }
 
     fun exitForSleep() {
         sleepTimer.clear()
-        resolveJob?.cancel()
+        cancelResolve()
         clearPrefetched()
         playback.close()
         _exit.tryEmit(Unit)
     }
 
     private fun onSleepTimerExpired() {
+        // A first play interrupted before open has no session to resume on Continue.
         resolveJob?.cancel()
         playback.pauseForSleep()
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.SLEEP_TIMER) {
@@ -2595,6 +2696,7 @@ class AppViewModel internal constructor(
 
     /** Resolves the next episode, season, or feed card in the background so advance starts at once. */
     private fun prefetchNext() {
+        if (playbackStopped || sleepTimer.state.isExpired) return
         val req = nextPrefetchRequest() ?: return
         val key = prefetchKey(req)
         if (key in prefetched || key in prefetchInFlight) return
@@ -2868,7 +2970,7 @@ class AppViewModel internal constructor(
         val key = feedKey(Mode.DOUYIN, channel)
         val filter = feeds[key]?.filter.orEmpty()
         clearPrefetched()
-        resolveJob?.cancel()
+        cancelResolve()
         resolveJob = viewModelScope.launch {
             val page = runCatching { c.feed(Mode.DOUYIN, channel, filter = filter) }.getOrElse {
                 ensureActive()
@@ -2900,7 +3002,7 @@ class AppViewModel internal constructor(
                 ?: MediaCard(session.source, session.id, authorId = authorIdOf(session))
         }
         if (card.source != Mode.DOUYIN || openActionFor(card) != OpenAction.SHORT_FEED || !pendingDislikes.add(card.id)) return
-        if (remote is RemoteState.ShortFeed && session?.id == card.id && !playback.switching) resolveJob?.cancel()
+        if (remote is RemoteState.ShortFeed && session?.id == card.id && !playback.switching) cancelResolve()
         val removed = mutableMapOf<String, Pair<FeedState, FeedState>>()
         for (key in douyinRecommendations.keys) {
             val state = feeds[key] ?: continue
@@ -3131,7 +3233,7 @@ class AppViewModel internal constructor(
         if (search.lockedMode != null) {
             searchJob?.cancel()
             suggestJob?.cancel()
-            search = search.copy(lockedMode = null, submission = null, suggest = SuggestResponse())
+            search = SearchUi(text = search.text, layout = search.layout)
         }
         showPage(Page.SEARCH)
     }
@@ -3176,7 +3278,7 @@ class AppViewModel internal constructor(
         val restore = searchReturnFocusKey
         searchReturnPage = null
         searchReturnFocusKey = null
-        search = search.copy(lockedMode = null)
+        search = search.leavePane()
         page = dest
         restoreFocusKey = restore ?: FOCUS_FIRST
         _focus.tryEmit(Effect.FocusContent)
@@ -3186,6 +3288,9 @@ class AppViewModel internal constructor(
     /** An on-screen key or a remote's number key: types it, or opens its T9 letter picker. */
     fun pressKey(key: String) = edit(search.press(key))
     fun pickLetter(char: String) = edit(search.pick(char))
+    fun setKeyboardOpen(open: Boolean) {
+        search = search.copy(editingResults = open && search.submission != null, picking = null)
+    }
     fun cancelPick() = edit(search.cancelPick())
     fun backspace() = edit(search.backspace())
     fun setSearchText(text: String) = edit(search.withText(text))
@@ -3199,7 +3304,7 @@ class AppViewModel internal constructor(
             return
         }
         searchJob?.cancel()
-        search = next.copy(submission = null)
+        search = next.copy(submission = null, editingResults = false)
         loadSuggest()
     }
 
@@ -3236,10 +3341,13 @@ class AppViewModel internal constructor(
     private fun runSearch(submission: SearchSubmission) {
         val c = client ?: return
         val current = search.submission
-        if (current?.load == Load.Loading && current.query == submission.query && current.mode == submission.mode) return
+        if (current?.load == Load.Loading && current.query == submission.query && current.mode == submission.mode) {
+            setKeyboardOpen(false)
+            return
+        }
         suggestJob?.cancel()
         searchJob?.cancel()
-        search = search.copy(submission = submission)
+        search = search.copy(text = submission.query, submission = submission, picking = null, editingResults = false)
         searchJob = viewModelScope.launch {
             val result = runCatching { c.search(submission.query, submission.mode) }
             ensureActive()
@@ -3308,13 +3416,26 @@ class AppViewModel internal constructor(
 
     private var historyJob: Job? = null
 
+    // Keep a usable snapshot visible while refreshing. A failed first read has no snapshot.
+    var historyRefresh by mutableStateOf<Load<Unit>>(Load.Ready(Unit))
+        private set
+
     fun refreshHistory() {
         val c = client ?: return
         historyJob?.cancel()
+        if (history.valueOrNull.isNullOrEmpty()) history = Load.Loading
+        historyRefresh = Load.Loading
         historyJob = viewModelScope.launch {
             val result = runCatching { c.history() }
             ensureActive()
-            history = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+            result.onSuccess {
+                history = Load.Ready(it)
+                historyRefresh = Load.Ready(Unit)
+            }.onFailure {
+                val failure = Load.Failed(errorOf(it))
+                if (history.valueOrNull.isNullOrEmpty()) history = failure
+                historyRefresh = failure
+            }
         }
     }
 
@@ -3404,6 +3525,9 @@ class AppViewModel internal constructor(
             runCatching { c.deleteHistory(card.source, card.id) }
                 .onSuccess {
                     history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == card.source && it.id == card.id }) } ?: history
+                    // An in-flight GET may still contain the deleted card. Replace it with a
+                    // post-delete snapshot so concurrent updates to other cards survive too.
+                    if (historyRefresh is Load.Loading) refreshHistory()
                     if (card.source == Mode.HONGGUO) {
                         val key = feedKey(Mode.HONGGUO, "track")
                         feeds[key]?.let { st ->
@@ -3524,26 +3648,46 @@ class AppViewModel internal constructor(
     fun updateSettings(transform: (TvSettings) -> TvSettings) = saveSettings(transform) {}
 
     /** [then] runs once the core has the new settings. */
-    private fun saveSettings(transform: (TvSettings) -> TvSettings, then: () -> Unit) {
+    private fun saveSettings(
+        transform: (TvSettings) -> TvSettings,
+        hub: Boolean? = startOnHub,
+        then: () -> Unit,
+    ) {
         val c = client ?: return
-        val prev = settings
-        val next = transform(prev)
+        // Full settings snapshots must reach the core in order. An older reply
+        // must never undo a newer optimistic toggle (including off/on/off).
+        val revision = ++settingsRevision
+        val next = transform(settings)
         settings = next
+        startOnHub = hub
         viewModelScope.launch {
-            runCatching { c.saveSettings(next) }
-                .onSuccess { applySavedSettings(prev, it); then() }
-                .onFailure {
-                    if (settings == next) settings = prev
-                    showError(it)
-                }
+            settingsWrites.withLock {
+                runCatching { c.saveSettings(next) }
+                    .onSuccess {
+                        if (hub != null && modePreferences.all[PREF_START_ON_HUB] != hub) {
+                            modePreferences.edit().putBoolean(PREF_START_ON_HUB, hub).apply()
+                        }
+                        applySavedSettings(confirmedSettings, it, publish = revision == settingsRevision)
+                        then()
+                    }
+                    .onFailure {
+                        ensureActive()
+                        if (revision == settingsRevision) {
+                            settings = confirmedSettings
+                            startOnHub = modePreferences.all[PREF_START_ON_HUB] as? Boolean
+                        }
+                        showError(it)
+                    }
+            }
         }
     }
 
     /** One tap from a type-3 error to the device's own DEX engine, then [retry] what failed (#747). */
-    fun enableLocalT3(retry: () -> Unit) = saveSettings({ it.copy(tvboxLocalT3 = true) }, retry)
+    fun enableLocalT3(retry: () -> Unit) = saveSettings({ it.copy(tvboxLocalT3 = true) }, then = retry)
 
-    private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
-        settings = saved
+    private fun applySavedSettings(prev: TvSettings, saved: TvSettings, publish: Boolean = true) {
+        confirmedSettings = saved
+        if (publish) settings = saved
         if (prev.tvboxLocalT3 != saved.tvboxLocalT3) {
             bridge?.setLocalT3(saved.tvboxLocalT3)
             invalidateMode(Mode.TVBOX)
@@ -3657,7 +3801,8 @@ class AppViewModel internal constructor(
             showToast("至少保留一个启用的平台", ToastLevel.WARN)
             return
         }
-        updateSettings { update.settings }
+        // Hiding the core default must not implicitly opt a Hub user into platform launch.
+        saveSettings({ update.settings }, hub = startOnHub ?: (settings.defaultMode == Mode.TVBOX)) {}
         update.fallbackActiveMode?.let(::switchActiveModeInBackground)
     }
 
@@ -4338,9 +4483,20 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- MyTV sources, disks, live
 
-    fun refreshSources() {
+    private var sourcesJob: Job? = null
+
+    fun refreshSources() = fetchSources(keepOnError = false)
+
+    private fun fetchSources(keepOnError: Boolean) {
         val c = client ?: return
-        viewModelScope.launch { sources = runCatching { c.tvboxSources() }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }) }
+        sourcesJob?.cancel()
+        sourcesJob = viewModelScope.launch {
+            val result = runCatching { c.tvboxSources() }
+            ensureActive()
+            result.onSuccess { sources = Load.Ready(it) }.onFailure {
+                if (keepOnError) showError(it) else sources = Load.Failed(errorOf(it))
+            }
+        }
     }
 
     fun addSource(
@@ -4398,10 +4554,40 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun deleteSource(id: String, kind: String) {
-        val c = client ?: return
+    var deletingSource by mutableStateOf(false)
+        private set
+
+    fun deleteSource(
+        group: SourceGroup,
+        entry: SourceEntry,
+        onError: (String) -> Unit = ::showErrorMessage,
+        onDone: () -> Unit,
+    ) {
+        if (deletingSource) return
+        val c = client ?: return onError("服务未连接")
+        val current = sources.valueOrNull ?: return onError("请重新选择片源")
+        // Disk entries carry a protocol (e.g. webdav), not the DELETE collection.
+        if (entry.id.isBlank() || entry.fromSub ||
+            group.entries(current).singleOrNull { it.id == entry.id && !it.fromSub } != entry
+        ) return onError("片源已变化，请重新选择")
+        deletingSource = true
         viewModelScope.launch {
-            runCatching { c.deleteSource(id, kind) }.onSuccess { showToast("已删除"); refreshSources() }.onFailure(::showError)
+            try {
+                val result = runCatching { c.deleteSource(entry.id, group.kind) }
+                ensureActive()
+                result.onFailure { onError(errorOf(it).message) }.onSuccess {
+                    // A slow or failed follow-up GET must not bring back the deleted card.
+                    val latest = sources.valueOrNull ?: current
+                    sources = Load.Ready(group.without(latest, entry))
+                    onDone()
+                    showToast("已删除")
+                    fetchSources(keepOnError = true)
+                    if (group == SourceGroup.SUB && mode == Mode.TVBOX) loadChannels(Mode.TVBOX)
+                    if (group != SourceGroup.DISK) refreshLiveGroups()
+                }
+            } finally {
+                deletingSource = false
+            }
         }
     }
 
@@ -4451,14 +4637,40 @@ class AppViewModel internal constructor(
     // ---------------------------------------------------------------- lifecycle
 
     fun onStart() {
+        activityStopped = false
+        val wasStopped = playbackStopped
+        playbackStopped = false
+        if (sleepTimer.state.isExpired) return
+        val target = pendingPlay
+        if (target != null) {
+            if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.beforeOpen)
+            return
+        }
         val reopen = playback.reopenRequestAfterSuspend()
         if (reopen != null) {
-            if (!sleepTimer.state.isExpired) resolve(reopen.first, reopen.second)
+            resolve(reopen.first, reopen.second, playWhenReady = playback.resumePlaying)
         } else {
             playback.resume()
         }
     }
-    fun onStop() = playback.suspend()
+
+    fun onPictureInPictureChanged(active: Boolean) {
+        playback.inPictureInPicture = active
+        // Some devices deliver the PiP exit callback after onStop.
+        if (!active && activityStopped && !playbackStopped) onStop()
+    }
+
+    fun onStop() {
+        activityStopped = true
+        playbackStopped = !playback.shouldKeepAliveOnSuspend()
+        if (playbackStopped) {
+            // Cancel the worker only. A fresh resolve owns the target after onStart.
+            resolveJob?.cancel()
+            clearPrefetched()
+        }
+        playback.suspend()
+        if (playbackStopped) bridge?.releaseSpiderNow()
+    }
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
     private fun skipFromNotification(step: Int) {

@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        vm.playback.inPictureInPicture = isInPictureInPictureMode
+        vm.onPictureInPictureChanged(isInPictureInPictureMode)
     }
 
     /** Every remote key passes the state machine first; what it does not consume goes to Compose focus. */
@@ -118,12 +118,27 @@ class MainActivity : ComponentActivity() {
         val code = event.keyCode
         val press = event.deviceId to code
         val repeats = filters.getOrPut(event.deviceId) { KeyRepeatFilter(DUP_WINDOW_MS) }
-        if (code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && vm.onDigit((code - KeyEvent.KEYCODE_0).toString())) {
-                swallowed += press
-                return true
+        val digit = when (code) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+            else -> null
+        }
+        if (digit != null) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount > 0 || press in swallowed) {
+                        return press in swallowed || super.dispatchKeyEvent(event)
+                    }
+                    if (repeats.dropDown(code, event.eventTime) || vm.onDigit(digit.toString())) {
+                        swallowed += press
+                        return true
+                    }
+                }
+                KeyEvent.ACTION_UP -> if (swallowed.remove(press)) {
+                    repeats.dropUp(code, event.eventTime)
+                    return true
+                }
             }
-            if (event.action == KeyEvent.ACTION_UP && swallowed.remove(press)) return true
             return super.dispatchKeyEvent(event)
         }
         val key = remoteKeyOf(code) ?: return super.dispatchKeyEvent(event)

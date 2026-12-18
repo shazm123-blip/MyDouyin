@@ -92,3 +92,23 @@ func TestAndroidSpiderCancelDoesNotBlacklistSite(t *testing.T) {
 		t.Fatal("cancelled site was marked unsupported")
 	}
 }
+
+func TestAndroidSpiderTrustRejectionAppliesAcrossMethodsOnlyForSameSite(t *testing.T) {
+	c := newCompanionClient(t, Config{})
+	calls := 0
+	c.SetAndroidSpider(func(ctx context.Context, path string, params any) (json.RawMessage, error) {
+		calls++
+		return json.RawMessage(`{"code":1,"stage":"jar_trust"}`), nil
+	}, func() bool { return false })
+	a := c.androidSpider()
+	for _, method := range []string{"playerContent", "homeContent"} {
+		if _, err := a.call(context.Background(), spiderSite, method, nil); !errors.Is(err, ErrUnsupportedType3) {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	updated := spiderSite
+	updated.Jar = "https://example.invalid/new.jar"
+	if calls != 1 || !c.AndroidJarRejected(spiderSite) || c.AndroidJarRejected(updated) {
+		t.Fatalf("unexpected trust rejection scope, calls=%d", calls)
+	}
+}

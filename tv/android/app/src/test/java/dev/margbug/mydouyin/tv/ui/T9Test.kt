@@ -31,6 +31,15 @@ class T9Test {
 /** #305: on the remote's nine-key pad a key picks one character instead of typing all its letters. */
 class SearchKeyboardTest {
     @Test
+    fun stalePickerEventsCannotAppendAfterSwitchOrConfirmation() {
+        val switched = SearchUi().press("2").press("9")
+        assertEquals(switched, switched.pick("B"))
+        val typed = switched.pick("Y")
+        assertEquals("Y", typed.pick("Y").text)
+        assertEquals("", switched.cancelPick().pick("Y").text)
+    }
+
+    @Test
     fun aT9KeyOpensItsPickerAndTypesOnlyThePickedCharacter() {
         val opened = SearchUi().press("7")
         assertEquals("7", opened.picking)

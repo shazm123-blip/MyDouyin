@@ -7,15 +7,51 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 
+internal class SpiderTrustException : SecurityException("Untrusted TVBox JAR")
+
+/** Trust comes only from the APK, never from the subscription or the download. */
+internal class SpiderPins(lines: Sequence<String>) {
+    private val digests = buildMap {
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) continue
+            val digest = line.substringBefore(' ').lowercase()
+            val url = parseUrl(line.substringAfter(' ', "").trim())
+            require(digest.matches(Regex("[0-9a-f]{64}")) && url !in this)
+            put(url, digest)
+        }
+    }
+
+    private fun parseUrl(value: String): HttpUrl {
+        val url = value.toHttpUrlOrNull() ?: throw SpiderTrustException()
+        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.fragment != null || ';' in value || url.toString() != value
+        ) throw SpiderTrustException()
+        return url
+    }
+
+    fun resolve(value: String): Pair<HttpUrl, String> {
+        val url = parseUrl(value)
+        return url to (digests[url] ?: throw SpiderTrustException())
+    }
+}
+
 /** Go resolves subscription-relative paths before sending the companion RPC. */
-internal class SpiderJar(private val directory: File) {
-    private val client = OkHttpClient.Builder()
+internal class SpiderJar(
+    private val directory: File,
+    private val pins: SpiderPins,
+    transport: OkHttpClient = OkHttpClient(),
+) {
+    // Require the pinned final URL. Never let a redirect change the origin or scheme.
+    private val client = transport.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
@@ -25,25 +61,20 @@ internal class SpiderJar(private val directory: File) {
 
     fun load(ref: String): File {
         val parts = ref.split(';')
-        val url = parts.first().trim().toHttpUrl()
-        require(url.username.isEmpty() && url.password.isEmpty())
-        val md5 = if (parts.size == 1) null else {
-            val md5Idx = parts.indexOfFirst { it.trim().equals("md5", true) }
-            if (md5Idx > 0 && md5Idx + 1 < parts.size) {
-                val digest = parts[md5Idx + 1].trim()
-                require(digest.matches(Regex("[a-fA-F0-9]{32}")))
-                digest.lowercase()
-            } else {
-                null
-            }
+        val (url, sha256) = pins.resolve(parts.first().trim())
+        // Retain TVBox's optional legacy integrity check, never as a trust anchor.
+        val md5 = when {
+            parts.size == 1 -> null
+            parts.size == 3 && parts[1].equals("md5", true) &&
+                parts[2].matches(Regex("[a-fA-F0-9]{32}")) -> parts[2].lowercase()
+            else -> throw SpiderTrustException()
         }
-        val name = ref.encodeUtf8().sha256().hex() + ".jar"
+        val name = sha256 + ".jar"
         val target = File(directory, name)
         synchronized(locks[name.hashCode() and 15]) {
             check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
             if (target.isFile && !target.canWrite() && target.length() in 1..MAX_JAR &&
-                (md5 != null || System.currentTimeMillis() - target.lastModified() in 0..CACHE_MS) &&
-                runCatching { validate(target, md5) }.isSuccess
+                runCatching { validate(target, sha256, md5) }.isSuccess
             ) return target
             val tmp = File.createTempFile("download-", ".tmp", directory)
             try {
@@ -53,6 +84,7 @@ internal class SpiderJar(private val directory: File) {
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; TV) AppleWebKit/537.36")
                         .build(),
                 ).execute().use { response ->
+                    if (response.isRedirect) throw SpiderTrustException()
                     check(response.isSuccessful)
                     val body = checkNotNull(response.body)
                     require(body.contentLength() <= MAX_JAR)
@@ -72,7 +104,7 @@ internal class SpiderJar(private val directory: File) {
                         }
                     }
                 }
-                validate(tmp, md5)
+                validate(tmp, sha256, md5)
                 synchronized(publish) {
                     check(!Thread.currentThread().isInterrupted)
                     var remaining = MAX_CACHE - tmp.length()
@@ -89,19 +121,22 @@ internal class SpiderJar(private val directory: File) {
         }
     }
 
-    private fun validate(file: File, md5: String?) {
+    private fun validate(file: File, sha256: String, md5: String?) {
         val buffer = ByteArray(32 * 1024)
-        if (md5 != null) {
-            val hash = MessageDigest.getInstance("MD5")
-            file.inputStream().use { input ->
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n == -1) break
-                    hash.update(buffer, 0, n)
-                }
+        val hash = MessageDigest.getInstance("SHA-256")
+        val legacy = md5?.let { MessageDigest.getInstance("MD5") }
+        file.inputStream().use { input ->
+            while (true) {
+                check(!Thread.currentThread().isInterrupted)
+                val n = input.read(buffer)
+                if (n == -1) break
+                hash.update(buffer, 0, n)
+                legacy?.update(buffer, 0, n)
             }
-            require(hash.digest().toByteString().hex() == md5)
         }
+        if (hash.digest().toByteString().hex() != sha256 ||
+            (legacy != null && legacy.digest().toByteString().hex() != md5)
+        ) throw SpiderTrustException()
         ZipFile(file).use { zip ->
             var total = 0L
             var primary = false
@@ -142,7 +177,6 @@ internal class SpiderJar(private val directory: File) {
         const val MAX_JAR = 32L * 1024 * 1024
         const val MAX_DEX = 96L * 1024 * 1024
         const val MAX_CACHE = 96L * 1024 * 1024
-        const val CACHE_MS = 24 * 60 * 60 * 1000L
         val DEX_MAGIC = "dex\n".toByteArray()
         val DEX_NAME = Regex("classes[0-9]*\\.dex")
     }

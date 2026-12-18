@@ -38,6 +38,8 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -70,6 +72,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     private lateinit var server: MockWebServer
     private val searchRequests = CopyOnWriteArrayList<String>()
+    @Volatile private var searchGate: CountDownLatch? = null
     private val suggestRequests = CopyOnWriteArrayList<String>()
     private val deletedHistoryQueries = CopyOnWriteArrayList<String>()
 
@@ -88,6 +91,7 @@ class TvSingleModeSearchAndContextMenuTest {
                         val mode = url.queryParameter("mode").orEmpty()
                         val q = url.queryParameter("q").orEmpty()
                         searchRequests += "$mode:$q"
+                        searchGate?.await(5, TimeUnit.SECONDS)
                         if (q == "分页") {
                             val page = searchRequests.count { it == "$mode:$q" }
                             val section = when (page) {
@@ -140,6 +144,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @After
     fun tearDown() {
+        searchGate?.countDown()
         server.shutdown()
     }
 
@@ -181,6 +186,112 @@ class TvSingleModeSearchAndContextMenuTest {
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
         }
+    }
+
+    private fun searchPane(locked: Boolean): AppViewModel {
+        val vm = createReadyVm(Mode.BILI)
+        if (locked) vm.openModeSearch() else {
+            vm.openGlobalSearch()
+            vm.intent(UiIntent.EnterContent)
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { SearchPane(vm) }
+            }
+        }
+        pumpFrames()
+        return vm
+    }
+
+    @Test
+    fun dpadOnlyCanSelectLetterAndContinueFromOriginalDigit() {
+        val vm = searchPane(locked = true)
+        fun press(label: String, key: Key) {
+            composeRule.onNodeWithText(label).assertIsFocused().performKeyInput { pressKey(key) }
+        }
+        press("1", Key.DirectionRight)
+        press("2", Key.DirectionCenter)
+        press("A", Key.DirectionRight)
+        press("B", Key.DirectionCenter)
+        assertEquals("B", vm.search.text)
+        press("2", Key.DirectionDown)
+        press("5", Key.DirectionCenter)
+        press("J", Key.DirectionCenter)
+        assertEquals("BJ", vm.search.text)
+        composeRule.onNodeWithText("5").assertIsFocused()
+        assertTrue(searchRequests.isEmpty())
+    }
+
+    @Test
+    fun remoteDigitOverCollapsedResultsCanCancelOrCommitOnce() {
+        val vm = searchPane(locked = true)
+        composeRule.runOnIdle { vm.submitSearch("三体") }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load is Load.Ready
+        }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        composeRule.runOnIdle { assertTrue(vm.onDigit("7")) }
+        composeRule.onNodeWithText("P").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        assertEquals("三体", vm.search.text)
+        assertEquals("三体", vm.search.submission?.query)
+        assertEquals(Page.SEARCH, vm.page)
+
+        composeRule.runOnIdle { vm.onDigit("2") }
+        composeRule.onNodeWithText("A").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("B").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        pumpFrames()
+        assertEquals("三体B", vm.search.text)
+        assertNull(vm.search.submission)
+        assertNull(vm.search.picking)
+        composeRule.onNodeWithText("2").assertIsFocused()
+        assertEquals(listOf("bili:三体"), searchRequests.toList())
+    }
+
+    @Test
+    fun lateSearchResponseDoesNotCollapseGlobalPickerOrStealItsFocus() {
+        val vm = searchPane(locked = false)
+        searchGate = CountDownLatch(1)
+        composeRule.runOnIdle { vm.submitSearch("电影", allSources = true) }
+        composeRule.onNodeWithText("修改关键词").performClick()
+        composeRule.runOnIdle { vm.onDigit("9") }
+        composeRule.onNodeWithText("W").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        searchGate!!.countDown()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load is Load.Ready
+        }
+        composeRule.onNodeWithText("X").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("9").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        assertEquals(listOf("all:电影"), searchRequests.toList())
+    }
+
+    @Test
+    fun directDigitAndSwitchingPickerRespectFocusAndOverlay() {
+        val vm = searchPane(locked = true)
+        composeRule.runOnIdle {
+            vm.onDigit("0")
+            vm.onDigit("1")
+            vm.onDigit("7")
+        }
+        composeRule.onNodeWithText("P").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNodeWithText("P").assertIsFocused()
+        composeRule.runOnIdle { vm.onDigit("8") }
+        composeRule.onNodeWithText("T").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals("01T", vm.search.text)
+        composeRule.runOnIdle {
+            vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
+            assertFalse(vm.onDigit("2"))
+            assertFalse(vm.onDigit("foo"))
+        }
+        assertNull(vm.search.picking)
+        assertEquals("01T", vm.search.text)
     }
 
     @Test

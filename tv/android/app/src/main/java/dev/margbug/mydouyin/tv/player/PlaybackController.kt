@@ -61,6 +61,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
@@ -186,7 +187,8 @@ class PlaybackController(
         refreshAudioAndVideoBadges()
     }
     private var resumeAtMs = 0L
-    private var resumePlaying = true
+    internal var resumePlaying = true
+        private set
     private var firstFrameAnchorMs = 0L
     private var progressJob: Job? = null
     private var firstFrameJob: Job? = null
@@ -347,13 +349,16 @@ class PlaybackController(
     }
 
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
-    fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
+    fun open(
+        session: PlaySession, request: PlayRequest, startAtSec: Int? = null,
+        origin: MediaCard? = null, playWhenReady: Boolean = true,
+    ) {
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
             releasePlayerAndSession()
         }
-        applyOpenedState(session, request, startAtSec, origin)
+        applyOpenedState(session, request, startAtSec, origin, playWhenReady)
         val p = player ?: build()
         prepare(p, session)
         loadOverlays(session)
@@ -362,7 +367,10 @@ class PlaybackController(
         refreshAudioAndVideoBadges()
     }
 
-    internal fun applyOpenedState(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
+    internal fun applyOpenedState(
+        session: PlaySession, request: PlayRequest, startAtSec: Int? = null,
+        origin: MediaCard? = null, playWhenReady: Boolean = true,
+    ) {
         val previous = this.session
         val previousCoreId = activeCoreSessionId
         val nextCoreId = session.sessionId.takeIf { it.isNotBlank() }
@@ -412,7 +420,7 @@ class PlaybackController(
         if (!session.isLive && settings().skipIntroOutro && session.skipIntroSec > 0 && start < session.skipIntroSec) start = session.skipIntroSec
         resumeAtMs = start * 1000L
         firstFrameAnchorMs = resumeAtMs
-        resumePlaying = true
+        resumePlaying = playWhenReady
     }
 
     fun close() {
@@ -640,6 +648,7 @@ class PlaybackController(
     fun resume() {
         val s = session ?: return
         if (player != null) {
+            syncLiveDanmaku()
             refreshAudioAndVideoBadges()
             return
         }
@@ -647,7 +656,7 @@ class PlaybackController(
         preserveSeriesFrame = false
         firstFrameAnchorMs = resumeAtMs
         prepare(build(), s)
-        if (s.danmaku.mode == DanmakuMode.LIVE) openLiveDanmaku(s)
+        syncLiveDanmaku()
         startProgressLoop()
         startFirstFrameFallback(s.sessionId)
         refreshAudioAndVideoBadges()
@@ -721,6 +730,7 @@ class PlaybackController(
     /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting playback. */
     fun pauseForSleep() {
         pausedForSleep = true
+        closeLive()
         resumePlaying = false
         boosted = false
         player?.let {
@@ -737,6 +747,7 @@ class PlaybackController(
         pausedForSleep = false
         resumePlaying = true
         player?.playWhenReady = true
+        syncLiveDanmaku()
     }
 
     fun seekBy(seconds: Int) {
@@ -925,15 +936,15 @@ class PlaybackController(
     }
 
     private fun loadOverlays(s: PlaySession) {
+        closeLive()
         danmaku.clear()
         loadedSegments.clear()
-        closeLive()
         val prefs = settings()
         danmaku.density = prefs.danmakuDensity
         if (s.danmaku.supported && prefs.danmakuEnabled) {
             when (s.danmaku.mode) {
                 DanmakuMode.VOD -> if (renderedFirstFrame) loadSegmentFor(resumeAtMs)
-                DanmakuMode.LIVE -> openLiveDanmaku(s)
+                DanmakuMode.LIVE -> syncLiveDanmaku()
                 DanmakuMode.NONE -> Unit
             }
         }
@@ -964,26 +975,54 @@ class PlaybackController(
         }
     }
 
-    private fun openLiveDanmaku(s: PlaySession) {
+    /** Called on the main thread after a settings change or player lifecycle transition. */
+    internal fun syncLiveDanmaku() {
+        val info = session?.danmaku
+        if (info == null || !info.supported || info.mode != DanmakuMode.LIVE ||
+            info.wsEndpoint.isBlank() || !settings().danmakuEnabled ||
+            player == null || switching || pausedForSleep
+        ) {
+            closeLive()
+            return
+        }
+        if (liveSocket != null) return
         val c = client() ?: return
-        if (s.danmaku.wsEndpoint.isEmpty() || !settings().danmakuEnabled) return
+        // Each listener writes to its own inbox. Only terminal events need the main thread.
+        val inbox = danmaku.beginLive()
         liveSocket = runCatching {
-            c.danmakuSocket(s.danmaku.wsEndpoint, object : WebSocketListener() {
+            c.danmakuSocket(info.wsEndpoint, object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val items = parseLiveFrame(text)
-                    if (items.isEmpty()) return
+                    if (items.isNotEmpty()) inbox.offer(items, SystemClock.uptimeMillis())
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = retire(webSocket)
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = retire(webSocket)
+
+                private fun retire(socket: WebSocket) {
+                    inbox.close()
                     scope.launch(Dispatchers.Main) {
-                        val now = SystemClock.uptimeMillis()
-                        items.forEach { danmaku.pushLive(it, now) }
+                        // A late close from the old room must not clear the new room.
+                        if (liveSocket === socket) {
+                            liveSocket = null
+                            danmaku.clear()
+                        }
                     }
                 }
             })
-        }.getOrNull()
+        }.onFailure { danmaku.clear() }.getOrNull()
     }
 
     private fun closeLive() {
-        liveSocket?.cancel()
+        val socket = liveSocket ?: return
         liveSocket = null
+        danmaku.clear()
+        socket.cancel()
     }
 
     private fun closeCoreSession(sessionId: String? = activeCoreSessionId) {

@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.os.SystemClock
 import android.view.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
@@ -33,6 +34,8 @@ import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
+import dev.margbug.mydouyin.tv.core.DanmakuInfo
+import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -40,13 +43,17 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.QualityOption
+import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.remote.KeyInput
+import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CoreUi
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.Page
+import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.androidBugModeLabel
 import dev.margbug.mydouyin.tv.ui.androidBugVersion
 import dev.margbug.mydouyin.tv.ui.buildAndroidFeedbackIssueUrl
@@ -57,10 +64,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
 import okhttp3.EventListener
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -201,6 +212,269 @@ class PlaybackStabilityAndDiagnosticsTest {
         waitFor { vm.playback.session?.id == "C" }
         waitFor { "sid-B" in closed }
         assertEquals(listOf("sid-B"), closed.toList())
+    }
+
+    @Test fun homeAfterResponseClosesLateSessionAndRestartsOnlyOnce() {
+        vm.play(PlayRequest(Mode.DOUYIN, "B"), live = false, startAtSec = 31)
+        releaseB.countDown()
+        assertTrue(receivedB.await(5, TimeUnit.SECONDS))
+        vm.onAppBackgrounded()
+        waitFor { "sid-B" in closed }
+        assertNull(vm.playback.player)
+        assertNull(vm.playback.session)
+        vm.onStart()
+        vm.onStart()
+        waitFor { vm.playback.player != null }
+        assertEquals(listOf("B", "B"), plays.toList())
+        assertEquals(31_000L, vm.playback.positionMs())
+        assertTrue(checkNotNull(vm.playback.player).playWhenReady)
+    }
+
+    @Test fun homeDuringClaimedPrefetchClosesLateSessionAndRestoresTarget() {
+        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        vm.openCard(cards.first(), cards)
+        waitFor { "B" in plays }
+        vm.onKey(KeyInput(RemoteKey.DOWN))
+        vm.onAppBackgrounded()
+        releaseB.countDown()
+        waitFor { "sid-A" in closed && "sid-B" in closed }
+        assertNull(vm.playback.player)
+        vm.onStart()
+        waitFor { vm.playback.session?.id == "B" }
+        assertEquals(listOf("A", "B", "B"), plays.toList())
+    }
+
+    @Test fun pausedVodStaysPausedAfterHomeButNewMediaStartsNormally() {
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false, startAtSec = 31)
+        waitFor { vm.playback.player != null }
+        vm.playback.playWhenReady(false)
+        vm.onAppBackgrounded()
+        assertNull(vm.playback.player)
+        vm.onStart()
+        waitFor { vm.playback.player != null }
+        assertFalse(checkNotNull(vm.playback.player).playWhenReady)
+        assertEquals(31_000L, vm.playback.positionMs())
+        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        waitFor { vm.playback.session?.id == "C" }
+        assertTrue(checkNotNull(vm.playback.player).playWhenReady)
+    }
+
+    @Test fun playingPictureInPictureKeepsPlayerAndSession() {
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        waitFor { vm.playback.player != null }
+        val player = checkNotNull(vm.playback.player)
+        vm.onPictureInPictureChanged(true)
+        vm.onAppBackgrounded()
+        assertSame(player, vm.playback.player)
+        vm.onStart()
+        assertSame(player, vm.playback.player)
+        assertEquals(listOf("A"), plays.toList())
+        assertTrue(closed.isEmpty())
+    }
+
+    @Test fun leavingPictureInPictureAfterStopReleasesSession() {
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        waitFor { vm.playback.player != null }
+        vm.onPictureInPictureChanged(true)
+        vm.onAppBackgrounded()
+        vm.onPictureInPictureChanged(false)
+        assertNull(vm.playback.player)
+        waitFor { "sid-A" in closed }
+    }
+
+    @Test fun sleepExpiryBlocksLifecycleRestartUntilExplicitContinue() {
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        waitFor { vm.playback.player != null }
+        vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
+        assertTrue(vm.sleepTimer.onMediaEnded())
+        vm.onAppBackgrounded()
+        vm.onStart()
+        assertNull(vm.playback.player)
+        vm.dismissSleepExpired()
+        waitFor { vm.playback.player != null }
+        assertTrue(checkNotNull(vm.playback.player).playWhenReady)
+        assertEquals(listOf("A", "A"), plays.toList())
+    }
+
+    @Test fun sleepExpiryWithPlayerMenuResumesOnlyOnContinue() {
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        waitFor { vm.playback.player != null }
+        vm.intent(UiIntent.OpenModal(ModalKind.CONTEXT_MENU))
+        vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
+        assertTrue(vm.sleepTimer.onMediaEnded())
+        vm.onAppBackgrounded()
+        vm.onStart()
+        assertNull(vm.playback.player)
+        vm.dismissSleepExpired()
+        waitFor { vm.playback.player != null }
+        assertTrue(checkNotNull(vm.playback.player).playWhenReady)
+        assertEquals(listOf("A", "A"), plays.toList())
+    }
+
+    @Test fun sleepDuringDeferredFirstPlayWaitsForContinue() {
+        vm.onAppBackgrounded()
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false, startAtSec = 31)
+        vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
+        assertTrue(vm.sleepTimer.onMediaEnded())
+        vm.onStart()
+        assertNull(vm.playback.player)
+        vm.dismissSleepExpired()
+        waitFor { vm.playback.player != null }
+        assertEquals(31_000L, vm.playback.positionMs())
+        assertEquals(listOf("A"), plays.toList())
+    }
+
+    @Test fun latePrefetchCannotReplaceNewTargetAfterRapidRestart() {
+        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        vm.openCard(cards.first(), cards)
+        waitFor { "B" in plays }
+        vm.onKey(KeyInput(RemoteKey.DOWN))
+        vm.onAppBackgrounded()
+        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        vm.onStart()
+        waitFor { vm.playback.session?.id == "C" }
+        releaseB.countDown()
+        waitFor { "sid-B" in closed }
+        assertEquals("C", vm.playback.session?.id)
+        assertEquals(listOf("A", "B", "C"), plays.toList())
+        assertEquals(1, closed.count { it == "sid-B" })
+    }
+
+    @Test fun closingDeferredPlaybackPreventsReopen() {
+        vm.onAppBackgrounded()
+        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.onKey(KeyInput(RemoteKey.BACK))
+        vm.onStart()
+        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        waitFor { vm.playback.session?.id == "C" }
+        assertEquals(listOf("C"), plays.toList())
+    }
+
+    private val subscriptions = CopyOnWriteArrayList<String>()
+    private val disconnects = CopyOnWriteArrayList<String>()
+
+    private val settingWrites = CopyOnWriteArrayList<Boolean>()
+
+    private fun serveLiveDanmaku(rejectSettings: Boolean = false, holdFirst: CountDownLatch? = null) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl!!.encodedPath
+                // Keep the live stream pending. A JSON response here triggers
+                // Media3's decode-error recovery and tears down the subscription.
+                if (path == "/video") return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                if (path == "/api/v1/settings") {
+                    val body = request.body.readUtf8()
+                    settingWrites += CoreJson.decodeFromString<TvSettings>(body).danmakuEnabled
+                    if (settingWrites.size == 1) holdFirst?.await(5, TimeUnit.SECONDS)
+                    if (rejectSettings) return MockResponse().setResponseCode(500)
+                    return MockResponse().setBody(body)
+                }
+                if (!path.startsWith("/ws/")) return MockResponse().setBody("{}")
+                return MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        subscriptions += path
+                        if (path == "/ws/peer-close" && subscriptions.size == 1) {
+                            webSocket.close(1000, "done")
+                            return
+                        }
+                        webSocket.send("""{"items":[{"text":"$path"}]}""")
+                    }
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        disconnects += path
+                    }
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        disconnects += path
+                    }
+                })
+            }
+        }
+    }
+
+    private fun openRoom(id: String) {
+        val session = PlaySession(
+            "live-$id", Mode.LIVE, id, isLive = true, streamUrl = server.url("/video").toString(),
+            danmaku = DanmakuInfo(supported = true, mode = DanmakuMode.LIVE, wsEndpoint = "/ws/$id"),
+        )
+        vm.playback.open(session, PlayRequest(Mode.LIVE, id))
+    }
+
+    @Test fun peerCloseCompletesHandshakeAndAllowsOneFreshSubscription() {
+        serveLiveDanmaku()
+        vm.updateSettings { it.copy(danmakuEnabled = true) }
+        openRoom("peer-close")
+        waitFor { disconnects.size == 1 }
+        waitFor {
+            vm.playback.syncLiveDanmaku()
+            vm.playback.danmaku.tick(SystemClock.uptimeMillis()).any { it.text == "/ws/peer-close" }
+        }
+        assertEquals(2, subscriptions.size)
+    }
+
+    @Test fun togglingLiveDanmakuOpensOnceAndStopsReceivingImmediately() {
+        serveLiveDanmaku()
+        openRoom("one")
+        assertTrue(subscriptions.isEmpty())
+        repeat(20) { index ->
+            vm.updateSettings { it.copy(danmakuEnabled = true) }
+            repeat(3) { vm.playback.syncLiveDanmaku() }
+            waitFor { vm.playback.danmaku.tick(SystemClock.uptimeMillis()).any { it.text == "/ws/one" } }
+            assertEquals(index + 1, subscriptions.size)
+            vm.updateSettings { it.copy(danmakuEnabled = false) }
+            assertTrue(vm.playback.danmaku.tick(SystemClock.uptimeMillis()).isEmpty())
+            waitFor { disconnects.size == index + 1 }
+        }
+        vm.updateSettings { it.copy(danmakuEnabled = true) }
+        waitFor { subscriptions.size == 21 }
+        vm.onAppBackgrounded()
+        waitFor { disconnects.size == 21 }
+        assertTrue(vm.playback.danmaku.tick(SystemClock.uptimeMillis()).isEmpty())
+    }
+
+    @Test fun channelSwitchAndSleepRetireLiveSubscriptions() {
+        serveLiveDanmaku()
+        vm.updateSettings { it.copy(danmakuEnabled = true) }
+        openRoom("one")
+        waitFor { subscriptions.size == 1 }
+        openRoom("two")
+        waitFor { disconnects.contains("/ws/one") && subscriptions.size == 2 }
+        waitFor { vm.playback.danmaku.tick(SystemClock.uptimeMillis()).map { it.text } == listOf("/ws/two") }
+        vm.playback.pauseForSleep()
+        waitFor { disconnects.contains("/ws/two") }
+        assertTrue(vm.playback.danmaku.tick(SystemClock.uptimeMillis()).isEmpty())
+        vm.playback.resumeFromSleep()
+        waitFor { subscriptions.size == 3 }
+        assertEquals(listOf("/ws/one", "/ws/two", "/ws/two"), subscriptions.toList())
+        vm.playback.close()
+        waitFor { disconnects.size == 3 }
+    }
+
+    @Test fun lateEnableReplyCannotReopenDisabledDanmaku() {
+        val release = CountDownLatch(1)
+        serveLiveDanmaku(holdFirst = release)
+        openRoom("rapid")
+        try {
+            vm.updateSettings { it.copy(danmakuEnabled = true) }
+            waitFor { subscriptions.size == 1 && settingWrites.size == 1 }
+            vm.updateSettings { it.copy(danmakuEnabled = false) }
+            waitFor { disconnects.size == 1 }
+        } finally {
+            release.countDown()
+        }
+        waitFor { settingWrites.size == 2 }
+        assertEquals(listOf(true, false), settingWrites.toList())
+        assertFalse(vm.settings.danmakuEnabled)
+        assertEquals(listOf("/ws/rapid"), subscriptions.toList())
+        assertTrue(vm.playback.danmaku.tick(SystemClock.uptimeMillis()).isEmpty())
+    }
+
+    @Test fun rejectedDanmakuSettingRollsBackLiveSubscription() {
+        serveLiveDanmaku(rejectSettings = true)
+        openRoom("rollback")
+        vm.updateSettings { it.copy(danmakuEnabled = true) }
+        assertTrue(vm.settings.danmakuEnabled)
+        waitFor { !vm.settings.danmakuEnabled }
+        assertTrue(vm.playback.danmaku.tick(SystemClock.uptimeMillis()).isEmpty())
+        assertTrue(vm.playback.player != null)
     }
 
     private fun openVod() {

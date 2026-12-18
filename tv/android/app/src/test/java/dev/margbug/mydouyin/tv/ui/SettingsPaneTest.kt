@@ -66,16 +66,15 @@ class SettingsPaneTest {
     }
 
     @Test
-    fun nextDefaultModeAndStartupModeSkipHiddenPlatforms() {
+    fun startupChoicesAndFallbackSkipHiddenAndUnsupportedPlatforms() {
         val hidden = setOf(Mode.YOUTUBE, Mode.TVBOX, Mode.RENREN, Mode.DONGPIAN)
         // Only BILI and HONGGUO are visible.
-        assertEquals(Mode.HONGGUO, nextDefaultMode(Mode.BILI, hidden))
-        assertEquals(Mode.BILI, nextDefaultMode(Mode.HONGGUO, hidden))
-        assertEquals(Mode.BILI, nextDefaultMode(Mode.TVBOX, hidden))
-
         val tvInfos = Mode.TV_PROFILE_MODES.map { ModeInfo(it) }
+        assertEquals(listOf(Mode.BILI, Mode.HONGGUO), startupPlatforms(tvInfos + ModeInfo(Mode.TIKTOK), hidden))
+        assertNull(startupMode("bili", Mode.BILI, tvInfos, Mode.TV_PROFILE_MODES.toSet()))
+        assertNull(startupMode(null, Mode.TVBOX, emptyList()))
         assertEquals(Mode.BILI, startupMode(lastModeId = "tvbox", defaultMode = Mode.YOUTUBE, modes = tvInfos, hiddenModes = hidden))
-        assertEquals(Mode.HONGGUO, startupMode(lastModeId = "hongguo", defaultMode = Mode.BILI, modes = tvInfos, hiddenModes = hidden))
+        assertEquals(Mode.BILI, startupMode(lastModeId = "hongguo", defaultMode = Mode.BILI, modes = tvInfos, hiddenModes = hidden))
         assertEquals(Mode.HONGGUO, startupMode(lastModeId = "renren", defaultMode = Mode.HONGGUO, modes = tvInfos, hiddenModes = hidden))
     }
 
