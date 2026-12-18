@@ -617,3 +617,121 @@ func TestIsBotCheckReason(t *testing.T) {
 		t.Error("IsBotCheckReason(private) = true, want false")
 	}
 }
+
+func TestCollectVideosPrioritizesPageContinuationOverHorizontalShelf(t *testing.T) {
+	raw := map[string]any{
+		"contents": map[string]any{
+			"tvBrowseRenderer": map[string]any{
+				"content": map[string]any{
+					"tvSurfaceContentRenderer": map[string]any{
+						"content": map[string]any{
+							"sectionListRenderer": map[string]any{
+								"contents": []any{
+									map[string]any{
+										"shelfRenderer": map[string]any{
+											"content": map[string]any{
+												"horizontalListRenderer": map[string]any{
+													"items": []any{
+														map[string]any{
+															"tileRenderer": map[string]any{
+																"contentType": "TILE_CONTENT_TYPE_VIDEO",
+																"contentId":   "M7lc1UVf-VE",
+																"metadata": map[string]any{
+																	"tileMetadataRenderer": map[string]any{
+																		"title": map[string]any{"simpleText": "Shelf Video"},
+																	},
+																},
+																"onSelectCommand": map[string]any{
+																	"watchEndpoint": map[string]any{"videoId": "M7lc1UVf-VE"},
+																},
+															},
+														},
+													},
+													"continuations": []any{
+														map[string]any{
+															"nextContinuationData": map[string]any{"continuation": "horizontal-shelf-only"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								"continuations": []any{
+									map[string]any{
+										"nextContinuationData": map[string]any{"continuation": "page-level-next-token"},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	for i := 0; i < 20; i++ {
+		videos, cont := collectVideosAndContinuation(raw)
+		if len(videos) != 1 || videos[0].ID != "M7lc1UVf-VE" {
+			t.Fatalf("videos = %+v", videos)
+		}
+		if cont != "page-level-next-token" {
+			t.Fatalf("iter %d: cont = %q, want page-level-next-token", i, cont)
+		}
+	}
+}
+
+func TestCollectSubscribedChannelsParsesGuideAndTiles(t *testing.T) {
+	doc := map[string]any{
+		"items": []any{
+			map[string]any{
+				"guideSubscriptionsSectionRenderer": map[string]any{
+					"items": []any{
+						map[string]any{
+							"guideEntryRenderer": map[string]any{
+								"formattedTitle":    map[string]any{"simpleText": "Hey Digital"},
+								"presentationStyle": "GUIDE_ENTRY_PRESENTATION_STYLE_NEW_CONTENT",
+								"thumbnail": map[string]any{
+									"thumbnails": []any{map[string]any{"url": "https://yt3.ggpht.com/hey.jpg"}},
+								},
+								"navigationEndpoint": map[string]any{
+									"browseEndpoint": map[string]any{"browseId": "UC1234567890123456789012"},
+								},
+							},
+						},
+					},
+				},
+			},
+			map[string]any{
+				"tileRenderer": map[string]any{
+					"contentType": "TILE_CONTENT_TYPE_CHANNEL",
+					"contentId":   "UC9999999999999999999999",
+					"header": map[string]any{
+						"tileHeaderRenderer": map[string]any{
+							"thumbnail": map[string]any{
+								"thumbnails": []any{map[string]any{"url": "https://yt3.ggpht.com/laoshi.jpg"}},
+							},
+						},
+					},
+					"metadata": map[string]any{
+						"tileMetadataRenderer": map[string]any{
+							"title": map[string]any{"simpleText": "老石谈芯"},
+						},
+					},
+					"onSelectCommand": map[string]any{
+						"browseEndpoint": map[string]any{"browseId": "UC9999999999999999999999"},
+					},
+				},
+			},
+		},
+	}
+	got := collectSubscribedChannels(doc)
+	if len(got) != 2 {
+		t.Fatalf("got %d channels: %+v", len(got), got)
+	}
+	if got[0].ID != "UC1234567890123456789012" || got[0].Title != "Hey Digital" || !got[0].HasNew || got[0].Avatar != "https://yt3.ggpht.com/hey.jpg" {
+		t.Fatalf("ch[0] = %+v", got[0])
+	}
+	if got[1].ID != "UC9999999999999999999999" || got[1].Title != "老石谈芯" || got[1].Avatar != "https://yt3.ggpht.com/laoshi.jpg" {
+		t.Fatalf("ch[1] = %+v", got[1])
+	}
+}

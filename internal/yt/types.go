@@ -52,10 +52,21 @@ const (
 	LiveChannelID    = "UC4R8DWoMoI7CAwX8_LjQHig"
 	BrowseHome       = "FEwhat_to_watch"
 	BrowseSubs       = "FEsubscriptions"
+	BrowseChannels   = "FEchannels"
 	BrowseHistory    = "FEhistory"
 	BrowseWatchLater = "VLWL"
 	BrowseLiked      = "VLLL"
 )
+
+// SubscribedChannel represents one channel in the signed-in account's subscription list.
+type SubscribedChannel struct {
+	ID           string
+	Title        string
+	Avatar       string
+	SubCountText string
+	HasNew       bool
+	IsLive       bool
+}
 
 // Video represents a video card across home, explore, search, channel, and
 // related recommendation lists.
@@ -305,6 +316,12 @@ type PlaylistDetailer interface {
 // companion is available to run WEB BotGuard.
 type DirectWatcher interface {
 	WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error)
+}
+
+// SubscriptionChannelLister is an optional capability on yt.Service that lists
+// the signed-in account's subscribed channels (for the subscriptions channel rail/sidebar).
+type SubscriptionChannelLister interface {
+	SubscribedChannels(ctx context.Context) ([]SubscribedChannel, error)
 }
 
 // Service defines the full YouTube client surface consumed by internal/app.

@@ -151,7 +151,10 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		if !m.svc.HasSession() {
 			return FeedPage{}, ErrNeedLogin("登录 YouTube 后查看订阅")
 		}
-		fetch = m.svc.Subscriptions
+		if subCh := strings.TrimSpace(q.Filter.Get("channel")); subCh != "" {
+			return m.authorFeed(ctx, subCh, q.Cursor)
+		}
+		return m.subscriptionsFeed(ctx, q.Cursor)
 	case "library":
 		return m.library(ctx, q.Cursor)
 	default:
@@ -168,7 +171,140 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if err != nil {
 		return FeedPage{}, m.err(err)
 	}
-	return FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.Continuation != ""}, nil
+	items := m.cards(p.Items)
+	nextCont := p.Continuation
+	// On the first page, top up once if a single InnerTube slice is sparse so
+	// wide TV and desktop grids open with enough cards while keeping paging intact.
+	if q.Cursor == "" && len(items) < 16 && nextCont != "" {
+		if p2, err2 := fetch(ctx, nextCont); err2 == nil {
+			items = appendUniqueCards(items, m.cards(p2.Items))
+			nextCont = p2.Continuation
+		}
+	}
+	return FeedPage{Items: items, NextCursor: nextCont, HasMore: nextCont != ""}, nil
+}
+
+func appendUniqueCards(base, extra []MediaCard) []MediaCard {
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, c := range base {
+		seen[c.ID] = true
+	}
+	out := append(make([]MediaCard, 0, len(base)+len(extra)), base...)
+	for _, c := range extra {
+		if c.ID != "" && !seen[c.ID] {
+			seen[c.ID] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (m *ytMode) subscriptionsFeed(ctx context.Context, cursor string) (FeedPage, error) {
+	if cursor != "" {
+		p, err := m.svc.Subscriptions(ctx, cursor)
+		if err != nil {
+			return FeedPage{}, m.err(err)
+		}
+		return FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.Continuation != ""}, nil
+	}
+	var (
+		page     yt.FeedPage
+		pageErr  error
+		channels []yt.SubscribedChannel
+		wg       sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		page, pageErr = m.svc.Subscriptions(ctx, "")
+	}()
+	if lister, ok := m.svc.(yt.SubscriptionChannelLister); ok {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			channels, _ = lister.SubscribedChannels(ctx)
+		}()
+	}
+	wg.Wait()
+	if pageErr != nil {
+		return FeedPage{}, m.err(pageErr)
+	}
+	items := m.cards(page.Items)
+	nextCont := page.Continuation
+	if len(items) < 16 && nextCont != "" {
+		if p2, err2 := m.svc.Subscriptions(ctx, nextCont); err2 == nil {
+			items = appendUniqueCards(items, m.cards(p2.Items))
+			nextCont = p2.Continuation
+		}
+	}
+	channelCards := m.subscribedChannelCards(channels, page.Items)
+	out := FeedPage{Items: items, NextCursor: nextCont, HasMore: nextCont != ""}
+	if len(channelCards) > 0 {
+		out.Shelves = []Shelf{{
+			ID:     "yt_channels",
+			Title:  "订阅频道",
+			Aspect: Aspect1x1,
+			Items:  channelCards,
+		}}
+	}
+	return out, nil
+}
+
+func (m *ytMode) subscribedChannelCards(channels []yt.SubscribedChannel, fallbackVideos []yt.Video) []MediaCard {
+	seen := make(map[string]bool, len(channels)+len(fallbackVideos))
+	out := make([]MediaCard, 0, len(channels))
+	for _, ch := range channels {
+		if ch.ID == "" || ch.Title == "" || seen[ch.ID] {
+			continue
+		}
+		seen[ch.ID] = true
+		extra := map[string]any{
+			"kind":   "user",
+			"hasNew": ch.HasNew,
+			"isLive": ch.IsLive,
+		}
+		if ch.SubCountText != "" {
+			extra["subCount"] = ch.SubCountText
+		}
+		out = append(out, MediaCard{
+			Source:      ModeYouTube,
+			ID:          "user:" + ch.ID,
+			Title:       ch.Title,
+			Author:      ch.Title,
+			AuthorID:    ch.ID,
+			Subtitle:    ch.SubCountText,
+			Cover:       m.imageURL(ch.Avatar),
+			CoverFormat: "auto",
+			Aspect:      Aspect1x1,
+			IsLive:      ch.IsLive,
+			Extra:       extra,
+		})
+	}
+	// If InnerTube guide/FEchannels returned nothing (e.g. restricted client),
+	// derive channels from the subscription video stream so the rail is still useful.
+	if len(out) == 0 {
+		for _, v := range fallbackVideos {
+			if v.ChannelID == "" || v.Author == "" || seen[v.ChannelID] {
+				continue
+			}
+			seen[v.ChannelID] = true
+			out = append(out, MediaCard{
+				Source:      ModeYouTube,
+				ID:          "user:" + v.ChannelID,
+				Title:       v.Author,
+				Author:      v.Author,
+				AuthorID:    v.ChannelID,
+				Cover:       m.imageURL(v.AuthorAvatar),
+				CoverFormat: "auto",
+				Aspect:      Aspect1x1,
+				Extra: map[string]any{
+					"kind":   "user",
+					"hasNew": true,
+				},
+			})
+		}
+	}
+	return out
 }
 
 // authorFeed is a channel's videos, with the channel as the first page's hero.

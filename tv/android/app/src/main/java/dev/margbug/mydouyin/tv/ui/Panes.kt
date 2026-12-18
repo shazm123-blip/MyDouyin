@@ -506,7 +506,7 @@ private fun SearchHorizontalRow(
 ) {
     val rowState = rememberLazyListState()
     val qKey = searchQueueFeedKey(query, section.sectionKey)
-    if (!isTv && section.nextCursor.isNotEmpty()) {
+    if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
         LaunchedEffect(rowState, section.sectionKey, section.nextCursor, section.items.size) {
             snapshotFlow {
                 nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, section.items.size)

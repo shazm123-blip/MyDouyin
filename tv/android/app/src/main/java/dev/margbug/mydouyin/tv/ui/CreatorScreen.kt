@@ -105,10 +105,10 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                 tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 14.dp).coerceAtLeast(3)
             }
             val grid = rememberLazyGridState()
-            if (page != null && page.hasMore && items.size < 6) {
+            if (page != null && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
             }
-            if (!isTv && page != null && page.hasMore) {
+            if (page != null && page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
                     snapshotFlow {
                         val layout = grid.layoutInfo
@@ -185,13 +185,16 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                         onRestored = { vm.restoreFocusKey = null },
                                     )
                                 }
-                                if (load.value.hasMore || state.loadingMore) {
+                                if (load.value.hasMore || state.loadingMore || state.loadMoreError != null) {
                                     item(key = "creator-more", span = { GridItemSpan(maxLineSpan) }) {
                                         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                            if (state.loadingMore) {
-                                                Text("正在加载更多作品…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
-                                            } else {
-                                                PillButton("加载更多作品", { vm.loadMore(ui.source, ui.channel) })
+                                            when {
+                                                state.loadingMore ->
+                                                    Text("正在加载更多作品…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+                                                state.loadMoreError != null ->
+                                                    PillButton("重试加载作品", { vm.loadMore(ui.source, ui.channel, retry = true) })
+                                                else ->
+                                                    PillButton("加载更多作品", { vm.loadMore(ui.source, ui.channel, retry = true) })
                                             }
                                         }
                                     }

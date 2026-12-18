@@ -146,6 +146,7 @@ data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
+    val loadMoreError: String? = null,
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
 )
@@ -1620,7 +1621,7 @@ class AppViewModel internal constructor(
 
     fun feedKey(m: Mode, channel: String) = "${m.id}/$channel"
 
-    private fun ensureFeed(m: Mode, channel: String) {
+    fun ensureFeed(m: Mode, channel: String) {
         val key = feedKey(m, channel)
         val st = feeds[key]
         if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
@@ -1709,32 +1710,61 @@ class AppViewModel internal constructor(
     }
 
     /** Appends the next page for a grid or short feed, if its current request still owns the feed. */
-    fun loadMore(m: Mode, channel: String) {
+    fun loadMore(m: Mode, channel: String, retry: Boolean = false) {
         val c = client ?: return
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
         val pageNow = st.load.valueOrNull ?: return
         if (!pageNow.hasMore || st.loadingMore || st.refreshing) return
-        val pending = st.copy(loadingMore = true)
+        if (!retry && st.loadMoreError != null) return
+        val pending = st.copy(loadingMore = true, loadMoreError = null)
         feeds[key] = pending
         viewModelScope.launch {
-            val next = runCatching { c.feed(m, channel, pageNow.nextCursor, st.filter) }.getOrNull()
+            var cursor = pageNow.nextCursor
+            var fetched: FeedPage? = null
+            var fetchErr: Throwable? = null
+            var accumulated = emptyList<MediaCard>()
+            var known = pageNow.items
+            // Skip up to 2 empty-delta pages (e.g. heavy dedup) when the server still offers a new cursor.
+            for (attempt in 0 until 3) {
+                val res = runCatching { c.feed(m, channel, cursor, st.filter) }
+                val next = res.getOrNull()
+                if (next == null) {
+                    if (fetched == null) fetchErr = res.exceptionOrNull()
+                    break
+                }
+                fetched = next
+                val fresh = dedupCards(known, next.items).drop(known.size)
+                accumulated = accumulated + fresh
+                known = known + fresh
+                if (accumulated.isNotEmpty() || !next.hasMore || next.nextCursor.isEmpty() || next.nextCursor == cursor) {
+                    break
+                }
+                cursor = next.nextCursor
+            }
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
             // A dislike can remove cards while this one-use cursor is in flight.
             val additions = if (current === pending) {
-                next?.items.orEmpty()
+                accumulated
             } else {
                 if (key !in douyinRecommendations || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
                 // Exclude repeats of the removed cards even if this page predates the write.
-                dedupCards(pageNow.items, next?.items.orEmpty()).drop(pageNow.items.size)
+                dedupCards(pageNow.items, accumulated).drop(pageNow.items.size)
             }
-            val merged = if (next == null) base else base.copy(
+            if (fetched == null) {
+                feeds[key] = current.copy(
+                    loadingMore = false,
+                    loadMoreError = fetchErr?.let { errorOf(it).message } ?: "加载更多失败",
+                )
+                return@launch
+            }
+            val merged = base.copy(
                 items = dedupCards(base.items, additions),
-                nextCursor = next.nextCursor,
-                hasMore = next.hasMore,
+                nextCursor = fetched.nextCursor,
+                hasMore = fetched.hasMore,
             )
-            feeds[key] = st.copy(load = Load.Ready(merged))
+            feeds[key] = current.copy(load = Load.Ready(merged), loadingMore = false, loadMoreError = null)
             playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
         }
     }
@@ -1828,6 +1858,20 @@ class AppViewModel internal constructor(
                 playQueuedCard()
             }
         }
+    }
+
+    /** Launches a card directly in vertical short-feed swipe mode (used by Hongguo 刷剧). */
+    fun openShortFeedCard(card: MediaCard, list: List<MediaCard>, feedKey: String?) {
+        if (card.reservationOnly()) {
+            showToast("这部短剧还未上线")
+            return
+        }
+        restoreFocusKey = lastFocusKey
+        val cards = list.filterNot { it.reservationOnly() || it.isUserCard || it.isDynamicPostCard }.ifEmpty { listOf(card) }
+        playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
+        playOrigin = card
+        intent(UiIntent.PlayShort)
+        playQueuedCard()
     }
 
     private fun requestFor(card: MediaCard) = PlayRequest(card.source, card.id, episodeIndex = card.episodeIndex, extra = card.extra)
@@ -2543,10 +2587,11 @@ class AppViewModel internal constructor(
         return if (card.isLive) request else request.withDecodableQuality()
     }
 
-    /** ↑/↓ in the vertical stage: a drama steps episodes, a feed steps videos. */
+    /** ↑/↓ in the vertical stage: Hongguo 刷剧 steps dramas in the queue; multi-episode plays elsewhere step episodes. */
     private fun shortStep(delta: Int) {
         val s = playback.session
-        if (s != null && s.episodes.size > 1) {
+        val isHongguoSwipe = remote is RemoteState.ShortFeed && s?.source == Mode.HONGGUO && (playbackQueue?.cards?.size ?: 0) > 1
+        if (!isHongguoSwipe && s != null && s.episodes.size > 1) {
             episodeStep(delta)
             return
         }

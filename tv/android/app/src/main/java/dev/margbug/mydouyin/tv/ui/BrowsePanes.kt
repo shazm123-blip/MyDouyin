@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,18 +12,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -40,13 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,9 +79,15 @@ import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 @OptIn(ExperimentalFoundationApi::class)
 private val ColumnPivot = PivotSpec(0.42f)
+
+@OptIn(ExperimentalFoundationApi::class)
+private val ShelvesPivot = PivotSpec(0.08f)
 
 @OptIn(ExperimentalFoundationApi::class)
 private val RowPivot = PivotSpec(0.2f)
@@ -204,11 +224,16 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
         is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
         is Load.Ready -> {
             val page = load.value
-            val asGrid = tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE ||
-                page.shelves.isEmpty()
-            if (asGrid) {
-                GridFeed(vm, key, tab, page, state, filtersExpanded) { filtersExpanded = !filtersExpanded }
-            } else ShelvesFeed(vm, key, page)
+            when {
+                vm.mode == Mode.YOUTUBE && tab.id == "subs" ->
+                    YouTubeSubscriptionsPane(vm, key, tab, page, state)
+                vm.mode == Mode.HONGGUO && tab.id == "recommend" ->
+                    HongguoSwipeStagePane(vm, key, tab, page, state)
+                tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE ||
+                    page.shelves.isEmpty() ->
+                    GridFeed(vm, key, tab, page, state, filtersExpanded) { filtersExpanded = !filtersExpanded }
+                else -> ShelvesFeed(vm, key, page)
+            }
         }
     }
 }
@@ -297,12 +322,34 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
                 card = vm.hero ?: page.hero ?: shelves.firstOrNull()?.items?.firstOrNull(),
                 compact = true,
             )
+            Spacer(Modifier.height(6.dp))
         }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides ShelvesPivot) {
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRestorer(),
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val fadePx = 12.dp.toPx().coerceAtMost(size.height * 0.25f)
+                        if (fadePx > 0f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black),
+                                    startY = 0f,
+                                    endY = fadePx,
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, fadePx),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    }
+                    .clipToBounds()
+                    .focusRestorer(),
                 contentPadding = PaddingValues(
-                    top = 8.dp,
+                    top = 16.dp,
                     bottom = 120.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -471,10 +518,10 @@ private fun GridFeed(
                 modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
             )
         }
-        // A page left with less than a row once live rooms and 图文 are dropped fetches the next
-        // at once: a TV loads more only as focus nears the end, which one card never asks for (#377).
-        if (page.hasMore && items.size < 6) LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
         if (items.isEmpty()) {
+            if (page.hasMore && state.loadMoreError == null) {
+                LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
+            }
             val empty = gridEmptyState(mode, tab.id, state.filter, false)
             StatusMessage(empty.message)
             return@Column
@@ -485,11 +532,18 @@ private fun GridFeed(
             val spacing = if (isTv) 20.dp else 12.dp
             val columns = feedGridColumns(mode, maxWidth, inset, aspect, isTv, vm.hongguoList, vm.youtubeList, spacing)
             val grid = rememberLazyGridState()
-            if (!isTv && page.hasMore) {
+            // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
+            if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
+                LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
+            }
+            // Always watch scroll position (works for D-Pad, touch, mouse wheel, and air mouse alike).
+            if (page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
                     snapshotFlow {
                         val layout = grid.layoutInfo
-                        layout.totalItemsCount == items.size && nearGridEnd(layout.visibleItemsInfo.lastOrNull()?.index, items.size, columns)
+                        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
+                        val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
+                        layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
                     }.collect { nearEnd ->
                         if (nearEnd) vm.loadMore(mode, tab.id)
                     }
@@ -537,6 +591,552 @@ private fun GridFeed(
                             restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },
                         )
+                    }
+                    if (page.hasMore || state.loadingMore || state.loadMoreError != null) {
+                        item(key = "grid-more:$key", span = { GridItemSpan(maxLineSpan) }) {
+                            GridLoadMoreFooter(
+                                loading = state.loadingMore,
+                                error = state.loadMoreError,
+                                onLoadMore = { vm.loadMore(mode, tab.id, retry = true) },
+                                onFocus = { if (it) vm.onNonCardContentFocused() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridLoadMoreFooter(
+    loading: Boolean,
+    error: String?,
+    onLoadMore: () -> Unit,
+    onFocus: ((Boolean) -> Unit)? = null,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            loading -> Text("正在加载更多…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+            error != null -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(error, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                PillButton("重试加载", onLoadMore, onFocus = onFocus)
+            }
+            else -> PillButton("加载更多", onLoadMore, onFocus = onFocus)
+        }
+    }
+}
+
+/**
+ * YouTube Subscriptions (Scheme B):
+ * Left vertical channel list (All Subscriptions + subscribed channels with circular avatars & unread blue dots)
+ * and right 3-column video grid with full D-Pad focus restoration between the two panes.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun YouTubeSubscriptionsPane(
+    vm: AppViewModel,
+    key: String,
+    tab: ChannelTab,
+    subsPage: FeedPage,
+    subsState: FeedState,
+) {
+    val channels = remember(subsPage.shelves) {
+        subsPage.shelves.firstOrNull { it.id == "yt_channels" }?.items.orEmpty()
+    }
+    var selectedChannelId by rememberSaveable(key) { mutableStateOf("") }
+    var focusedChannelId by remember(key) { mutableStateOf<String?>(null) }
+    val activeChannelFocus = remember(key) { FocusRequester() }
+    val rightGridFocus = remember(key) { FocusRequester() }
+    val channelListState = rememberLazyListState()
+
+    // Debounce focus-follow so pressing ↑/↓ down the channel rail previews channels smoothly.
+    LaunchedEffect(focusedChannelId) {
+        val target = focusedChannelId ?: return@LaunchedEffect
+        if (target == selectedChannelId) return@LaunchedEffect
+        delay(260)
+        selectedChannelId = target
+    }
+    LaunchedEffect(selectedChannelId) {
+        if (selectedChannelId.isNotEmpty()) {
+            vm.ensureFeed(Mode.YOUTUBE, "author:$selectedChannelId")
+        }
+    }
+
+    val selectedChannel = remember(channels, selectedChannelId) {
+        channels.firstOrNull { it.authorId == selectedChannelId }
+    }
+    val activeFeedChannel = if (selectedChannelId.isEmpty()) tab.id else "author:$selectedChannelId"
+    val activeFeedKey = vm.feedKey(Mode.YOUTUBE, activeFeedChannel)
+    val activeState = if (selectedChannelId.isEmpty()) subsState else vm.feeds[activeFeedKey]
+    val accent = LocalAccent.current
+
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Left subscribed channels rail
+        LazyColumn(
+            state = channelListState,
+            modifier = Modifier
+                .width(236.dp)
+                .fillMaxHeight()
+                .focusRestorer(activeChannelFocus),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp, start = 4.dp, end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item(key = "yt-sub-all") {
+                val isSelected = selectedChannelId.isEmpty()
+                YouTubeChannelRailItem(
+                    title = "全部订阅",
+                    avatarUrl = "",
+                    hasNew = false,
+                    isLive = false,
+                    isAll = true,
+                    selected = isSelected,
+                    accent = accent,
+                    modifier = if (isSelected) Modifier.focusRequester(activeChannelFocus) else Modifier,
+                    onFocus = { focused ->
+                        if (focused) {
+                            vm.onNonCardContentFocused()
+                            focusedChannelId = ""
+                        }
+                    },
+                    onClick = {
+                        selectedChannelId = ""
+                        runCatching { rightGridFocus.requestFocus() }
+                    },
+                )
+            }
+            itemsIndexed(channels, key = { i, ch -> "yt-ch:${ch.authorId}:$i" }) { _, ch ->
+                val chId = ch.authorId
+                val isSelected = selectedChannelId == chId
+                val hasNew = ch.extra["hasNew"]?.jsonPrimitive?.booleanOrNull == true
+                val isLive = ch.isLive || ch.extra["isLive"]?.jsonPrimitive?.booleanOrNull == true
+                YouTubeChannelRailItem(
+                    title = ch.title,
+                    avatarUrl = vm.coverUrl(ch),
+                    hasNew = hasNew,
+                    isLive = isLive,
+                    isAll = false,
+                    selected = isSelected,
+                    accent = accent,
+                    modifier = if (isSelected) Modifier.focusRequester(activeChannelFocus) else Modifier,
+                    onFocus = { focused ->
+                        if (focused) {
+                            vm.onNonCardContentFocused()
+                            focusedChannelId = chId
+                        }
+                    },
+                    onClick = {
+                        selectedChannelId = chId
+                        vm.ensureFeed(Mode.YOUTUBE, "author:$chId")
+                        runCatching { rightGridFocus.requestFocus() }
+                    },
+                )
+            }
+        }
+
+        // Thin vertical divider matching desktop & settings visual language
+        Box(
+            Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .padding(vertical = 8.dp)
+                .background(TvColors.border),
+        )
+
+        // Right video area
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            if (selectedChannel != null) {
+                val hero = (activeState?.load as? Load.Ready)?.value?.hero
+                val subLine = hero?.subtitle?.ifEmpty { selectedChannel.subtitle }.orEmpty()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (selectedChannel.cover.isNotBlank()) {
+                        Cover(
+                            vm.coverUrl(selectedChannel),
+                            Modifier.size(34.dp).clip(CircleShape),
+                            maxDecodeWidthPx = 96,
+                            maxDecodeHeightPx = 96,
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = selectedChannel.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TvColors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subLine.isNotEmpty()) {
+                            Text(
+                                text = subLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TvColors.textDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    PillButton(
+                        text = "进入频道主页",
+                        onClick = { vm.openCreator(selectedChannel) },
+                        onFocus = { if (it) vm.onNonCardContentFocused() },
+                    )
+                }
+            }
+
+            when (val load = activeState?.load ?: Load.Loading) {
+                Load.Loading -> StatusMessage("加载中…")
+                is Load.Failed -> ErrorPane(vm, load.error) {
+                    if (selectedChannelId.isEmpty()) vm.reloadFeed()
+                    else vm.ensureFeed(Mode.YOUTUBE, activeFeedChannel)
+                }
+                is Load.Ready -> {
+                    val activePage = load.value
+                    val items = activePage.items
+                    val st = activeState ?: subsState
+                    if (items.isEmpty()) {
+                        StatusMessage(if (selectedChannel == null) "暂无订阅视频" else "该频道暂无可播放视频")
+                    } else {
+                        val isTv = LocalIsTv.current
+                        val youtubeList = vm.youtubeList
+                        val columns = if (youtubeList) 1 else 3
+                        val spacing = if (isTv) 18.dp else 12.dp
+                        val inset = if (youtubeList) 12.dp else 8.dp
+                        val grid = rememberLazyGridState()
+                        if (activePage.hasMore && st.loadMoreError == null && items.size < columns * 3) {
+                            LaunchedEffect(activeFeedKey, activePage.nextCursor, columns) {
+                                vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
+                            }
+                        }
+                        if (activePage.hasMore && st.loadMoreError == null) {
+                            LaunchedEffect(grid, activeFeedKey, activePage.nextCursor, columns, items.size) {
+                                snapshotFlow {
+                                    val layout = grid.layoutInfo
+                                    val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
+                                    val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
+                                    layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
+                                }.collect { nearEnd ->
+                                    if (nearEnd) vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
+                                }
+                            }
+                        }
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                state = grid,
+                                modifier = Modifier.fillMaxSize().focusRestorer(rightGridFocus),
+                                contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp, start = inset, end = inset),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                                verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp),
+                            ) {
+                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
+                                    val focusKey = "$activeFeedKey/subs/${card.id}/$i"
+                                    MediaCardView(
+                                        card = card,
+                                        aspect = Aspect.LANDSCAPE,
+                                        width = null,
+                                        listRow = youtubeList,
+                                        modifier = if (i == 0) Modifier.focusRequester(rightGridFocus) else Modifier,
+                                        onClick = { vm.openCard(card, items, activeFeedKey) },
+                                        onLongClick = { vm.openCardMenu(card, focusKey, items, activeFeedKey) },
+                                        onFocused = {
+                                            vm.onCardFocused(card, focusKey, items, activeFeedKey)
+                                            if (isTv && nearGridEnd(i, items.size, columns)) {
+                                                vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
+                                            }
+                                        },
+                                        restoreFocus = vm.restoreFocusKey == focusKey,
+                                        onRestored = { vm.restoreFocusKey = null },
+                                    )
+                                }
+                                if (activePage.hasMore || st.loadingMore || st.loadMoreError != null) {
+                                    item(key = "yt-subs-more:$activeFeedKey", span = { GridItemSpan(maxLineSpan) }) {
+                                        GridLoadMoreFooter(
+                                            loading = st.loadingMore,
+                                            error = st.loadMoreError,
+                                            onLoadMore = { vm.loadMore(Mode.YOUTUBE, activeFeedChannel, retry = true) },
+                                            onFocus = { if (it) vm.onNonCardContentFocused() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeChannelRailItem(
+    title: String,
+    avatarUrl: String,
+    hasNew: Boolean,
+    isLive: Boolean,
+    isAll: Boolean,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onFocus: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val ink = when {
+        focused -> TvColors.focusPillText
+        selected -> TvColors.text
+        else -> TvColors.text
+    }
+    TvSurface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        container = when {
+            selected -> accent.copy(alpha = 0.22f)
+            else -> Color.Transparent
+        },
+        focusedContainer = TvColors.focusPillFill,
+        onFocus = {
+            focused = it
+            onFocus(it)
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (isAll) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (focused) TvColors.focusPillText.copy(alpha = 0.16f) else accent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("全", style = MaterialTheme.typography.labelLarge, color = if (focused) TvColors.focusPillText else accent, fontWeight = FontWeight.Bold)
+                }
+            } else if (avatarUrl.isNotBlank()) {
+                Cover(
+                    avatarUrl,
+                    Modifier.size(30.dp).clip(CircleShape),
+                    maxDecodeWidthPx = 96,
+                    maxDecodeHeightPx = 96,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(TvColors.surfaceHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = title.take(1),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvColors.textDim,
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (isLive || hasNew) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isLive) Color(0xFFFF4D4F) else Color(0xFF1D74F5)),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hongguo 刷剧 (Scheme 2): dedicated immersive swipe-drama launcher stage distinct from 推荐 poster grid.
+ * Entering playback uses RemoteState.ShortFeed so ↑/↓ steps dramas directly and → opens episode drawer.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HongguoSwipeStagePane(
+    vm: AppViewModel,
+    key: String,
+    tab: ChannelTab,
+    page: FeedPage,
+    state: FeedState,
+) {
+    val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
+    if (page.hasMore && state.loadMoreError == null && items.size < 12) {
+        LaunchedEffect(key, page.nextCursor) { vm.loadMore(Mode.HONGGUO, tab.id) }
+    }
+    if (items.isEmpty()) {
+        StatusMessage("暂无推荐短剧")
+        return
+    }
+    var spotlightId by rememberSaveable(key) { mutableStateOf(items.first().id) }
+    val spotlight = remember(items, spotlightId) {
+        items.firstOrNull { it.id == spotlightId } ?: items.first()
+    }
+    val rowState = rememberLazyListState()
+    if (page.hasMore && state.loadMoreError == null) {
+        LaunchedEffect(rowState, key, page.nextCursor, items.size) {
+            snapshotFlow {
+                nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, items.size)
+            }.collect { nearEnd ->
+                if (nearEnd) vm.loadMore(Mode.HONGGUO, tab.id)
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        // Spotlight swipe hero card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvColors.surface.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
+                .padding(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(
+                vm.coverUrl(spotlight),
+                Modifier
+                    .height(216.dp)
+                    .aspectRatio(3f / 4f)
+                    .clip(RoundedCornerShape(14.dp)),
+                maxDecodeWidthPx = 420,
+                maxDecodeHeightPx = 560,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "沉浸连刷 · 共 ${items.size}${if (page.hasMore) "+" else ""} 部待刷短剧",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LocalAccent.current,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = spotlight.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TvColors.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = listOfNotNull(
+                    spotlight.score.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                    spotlight.totalEpisodes.takeIf { it > 0 }?.let { "全${it}集" },
+                    spotlight.badge.takeIf { it.isNotBlank() },
+                    spotlight.author.takeIf { it.isNotBlank() },
+                ).joinToString("  ·  ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val subText = spotlight.subtitle.trim()
+                if (subText.isNotEmpty() && !meta.contains(subText)) {
+                    Text(
+                        subText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TvColors.textDim,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "遥控器：播放中按 ↑ / ↓ 切换下一部剧 · 按 → 选集与追剧 · 长按 → 2×倍速",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.textDim,
+                )
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PillButton(
+                        text = "开始沉浸刷剧",
+                        leading = "▶",
+                        selected = true,
+                        onClick = { vm.openShortFeedCard(spotlight, items, key) },
+                        onFocus = { if (it) vm.onNonCardContentFocused() },
+                    )
+                    PillButton(
+                        text = "查看剧集详情",
+                        onClick = { vm.openDetail(spotlight) },
+                        onFocus = { if (it) vm.onNonCardContentFocused() },
+                    )
+                }
+            }
+        }
+
+        // Queue preview row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SectionTitle("连刷剧单（按确定键直接从该剧开刷）")
+            CompositionLocalProvider(LocalBringIntoViewSpec provides RowPivot) {
+                LazyRow(
+                    state = rowState,
+                    modifier = Modifier.focusRestorer(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+                ) {
+                    itemsIndexed(items, key = { i, c -> "hg-swipe:${c.id}:$i" }) { i, card ->
+                        val focusKey = "$key/swipe/${card.id}/$i"
+                        MediaCardView(
+                            card = card,
+                            aspect = Aspect.PORTRAIT,
+                            width = 148.dp,
+                            onClick = { vm.openShortFeedCard(card, items, key) },
+                            onLongClick = { vm.openCardMenu(card, focusKey, items, key) },
+                            onFocused = {
+                                spotlightId = card.id
+                                vm.onCardFocused(card, focusKey, items, key)
+                                if (nearRowEnd(i, items.size)) vm.loadMore(Mode.HONGGUO, tab.id)
+                            },
+                            restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
+                            onRestored = { vm.restoreFocusKey = null },
+                        )
+                    }
+                    if (page.hasMore || state.loadingMore || state.loadMoreError != null) {
+                        item(key = "hg-swipe-more") {
+                            Box(
+                                modifier = Modifier.height(200.dp).padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.loadingMore) {
+                                    Text("加载中…", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                                } else {
+                                    PillButton(
+                                        text = if (state.loadMoreError != null) "重试" else "加载更多",
+                                        onClick = { vm.loadMore(Mode.HONGGUO, tab.id, retry = true) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

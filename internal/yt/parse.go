@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -613,12 +614,51 @@ func parseTileRenderer(m map[string]any) (Video, bool) {
 	return v, true
 }
 
+func continuationTokenOf(m map[string]any) string {
+	if tok := asString(getPath(m, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token")); tok != "" {
+		return tok
+	}
+	if tok := asString(getPath(m, "nextContinuationData", "continuation")); tok != "" {
+		return tok
+	}
+	if tok := asString(getPath(m, "reloadContinuationData", "continuation")); tok != "" {
+		return tok
+	}
+	return ""
+}
+
+func extractContainerContinuation(m map[string]any) string {
+	if m == nil {
+		return ""
+	}
+	for _, c := range asSlice(m["continuations"]) {
+		if cm := asMap(c); cm != nil {
+			if tok := continuationTokenOf(cm); tok != "" {
+				return tok
+			}
+		}
+	}
+	for _, key := range []string{"contents", "items", "continuationItems"} {
+		for _, item := range asSlice(m[key]) {
+			if im := asMap(item); im != nil {
+				if tok := continuationTokenOf(im); tok != "" {
+					return tok
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // collectVideosAndContinuation recursively walks an InnerTube JSON response to
 // collect deduplicated videos and the next feed continuation token.
+// Page-level containers (sectionListRenderer, richGridRenderer, continuation
+// actions) take strict priority over inner horizontalListRenderer shelves so
+// that paging walks the whole feed instead of stopping after a single shelf.
 func collectVideosAndContinuation(root any) ([]Video, string) {
 	var videos []Video
 	seen := map[string]bool{}
-	var cont string
+	var pageCont, fallbackCont, shelfCont string
 	add := func(v Video, ok bool) {
 		if key := v.CardKey(); ok && !seen[key] {
 			seen[key] = true
@@ -626,8 +666,8 @@ func collectVideosAndContinuation(root any) ([]Video, string) {
 		}
 	}
 
-	var walk func(node any)
-	walk = func(node any) {
+	var walk func(node any, inHorizontal bool)
+	walk = func(node any, inHorizontal bool) {
 		switch x := node.(type) {
 		case map[string]any:
 			for _, key := range []string{"videoRenderer", "compactVideoRenderer", "gridVideoRenderer", "playlistVideoRenderer"} {
@@ -649,19 +689,163 @@ func collectVideosAndContinuation(root any) ([]Video, string) {
 			if tm := asMap(x["tileRenderer"]); tm != nil {
 				add(parseTileRenderer(tm))
 			}
-			if cont == "" {
-				if tok := asString(getPath(x, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token")); tok != "" {
-					cont = tok
-				} else if tok := asString(getPath(x, "nextContinuationData", "continuation")); tok != "" {
-					cont = tok
+			if pageCont == "" && !inHorizontal {
+				for _, containerKey := range []string{
+					"sectionListRenderer",
+					"sectionListContinuation",
+					"richGridRenderer",
+					"richGridContinuation",
+					"itemSectionRenderer",
+					"itemSectionContinuation",
+					"gridRenderer",
+					"gridContinuation",
+					"appendContinuationItemsAction",
+					"reloadContinuationItemsCommand",
+				} {
+					if cm := asMap(x[containerKey]); cm != nil {
+						if tok := extractContainerContinuation(cm); tok != "" {
+							pageCont = tok
+							break
+						}
+					}
 				}
 			}
-			for k, val := range x {
-				// Skip comment sections so feed traversal never steals comment tokens.
+			if tok := continuationTokenOf(x); tok != "" {
+				if inHorizontal {
+					if shelfCont == "" {
+						shelfCont = tok
+					}
+				} else if fallbackCont == "" {
+					fallbackCont = tok
+				}
+			}
+			keys := make([]string, 0, len(x))
+			for k := range x {
 				if k == "comments" || k == "liveChat" || k == "frameworkUpdates" {
 					continue
 				}
-				walk(val)
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				walk(x[k], inHorizontal || k == "horizontalListRenderer")
+			}
+		case []any:
+			for _, item := range x {
+				walk(item, inHorizontal)
+			}
+		}
+	}
+	walk(root, false)
+	cont := cmp.Or(pageCont, fallbackCont, shelfCont)
+	return videos, cont
+}
+
+// collectSubscribedChannels recursively extracts subscribed YouTube channels
+// from InnerTube guide, FEchannels, or FEsubscriptions responses.
+func collectSubscribedChannels(root any) []SubscribedChannel {
+	var out []SubscribedChannel
+	seen := map[string]int{}
+	add := func(ch SubscribedChannel) {
+		ch.ID = strings.TrimSpace(ch.ID)
+		ch.Title = strings.TrimSpace(ch.Title)
+		if !strings.HasPrefix(ch.ID, "UC") || ch.Title == "" {
+			return
+		}
+		if idx, ok := seen[ch.ID]; ok {
+			if out[idx].Avatar == "" && ch.Avatar != "" {
+				out[idx].Avatar = ch.Avatar
+			}
+			if out[idx].SubCountText == "" && ch.SubCountText != "" {
+				out[idx].SubCountText = ch.SubCountText
+			}
+			out[idx].HasNew = out[idx].HasNew || ch.HasNew
+			out[idx].IsLive = out[idx].IsLive || ch.IsLive
+			return
+		}
+		seen[ch.ID] = len(out)
+		out = append(out, ch)
+	}
+
+	var walk func(node any)
+	walk = func(node any) {
+		switch x := node.(type) {
+		case map[string]any:
+			if ge := asMap(x["guideEntryRenderer"]); ge != nil {
+				bid := asString(getPath(ge, "navigationEndpoint", "browseEndpoint", "browseId"))
+				title := textOf(ge["formattedTitle"])
+				if title == "" {
+					title = textOf(ge["title"])
+				}
+				style := strings.ToUpper(asString(ge["presentationStyle"]))
+				badges := asMap(ge["badges"])
+				isLive := badges != nil && badges["liveBroadcasting"] == true
+				hasNew := strings.Contains(style, "NEW_CONTENT") || isLive
+				add(SubscribedChannel{
+					ID:     bid,
+					Title:  title,
+					Avatar: bestThumbnail(ge["thumbnail"]),
+					HasNew: hasNew,
+					IsLive: isLive,
+				})
+			}
+			for _, key := range []string{"channelRenderer", "gridChannelRenderer", "compactChannelRenderer", "channelListItemRenderer"} {
+				if cm := asMap(x[key]); cm != nil {
+					bid := asString(cm["channelId"])
+					if bid == "" {
+						bid = asString(getPath(cm, "navigationEndpoint", "browseEndpoint", "browseId"))
+					}
+					title := textOf(cm["title"])
+					sub := textOf(cm["subscriberCountText"])
+					if sub == "" {
+						sub = textOf(cm["videoCountText"])
+					}
+					hasNew := asString(cm["activityIndicatorData"]) != "" || cm["newContent"] == true
+					add(SubscribedChannel{
+						ID:           bid,
+						Title:        title,
+						Avatar:       bestThumbnail(cm["thumbnail"]),
+						SubCountText: sub,
+						HasNew:       hasNew,
+					})
+				}
+			}
+			if tm := asMap(x["tileRenderer"]); tm != nil {
+				ct := strings.ToUpper(asString(tm["contentType"]))
+				bid := asString(getPath(tm, "onSelectCommand", "browseEndpoint", "browseId"))
+				if bid == "" {
+					bid = asString(tm["contentId"])
+				}
+				if strings.HasPrefix(bid, "UC") && (strings.Contains(ct, "CHANNEL") || getPath(tm, "onSelectCommand", "watchEndpoint") == nil) {
+					md := asMap(getPath(tm, "metadata", "tileMetadataRenderer"))
+					hdr := asMap(getPath(tm, "header", "tileHeaderRenderer"))
+					title := textOf(getPath(md, "title"))
+					sub := ""
+					for _, line := range asSlice(getPath(md, "lines")) {
+						for _, item := range asSlice(getPath(line, "lineRenderer", "items")) {
+							if t := textOf(getPath(item, "lineItemRenderer", "text")); t != "" && t != "•" && sub == "" {
+								sub = t
+							}
+						}
+					}
+					add(SubscribedChannel{
+						ID:           bid,
+						Title:        title,
+						Avatar:       bestThumbnail(getPath(hdr, "thumbnail")),
+						SubCountText: sub,
+					})
+				}
+			}
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				if k == "comments" || k == "liveChat" || k == "frameworkUpdates" {
+					continue
+				}
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				walk(x[k])
 			}
 		case []any:
 			for _, item := range x {
@@ -670,7 +854,7 @@ func collectVideosAndContinuation(root any) ([]Video, string) {
 		}
 	}
 	walk(root)
-	return videos, cont
+	return out
 }
 
 // parseFormats parses streamingData.adaptiveFormats (and legacy formats) from
