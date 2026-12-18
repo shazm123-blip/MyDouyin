@@ -1,36 +1,62 @@
 import MyDouyinKit
 import SwiftUI
 
+#if os(iOS)
+@available(iOS 26.1, *)
+struct AudioTabAccessory: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let onExpand: () -> Void
+
+    var body: some View {
+        MiniAudioBar(isInlineAccessory: true, isCompact: placement == .inline, onExpand: onExpand)
+    }
+}
+#endif
+
 /// Cross-mode floating mini audio bar (for Ximalaya audiobooks & Fanqie TTS).
 public struct MiniAudioBar: View {
     @Environment(AppStore.self) private var store
 
     public var isInlineAccessory: Bool = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let isCompact: Bool
     public let onExpand: () -> Void
 
-    public init(isInlineAccessory: Bool = false, onExpand: @escaping () -> Void) {
+    public init(isInlineAccessory: Bool = false, isCompact: Bool = false, onExpand: @escaping () -> Void) {
         self.isInlineAccessory = isInlineAccessory
+        self.isCompact = isCompact
         self.onExpand = onExpand
     }
 
     public var body: some View {
         if let session = store.audioEngine.session {
-            let row = HStack(spacing: 12) {
-                AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 140)
-                    .frame(width: 36, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.subtitle.isEmpty ? session.title : session.subtitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(session.title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            let title = session.subtitle.isEmpty ? session.title : session.subtitle
+            let row = HStack(spacing: isCompact ? 4 : 12) {
+                Button(action: onExpand) {
+                    HStack(spacing: 10) {
+                        if !isCompact && !typeSize.isAccessibilitySize {
+                            AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 140)
+                                .frame(width: 36, height: 36)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            if !isCompact && !typeSize.isAccessibilitySize && title != session.title {
+                                Text(session.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-
-                Spacer(minLength: 8)
+                .buttonStyle(.plain)
+                .accessibilityLabel(title == session.title ? title : "\(title)，\(session.title)")
+                .accessibilityHint("展开播放器")
 
                 Button {
                     store.audioEngine.togglePlayPause()
@@ -55,10 +81,8 @@ public struct MiniAudioBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("停止并关闭迷你播放器")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, isInlineAccessory ? 4 : 6)
-            .contentShape(Rectangle())
-            .onTapGesture { onExpand() }
+            .padding(.horizontal, isCompact ? 4 : 14)
+            .padding(.vertical, isInlineAccessory ? 0 : 6)
 
             if isInlineAccessory {
                 row
@@ -71,22 +95,26 @@ public struct MiniAudioBar: View {
                     .padding(.bottom, 8)
             }
         } else if store.ttsEngine.isSpeaking {
-            let row = HStack(spacing: 12) {
-                Image(systemName: "waveform")
-                    .font(.headline)
-                    .foregroundStyle(.orange)
-                    .frame(width: 34, height: 34)
-                    .background(Color.orange.opacity(0.16), in: Circle())
-                    .accessibilityHidden(true)
+            let row = HStack(spacing: isCompact ? 4 : 12) {
+                if !isCompact && !typeSize.isAccessibilitySize {
+                    Image(systemName: "waveform")
+                        .font(.headline)
+                        .foregroundStyle(.orange)
+                        .frame(width: 34, height: 34)
+                        .background(Color.orange.opacity(0.16), in: Circle())
+                        .accessibilityHidden(true)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.activeReaderCard?.title ?? "番茄听书")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    Text(store.ttsEngine.activeEngineLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if !isCompact && !typeSize.isAccessibilitySize {
+                        Text(store.ttsEngine.activeEngineLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
@@ -114,8 +142,8 @@ public struct MiniAudioBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("停止听书")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, isInlineAccessory ? 4 : 6)
+            .padding(.horizontal, isCompact ? 4 : 14)
+            .padding(.vertical, isInlineAccessory ? 0 : 6)
 
             if isInlineAccessory {
                 row

@@ -47,6 +47,20 @@ public struct IPadShellView: View {
                     }
             }
         }
+        .onChange(of: sizeClass) { _, width in
+            guard width == .compact else { return }
+            switch selectedTab {
+            case .mode(let mode) where mode.isVideoMode:
+                selectedVideoSubMode = mode
+                videoHubPath = modePaths[mode] ?? []
+                selectedTab = .videoHub
+            case .downloads:
+                selectedTab = .home
+                showDownloadsSheet = true
+            default:
+                break
+            }
+        }
         .sheet(isPresented: $showDownloadsSheet) {
             NavigationStack {
                 DownloadsView()
@@ -211,7 +225,7 @@ public struct IPadShellView: View {
             baseTabView
                 .tabBarMinimizeBehavior(.onScrollDown)
                 .tabViewBottomAccessory(isEnabled: hasActiveAudio) {
-                    MiniAudioBar(isInlineAccessory: true) {
+                    AudioTabAccessory() {
                         store.activeAudioExpanded = true
                     }
                 }

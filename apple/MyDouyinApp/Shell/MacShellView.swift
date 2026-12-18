@@ -265,6 +265,8 @@ public struct MacAuxiliaryPlayerWindow: View {
 }
 
 private struct AuxiliaryVideoSurface: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(MacVideoScreen.self) private var screen
     @Environment(AppStore.self) private var store
     let session: CorePlaySession
@@ -372,6 +374,7 @@ private struct AuxiliaryVideoSurface: View {
                                     .background(.white.opacity(0.14), in: Circle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(engine.isPlaying ? "暂停播放" : "继续播放")
 
                             MacVolumeControl(engine: engine, onAdjust: { revealHUD() })
 
@@ -408,6 +411,10 @@ private struct AuxiliaryVideoSurface: View {
             }
         }
         .ignoresSafeArea()
+        .onChange(of: voiceOver) { _, enabled in
+            if enabled { showHUD = true }
+            scheduleHUDAutoHide()
+        }
         .onAppear {
             wireMacControls()
             scheduleHUDAutoHide()
@@ -445,7 +452,7 @@ private struct AuxiliaryVideoSurface: View {
     }
 
     private func revealHUD() {
-        withAnimation(.easeInOut(duration: 0.16)) { showHUD = true }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD = true }
         scheduleHUDAutoHide()
     }
 
@@ -457,15 +464,20 @@ private struct AuxiliaryVideoSurface: View {
         }
     }
 
+    private var canAutoHideHUD: Bool {
+        VideoPlaybackEngine.canAutoHideHUD(
+            playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
+            hovering: isHoveringHUD, hasError: engine.errorMessage != nil
+        )
+    }
+
     private func scheduleHUDAutoHide() {
         hudHideTask?.cancel()
-        guard engine.isPlaying, !isScrubbing, !isHoveringHUD else { return }
+        guard canAutoHideHUD else { return }
         hudHideTask = Task {
             try? await Task.sleep(for: .seconds(3.0))
-            guard !Task.isCancelled, engine.isPlaying, !isScrubbing, !isHoveringHUD else { return }
-            isHoveringTopHUD = false
-            isHoveringBottomHUD = false
-            withAnimation(.easeInOut(duration: 0.2)) { showHUD = false }
+            guard !Task.isCancelled, canAutoHideHUD else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
         }
     }
 }

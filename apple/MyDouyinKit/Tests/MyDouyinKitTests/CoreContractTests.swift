@@ -532,6 +532,21 @@ struct CoreContractTests {
         #expect(AppStore.upcomingFanqieChapterIDs(currentItemID: "ep-2", nextItemID: "ep-3", toc: [], count: 5) == ["ep-3"])
     }
 
+    @Test("Playback controls stay available for VoiceOver, errors and ongoing interaction")
+    func hudVisibility() {
+        func canHide(playing: Bool = true, voiceOver: Bool = false, scrubbing: Bool = false,
+                     hovering: Bool = false, error: Bool = false) -> Bool {
+            VideoPlaybackEngine.canAutoHideHUD(playing: playing, voiceOver: voiceOver,
+                scrubbing: scrubbing, hovering: hovering, hasError: error)
+        }
+        #expect(canHide())
+        #expect(!canHide(voiceOver: true))
+        #expect(!canHide(playing: false))
+        #expect(!canHide(scrubbing: true))
+        #expect(!canHide(hovering: true))
+        #expect(!canHide(error: true))
+    }
+
     @Test("Video player HUD auto-advance suppression and aspect-aware orientation policy")
     func videoPlayerAutoAdvanceAndOrientationPolicy() {
         #expect(VideoPlaybackEngine.shouldSuppressHUDReveal(sessionID: "sess-2", lastAutoAdvancedSessionID: "sess-2") == true)

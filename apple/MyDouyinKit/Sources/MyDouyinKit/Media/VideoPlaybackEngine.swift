@@ -469,6 +469,12 @@ public final class VideoPlaybackEngine {
         !sessionID.isEmpty && sessionID == lastAutoAdvancedSessionID
     }
 
+    public nonisolated static func canAutoHideHUD(
+        playing: Bool, voiceOver: Bool, scrubbing: Bool, hovering: Bool, hasError: Bool
+    ) -> Bool {
+        playing && !voiceOver && !scrubbing && !hovering && !hasError
+    }
+
     /// Pauses caused by seamless episode auto-advance must not reveal the HUD/progress bar.
     public nonisolated static func shouldRevealHUDOnPause(isAutoAdvancing: Bool) -> Bool {
         !isAutoAdvancing
