@@ -556,7 +556,7 @@ public struct VideoPlayerView: View {
                         revealHUDTemporarily()
                         #else
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                            showHUD.toggle()
+                            if !voiceOver { showHUD.toggle() }
                         }
                         if showHUD { scheduleHUDAutoHide() }
                         #endif
@@ -689,6 +689,10 @@ public struct VideoPlayerView: View {
         }
         .background(Color.theaterCanvas)
         .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
+        .onChange(of: voiceOver) { _, enabled in
+            if enabled { showHUD = true }
+            scheduleHUDAutoHide()
+        }
         .onChange(of: engine.errorMessage, initial: true) { _, error in
             if error != nil { Task { await store.recoverYouTubeIfNeeded(session) } }
         }
@@ -1878,19 +1882,19 @@ public struct VideoPlayerView: View {
         scheduleHUDAutoHide()
     }
 
+    private var canAutoHideHUD: Bool {
+        VideoPlaybackEngine.canAutoHideHUD(
+            playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
+            hovering: isHoveringHUD, hasError: engine.errorMessage != nil
+        ) && !showControlsSheet && !showCatalogSheet
+    }
+
     private func scheduleHUDAutoHide() {
         hudHideTask?.cancel()
-        guard engine.isPlaying, !isScrubbing, !isHoveringHUD, !showControlsSheet, !showCatalogSheet else { return }
+        guard canAutoHideHUD else { return }
         hudHideTask = Task {
             try? await Task.sleep(for: .seconds(3.0))
-            guard !Task.isCancelled,
-                  engine.isPlaying,
-                  !isScrubbing,
-                  !isHoveringHUD,
-                  !showControlsSheet,
-                  !showCatalogSheet,
-                  !voiceOver,
-                  engine.errorMessage == nil else { return }
+            guard !Task.isCancelled, canAutoHideHUD else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
         }
     }
