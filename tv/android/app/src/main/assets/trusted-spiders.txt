@@ -1,0 +1,2 @@
+# One independently verified SHA-256 and exact HTTPS URL per line. See tv/android/README.md.
+# No plugins are trusted by default.

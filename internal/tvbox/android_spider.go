@@ -25,8 +25,9 @@ type androidSpider struct {
 }
 
 type androidResult struct {
-	ok    bool
-	until time.Time
+	blocked bool
+	ok      bool
+	until   time.Time
 }
 
 // DexSpider reports whether a type-3 site names a Java spider class in a
@@ -82,6 +83,19 @@ func (c *Client) AndroidSite(s Site) (works, needsDesktop bool) {
 	return a.result(s)
 }
 
+// AndroidJarRejected reports a recent local trust rejection, without exposing
+// subscription URLs or plugin-provided error strings to the UI.
+func (c *Client) AndroidJarRejected(s Site) bool {
+	a := c.androidSpider()
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.sites[androidKey(s)]
+	return r.blocked && time.Now().Before(r.until)
+}
+
 func (a *androidSpider) result(s Site) (bool, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -125,13 +139,15 @@ func (a *androidSpider) call(ctx context.Context, site Site, method string, fiel
 	ok := err == nil && json.Unmarshal(data, &rep) == nil && rep.Code.v == 0 && len(rep.Data) != 0
 	// Do not poison the entire site for 60s when a single episode's playerContent
 	// fails — other episodes or routes on the same spider often still work.
-	shouldCache := rep.Stage != "busy" && rep.Stage != "cancel" && (ok || method != "playerContent")
+	// Trust is checked before invoking the plugin and applies to all its methods.
+	blocked := !ok && rep.Stage == "jar_trust"
+	shouldCache := blocked || rep.Stage != "busy" && rep.Stage != "cancel" && (ok || method != "playerContent")
 	if shouldCache {
 		a.mu.Lock()
 		if len(a.sites) >= 512 {
 			clear(a.sites)
 		}
-		a.sites[androidKey(site)] = androidResult{ok, time.Now().Add(time.Minute)}
+		a.sites[androidKey(site)] = androidResult{ok: ok, blocked: blocked, until: time.Now().Add(time.Minute)}
 		a.mu.Unlock()
 	}
 	if !ok {

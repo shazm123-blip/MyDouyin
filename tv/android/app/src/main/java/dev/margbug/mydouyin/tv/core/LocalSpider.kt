@@ -29,6 +29,7 @@ import kotlinx.serialization.json.put
 /** Only the core's authenticated reverse bridge can submit these companion RPCs. */
 internal class LocalSpider(
     private val context: Application,
+    jars: SpiderJar? = null,
     private val loader: (File) -> ClassLoader = { file ->
         object : DexClassLoader(file.path, context.codeCacheDir.path, null, Spider::class.java.classLoader) {
             // Some JARs include their own Init with plugin-specific helpers. Keep Spider parent-first.
@@ -47,7 +48,14 @@ internal class LocalSpider(
         Thread(runnable, "tvbox-dex").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
     private val directory = context.codeCacheDir.resolve("tvbox-dex")
-    private val jars = SpiderJar(directory)
+    private val jars by lazy {
+        jars ?: SpiderJar(directory, runCatching {
+            context.assets.open("trusted-spiders.txt").bufferedReader().useLines { SpiderPins(it) }
+        }.getOrElse {
+            Log.w("LocalSpider", "Invalid or missing plugin trust list, blocking all local JARs")
+            SpiderPins(emptySequence())
+        })
+    }
     private val active = mutableMapOf<File, Int>()
     private val calls = ConcurrentHashMap<String, FutureTask<JsonObject>>()
     @Volatile private var session = Session()
@@ -167,7 +175,13 @@ internal class LocalSpider(
         }
         synchronized(entry) {
             check(state === session && !Thread.currentThread().isInterrupted)
-            val spider = try { entry.value } catch (t: Throwable) { return failure("init", t) }
+            val spider = try {
+                entry.value
+            } catch (_: SpiderTrustException) {
+                return failure("jar_trust")
+            } catch (t: Throwable) {
+                return failure("init", t)
+            }
             check(state === session && !Thread.currentThread().isInterrupted)
             val method = arg("method")
             val result = when (method) {

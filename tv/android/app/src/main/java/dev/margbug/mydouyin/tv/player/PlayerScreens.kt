@@ -357,7 +357,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     if (!settings.danmakuEnabled) return
     val session = pb.session ?: return
     if (!session.danmaku.supported) return
-    var bullets by remember { mutableStateOf(emptyList<Bullet>()) }
+    var bullets by remember(session.sessionId) { mutableStateOf(emptyList<Bullet>()) }
     var now by remember { mutableLongStateOf(0L) }
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }

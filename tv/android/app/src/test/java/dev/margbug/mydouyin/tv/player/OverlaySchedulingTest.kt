@@ -95,10 +95,46 @@ class OverlaySchedulingTest {
     }
 
     @Test
+    fun liveInboxDropsOldestEvenWithoutRendering() {
+        val inbox = DanmakuScheduler().beginLive()
+        val cap = DanmakuScheduler.MAX_LIVE_PENDING
+        inbox.offer(List(cap + 5) { dm(0.0, it.toString()) }, 100)
+        repeat(10) { inbox.offer(listOf(dm(0.0, "tail")), 101) }
+        assertEquals("15", inbox.poll(101)?.item?.text)
+        assertEquals(cap - 1, generateSequence { inbox.poll(101) }.count())
+    }
+
+    @Test
+    fun liveInboxExpiresStaleMessagesAndDoesNotReplayOnClockRewind() {
+        val scheduler = DanmakuScheduler()
+        val inbox = scheduler.beginLive()
+        inbox.offer(listOf(dm(0.0, "stale")), 0)
+        assertTrue(scheduler.tick(DanmakuScheduler.CATCH_UP_MS).isEmpty())
+        inbox.offer(listOf(dm(0.0, "fresh")), 2_000)
+        assertEquals("fresh", scheduler.tick(2_000).single().text)
+        scheduler.tick(1_900)
+        assertTrue(scheduler.tick(2_000).isEmpty())
+    }
+
+    @Test
+    fun retiredLiveSubscriptionDiscardsActiveQueuedAndLateMessages() {
+        val scheduler = DanmakuScheduler()
+        val old = scheduler.beginLive()
+        old.offer(listOf(dm(0.0, "active")), 100)
+        assertEquals("active", scheduler.tick(100).single().text)
+        old.offer(listOf(dm(0.0, "queued")), 110)
+        val current = scheduler.beginLive()
+        old.offer(listOf(dm(0.0, "late")), 120)
+        assertEquals(null, old.poll(120))
+        current.offer(listOf(dm(0.0, "current")), 120)
+        assertEquals(listOf("current"), scheduler.tick(120).map { it.text })
+    }
+
+    @Test
     fun liveDanmakuUseTheWallClock() {
         val s = DanmakuScheduler(laneCount = 4)
         s.tick(100_000)
-        s.pushLive(dm(0.0, "直播"), 100_200)
+        s.beginLive().offer(listOf(dm(0.0, "直播")), 100_200)
         assertEquals(listOf("直播"), s.tick(100_250).map { it.text })
     }
 

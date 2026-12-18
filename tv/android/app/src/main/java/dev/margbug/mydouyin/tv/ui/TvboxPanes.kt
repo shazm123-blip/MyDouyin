@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -37,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,7 +48,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -61,6 +71,7 @@ import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.LiveGroup
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.SourceEntry
+import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -74,7 +85,7 @@ internal fun LocalT3Setting(vm: AppViewModel) {
         valueColor = if (enabled) LocalAccent.current else TvColors.textDim,
     ) { vm.updateSettings { it.copy(tvboxLocalT3 = !it.tvboxLocalT3) } }
     Text(
-        "电脑关机、未配对或桌面引擎不可用时，由这台电视下载并运行订阅代码，只支持含 classes.dex 的 JAR，不支持 Python 或 JS 脚本。请仅使用可信订阅。",
+        "本机只运行安装包已登记的 HTTPS 插件，下载和缓存均须通过 SHA-256 校验。未登记、跳转或版本不符的插件会被阻止。请仅使用可信订阅。",
         style = MaterialTheme.typography.bodySmall,
         color = TvColors.textDim,
     )
@@ -110,8 +121,8 @@ fun SourcesPane(vm: AppViewModel) {
             if (isTv) {
                 KeyHint("OK", "启用")
                 Spacer(Modifier.width(12.dp))
-                KeyHint("长按 OK", "删除")
-            } else Text("长按删除", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
+                KeyHint("长按 OK", "管理")
+            } else Text("长按管理", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
         }
         when (val s = vm.sources) {
             Load.Loading -> StatusMessage("加载中…")
@@ -221,9 +232,9 @@ fun SourcesPane(vm: AppViewModel) {
                         )
                     }
                 }
-                item { SourceRow("订阅", "sub", s.value.subscriptions, s.value.activeSubId, vm) { vm.activateSource(it.id) } }
-                item { SourceRow("网盘", "disk", s.value.disks, "", vm) { vm.openDisk(it.id, it.name) } }
-                item { SourceRow("直播源", "live", s.value.lives, "", vm) { vm.channels.valueOrNull?.firstOrNull { it.kind == ChannelKind.LIVE }?.let(vm::selectChannel) } }
+                item { SourceRow(SourceGroup.SUB, s.value, vm) { vm.activateSource(it.id) } }
+                item { SourceRow(SourceGroup.DISK, s.value, vm) { vm.openDisk(it.id, it.name) } }
+                item { SourceRow(SourceGroup.LIVE, s.value, vm) { vm.channels.valueOrNull?.firstOrNull { it.kind == ChannelKind.LIVE }?.let(vm::selectChannel) } }
                 item(key = "tvbox-proxy") {
                     SettingRow(
                         label = "MyTV 使用代理",
@@ -241,7 +252,7 @@ fun SourcesPane(vm: AppViewModel) {
                     val names = s.value.skippedType3
                     Text(
                         "已跳过 ${names.size} 个安卓源（type-3）：${names.take(6).joinToString("、")}${if (names.size > 6) " 等" else ""}。" +
-                            "打开上面的「允许电视本机解析 T3 源」后，其中含 classes.dex 的 JAR 源可在本机运行；Python / JS 源仍要配对开着 MyTV 引擎的桌面伴侣。",
+                            "开启后仅可运行已登记并通过校验的 DEX 插件。Python / JS 源仍需桌面伴侣。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.textDim,
                     )
@@ -371,28 +382,142 @@ private fun SourceInputField(
     }
 }
 
+enum class SourceGroup(val kind: String, val title: String, val action: String, val impact: String) {
+    SUB("sub", "订阅", "启用订阅", "将移除此订阅及其提供的站点和直播频道。"),
+    DISK("disk", "网盘", "打开网盘", "仅移除网盘连接，网盘中的文件会保留。"),
+    LIVE("live", "直播源", "查看直播频道", "将移除此直播源及其提供的频道。");
+
+    fun entries(s: TvboxSources) = when (this) {
+        SUB -> s.subscriptions
+        DISK -> s.disks
+        LIVE -> s.lives
+    }
+
+    fun without(s: TvboxSources, entry: SourceEntry): TvboxSources {
+        val remaining = entries(s).filterNot { it.id == entry.id && !it.fromSub }
+        return when (this) {
+            DISK -> s.copy(disks = remaining)
+            LIVE -> s.copy(lives = remaining)
+            SUB -> if (s.activeSubId == entry.id || entry.active) {
+                s.copy(subscriptions = remaining, activeSubId = "", lives = s.lives.filterNot { it.fromSub },
+                    skippedType3 = emptyList(), localType3 = emptyList())
+            } else s.copy(subscriptions = remaining)
+        }
+    }
+}
+
 @Composable
-private fun SourceRow(title: String, kind: String, list: List<SourceEntry>, activeId: String, vm: AppViewModel, onOpen: (SourceEntry) -> Unit) {
+private fun SourceMenu(
+    group: SourceGroup,
+    entry: SourceEntry,
+    busy: Boolean,
+    dismiss: () -> Unit,
+    open: () -> Unit,
+    delete: (onError: (String) -> Unit) -> Unit,
+) {
+    var confirm by remember(entry) { mutableStateOf(false) }
+    var error by remember(entry) { mutableStateOf("") }
+    var attempt by remember(entry) { mutableIntStateOf(0) }
+    Dialog(onDismissRequest = { if (!busy) dismiss() }) {
+        val cancel = remember { FocusRequester() }
+        Column(
+            Modifier.width(420.dp).background(TvColors.surfaceHigh, RoundedCornerShape(18.dp))
+                .padding(24.dp).onPreviewKeyEvent { event ->
+                    when {
+                        busy || event.nativeKeyEvent.repeatCount > 0 -> true
+                        event.key == Key.Back -> {
+                            if (event.type == KeyEventType.KeyUp) dismiss()
+                            true
+                        }
+                        else -> false
+                    }
+                },
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(if (confirm) "删除${group.title}？" else "管理${group.title}", color = TvColors.text,
+                style = MaterialTheme.typography.titleLarge)
+            Text(entry.name.ifBlank { entry.id }, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (entry.fromSub) Text("由订阅提供，无法单独删除。", color = TvColors.textDim)
+            if (confirm) Text(group.impact, color = TvColors.textDim)
+            if (error.isNotEmpty()) Text("删除失败 · $error", color = TvColors.text, maxLines = 2)
+            // A fast failure can start and finish before Compose draws the busy state.
+            key(confirm, busy, attempt) {
+                if (busy) Text("正在删除…", color = TvColors.text)
+                else {
+                    PillButton("取消", dismiss, Modifier.focusRequester(cancel))
+                    if (!confirm) PillButton(group.action, open)
+                    // Keep separate callbacks so a repeated menu click cannot confirm.
+                    if (confirm) {
+                        PillButton("确认删除", {
+                            attempt++
+                            error = ""
+                            delete { error = it.ifBlank { "请稍后重试" } }
+                        })
+                    } else if (!entry.fromSub) {
+                        PillButton("删除", { confirm = true })
+                    }
+                    LaunchedEffect(Unit) { cancel.requestFocus() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(group: SourceGroup, sources: TvboxSources, vm: AppViewModel, onOpen: (SourceEntry) -> Unit) {
     val accent = LocalAccent.current
+    val list = group.entries(sources)
+    val title = group.title
+    val state = rememberLazyListState()
+    var selected by remember { mutableStateOf<SourceEntry?>(null) }
+    var restore by remember { mutableIntStateOf(-1) }
+    val target = restore.coerceAtMost(list.lastIndex.coerceAtLeast(0))
+    val focus = remember { FocusRequester() }
+    selected?.let { entry ->
+        val index = list.indexOf(entry)
+        if (index < 0) LaunchedEffect(entry) { selected = null }
+        else SourceMenu(group, entry, vm.deletingSource,
+            dismiss = { selected = null },
+            open = { selected = null; onOpen(entry) },
+            delete = { onError ->
+                vm.deleteSource(group, entry, onError) {
+                    selected = null
+                    restore = index
+                }
+            },
+        )
+    }
+    if (restore >= 0 && list.isNotEmpty()) LaunchedEffect(target) { state.scrollToItem(target) }
+    @Composable
+    fun RestoreFocus() {
+        LaunchedEffect(Unit) {
+            focus.requestFocus()
+            restore = -1
+        }
+    }
     Column {
         SectionTitle("$title · ${list.size}")
         if (list.isEmpty()) {
-            Text("还没有$title", style = MaterialTheme.typography.bodySmall, color = TvColors.textFaint)
+            PillButton("用手机添加$title", vm::openPhoneRemote, Modifier.focusRequester(focus))
+            if (restore >= 0) RestoreFocus()
             return@Column
         }
         LazyRow(
+            state = state,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier.focusRestorer(),
         ) {
-            itemsIndexed(list, key = { i, src -> "${src.id}:$i" }) { _, src ->
-                val active = src.active || src.id == activeId
+            itemsIndexed(list, key = { i, src -> "${src.id}:$i" }) { index, src ->
+                val active = src.active || (group == SourceGroup.SUB && src.id == sources.activeSubId)
+                if (index == target) RestoreFocus()
                 var cardFocused by remember { mutableStateOf(false) }
                 TvSurface(
                     onClick = { onOpen(src) },
-                    onLongClick = { vm.deleteSource(src.id, src.kind.ifEmpty { kind }) },
+                    onLongClick = { if (selected == null) selected = src },
                     onFocus = { cardFocused = it },
-                    modifier = Modifier.size(width = 236.dp, height = 84.dp),
+                    modifier = Modifier.size(width = 236.dp, height = 84.dp)
+                        .then(if (index == target) Modifier.focusRequester(focus) else Modifier),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

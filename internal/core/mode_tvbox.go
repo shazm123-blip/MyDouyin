@@ -315,6 +315,11 @@ func (t *tvboxMode) androidSite(s tvbox.Site) (works, skipped bool) {
 // skippedDex counts the type-3 sites the decoder dropped for want of an
 // engine that a local DEX engine could run.
 func (t *tvboxMode) engineError(sites []tvbox.Site, skippedDex int, search bool) *Error {
+	for _, site := range sites {
+		if site.Type == tvbox.SiteSpider && (!search || site.CanSearch()) && t.svc.AndroidJarRejected(site) {
+			return ErrUnsupported("电视已阻止未通过安全校验的 T3 插件。请使用安装包已登记的 HTTPS 地址和对应版本，或更换片源。")
+		}
+	}
 	if t.localOnly() {
 		for _, s := range sites {
 			if s.Type == tvbox.SiteSpider && (!search || s.CanSearch()) && dexCandidate(s) {

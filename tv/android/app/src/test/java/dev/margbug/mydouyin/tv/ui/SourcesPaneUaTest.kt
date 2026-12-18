@@ -5,7 +5,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -22,6 +28,7 @@ import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
+import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.mockwebserver.Dispatcher
@@ -51,6 +58,11 @@ class SourcesPaneUaTest {
     private val postedSources = CopyOnWriteArrayList<AddSourceRequest>()
     private val savedSettings = CopyOnWriteArrayList<TvSettings>()
 
+    private val deletes = CopyOnWriteArrayList<String>()
+    @Volatile private var deleteStatus = 200
+    @Volatile private var failRefresh = false
+    @Volatile private var fixture: String? = null
+
     @Before
     fun setUp() {
         postedSources.clear()
@@ -60,6 +72,13 @@ class SourcesPaneUaTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl?.encodedPath.orEmpty()
                 return when {
+                    request.method == "DELETE" -> {
+                        deletes.add(request.path.orEmpty())
+                        return MockResponse().setResponseCode(deleteStatus).setBody("{}")
+                    }
+                    path == "/api/v1/tvbox/sources" && failRefresh -> MockResponse().setResponseCode(500)
+                    path == "/api/v1/tvbox/sources" && fixture != null ->
+                        MockResponse().setBody(fixture!!)
                     request.method == "PUT" && path == "/api/v1/settings" -> {
                         val body = request.body.readUtf8()
                         savedSettings.add(CoreJson.decodeFromString(TvSettings.serializer(), body))
@@ -86,7 +105,7 @@ class SourcesPaneUaTest {
         server.shutdown()
     }
 
-    private fun showSources(content: @Composable (AppViewModel) -> Unit = { SourcesPane(it) }): AppViewModel {
+    private fun showSources(tv: Boolean = false, content: @Composable (AppViewModel) -> Unit = { SourcesPane(it) }): AppViewModel {
         val app = RuntimeEnvironment.getApplication()
         if (app.applicationInfo.nativeLibraryDir == null) {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
@@ -110,7 +129,7 @@ class SourcesPaneUaTest {
         }
 
         composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides false) {
+            CompositionLocalProvider(LocalIsTv provides tv) {
                 Box(Modifier.size(960.dp, 540.dp)) {
                     content(vm)
                 }
@@ -118,6 +137,105 @@ class SourcesPaneUaTest {
         }
 
         return vm
+    }
+
+    private fun manage(name: String) {
+        composeRule.onNodeWithText(name).performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.onNodeWithText("取消").assertIsFocused()
+    }
+
+    @Test
+    fun longPressAndCancelNeverDeleteAndInheritedLiveIsReadOnly() {
+        fixture = """{"subscriptions":[{"id":"s","name":"临时订阅"}],"disks":[{"id":"d","name":"临时网盘","kind":"webdav"}],
+            "lives":[{"id":"l","name":"临时直播"},{"id":"x","name":"订阅频道","fromSub":true}]}"""
+        showSources(tv = true)
+        for (name in listOf("临时订阅", "临时网盘", "临时直播")) {
+            manage(name)
+            composeRule.onNodeWithText("删除").performClick()
+            composeRule.onNodeWithText("取消").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+            composeRule.onNodeWithText("确认删除").assertDoesNotExist()
+        }
+        manage("临时网盘")
+        composeRule.onNodeWithText("删除").performClick()
+        composeRule.onNodeWithText("取消").performKeyInput { pressKey(Key.Back) }
+        composeRule.onNodeWithText("确认删除").assertDoesNotExist()
+        manage("订阅频道")
+        composeRule.onNodeWithText("删除").assertDoesNotExist()
+        composeRule.onNodeWithText("取消").performClick()
+        assertTrue(deletes.isEmpty())
+    }
+
+    @Test
+    fun diskUsesCollectionKindAndRestoresFocusToNeighbor() {
+        fixture = """{"disks":[{"id":"d","name":"临时网盘","kind":"webdav"},{"id":"b","name":"其他网盘"}]}"""
+        val vm = showSources(tv = true)
+        manage("临时网盘")
+        val menuClick = composeRule.onNodeWithText("删除").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        composeRule.runOnIdle { repeat(3) { menuClick() } }
+        composeRule.onNodeWithText("取消").assertIsFocused()
+        assertTrue(deletes.isEmpty())
+        fixture = """{"disks":[{"id":"b","name":"其他网盘"}]}"""
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); !vm.deletingSource && deletes.isNotEmpty() }
+        assertEquals(listOf("/api/v1/tvbox/sources/d?kind=disk"), deletes.toList())
+        composeRule.onNodeWithText("临时网盘").assertDoesNotExist()
+        composeRule.onNodeWithText("其他网盘").assertIsFocused()
+    }
+
+    @Test
+    fun failedDeleteKeepsCardAndRetryFocusesAddEntry() {
+        fixture = """{"lives":[{"id":"l","name":"临时直播"}]}"""
+        deleteStatus = 500
+        val vm = showSources(tv = true)
+        manage("临时直播")
+        composeRule.onNodeWithText("删除").performClick()
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); !vm.deletingSource && deletes.isNotEmpty() }
+        assertEquals("l", vm.sources.valueOrNull!!.lives.single().id)
+        composeRule.onNodeWithText("取消").assertIsFocused()
+        composeRule.onNodeWithText("删除失败", substring = true).assertIsDisplayed()
+        deleteStatus = 200
+        fixture = "{}"
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); !vm.deletingSource && deletes.size == 2 }
+        composeRule.onNodeWithText("用手机添加直播源").assertIsFocused()
+        assertEquals(List(2) { "/api/v1/tvbox/sources/l?kind=live" }, deletes.toList())
+    }
+
+    @Test
+    fun refreshFailureAfterActiveSubscriptionDeletionKeepsIndependentLiveSources() {
+        fixture = """{"subscriptions":[{"id":"s","name":"临时订阅","active":true}],"activeSubId":"s",
+            "lives":[{"id":"x","name":"订阅频道","fromSub":true},{"id":"l","name":"独立直播"}]}"""
+        val vm = showSources(tv = true)
+        manage("✓ 临时订阅")
+        composeRule.onNodeWithText("删除").performClick()
+        failRefresh = true
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.toast?.level == ToastLevel.ERROR
+        }
+        val sources = vm.sources.valueOrNull!!
+        assertTrue(sources.subscriptions.isEmpty())
+        assertEquals("", sources.activeSubId)
+        assertEquals(listOf("l"), sources.lives.map { it.id })
+        composeRule.onNodeWithText("用手机添加订阅").assertIsFocused()
+        assertEquals(listOf("/api/v1/tvbox/sources/s?kind=sub"), deletes.toList())
+    }
+
+    @Test
+    fun duplicateAndStaleSubscriptionConfirmationsAreIgnored() {
+        fixture = """{"subscriptions":[{"id":"s","name":"临时订阅"}]}"""
+        val vm = showSources()
+        val entry = vm.sources.valueOrNull!!.subscriptions.single()
+        fixture = "{}"
+        var completed = 0
+        composeRule.runOnIdle {
+            vm.deleteSource(SourceGroup.SUB, entry.copy(name = "旧名称")) { error("stale") }
+            repeat(2) { vm.deleteSource(SourceGroup.SUB, entry) { completed++ } }
+        }
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); completed == 1 }
+        assertEquals(listOf("/api/v1/tvbox/sources/s?kind=sub"), deletes.toList())
     }
 
     @Test

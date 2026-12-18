@@ -19,6 +19,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -38,12 +41,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LocalSpiderTest {
     private val context = RuntimeEnvironment.getApplication()
-    private val server = MockWebServer().apply { start() }
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+    private val server = MockWebServer().apply {
+        val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+        useHttps(tls.sslSocketFactory(), false)
+        start()
+    }
+    private val transport = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build().let {
+        OkHttpClient.Builder().sslSocketFactory(it.sslSocketFactory(), it.trustManager).build()
+    }
     private val loaders = mutableListOf<URLClassLoader>()
     private val fixture = LocalFixture::class.java
     private val jarUrl = server.url("/fixture.jar").toString()
     private var pluginInit: Class<*>? = null
-    private val runtime = LocalSpider(context) { file ->
+    private val directory = context.codeCacheDir.resolve("tvbox-dex")
+    private val trusted = jar()
+    private val digest = trusted.toByteString().sha256().hex()
+    private val pins = SpiderPins(sequenceOf("$digest $jarUrl", "$digest $jarUrl?v=2"))
+    private val jars = SpiderJar(directory, pins, transport)
+    private val runtime = LocalSpider(context, jars) { file ->
         check(!file.canWrite() && file.name.matches(Regex("[0-9a-f]{64}\\.jar")))
         // Robolectric runs on a JVM. Load the fixture bytecode from the downloaded archive.
         object : URLClassLoader(arrayOf(file.toURI().toURL()), fixture.classLoader) {
@@ -112,7 +128,7 @@ class LocalSpiderTest {
     }
 
     @Test fun pluginContextMustBeReadyBeforeConstruction() = runBlocking {
-        serve(jar())
+        serve(trusted)
         pluginInit = BrokenInit::class.java
         assertEquals("init", call(params()).field("stage"))
         pluginInit = ApplicationInit::class.java
@@ -126,13 +142,13 @@ class LocalSpiderTest {
         marker.createNewFile()
         assertEquals("quarantine", call(params()).field("stage"))
         assertEquals(0, server.requestCount)
-        serve(jar())
+        serve(trusted)
         assertEquals("0", call(params(jar = "$jarUrl?v=2")).field("code"))
         assertEquals(listOf(marker), dir.listFiles()!!.filter { it.extension == "running" })
     }
 
     @Test fun invokesDownloadedFixtureAndResetsInstancesButKeepsReadOnlyCache() = runBlocking {
-        val bytes = jar()
+        val bytes = trusted
         serve(bytes)
         val ref = "$jarUrl;md5;${bytes.toByteString().md5().hex()}"
         suspend fun data(method: String) = call(params(method, jar = ref)).field("data")
@@ -148,20 +164,98 @@ class LocalSpiderTest {
         assertEquals(1, server.requestCount)
     }
 
-    @Test fun rejectsJvmCorruptionTraversalAndWrongDigestBeforeLoading() = runBlocking {
+    @Test fun pinnedButMalformedArchivesStillFailStructuralChecks() {
         for (bad in listOf(jar(null), byteArrayOf(1, 2), jar(ByteArray(120)), jar(traversal = true))) {
             serve(bad)
-            assertEquals("init", call(params()).field("stage"))
+            val badPins = SpiderPins(sequenceOf("${bad.toByteString().sha256().hex()} $jarUrl"))
+            val archive = SpiderJar(directory, badPins, transport)
+            val error = runCatching { archive.load(jarUrl) }.exceptionOrNull()
+            assertTrue(error is IllegalArgumentException || error is java.util.zip.ZipException)
         }
-        serve(jar())
-        assertEquals("init", call(params(jar = "$jarUrl;md5;${"0".repeat(32)}")).field("stage"))
-        assertEquals("init", call(params(jar = "file:///tmp/test.jar")).field("stage"))
-        assertEquals(5, server.requestCount)
+        assertEquals(4, server.requestCount)
+        assertTrue(directory.listFiles().orEmpty().none { it.extension in setOf("tmp", "jar") })
+    }
+
+    @Test fun rejectsUntrustedReferencesBeforeAnyRequestOrLoader() = runBlocking {
+        val md5 = trusted.toByteString().md5().hex()
+        val unknown = server.url("/unknown.jar").toString()
+        for (ref in listOf(
+            jarUrl.replace("https:", "http:"), "file:///tmp/test.jar",
+            jarUrl.replace("https://", "https://user:secret@"), "$jarUrl#fragment",
+            "$jarUrl?v=3", unknown, "$unknown;md5;$md5", "$unknown;sha256;$digest",
+            "$jarUrl;md5;bad", "$jarUrl;md5;$md5;md5;$md5",
+        )) {
+            assertEquals("jar_trust", call(params(jar = ref)).field("stage"))
+        }
+        assertEquals(0, server.requestCount)
         assertTrue(loaders.isEmpty())
     }
 
+    @Test fun forgedSubscriptionDigestCannotAuthorizeDifferentBytes() = runBlocking {
+        val changed = jar("dex\n039".toByteArray().copyOf(112))
+        serve(changed)
+        val forged = "$jarUrl;md5;${changed.toByteString().md5().hex()}"
+        assertEquals("jar_trust", call(params(jar = forged)).field("stage"))
+        serve(trusted)
+        assertEquals("jar_trust", call(params(jar = "$jarUrl;md5;${"0".repeat(32)}")).field("stage"))
+        assertEquals(2, server.requestCount)
+        assertTrue(loaders.isEmpty())
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun redirectsNeverReachAnotherEndpoint() = runBlocking {
+        for (to in listOf(jarUrl.replace("https:", "http:"), "/other.jar", "https://example.invalid/x.jar")) {
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", to))
+            assertEquals("jar_trust", call(params()).field("stage"))
+        }
+        assertEquals(3, server.requestCount)
+        assertTrue(loaders.isEmpty())
+    }
+
+    @Test fun cacheHitRequiresCurrentPinAndRechecksBytesBeforeReuse() = runBlocking {
+        serve(trusted)
+        assertEquals("0", call(params()).field("code"))
+        runtime.reset()
+        val cached = directory.resolve("$digest.jar")
+        assertTrue(cached.isFile)
+        val revoked = SpiderJar(directory, SpiderPins(emptySequence()), transport)
+        assertTrue(runCatching { revoked.load(jarUrl) }.exceptionOrNull() is SpiderTrustException)
+        assertEquals(1, server.requestCount)
+        assertTrue(cached.delete())
+        val modified = jar("dex\n039".toByteArray().copyOf(112))
+        cached.writeBytes(modified)
+        assertTrue(cached.setReadOnly())
+        serve(modified)
+        assertEquals("jar_trust", call(params()).field("stage"))
+        assertEquals(1, loaders.size)
+        serve(trusted)
+        assertEquals("0", call(params()).field("code"))
+        assertEquals(3, server.requestCount)
+        assertTrue(cached.readBytes().contentEquals(trusted))
+    }
+
+    @Test fun packagedPolicyRejectsUnlistedPluginEvenWithMatchingSubscriptionMd5() = runBlocking {
+        context.assets.open("trusted-spiders.txt").bufferedReader().useLines { SpiderPins(it) }
+        val production = LocalSpider(context) { error("unlisted code reached loader") }
+        try {
+            val ref = "$jarUrl;md5;${trusted.toByteString().md5().hex()}"
+            val result = production.handle("/spider/call", params(jar = ref))
+            assertEquals("jar_trust", result.field("stage"))
+            assertEquals(0, server.requestCount)
+        } finally {
+            production.close()
+        }
+    }
+
+    @Test fun malformedOrAmbiguousPinsAreRejected() {
+        for (line in listOf("bad $jarUrl", "$digest http://localhost/file.jar", "$digest $jarUrl#x", "$digest $jarUrl;md5;abc")) {
+            assertTrue(runCatching { SpiderPins(sequenceOf(line)) }.isFailure)
+        }
+        assertTrue(runCatching { SpiderPins(sequenceOf("$digest $jarUrl", "$digest $jarUrl")) }.isFailure)
+    }
+
     @Test fun failedSpidersAreIsolatedWithinOneJar() = runBlocking {
-        serve(jar())
+        serve(trusted)
         for ((ext, error) in mapOf("native" to "UnsatisfiedLinkError", "signature" to "SecurityException", "missing" to "NoClassDefFoundError")) {
             val reply = call(params(ext = ext))
             assertEquals("init", reply.field("stage"))
@@ -175,7 +269,7 @@ class LocalSpiderTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun cancelAndFifteenSecondDeadlineReleaseTheCaller() {
-        serve(jar())
+        serve(trusted)
         runBlocking { assertEquals("0", call(params()).field("code")) }
         runTest {
             val slow = params("searchContent", wd = "wait")

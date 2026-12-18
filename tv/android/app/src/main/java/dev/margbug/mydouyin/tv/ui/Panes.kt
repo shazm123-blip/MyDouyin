@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -114,21 +113,16 @@ fun SearchPane(vm: AppViewModel) {
     val firstKeyFocus = remember { FocusRequester() }
     val queryBoxFocus = remember { FocusRequester() }
     val resultsFocus = remember { FocusRequester() }
-    var keyboardOpen by rememberSaveable(locked?.id) { mutableStateOf(s.submission == null) }
+    val keyboardOpen = s.keyboardOpen
 
-    LaunchedEffect(s.submission) {
-        if (s.submission != null) {
-            // Move focus to the top bar BEFORE collapsing the keypad so focus never slips back to Rail.
-            runCatching { queryBoxFocus.requestFocus() }
-            keyboardOpen = false
-        } else {
-            keyboardOpen = true
-        }
-    }
+    // Result loading and pagination must not dismiss an active picker or steal its focus.
     LaunchedEffect(locked, s.layout, keyboardOpen) {
-        if (keyboardOpen && (locked != null || s.submission != null)) {
+        if (!keyboardOpen) {
+            queryBoxFocus.requestFocus()
+        } else if (s.picking == null && (locked != null || s.submission != null)) {
             repeat(3) {
                 withFrameNanos { }
+                if (vm.search.picking != null) return@LaunchedEffect
                 if (runCatching { firstKeyFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             }
         }
@@ -159,7 +153,10 @@ fun SearchPane(vm: AppViewModel) {
             // Query display box (clickable to re-open keyboard in Stage 2)
             var queryFocused by remember { mutableStateOf(false) }
             TvSurface(
-                onClick = { keyboardOpen = true },
+                onClick = {
+                    if (keyboardOpen && s.picking == null) firstKeyFocus.requestFocus()
+                    else vm.setKeyboardOpen(true)
+                },
                 modifier = Modifier.weight(1f).focusRequester(queryBoxFocus),
                 shape = RoundedCornerShape(10.dp),
                 container = TvColors.surface,
@@ -192,7 +189,7 @@ fun SearchPane(vm: AppViewModel) {
             if (submission != null) {
                 PillButton(
                     text = if (keyboardOpen) "收起键盘" else "修改关键词",
-                    onClick = { keyboardOpen = !keyboardOpen },
+                    onClick = { vm.setKeyboardOpen(!keyboardOpen) },
                     selected = !keyboardOpen,
                     onFocus = { if (it) vm.onNonCardContentFocused() },
                 )
@@ -219,12 +216,9 @@ fun SearchPane(vm: AppViewModel) {
                         T9Keypad(vm, s.picking, firstKeyFocus)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PillButton("A–Z", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
-                            PillButton("搜索", {
-                                vm.submitSearch(s.text)
-                                if (s.text.isNotBlank()) keyboardOpen = false
-                            }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton("搜索", { vm.submitSearch(s.text) }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
                             if (submission != null) {
-                                PillButton("查看结果", { keyboardOpen = false }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                                PillButton("查看结果", { vm.setKeyboardOpen(false) }, onFocus = { if (it) vm.onNonCardContentFocused() })
                             }
                         }
                     } else {
@@ -235,12 +229,9 @@ fun SearchPane(vm: AppViewModel) {
                             PillButton("T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillButton("搜索", {
-                                vm.submitSearch(s.text)
-                                if (s.text.isNotBlank()) keyboardOpen = false
-                            }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton("搜索", { vm.submitSearch(s.text) }, selected = true, leadingIcon = TvIcons.Search, onFocus = { if (it) vm.onNonCardContentFocused() })
                             if (submission != null) {
-                                PillButton("查看结果", { keyboardOpen = false }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                                PillButton("查看结果", { vm.setKeyboardOpen(false) }, onFocus = { if (it) vm.onNonCardContentFocused() })
                             }
                         }
                     }
@@ -285,10 +276,7 @@ fun SearchPane(vm: AppViewModel) {
                                     val recent = word in s.suggest.recent
                                     PillButton(
                                         text = word,
-                                        onClick = {
-                                            vm.submitSearch(word)
-                                            keyboardOpen = false
-                                        },
+                                        onClick = { vm.submitSearch(word) },
                                         modifier = Modifier.weight(1f),
                                         leading = if (recent) "↺" else if (word in s.suggest.hot) "🔥" else null,
                                         onFocus = { if (it) vm.onNonCardContentFocused() },
@@ -659,7 +647,10 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
     LaunchedEffect(picking) {
         if (picking != null) {
             returnTo = picking
-            runCatching { firstOption.requestFocus() }
+            repeat(3) {
+                if (runCatching { firstOption.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                withFrameNanos { }
+            }
         } else {
             returnTo?.let { runCatching { keyFocus.getValue(it).requestFocus() } }
             returnTo = null
@@ -746,7 +737,10 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                         var optFocused by remember { mutableStateOf(false) }
                         TvSurface(
                             onClick = { vm.pickLetter(option) },
-                            onFocus = { optFocused = it },
+                            onFocus = {
+                                optFocused = it
+                                if (it) vm.onNonCardContentFocused()
+                            },
                             // The D-pad stays in the picker until a pick or Back.
                             modifier = Modifier.size(width = 46.dp, height = 60.dp)
                                 .focusProperties {
@@ -905,6 +899,10 @@ fun HistoryPane(vm: AppViewModel) {
             if (isTv) KeyHint("长按 OK", "删除记录")
             else Text("长按删除", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
         }
+        val refresh = vm.historyRefresh
+        if (vm.history is Load.Ready && refresh is Load.Failed) {
+            PillButton("观看记录刷新失败，重试", vm::refreshHistory)
+        }
         when (val h = vm.history) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, h.error, retry = vm::refreshHistory)
@@ -1019,17 +1017,6 @@ internal fun tvboxProxySummary(s: TvSettings): String = when {
     else -> "开 · 跟随系统代理"
 }
 
-internal fun nextDefaultMode(
-    current: Mode,
-    hiddenModes: Set<Mode>,
-    modeInfos: List<ModeInfo> = emptyList(),
-): Mode {
-    val visible = ModeGroup.visibleModes(hiddenModes, modeInfos)
-    if (visible.isEmpty()) return current
-    val idx = visible.indexOf(current)
-    return if (idx < 0) visible.first() else visible[(idx + 1).mod(visible.size)]
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPane(vm: AppViewModel) {
@@ -1112,7 +1099,7 @@ fun SettingsPane(vm: AppViewModel) {
                                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = if (isTv) 120.dp else 20.dp),
                             ) {
                                 when (category) {
-                                    SettingsCategory.GENERAL -> generalSettingsItems(vm, s, hidden, isTv, ::set)
+                                    SettingsCategory.GENERAL -> generalSettingsItems(vm, s, isTv, ::set)
                                     SettingsCategory.DANMAKU_SUBTITLE -> danmakuSubtitleSettingsItems(s, ::set)
                                     SettingsCategory.PLATFORMS -> platformManagementItems(vm, s, hidden, ::set)
                                     SettingsCategory.PLATFORM_ACCOUNTS -> platformAccountSettingsItems(vm, s, hidden, isTv, ::set)
@@ -1142,7 +1129,7 @@ fun SettingsPane(vm: AppViewModel) {
                             contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
                         ) {
                             when (category) {
-                                SettingsCategory.GENERAL -> generalSettingsItems(vm, s, hidden, isTv, ::set)
+                                SettingsCategory.GENERAL -> generalSettingsItems(vm, s, isTv, ::set)
                                 SettingsCategory.DANMAKU_SUBTITLE -> danmakuSubtitleSettingsItems(s, ::set)
                                 SettingsCategory.PLATFORMS -> platformManagementItems(vm, s, hidden, ::set)
                                 SettingsCategory.PLATFORM_ACCOUNTS -> platformAccountSettingsItems(vm, s, hidden, isTv, ::set)
@@ -1259,19 +1246,16 @@ private fun StatusDashboardChip(
 private fun LazyListScope.generalSettingsItems(
     vm: AppViewModel,
     s: TvSettings,
-    hidden: Set<Mode>,
     isTv: Boolean,
     set: ((TvSettings) -> TvSettings) -> Unit,
 ) {
-    val effectiveDefault = if (s.defaultMode in hidden) ModeGroup.visibleModes(hidden, vm.modes).firstOrNull() ?: s.defaultMode else s.defaultMode
+    val startupLabel = vm.startupPlatform?.let { vm.modeInfo(it).label } ?: "继续观看"
     item("cinema-dashboard") { CinemaStatusDashboardCard(vm) }
     item { SettingsHeader("启动与播放") }
     item {
         // Keep the playback controls composed together as TV focus scrolls to the timer.
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingRow("默认启动平台", vm.modeInfo(effectiveDefault).label) {
-                set { it.copy(defaultMode = nextDefaultMode(it.defaultMode, hidden, vm.modes)) }
-            }
+            SettingRow("默认启动平台", startupLabel, onClick = vm::cycleStartupPlatform)
             SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } }
             SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } }
             SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }

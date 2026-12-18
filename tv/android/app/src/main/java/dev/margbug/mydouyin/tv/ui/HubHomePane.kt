@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,17 +64,32 @@ import kotlinx.coroutines.delay
  * Unified "继续观看" Cinema Hub landing page (0 upstream network requests on cold start).
  * - Top half: Apple TV / Infuse-style fading Hero Banner of the most recent unfinished item.
  * - Middle: "继续观看" horizontal lane (local history + WebDAV synced state).
- * - Bottom: Flat 5-platform entry cards (Bili / YouTube / TVBox / Renren / Hongguo).
+ * - Bottom: Platform shortcuts stay available during loading and recovery.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HubHomePane(vm: AppViewModel) {
-    val historyItems = (vm.history as? Load.Ready)?.value.orEmpty()
-        .filter { it.source in Mode.TV_PROFILE_MODES }
+    val history = vm.history
+    val refresh = vm.historyRefresh
+    val historyItems = remember(history) {
+        history.valueOrNull.orEmpty().filter { it.source in Mode.TV_PROFILE_MODES }
+    }
+    val failure = (history as? Load.Failed) ?: (refresh as? Load.Failed)
+    val loading = history is Load.Loading || refresh is Load.Loading
+    var retrying by remember { mutableStateOf(false) }
+    var retryFocused by remember { mutableStateOf(false) }
     val heroFallback = historyItems.firstOrNull()
     var focusedHero by remember { mutableStateOf<MediaCard?>(null) }
     var shownHero by remember(heroFallback?.id, heroFallback?.source) { mutableStateOf(heroFallback) }
     val resumeFocus = remember { FocusRequester() }
+    // Restore only when the user stayed on Retry. Never pull focus back from the platform row.
+    val restorePrimary = retrying && retryFocused && !loading && failure == null
+    LaunchedEffect(loading, failure, retrying) {
+        if (!loading) {
+            retrying = false
+            if (restorePrimary) resumeFocus.requestFocus()
+        }
+    }
     val ground = TvColors.ground
     val isDark = TvColors.isDark
 
@@ -145,12 +161,26 @@ fun HubHomePane(vm: AppViewModel) {
         val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.50f)) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().focusRestorer(resumeFocus).focusGroup(),
+                modifier = Modifier.fillMaxSize().focusRestorer().focusGroup(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 item(key = "hero") {
                     val hero = shownHero
+                    if (loading || failure != null) {
+                        HubHistoryStatus(
+                            cached = hero != null,
+                            failure = failure,
+                            retrying = retrying && loading,
+                            onFocus = { retryFocused = it },
+                            onRetry = {
+                                if (vm.historyRefresh !is Load.Loading) {
+                                    retrying = true
+                                    vm.refreshHistory()
+                                }
+                            },
+                        )
+                    }
                     if (hero != null) {
                         HubHeroSection(
                             card = hero,
@@ -159,7 +189,7 @@ fun HubHomePane(vm: AppViewModel) {
                             onPlay = { vm.openCard(hero, listOf(hero), startAtSec = hero.historyStartSec()) },
                             onDetail = { vm.openDetail(hero) },
                         )
-                    } else {
+                    } else if (history is Load.Ready && !loading && failure == null) {
                         HubEmptyOnboarding(vm, resumeFocus)
                     }
                 }
@@ -215,6 +245,7 @@ fun HubHomePane(vm: AppViewModel) {
                             items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
                                 val info = vm.modeInfo(m)
                                 PlatformEntryCard(
+                                    onFocused = vm::onNonCardContentFocused,
                                     mode = m,
                                     info = info,
                                     apiBaseUrl = apiBaseUrl,
@@ -238,6 +269,40 @@ fun HubHomePane(vm: AppViewModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubHistoryStatus(
+    cached: Boolean,
+    failure: Load.Failed?,
+    retrying: Boolean,
+    onFocus: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().then(if (cached) Modifier else Modifier.heightIn(min = 190.dp)).padding(start = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+    ) {
+        val label = when {
+            failure != null && cached -> "刷新失败，仍显示上次的观看记录"
+            failure != null -> "观看记录加载失败"
+            cached -> "正在刷新观看记录…"
+            else -> "正在加载观看记录…"
+        }
+        Text(label, style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+        if (failure != null && failure.error.message.isNotBlank()) {
+            Text(failure.error.message, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (failure != null || retrying) {
+            PillButton(if (retrying) "正在重试…" else "重试", onRetry, onFocus = onFocus)
+        } else if (!cached) {
+            // Static placeholders keep the platform row usable without a continuous shimmer.
+            for (width in listOf(300.dp, 180.dp)) {
+                Spacer(Modifier.width(width).height(16.dp).background(TvColors.surfaceHigh, RoundedCornerShape(8.dp)))
             }
         }
     }
@@ -346,7 +411,7 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
             color = TvColors.text,
         )
         Text(
-            vm.playback.audioCapabilities.summaryLabel(),
+            "还没有可在电视上继续观看的记录 · " + vm.playback.audioCapabilities.summaryLabel(),
             style = MaterialTheme.typography.bodyMedium,
             color = TvColors.textDim,
         )
@@ -377,6 +442,7 @@ private fun PlatformEntryCard(
     apiBaseUrl: String?,
     label: String,
     subtitle: String,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -386,7 +452,10 @@ private fun PlatformEntryCard(
         shape = shape,
         container = TvColors.surface,
         focusedContainer = TvColors.surfaceHigh,
-        onFocus = { focused = it },
+        onFocus = {
+            focused = it
+            if (it) onFocused()
+        },
         modifier = Modifier
             .width(176.dp)
             .height(84.dp)

@@ -30,6 +30,10 @@ func TestTVBoxLocalT3ToggleAndMixedSites(t *testing.T) {
 	conn := dialWS(t, c, "/api/v1/native/bridge")
 	var bad, good, resets atomic.Int32
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/untrusted" {
+			fmt.Fprint(w, `{"spider":"./lib.jar;md5;abcdef","sites":[{"key":"untrusted","api":"csp_Untrusted","type":3}]}`)
+			return
+		}
 		if r.URL.Path == "/python" || r.URL.Path == "/scripts-first" {
 			fmt.Fprint(w, `{"spider":"","sites":[`)
 			for i := range 99 {
@@ -76,7 +80,9 @@ func TestTVBoxLocalT3ToggleAndMixedSites(t *testing.T) {
 				if p["siteKey"] == "slow" {
 					continue // deadline must release the results from other sites
 				}
-				if p["siteKey"] == "bad" {
+				if p["siteKey"] == "untrusted" {
+					result = map[string]any{"code": 1, "stage": "jar_trust", "error": "private-url"}
+				} else if p["siteKey"] == "bad" {
 					bad.Add(1)
 					result = map[string]any{"code": 1, "stage": "init", "error": "LinkageError"}
 				} else {
@@ -188,6 +194,14 @@ func TestTVBoxLocalT3ToggleAndMixedSites(t *testing.T) {
 	}
 	if bad.Load() != 2 {
 		t.Fatalf("failed site calls: %d", bad.Load())
+	}
+
+	add("/untrusted")
+	for range 2 {
+		_, err := a.Search(ctx, "电影", "")
+		if err == nil || asError(err).Action == ActionRetry || !strings.Contains(err.Error(), "安全校验") || strings.Contains(err.Error(), "private-url") {
+			t.Fatalf("expected safe trust rejection, got %v", err)
+		}
 	}
 
 	add("/slow")

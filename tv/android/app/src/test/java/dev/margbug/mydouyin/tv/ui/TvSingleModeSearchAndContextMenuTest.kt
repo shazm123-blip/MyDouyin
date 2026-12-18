@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -38,6 +42,8 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -70,7 +76,9 @@ class TvSingleModeSearchAndContextMenuTest {
 
     private lateinit var server: MockWebServer
     private val searchRequests = CopyOnWriteArrayList<String>()
+    @Volatile private var searchGate: CountDownLatch? = null
     private val suggestRequests = CopyOnWriteArrayList<String>()
+    @Volatile private var deleteGate: CountDownLatch? = null
     private val deletedHistoryQueries = CopyOnWriteArrayList<String>()
 
     @Before
@@ -88,6 +96,7 @@ class TvSingleModeSearchAndContextMenuTest {
                         val mode = url.queryParameter("mode").orEmpty()
                         val q = url.queryParameter("q").orEmpty()
                         searchRequests += "$mode:$q"
+                        searchGate?.await(5, TimeUnit.SECONDS)
                         if (q == "分页") {
                             val page = searchRequests.count { it == "$mode:$q" }
                             val section = when (page) {
@@ -121,10 +130,11 @@ class TvSingleModeSearchAndContextMenuTest {
                         """{"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
-                        """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100}]}""",
+                        """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100},{"source":"bili","id":"BVhist","title":"电视观看记录","progressSec":15,"durationSec":120}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "DELETE" -> {
                         deletedHistoryQueries += "${url.queryParameter("source")}:${url.queryParameter("id")}"
+                        deleteGate?.await(10, TimeUnit.SECONDS)
                         MockResponse().setResponseCode(204)
                     }
                     path == "/api/v1/settings" -> MockResponse().setResponseCode(200).setBody(request.body.readUtf8().ifBlank { "{}" })
@@ -140,6 +150,8 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @After
     fun tearDown() {
+        searchGate?.countDown()
+        deleteGate?.countDown()
         server.shutdown()
     }
 
@@ -181,6 +193,112 @@ class TvSingleModeSearchAndContextMenuTest {
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
         }
+    }
+
+    private fun searchPane(locked: Boolean): AppViewModel {
+        val vm = createReadyVm(Mode.BILI)
+        if (locked) vm.openModeSearch() else {
+            vm.openGlobalSearch()
+            vm.intent(UiIntent.EnterContent)
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { SearchPane(vm) }
+            }
+        }
+        pumpFrames()
+        return vm
+    }
+
+    @Test
+    fun dpadOnlyCanSelectLetterAndContinueFromOriginalDigit() {
+        val vm = searchPane(locked = true)
+        fun press(label: String, key: Key) {
+            composeRule.onNodeWithText(label).assertIsFocused().performKeyInput { pressKey(key) }
+        }
+        press("1", Key.DirectionRight)
+        press("2", Key.DirectionCenter)
+        press("A", Key.DirectionRight)
+        press("B", Key.DirectionCenter)
+        assertEquals("B", vm.search.text)
+        press("2", Key.DirectionDown)
+        press("5", Key.DirectionCenter)
+        press("J", Key.DirectionCenter)
+        assertEquals("BJ", vm.search.text)
+        composeRule.onNodeWithText("5").assertIsFocused()
+        assertTrue(searchRequests.isEmpty())
+    }
+
+    @Test
+    fun remoteDigitOverCollapsedResultsCanCancelOrCommitOnce() {
+        val vm = searchPane(locked = true)
+        composeRule.runOnIdle { vm.submitSearch("三体") }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load is Load.Ready
+        }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        composeRule.runOnIdle { assertTrue(vm.onDigit("7")) }
+        composeRule.onNodeWithText("P").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        assertEquals("三体", vm.search.text)
+        assertEquals("三体", vm.search.submission?.query)
+        assertEquals(Page.SEARCH, vm.page)
+
+        composeRule.runOnIdle { vm.onDigit("2") }
+        composeRule.onNodeWithText("A").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("B").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        pumpFrames()
+        assertEquals("三体B", vm.search.text)
+        assertNull(vm.search.submission)
+        assertNull(vm.search.picking)
+        composeRule.onNodeWithText("2").assertIsFocused()
+        assertEquals(listOf("bili:三体"), searchRequests.toList())
+    }
+
+    @Test
+    fun lateSearchResponseDoesNotCollapseGlobalPickerOrStealItsFocus() {
+        val vm = searchPane(locked = false)
+        searchGate = CountDownLatch(1)
+        composeRule.runOnIdle { vm.submitSearch("电影", allSources = true) }
+        composeRule.onNodeWithText("修改关键词").performClick()
+        composeRule.runOnIdle { vm.onDigit("9") }
+        composeRule.onNodeWithText("W").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        searchGate!!.countDown()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load is Load.Ready
+        }
+        composeRule.onNodeWithText("X").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("9").assertIsFocused()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
+        composeRule.onNodeWithText("修改关键词").assertExists()
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        assertEquals(listOf("all:电影"), searchRequests.toList())
+    }
+
+    @Test
+    fun directDigitAndSwitchingPickerRespectFocusAndOverlay() {
+        val vm = searchPane(locked = true)
+        composeRule.runOnIdle {
+            vm.onDigit("0")
+            vm.onDigit("1")
+            vm.onDigit("7")
+        }
+        composeRule.onNodeWithText("P").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNodeWithText("P").assertIsFocused()
+        composeRule.runOnIdle { vm.onDigit("8") }
+        composeRule.onNodeWithText("T").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals("01T", vm.search.text)
+        composeRule.runOnIdle {
+            vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
+            assertFalse(vm.onDigit("2"))
+            assertFalse(vm.onDigit("foo"))
+        }
+        assertNull(vm.search.picking)
+        assertEquals("01T", vm.search.text)
     }
 
     @Test
@@ -405,6 +523,69 @@ class TvSingleModeSearchAndContextMenuTest {
             "douyin:hist-1" in deletedHistoryQueries
         }
         assertEquals(RemoteState.BrowseContent, vm.remote)
+    }
+
+    private fun startHubDeletion(useRemote: Boolean = false): AppViewModel {
+        deleteGate = CountDownLatch(1)
+        val vm = createReadyVm(Mode.BILI)
+        vm.showPage(Page.HUB)
+        vm.intent(UiIntent.EnterContent)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.history is Load.Ready
+        }
+        pumpFrames()
+        composeRule.onNodeWithText("继续播放", substring = true).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        pumpFrames()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN)) }
+        val remove = composeRule.onNodeWithText("从历史记录移除")
+        if (useRemote) {
+            remove.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionCenter) }
+        } else {
+            remove.performTouchInput { click() }
+        }
+        pumpFrames()
+        composeRule.waitUntil(5_000) { deletedHistoryQueries.isNotEmpty() }
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        assertEquals("BVhist", (vm.focusedTarget as? FocusedTarget.Card)?.card?.id)
+        return vm
+    }
+
+    private fun finishHubDeletion(vm: AppViewModel) {
+        deleteGate!!.countDown()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.history.valueOrNull?.singleOrNull()?.source == Mode.DOUYIN
+        }
+        pumpFrames()
+        assertEquals(listOf("bili:BVhist"), deletedHistoryQueries.toList())
+        composeRule.onNodeWithText("同步 WebDAV 登录账号").assertExists()
+        assertNull(vm.restoreFocusKey)
+    }
+
+    @Test
+    fun removingLastTvHistoryAfterMovingToPlatformKeepsPlatformFocus() {
+        val vm = startHubDeletion()
+        val platform = composeRule.onNode(hasText(vm.modeInfo(Mode.BILI).label) and hasClickAction())
+        platform.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        finishHubDeletion(vm)
+        platform.assertIsFocused()
+    }
+
+    @Test
+    fun removingLastTvHistoryFromHubFocusesFirstActionAndRightMovesOnce() {
+        val vm = startHubDeletion(useRemote = true)
+        finishHubDeletion(vm)
+        composeRule.onNodeWithText("同步 WebDAV 登录账号").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("添加 TVBox 影视源").assertIsFocused()
     }
 
     @Test
