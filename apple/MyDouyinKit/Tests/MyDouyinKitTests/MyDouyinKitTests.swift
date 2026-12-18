@@ -439,7 +439,8 @@ struct MyDouyinKitTests {
     func macMultiMonitorAndVolumePolicies() {
         #expect(VideoPlaybackEngine.macTheaterWindowHidesOnDeactivate() == false)
         #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: true, windowIsKey: true) == true)
-        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: false, windowIsKey: true) == false)
+        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: false, windowIsKey: true, otherAppActiveOnSameScreen: true) == false)
+        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: false, windowIsKey: false, otherAppActiveOnSameScreen: false) == true)
         #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: true, windowIsKey: false) == false)
 
         #expect(VideoPlaybackEngine.shouldTrimResourcesInBackground(

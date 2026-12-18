@@ -535,14 +535,22 @@ public final class VideoPlaybackEngine {
     }
 
     /// Dual-monitor safe macOS theater window policy: never hide on deactivate;
-    /// stay above menu bar only while the app is active so multi-display workflows keep
-    /// video visible on its monitor while single-display app switching isn't blocked.
+    /// keep covering the menu bar on the video's display when the user works on a
+    /// different display, and drop to `.normal` only when another window on the same
+    /// display takes focus.
     public static func macTheaterWindowHidesOnDeactivate() -> Bool {
         false
     }
 
-    public static func macTheaterShouldCoverMenuBar(appActive: Bool, windowIsKey: Bool) -> Bool {
-        appActive && windowIsKey
+    public static func macTheaterShouldCoverMenuBar(
+        appActive: Bool,
+        windowIsKey: Bool,
+        otherAppActiveOnSameScreen: Bool = true
+    ) -> Bool {
+        if appActive {
+            return windowIsKey
+        }
+        return !otherAppActiveOnSameScreen
     }
 
     public static func shouldTrimResourcesInBackground(

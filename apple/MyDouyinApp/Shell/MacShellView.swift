@@ -100,6 +100,8 @@ public struct MacShellView: View {
                 }
             }
             .toolbar(hasFullWindowOverlay ? .hidden : .automatic, for: .windowToolbar)
+            .opacity(hasFullWindowOverlay ? 0 : 1)
+            .accessibilityHidden(hasFullWindowOverlay)
             .allowsHitTesting(!hasFullWindowOverlay)
             .onChange(of: selection) { _, _ in
                 detailPath.removeAll()
@@ -119,6 +121,8 @@ public struct MacShellView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.ignoresSafeArea())
+                .ignoresSafeArea()
                 .transition(.opacity)
                 .zIndex(10)
             } else if let readerCard = store.activeReaderCard {
@@ -338,7 +342,7 @@ private struct AuxiliaryVideoSurface: View {
                         .help("悬浮置顶小窗 (⌥⌘F)")
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, screen.expanded ? max(16, screen.topSafeInset + 8) : 12)
+                    .padding(.top, max(12, screen.topSafeInset + 8))
                     .padding(.bottom, 10)
                     .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom))
                     .onHover { hovering in
@@ -532,6 +536,7 @@ struct MacVolumeControl: View {
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var lastMouseActivity: CFTimeInterval = 0
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private weak var home: NSView?
     @ObservationIgnored private weak var pinnedWindow: NSWindow?
     @ObservationIgnored private var pinnedOriginalBehavior: NSWindow.CollectionBehavior?
@@ -594,12 +599,44 @@ struct MacVolumeControl: View {
         pinnedOriginalBehavior = nil
     }
 
+    private func isOtherAppActiveOnTheaterScreen(_ theater: NSWindow) -> Bool {
+        guard NSScreen.screens.count > 1, let theaterScreen = theater.screen else {
+            return true
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? theaterScreen.frame.height
+        let cgTheaterRect = CGRect(
+            x: theaterScreen.frame.minX,
+            y: primaryHeight - theaterScreen.frame.maxY,
+            width: theaterScreen.frame.width,
+            height: theaterScreen.frame.height
+        )
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let selfPID = NSRunningApplication.current.processIdentifier
+        if let frontApp, frontApp.processIdentifier != selfPID,
+           let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for info in list {
+                guard (info[kCGWindowOwnerPID as String] as? pid_t) == frontApp.processIdentifier,
+                      (info[kCGWindowLayer as String] as? Int) == 0,
+                      let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat],
+                      let x = boundsDict["X"], let y = boundsDict["Y"],
+                      let w = boundsDict["Width"], let h = boundsDict["Height"],
+                      w >= 50, h >= 50 else { continue }
+                let center = CGPoint(x: x + w / 2, y: y + h / 2)
+                return cgTheaterRect.contains(center)
+            }
+        }
+        // Fallback while frontmostApplication is mid-transition or has no standard window (e.g. Finder desktop):
+        return theaterScreen.frame.contains(NSEvent.mouseLocation)
+    }
+
     private func syncTheaterWindowLevel(appActive: Bool, windowIsKey: Bool? = nil) {
         guard let window = theater else { return }
         let isKey = windowIsKey ?? window.isKeyWindow
+        let otherOnSameScreen = appActive ? false : isOtherAppActiveOnTheaterScreen(window)
         let aboveMenuBar = VideoPlaybackEngine.macTheaterShouldCoverMenuBar(
             appActive: appActive,
-            windowIsKey: isKey
+            windowIsKey: isKey,
+            otherAppActiveOnSameScreen: otherOnSameScreen
         )
         window.level = aboveMenuBar
             ? NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
@@ -607,7 +644,10 @@ struct MacVolumeControl: View {
     }
 
     private func syncTheaterScreenFrame() {
-        guard let window = theater else { return }
+        guard let window = theater else {
+            syncTopSafeInset()
+            return
+        }
         guard let targetScreen = window.screen ?? home?.window?.screen ?? NSScreen.main else {
             toggle()
             return
@@ -616,6 +656,24 @@ struct MacVolumeControl: View {
             window.setFrame(targetScreen.frame, display: true)
         }
         topSafeInset = targetScreen.safeAreaInsets.top
+    }
+
+    func syncTopSafeInset() {
+        if let window = theater {
+            topSafeInset = window.screen?.safeAreaInsets.top ?? 0
+            return
+        }
+        guard let home, let window = home.window else {
+            topSafeInset = 0
+            return
+        }
+        if window.styleMask.contains(.fullScreen) {
+            topSafeInset = 0
+            return
+        }
+        let homeTopInWindow = home.convert(home.bounds, to: nil).maxY
+        let safeTopInWindow = window.contentLayoutRect.maxY
+        topSafeInset = max(0, homeTopInWindow - safeTopInWindow)
     }
 
     func attach(_ view: NSView) {
@@ -711,6 +769,9 @@ struct MacVolumeControl: View {
         let nc = NotificationCenter.default
         for obs in observers { nc.removeObserver(obs) }
         observers.removeAll()
+        let wsnc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { wsnc.removeObserver(obs) }
+        workspaceObservers.removeAll()
 
         observers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -737,6 +798,27 @@ struct MacVolumeControl: View {
                 self?.syncTheaterScreenFrame()
             }
         })
+        observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTopSafeInset()
+            }
+        })
+        observers.append(nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTopSafeInset()
+            }
+        })
+        observers.append(nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTopSafeInset()
+            }
+        })
+
+        workspaceObservers.append(wsnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterWindowLevel(appActive: NSApp.isActive)
+            }
+        })
     }
 
     // Do not reparent NSHostingView inside key/gesture dispatch. AppKit's
@@ -756,7 +838,7 @@ struct MacVolumeControl: View {
                 home.addSubview(player)
                 self.theater = nil
                 self.expanded = false
-                self.topSafeInset = 0
+                self.syncTopSafeInset()
                 if self.isFloating { self.applyFloatingState() }
                 home.window?.makeKeyAndOrderFront(nil)
             } else if let screen = home.window?.screen ?? NSScreen.main {
@@ -794,6 +876,9 @@ struct MacVolumeControl: View {
         let nc = NotificationCenter.default
         for obs in observers { nc.removeObserver(obs) }
         observers.removeAll()
+        let wsnc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { wsnc.removeObserver(obs) }
+        workspaceObservers.removeAll()
         clearHandlers()
         restorePinnedWindow()
         let returnWindow = home?.window
@@ -846,6 +931,7 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
         context.coordinator.attach(host)
         DispatchQueue.main.async {
             container.window?.acceptsMouseMovedEvents = true
+            context.coordinator.syncTopSafeInset()
         }
         return container
     }
@@ -853,6 +939,9 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         let screen = context.coordinator
         (screen.player as? NSHostingView<AnyView>)?.rootView = AnyView(content().environment(store).environment(screen))
+        DispatchQueue.main.async {
+            screen.syncTopSafeInset()
+        }
     }
 
     static func dismantleNSView(_ view: NSView, coordinator: MacVideoScreen) { coordinator.detach() }

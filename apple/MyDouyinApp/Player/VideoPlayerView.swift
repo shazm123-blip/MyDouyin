@@ -1239,7 +1239,7 @@ public struct VideoPlayerView: View {
             }
             .padding(.horizontal, isCompactWidth ? 14 : 22)
             #if os(macOS)
-            .padding(.top, screen.expanded ? max(16, screen.topSafeInset + 8) : 12)
+            .padding(.top, max(12, screen.topSafeInset + 8))
             #else
             .padding(.top, 8)
             #endif
