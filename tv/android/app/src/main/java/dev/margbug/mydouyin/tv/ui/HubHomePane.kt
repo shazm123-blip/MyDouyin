@@ -245,6 +245,7 @@ fun HubHomePane(vm: AppViewModel) {
                             items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
                                 val info = vm.modeInfo(m)
                                 PlatformEntryCard(
+                                    onFocused = vm::onNonCardContentFocused,
                                     mode = m,
                                     info = info,
                                     apiBaseUrl = apiBaseUrl,
@@ -441,6 +442,7 @@ private fun PlatformEntryCard(
     apiBaseUrl: String?,
     label: String,
     subtitle: String,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -450,7 +452,10 @@ private fun PlatformEntryCard(
         shape = shape,
         container = TvColors.surface,
         focusedContainer = TvColors.surfaceHigh,
-        onFocus = { focused = it },
+        onFocus = {
+            focused = it
+            if (it) onFocused()
+        },
         modifier = Modifier
             .width(176.dp)
             .height(84.dp)

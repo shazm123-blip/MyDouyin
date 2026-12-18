@@ -3525,6 +3525,17 @@ class AppViewModel internal constructor(
             runCatching { c.deleteHistory(card.source, card.id) }
                 .onSuccess {
                     history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == card.source && it.id == card.id }) } ?: history
+                    // The menu restores its card while DELETE is pending. Only replace that
+                    // target if the user is still there and the TV lane has disappeared.
+                    val target = focusedTarget as? FocusedTarget.Card
+                    if (page == Page.HUB && remote == RemoteState.BrowseContent &&
+                        target?.fromPage == Page.HUB && target.card.source == card.source &&
+                        target.card.id == card.id && history.valueOrNull?.none { it.source in Mode.TV_PROFILE_MODES } == true
+                    ) {
+                        focusedTarget = FocusedTarget.ContentOther
+                        lastFocusKey = null
+                        restoreFocusKey = FOCUS_FIRST
+                    }
                     // An in-flight GET may still contain the deleted card. Replace it with a
                     // post-delete snapshot so concurrent updates to other cards survive too.
                     if (historyRefresh is Load.Loading) refreshHistory()

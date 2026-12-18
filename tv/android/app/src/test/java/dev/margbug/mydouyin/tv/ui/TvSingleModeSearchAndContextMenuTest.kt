@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -74,6 +78,7 @@ class TvSingleModeSearchAndContextMenuTest {
     private val searchRequests = CopyOnWriteArrayList<String>()
     @Volatile private var searchGate: CountDownLatch? = null
     private val suggestRequests = CopyOnWriteArrayList<String>()
+    @Volatile private var deleteGate: CountDownLatch? = null
     private val deletedHistoryQueries = CopyOnWriteArrayList<String>()
 
     @Before
@@ -125,10 +130,11 @@ class TvSingleModeSearchAndContextMenuTest {
                         """{"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
-                        """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100}]}""",
+                        """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100},{"source":"bili","id":"BVhist","title":"电视观看记录","progressSec":15,"durationSec":120}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "DELETE" -> {
                         deletedHistoryQueries += "${url.queryParameter("source")}:${url.queryParameter("id")}"
+                        deleteGate?.await(10, TimeUnit.SECONDS)
                         MockResponse().setResponseCode(204)
                     }
                     path == "/api/v1/settings" -> MockResponse().setResponseCode(200).setBody(request.body.readUtf8().ifBlank { "{}" })
@@ -145,6 +151,7 @@ class TvSingleModeSearchAndContextMenuTest {
     @After
     fun tearDown() {
         searchGate?.countDown()
+        deleteGate?.countDown()
         server.shutdown()
     }
 
@@ -516,6 +523,69 @@ class TvSingleModeSearchAndContextMenuTest {
             "douyin:hist-1" in deletedHistoryQueries
         }
         assertEquals(RemoteState.BrowseContent, vm.remote)
+    }
+
+    private fun startHubDeletion(useRemote: Boolean = false): AppViewModel {
+        deleteGate = CountDownLatch(1)
+        val vm = createReadyVm(Mode.BILI)
+        vm.showPage(Page.HUB)
+        vm.intent(UiIntent.EnterContent)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.history is Load.Ready
+        }
+        pumpFrames()
+        composeRule.onNodeWithText("继续播放", substring = true).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        pumpFrames()
+        composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN)) }
+        val remove = composeRule.onNodeWithText("从历史记录移除")
+        if (useRemote) {
+            remove.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionCenter) }
+        } else {
+            remove.performTouchInput { click() }
+        }
+        pumpFrames()
+        composeRule.waitUntil(5_000) { deletedHistoryQueries.isNotEmpty() }
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        assertEquals("BVhist", (vm.focusedTarget as? FocusedTarget.Card)?.card?.id)
+        return vm
+    }
+
+    private fun finishHubDeletion(vm: AppViewModel) {
+        deleteGate!!.countDown()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.history.valueOrNull?.singleOrNull()?.source == Mode.DOUYIN
+        }
+        pumpFrames()
+        assertEquals(listOf("bili:BVhist"), deletedHistoryQueries.toList())
+        composeRule.onNodeWithText("同步 WebDAV 登录账号").assertExists()
+        assertNull(vm.restoreFocusKey)
+    }
+
+    @Test
+    fun removingLastTvHistoryAfterMovingToPlatformKeepsPlatformFocus() {
+        val vm = startHubDeletion()
+        val platform = composeRule.onNode(hasText(vm.modeInfo(Mode.BILI).label) and hasClickAction())
+        platform.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        finishHubDeletion(vm)
+        platform.assertIsFocused()
+    }
+
+    @Test
+    fun removingLastTvHistoryFromHubFocusesFirstActionAndRightMovesOnce() {
+        val vm = startHubDeletion(useRemote = true)
+        finishHubDeletion(vm)
+        composeRule.onNodeWithText("同步 WebDAV 登录账号").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("添加 TVBox 影视源").assertIsFocused()
     }
 
     @Test
