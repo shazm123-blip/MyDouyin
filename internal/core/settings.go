@@ -120,6 +120,7 @@ type Settings struct {
 	// the player, or the highest below it the video has; 0 is 自动 (#758).
 	YouTubeQuality   int    `json:"youtubeQuality"`
 	BiliAudioQuality string `json:"biliAudioQuality"`
+	BiliSubtitles    bool   `json:"biliSubtitles"`
 	// HiddenModes lists platforms the user chose to hide; at least one mode in
 	// AllModes always remains visible.
 	HiddenModes []Mode `json:"hiddenModes,omitempty"`

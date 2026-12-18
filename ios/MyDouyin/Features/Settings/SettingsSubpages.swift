@@ -33,6 +33,7 @@ final class DanmakuSubtitleSettingsViewController: UIViewController {
 
     private enum SubtitleRow: Int, CaseIterable {
         case enabled
+        case biliEnabled
         case bilingual
         case fontScale
     }
@@ -303,6 +304,26 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
                 }
                 return cell
 
+            case .biliEnabled:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "captions.bubble",
+                    badgeColor: SettingsPalette.rose,
+                    title: "B 站默认显示字幕",
+                    subtitle: "默认关闭，开启后进入 B 站视频自动加载字幕",
+                    isOn: s.biliSubtitlesEnabled
+                ) { [weak self] isOn in
+                    guard let self else { return }
+                    self.isUpdatingSlider = true
+                    self.store.settings.biliSubtitlesEnabled = isOn
+                    self.isUpdatingSlider = false
+                    let dependent = [
+                        IndexPath(row: SubtitleRow.fontScale.rawValue, section: Section.subtitle.rawValue),
+                    ]
+                    self.tableView.reloadRows(at: dependent, with: .none)
+                }
+                return cell
+
             case .bilingual:
                 let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
                 cell.configure(
@@ -329,7 +350,7 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
                     value: s.subtitleFontScale,
                     range: 0.75...1.45,
                     accent: accent,
-                    isEnabled: s.subtitlesEnabled,
+                    isEnabled: s.subtitlesEnabled || s.biliSubtitlesEnabled,
                     formatValue: { "\(Int(round($0 * 100)))%" }
                 ) { [weak self] val in
                     guard let self else { return }

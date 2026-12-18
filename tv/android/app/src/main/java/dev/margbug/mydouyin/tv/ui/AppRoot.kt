@@ -334,7 +334,7 @@ private fun ContentPane(vm: AppViewModel) {
                 if (tab == null) {
                     StatusMessage(if (ch.value.isEmpty()) "这个模式还没有频道" else "选择一个频道")
                 } else {
-                    feedHolder.SaveableStateProvider(vm.feedKey(vm.mode, tab.id)) { ChannelPane(vm, tab) }
+                    ChannelPane(vm, tab, feedHolder)
                 }
             }
         }

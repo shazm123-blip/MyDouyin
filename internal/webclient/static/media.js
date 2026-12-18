@@ -87,7 +87,7 @@ function syncAudio(video, audio, resume, signal) {
   }, { signal })
 }
 
-export function mountMedia(stage, video, session, position, signal) {
+export function mountMedia(stage, video, session, position, signal, opts = {}) {
   if (session.cover) video.poster = image(session.cover, session.source)
   const layers = el('div', { class: 'bullets', 'aria-hidden': 'true' })
   const audio = session.audioUrl ? el('audio', { preload: 'auto' }) : null
@@ -117,11 +117,17 @@ export function mountMedia(stage, video, session, position, signal) {
   video.addEventListener('loadedmetadata', () => {
     if (position > 0 && !session.isLive && position < video.duration - 1) video.currentTime = position
   }, { once: true, signal })
-  for (const sub of session.subtitles || []) {
+  const subs = session.subtitles || []
+  const autoSubtitles = opts.autoSubtitles ?? (session.source !== 'bili')
+  subs.forEach((sub, idx) => {
     video.append(el('track', {
       kind: 'subtitles', label: sub.label || sub.lang || '字幕', srclang: sub.lang || 'und', src: sub.url,
+      default: autoSubtitles && idx === 0,
       onerror: () => { if (!signal.aborted) toast('无法加载所选字幕') },
     }))
+  })
+  if (!autoSubtitles && video.textTracks) {
+    for (const track of video.textTracks) track.mode = 'disabled'
   }
   const codec = session.videoCodec || ''
   if (codec && !canDecode(video, codec)) {

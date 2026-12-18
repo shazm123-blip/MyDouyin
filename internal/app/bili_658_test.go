@@ -119,3 +119,62 @@ func TestBiliAudioSettingsPersist(t *testing.T) {
 		t.Fatalf("reloaded %q", b.biliAudioQuality)
 	}
 }
+
+func TestBiliSubtitlesDefaultOffSettingPersistsAndAutoLoadsWhenEnabled(t *testing.T) {
+	var fetched int
+	svc := &stubBiliService{
+		playerInfoFn: func(_ context.Context, _ string, _ int64) (bili.PlayerInfo, error) {
+			return bili.PlayerInfo{
+				Subtitles: []bili.SubtitleTrack{{Lang: "zh-CN", Label: "中文（自动生成）", URL: "https://sub.example/zh.json"}},
+			}, nil
+		},
+		fetchSubtitleFn: func(_ context.Context, _ string) ([]bili.SubtitleCue, error) {
+			fetched++
+			return []bili.SubtitleCue{{From: 0, To: 5 * time.Second, Text: "测试字幕"}}, nil
+		},
+	}
+	a, tt, _ := newBiliTestApp(t, svc)
+	if a.biliSubtitles {
+		t.Fatal("biliSubtitles should default to false")
+	}
+	a.switchMode(modeBili)
+	a.biliOpenVideo(bili.Video{BVID: "BV1SubOffTest1", CID: 1, Title: "字幕默认关闭"})
+	waitUntil(t, a, tt, "subtitles listed but not auto-enabled", func() bool {
+		return a.bili.player != nil && !a.bili.player.loading && len(a.bili.player.subtitles) == 1
+	})
+	if a.bili.player.activeSubIdx != -1 || fetched != 0 {
+		t.Fatalf("expected subtitles off by default, got activeSubIdx=%d fetched=%d", a.bili.player.activeSubIdx, fetched)
+	}
+
+	// Toggle the global Bilibili subtitle setting in settings UI and verify persistence.
+	a.openModeSettings(modeBili)
+	tt.Frame()
+	tt.Scroll(800, 480, 0, 240)
+	tt.Frame()
+	before := a.current()
+	if err := tt.Click("B 站显示字幕开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if before.equal(a.current()) || !a.biliSubtitles {
+		t.Fatalf("toggling biliSubtitles did not update settings: %v", a.biliSubtitles)
+	}
+	if err := a.flushSettings(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reload settings into a new app and verify Bilibili subtitles auto-load when enabled.
+	b, tt2, _ := newBiliTestApp(t, svc)
+	b.loadSettings(a.settingsFile)
+	if !b.biliSubtitles {
+		t.Fatal("biliSubtitles=true did not persist across reload")
+	}
+	b.switchMode(modeBili)
+	b.biliOpenVideo(bili.Video{BVID: "BV1SubOnTest2", CID: 2, Title: "字幕默认开启"})
+	waitUntil(t, b, tt2, "subtitle auto-loaded", func() bool {
+		return b.bili.player != nil && b.bili.player.activeSubIdx == 0 && len(b.bili.player.subCues) == 1
+	})
+	if b.bili.player.subCues[0].Text != "测试字幕" {
+		t.Fatalf("unexpected cue: %+v", b.bili.player.subCues)
+	}
+}

@@ -201,7 +201,8 @@ public struct MacAuxiliaryPlayerWindow: View {
                     session: s,
                     client: client,
                     defaultSpeed: store.preferences.defaultPlaybackSpeed,
-                    preferBilingualSubtitles: store.preferences.youtubeBilingualSubtitles
+                    preferBilingualSubtitles: store.preferences.youtubeBilingualSubtitles,
+                    enableBiliSubtitles: store.preferences.biliSubtitlesEnabled
                 )
             } catch {
                 errorText = error.localizedDescription

@@ -495,6 +495,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(app.hiddenModes, [.tiktok])
         XCTAssertEqual(app.preferredQuality, "1080P")
         XCTAssertEqual(app.biliAudioTier, "Hi-Res 无损")
+        XCTAssertEqual(app.biliSubtitlesEnabled, false)
         XCTAssertEqual(app.shortVideoScale, .fitCenter)
         XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
 
@@ -503,12 +504,14 @@ final class CoreContractTests: XCTestCase {
         edited.danmakuDensity = 0.6
         edited.preferredQuality = "智能"
         edited.biliAudioTier = "高音质 192K"
+        edited.biliSubtitlesEnabled = true
         edited.hiddenModes = [.renren, .youtube]
         edited.shortVideoScale = .cropZoom
         edited.overseasProxyURL = "socks5://127.0.0.1:1080"
         let written = CoreMediaRepository.coreSettings(from: edited, base: core)
         XCTAssertEqual(written.preferredQuality, "")
         XCTAssertEqual(written.biliAudioQuality, "192k")
+        XCTAssertEqual(written.biliSubtitles, true)
         XCTAssertEqual(written.hiddenModes, ["youtube", "renren"])
         XCTAssertEqual(written.shortVideoScale, "crop_zoom")
         XCTAssertEqual(written.danmakuBlock, ["剧透"], "fields the app does not show survive")

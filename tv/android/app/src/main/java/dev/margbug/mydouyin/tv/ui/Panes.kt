@@ -1480,6 +1480,11 @@ private fun LazyListScope.platformAccountSettingsItems(
                 set { it.copy(biliAudioQuality = nextBiliAudioTier(it.biliAudioQuality)) }
             }
         }
+        item {
+            SettingRow("B 站默认显示字幕", onOff(s.biliSubtitlesEnabled)) {
+                set { it.copy(biliSubtitlesEnabled = !it.biliSubtitlesEnabled) }
+            }
+        }
     }
     if (Mode.YOUTUBE !in hidden) {
         item { SettingsHeader("YouTube") }

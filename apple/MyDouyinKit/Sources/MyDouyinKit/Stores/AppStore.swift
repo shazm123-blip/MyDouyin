@@ -619,6 +619,7 @@ public final class AppStore {
                 client: client,
                 defaultSpeed: preferences.defaultPlaybackSpeed,
                 preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
+                enableBiliSubtitles: preferences.biliSubtitlesEnabled,
                 offlineURL: offlineURL,
                 overrideStartAtSec: resumeAtSec
             )
@@ -665,6 +666,7 @@ public final class AppStore {
                 client: client,
                 defaultSpeed: preferences.defaultPlaybackSpeed,
                 preferBilingualSubtitles: preferences.youtubeBilingualSubtitles,
+                enableBiliSubtitles: preferences.biliSubtitlesEnabled,
                 overrideStartAtSec: resumeAtSec
             )
             guard requestID == playbackRequestID else { return }

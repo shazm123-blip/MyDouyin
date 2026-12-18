@@ -393,3 +393,29 @@ func TestPhonePlaybackSettingsDefaultsPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("unknown persisted tapToPause = %q, want double", got)
 	}
 }
+
+func TestBiliSubtitlesDefaultsOffAndPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tv-settings.json")
+	if openSettings(path).Get().BiliSubtitles {
+		t.Fatal("fresh install should keep Bilibili subtitles disabled by default")
+	}
+	if err := os.WriteFile(path, []byte(`{"theme":"dark","subtitles":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := openSettings(path)
+	if store.Get().BiliSubtitles {
+		t.Fatal("legacy settings without biliSubtitles should default to false")
+	}
+	if _, _, err := store.Patch([]byte(`{"biliSubtitles":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !openSettings(path).Get().BiliSubtitles {
+		t.Fatal("biliSubtitles=true did not persist")
+	}
+	if _, _, err := store.Patch([]byte(`{"biliSubtitles":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if openSettings(path).Get().BiliSubtitles {
+		t.Fatal("biliSubtitles=false did not persist")
+	}
+}

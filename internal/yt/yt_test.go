@@ -735,3 +735,71 @@ func TestCollectSubscribedChannelsParsesGuideAndTiles(t *testing.T) {
 		t.Fatalf("ch[1] = %+v", got[1])
 	}
 }
+
+func TestTVDirectHeightFallback(t *testing.T) {
+	for _, alternate := range []bool{true, false} {
+		t.Run(map[bool]string{true: "higher", false: "unavailable"}[alternate], func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/youtubei/v1/player" {
+					w.Write([]byte(`{"responseContext":{"visitorData":"test"}}`))
+					return
+				}
+				if r.Header.Get("User-Agent") == androidVRUA {
+					if !alternate {
+						http.Error(w, "unavailable", 503)
+						return
+					}
+					w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":315,"mimeType":"video/webm; codecs=\"vp9\"","width":3840,"height":2160,"url":"https://video.example/315"}]}}`))
+					return
+				}
+				w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.64\"","width":1920,"height":1080,"url":"https://video.example/137"}]}}`))
+			}))
+			defer srv.Close()
+			cl := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), DirectHeight: func(f []Format) int {
+				if len(f) == 0 {
+					return 0
+				}
+				return f[0].Res()
+			}})
+			sess, h, err := cl.WatchDirect(context.Background(), "dQw4w9WgXcQ")
+			want, ua := 1080, iosUA
+			if alternate {
+				want, ua = 2160, androidVRUA
+			}
+			if err != nil || sess == nil || len(sess.Formats) != 1 || sess.Formats[0].Res() != want || h["User-Agent"] != ua {
+				t.Fatalf("session=%v headers=%v err=%v", sess, h, err)
+			}
+		})
+	}
+}
+
+func TestPickAudioWithQualityDolbyAndLanguageIsolation(t *testing.T) {
+	fmts := []Format{
+		{Itag: 328, MimeType: `audio/mp4; codecs="ec-3"`, Codecs: "ec-3", Bitrate: 384_000, AudioChannels: 6, AudioTrackID: "en.4", AudioIsOriginal: true, IsAudio: true, URL: "https://a.test/en-ec3"},
+		{Itag: 380, MimeType: `audio/mp4; codecs="ac-3"`, Codecs: "ac-3", Bitrate: 384_000, AudioChannels: 6, AudioTrackID: "en.4", AudioIsOriginal: true, IsAudio: true, URL: "https://a.test/en-ac3"},
+		{Itag: 140, MimeType: `audio/mp4; codecs="mp4a.40.2"`, Codecs: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioTrackID: "en.4", AudioIsOriginal: true, IsAudio: true, URL: "https://a.test/en-aac"},
+		{Itag: 328, MimeType: `audio/mp4; codecs="ec-3"`, Codecs: "ec-3", Bitrate: 384_000, AudioChannels: 6, AudioTrackID: "es.2", AudioIsDefault: true, IsAudio: true, URL: "https://a.test/es-ec3"},
+		{Itag: 140, MimeType: `audio/mp4; codecs="mp4a.40.2"`, Codecs: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioTrackID: "es.2", AudioIsDefault: true, IsAudio: true, URL: "https://a.test/es-aac"},
+	}
+
+	// Auto prefers original track + DD+ 5.1 when ec-3/ac-3 are supported.
+	picked, opts := PickAudioWithQuality(fmts, "", "", []string{"ec-3", "ac-3"})
+	if picked == nil || picked.Itag != 328 || picked.AudioTrackID != "en.4" {
+		t.Fatalf("auto Dolby pick = %+v", picked)
+	}
+	if len(opts) != 3 || opts[0].ID != "ec-3" || !opts[0].Active || opts[1].ID != "ac-3" || opts[2].ID != "aac" {
+		t.Fatalf("opts = %+v", opts)
+	}
+
+	// Explicit ac-3 and explicit language track work together.
+	pickedES, optsES := PickAudioWithQuality(fmts, "es.2", "aac", []string{"ec-3", "ac-3"})
+	if pickedES == nil || pickedES.Itag != 140 || pickedES.AudioTrackID != "es.2" || len(optsES) != 2 || !optsES[1].Active {
+		t.Fatalf("es.2 aac pick = %+v opts=%+v", pickedES, optsES)
+	}
+
+	// Device without Dolby support falls back to AAC only with no extra quality picker.
+	pickedNoDolby, optsNoDolby := PickAudioWithQuality(fmts, "", "", nil)
+	if pickedNoDolby == nil || pickedNoDolby.Itag != 140 || pickedNoDolby.AudioTrackID != "en.4" || len(optsNoDolby) != 0 {
+		t.Fatalf("no-dolby pick = %+v opts=%+v", pickedNoDolby, optsNoDolby)
+	}
+}

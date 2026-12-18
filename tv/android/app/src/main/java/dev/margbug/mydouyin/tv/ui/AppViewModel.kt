@@ -41,6 +41,7 @@ import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.FeedPage
+import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.InteractRequest
 import dev.margbug.mydouyin.tv.core.LiveGroup
@@ -80,6 +81,7 @@ import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.playbackSessionKey
 import dev.margbug.mydouyin.tv.player.saveVideo
 import dev.margbug.mydouyin.tv.player.sessionShareUrl
 import dev.margbug.mydouyin.tv.player.shareIntent
@@ -154,6 +156,7 @@ data class FeedState(
     val loadMoreError: String? = null,
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
+    val pendingFilters: List<FilterGroup> = emptyList(),
 )
 
 data class CommentsState(
@@ -847,7 +850,13 @@ private fun qualityLinesOf(label: String): Int? {
  * An active label naming no lines (Douyin's 智能 pick) takes [playingLines], the decoded stream's (#930).
  */
 internal fun lowerResolutionQuality(qualities: List<QualityOption>, playingLines: Int? = null): QualityOption? {
-    val active = qualities.firstOrNull { it.active }?.let { qualityLinesOf(it.label) ?: playingLines } ?: return null
+    val current = qualities.firstOrNull { it.active } ?: return null
+    val active = qualityLinesOf(current.label) ?: playingLines ?: return null
+    if ("HDR" in current.label.uppercase()) {
+        qualities.firstOrNull {
+            !it.active && "HDR" !in it.label.uppercase() && qualityLinesOf(it.label) == active
+        }?.let { return it }
+    }
     return qualities
         .mapNotNull { q -> qualityLinesOf(q.label)?.takeIf { it < active }?.let { q to it } }
         .maxByOrNull { it.second }?.first
@@ -1083,6 +1092,7 @@ class AppViewModel internal constructor(
         onVodDecodeFailure = ::onVodDecodeFailure,
         onVodStreamError = ::onVodStreamError,
         onFirstFrame = ::onPlayerFirstFrame,
+        onPlayingStarted = ::onPlayerPlayingStarted,
         cinemaPrefs = { cinemaPrefs },
     )
     private var youtubeRecoveryAttempted = false
@@ -1105,9 +1115,26 @@ class AppViewModel internal constructor(
     // Preserve the intended target across Home, even before the first session or mid-switch.
     private class PendingPlay(
         val request: PlayRequest, val startAtSec: Int?, val playWhenReady: Boolean,
-        val beforeOpen: (() -> Unit)?,
+        val beforeOpen: (() -> Unit)?, val autoAdvance: Boolean = false,
     )
     private var pendingPlay: PendingPlay? = null
+
+    /** True while an automatic end-of-playback transition is loading or buffering the next item. */
+    var isAutoAdvancing by mutableStateOf(false)
+        private set
+
+    /** Session key opened by an automatic end-of-playback transition so player chrome stays hidden. */
+    var lastAutoAdvancedSessionKey by mutableStateOf<String?>(null)
+        private set
+
+    private fun clearAutoAdvance(clearSessionMarker: Boolean = true) {
+        isAutoAdvancing = false
+        if (clearSessionMarker) lastAutoAdvancedSessionKey = null
+    }
+
+    private fun onPlayerPlayingStarted() {
+        if (isAutoAdvancing) isAutoAdvancing = false
+    }
 
     private fun cancelResolve() {
         pendingPlay = null
@@ -1296,6 +1323,7 @@ class AppViewModel internal constructor(
         private set
 
     fun showPlayerChrome() {
+        isAutoAdvancing = false
         playerInputTick++
     }
 
@@ -1415,6 +1443,7 @@ class AppViewModel internal constructor(
             }
             Effect.ClosePlayer -> {
                 audioPlayerMinimized = false
+                clearAutoAdvance()
                 cancelResolve()
                 relatedWorksJob?.cancel()
                 val closing = playback.session
@@ -1762,14 +1791,20 @@ class AppViewModel internal constructor(
     private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>) {
         val c = client ?: return
         val key = feedKey(m, channel)
-        val pending = FeedState(Load.Loading, filter)
+        // Keep the filter controls mounted while replacing the grid beneath them.
+        val previous = feeds[key]
+        val filters = previous?.load?.valueOrNull?.filters ?: previous?.pendingFilters.orEmpty()
+        val pending = FeedState(Load.Loading, filter, pendingFilters = filters)
         if (feeds[key] == pending) return
         feeds[key] = pending
         touchFeedLru(key)
         viewModelScope.launch {
             val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
-                feeds[key] = FeedState(r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }), filter)
+                feeds[key] = r.fold(
+                    { FeedState(Load.Ready(it), filter) },
+                    { pending.copy(load = Load.Failed(errorOf(it))) },
+                )
             }
         }
     }
@@ -2298,11 +2333,12 @@ class AppViewModel internal constructor(
     }
 
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
-    fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null) {
+    fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null, autoAdvance: Boolean = false) {
         youtubeRecoveryAttempted = false
         audioPlayerMinimized = false
+        if (!autoAdvance) clearAutoAdvance()
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
-        resolve(if (live) request else request.withDecodableQuality(), startAtSec)
+        resolve(if (live) request else request.withDecodableQuality(), startAtSec, autoAdvance = autoAdvance)
     }
 
     private fun PlayRequest.withDecodableQuality(): PlayRequest =
@@ -2326,12 +2362,13 @@ class AppViewModel internal constructor(
 
     private fun resolve(
         request: PlayRequest, startAtSec: Int? = null, playWhenReady: Boolean = true,
-        beforeOpen: (() -> Unit)? = null,
+        autoAdvance: Boolean = false, beforeOpen: (() -> Unit)? = null,
     ) {
         val c = client ?: return
         cancelResolve()
+        if (!autoAdvance) clearAutoAdvance()
         if (sleepTimer.state.isExpired) return
-        val target = PendingPlay(request, startAtSec, playWhenReady, beforeOpen)
+        val target = PendingPlay(request, startAtSec, playWhenReady, beforeOpen, autoAdvance)
         pendingPlay = target
         if (playbackStopped) return
         resolveJob = viewModelScope.launch {
@@ -2356,6 +2393,7 @@ class AppViewModel internal constructor(
             } catch (e: Exception) {
                 ensureActive()
                 pendingPlay = null
+                clearAutoAdvance()
                 val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
                 playback.diagnostics.record("play_resolve $code")
                 showError(e)
@@ -2370,7 +2408,7 @@ class AppViewModel internal constructor(
             }
             pendingPlay = null
             if (remote is RemoteState.ShortFeed) beforeOpen?.invoke()
-            onSessionResolved(session, request, startAtSec, playWhenReady)
+            onSessionResolved(session, request, startAtSec, playWhenReady, autoAdvance = target.autoAdvance)
         }
     }
 
@@ -2441,8 +2479,20 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?, playWhenReady: Boolean = true) {
+    private fun onSessionResolved(
+        s: PlaySession,
+        request: PlayRequest,
+        startAtSec: Int?,
+        playWhenReady: Boolean = true,
+        autoAdvance: Boolean = false,
+    ) {
         if (!playbackStopped && !sleepTimer.state.isExpired && isPlayerRemoteState(remote)) {
+            if (autoAdvance) {
+                isAutoAdvancing = true
+                lastAutoAdvancedSessionKey = playbackSessionKey(s)
+            } else {
+                clearAutoAdvance()
+            }
             deferredPostFrameJob?.cancel()
             val effectiveReq = if (s.source == Mode.TVBOX && request.id.startsWith("search:") && s.id.isNotBlank()) {
                 val activeRouteId = s.routes.firstOrNull { it.active }?.id
@@ -2531,17 +2581,21 @@ class AppViewModel internal constructor(
         resolve(r.copy(id = id, routeId = routeId, episodeIndex = ep.index, episodeId = ep.id), startAtSec = 0)
     }
 
-    fun playEpisode(index: Int) {
+    fun playEpisode(index: Int, autoAdvance: Boolean = false) {
         if (playbackStopped || sleepTimer.state.isExpired) return
         val s = playback.session ?: return
         val r = playback.request ?: return
-        val ep = s.episodes.firstOrNull { it.index == index } ?: return
+        val ep = s.episodes.firstOrNull { it.index == index } ?: run {
+            if (autoAdvance) clearAutoAdvance()
+            return
+        }
+        if (autoAdvance) isAutoAdvancing = true else clearAutoAdvance()
         val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
         val start = if (s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
         if (cached != null) {
             cancelResolve()
-            onSessionResolved(cached, req, startAtSec = start)
+            onSessionResolved(cached, req, startAtSec = start, autoAdvance = autoAdvance)
             return
         }
         if (playback.canSeamlessEpisodeSwitch()) {
@@ -2549,7 +2603,7 @@ class AppViewModel internal constructor(
         } else {
             playback.prepareSwitch()
         }
-        resolve(req, start)
+        resolve(req, start, autoAdvance = autoAdvance)
     }
 
     private fun episodeStep(delta: Int) {
@@ -2589,7 +2643,7 @@ class AppViewModel internal constructor(
                 val target = pendingPlay
                 val reopen = playback.reopenRequestAfterSuspend()
                 when {
-                    target != null -> resolve(target.request, target.startAtSec, beforeOpen = target.beforeOpen)
+                    target != null -> resolve(target.request, target.startAtSec, beforeOpen = target.beforeOpen, autoAdvance = target.autoAdvance)
                     reopen != null -> resolve(reopen.first, reopen.second)
                     else -> playback.resumeFromSleep()
                 }
@@ -2610,6 +2664,7 @@ class AppViewModel internal constructor(
 
     private fun onSleepTimerExpired() {
         // A first play interrupted before open has no session to resume on Continue.
+        clearAutoAdvance()
         resolveJob?.cancel()
         playback.pauseForSleep()
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.SLEEP_TIMER) {
@@ -2619,22 +2674,36 @@ class AppViewModel internal constructor(
 
     internal fun onPlaybackEnded() {
         if (sleepTimer.state.isExpired) {
+            clearAutoAdvance()
             playback.pauseForSleep()
             return
         }
-        if (sleepTimer.onMediaEnded()) return
+        if (sleepTimer.onMediaEnded()) {
+            clearAutoAdvance()
+            return
+        }
         val s = playback.session ?: return
         val inShortFeed = remote is RemoteState.ShortFeed
         when (val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)) {
-            EndOfPlaybackAction.None -> Unit
-            is EndOfPlaybackAction.Episode -> playEpisode(action.index)
-            is EndOfPlaybackAction.NextCard -> advanceToNextCard(s, action.card, inShortFeed, action.seasonTransition)
-            EndOfPlaybackAction.ShortQueueNext -> stepQueue(+1)
-            EndOfPlaybackAction.ShowLastEpisodeToast -> showToast("已经是最后一集")
+            EndOfPlaybackAction.None -> clearAutoAdvance()
+            is EndOfPlaybackAction.Episode -> playEpisode(action.index, autoAdvance = true)
+            is EndOfPlaybackAction.NextCard -> advanceToNextCard(s, action.card, inShortFeed, action.seasonTransition, autoAdvance = true)
+            EndOfPlaybackAction.ShortQueueNext -> stepQueue(+1, autoAdvance = true)
+            EndOfPlaybackAction.ShowLastEpisodeToast -> {
+                clearAutoAdvance()
+                showToast("已经是最后一集")
+            }
         }
     }
 
-    private fun advanceToNextCard(previous: PlaySession, next: MediaCard, inShortFeed: Boolean, seasonTransition: Boolean) {
+    private fun advanceToNextCard(
+        previous: PlaySession,
+        next: MediaCard,
+        inShortFeed: Boolean,
+        seasonTransition: Boolean,
+        autoAdvance: Boolean = false,
+    ) {
+        if (autoAdvance) isAutoAdvancing = true else clearAutoAdvance()
         syncDetailForSeriesSwitch(previous, next)
         if (seasonTransition && next.source == Mode.HONGGUO) {
             val label = next.badge.ifBlank { next.title }.ifBlank { "下一季" }
@@ -2653,12 +2722,12 @@ class AppViewModel internal constructor(
                 resetComments()
             }
             playback.prepareSwitch(next)
-            resolve(queuedRequestFor(next), startAtSec = 0)
+            resolve(queuedRequestFor(next), startAtSec = 0, autoAdvance = autoAdvance)
             return
         }
         playOrigin = next
         playback.prepareSwitch(next)
-        play(queuedRequestFor(next), live = next.isLive, startAtSec = 0)
+        play(queuedRequestFor(next), live = next.isLive, startAtSec = 0, autoAdvance = autoAdvance)
     }
 
     private fun syncDetailForSeriesSwitch(previous: PlaySession?, next: MediaCard) {
@@ -2673,11 +2742,11 @@ class AppViewModel internal constructor(
 
     // --- vertical feed ---
 
-    private fun playQueuedCard() {
+    private fun playQueuedCard(autoAdvance: Boolean = false) {
         val q = playbackQueue ?: return
         playOrigin = q.current
         playback.prepareSwitch(q.current)
-        resolve(queuedRequestFor(q.current))
+        resolve(queuedRequestFor(q.current), autoAdvance = autoAdvance)
     }
 
     /** A quality picked while playing a queue carries to the next card from the same source. */
@@ -2704,12 +2773,18 @@ class AppViewModel internal constructor(
         if (session.episodes.size > 1) episodeStep(delta) else stepQueue(delta)
     }
 
-    private fun stepQueue(delta: Int) {
-        val now = playbackQueue ?: return
+    private fun stepQueue(delta: Int, autoAdvance: Boolean = false) {
+        val now = playbackQueue ?: run {
+            if (autoAdvance) clearAutoAdvance()
+            return
+        }
         val q = now.step(delta)
         if (q != null) {
+            if (autoAdvance) isAutoAdvancing = true else clearAutoAdvance()
             playbackQueue = q
-            playQueuedCard()
+            playQueuedCard(autoAdvance = autoAdvance)
+        } else if (autoAdvance) {
+            clearAutoAdvance()
         }
         // Near the end, and at it too: a page that brought nothing playable (图文 are left out) or had not come
         // yet left ↓ only saying 没有更多了, with the list stuck at a card or two (#267).
@@ -4699,7 +4774,7 @@ class AppViewModel internal constructor(
         if (sleepTimer.state.isExpired) return
         val target = pendingPlay
         if (target != null) {
-            if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.beforeOpen)
+            if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
             return
         }
         val reopen = playback.reopenRequestAfterSuspend()

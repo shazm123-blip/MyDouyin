@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -379,7 +380,7 @@ func TestAppleDirectRenditions(t *testing.T) {
 		av1, audio  bool
 		itag, count int
 	}{{0, false, true, 315, 3}, {2160, true, true, 701, 3}, {1440, true, true, 308, 3}, {1080, false, true, 299, 3}, {0, false, false, 299, 1}, {1600, false, true, 308, 3}} {
-		video, options := appleDirectVideo(formats, tc.want, tc.av1, tc.audio)
+		video, options := directVideo(formats, tc.want, 0, tc.av1, tc.audio, nil)
 		if video == nil || video.Itag != tc.itag || len(options) != tc.count {
 			t.Fatalf("%+v: %v %v", tc, video, options)
 		}
@@ -395,5 +396,169 @@ func TestAppleDirectRenditions(t *testing.T) {
 		if active != 1 {
 			t.Fatal(options)
 		}
+	}
+}
+
+func TestAndroidDirectRenditions(t *testing.T) {
+	formats := []yt.Format{
+		{Itag: 315, Width: 3840, Height: 2160, FPS: 60, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", URL: "4k"},
+		{Itag: 308, Width: 2560, Height: 1440, FPS: 60, IsVideo: true, Codecs: "vp09.00.51.08", MimeType: "video/webm", URL: "2k"},
+		{Itag: 337, Width: 3840, Height: 2160, FPS: 30, IsVideo: true, Codecs: "vp09.02", IsHDR: true, MimeType: "video/webm", URL: "hdr"},
+		{Itag: 701, Width: 3840, Height: 2160, FPS: 30, IsVideo: true, Codecs: "av01.0.12M.08", MimeType: "video/mp4", URL: "av1"},
+		{Itag: 299, Width: 1920, Height: 1080, FPS: 30, IsVideo: true, Codecs: "avc1.64", MimeType: "video/mp4", URL: "hd"},
+	}
+	vp9 := VideoDecodeLimit{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60}
+	for _, tc := range []struct {
+		limits      []VideoDecodeLimit
+		want        int
+		audio       bool
+		itag, count int
+	}{
+		{[]VideoDecodeLimit{vp9}, 0, true, 315, 3},
+		{[]VideoDecodeLimit{vp9}, 1440, true, 308, 3},
+		{[]VideoDecodeLimit{vp9}, 1080, true, 299, 3},
+		{[]VideoDecodeLimit{vp9}, 2160, false, 299, 1},
+		{[]VideoDecodeLimit{{Codec: "vp9", Width: 3840, Height: 2160, FPS: 30}, {Codec: "vp9", Width: 2560, Height: 1440, FPS: 60}}, 2160, true, 308, 2},
+		{[]VideoDecodeLimit{{Codec: "vp9", Width: 1920, Height: 1080, FPS: 60}}, 0, true, 299, 1},
+		{[]VideoDecodeLimit{{Codec: "av1", Width: 3840, Height: 2160, FPS: 30}}, 0, true, 701, 2},
+	} {
+		v, options := directVideo(formats, tc.want, 0, false, tc.audio, tc.limits)
+		if v == nil || v.Itag != tc.itag || len(options) != tc.count {
+			t.Fatalf("%+v: %v %v", tc, v, options)
+		}
+		for _, q := range options {
+			if q.Active != (q.ID == fmt.Sprint(v.Res())) {
+				t.Fatal(options)
+			}
+		}
+	}
+}
+
+func TestAndroidDirectHDRRenditionsAndFallback(t *testing.T) {
+	formats := []yt.Format{
+		{Itag: 315, Width: 3840, Height: 2160, FPS: 60, IsVideo: true, Codecs: "vp09.00.51.08", MimeType: "video/webm", URL: "4k-sdr"},
+		{Itag: 337, Width: 3840, Height: 2160, FPS: 60, IsVideo: true, Codecs: "vp09.02.51.10", IsHDR: true, MimeType: "video/webm", URL: "4k-vp9-hdr"},
+		{Itag: 701, Width: 3840, Height: 2160, FPS: 60, IsVideo: true, Codecs: "av01.0.13M.10.0.110.09.16.09.0", IsHDR: true, MimeType: "video/mp4", URL: "4k-av1-hdr"},
+		{Itag: 308, Width: 2560, Height: 1440, FPS: 60, IsVideo: true, Codecs: "vp09.00.51.08", MimeType: "video/webm", URL: "2k-sdr"},
+		{Itag: 299, Width: 1920, Height: 1080, FPS: 60, IsVideo: true, Codecs: "avc1.64002a", MimeType: "video/mp4", URL: "1080-sdr"},
+	}
+
+	// HDR-capable VP9 TV prefers 4K HDR on auto, exposes both 4K HDR and 4K SDR, and lets user pick SDR.
+	vp9HDR := []VideoDecodeLimit{{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60, HDR: true}}
+	v, opts := directVideo(formats, 0, 0, false, true, vp9HDR)
+	if v == nil || v.Itag != 337 {
+		t.Fatalf("auto on VP9 HDR TV = %+v, want itag 337", v)
+	}
+	if len(opts) != 4 || opts[0].ID != "2160hdr" || !opts[0].Active || !strings.Contains(opts[0].Label, "HDR") || opts[1].ID != "2160" || strings.Contains(opts[1].Label, "HDR") {
+		t.Fatalf("unexpected quality list: %+v", opts)
+	}
+	wantH, hdrPref := ytWantQuality("2160", 0)
+	vSDR, optsSDR := directVideo(formats, wantH, hdrPref, false, true, vp9HDR)
+	if vSDR == nil || vSDR.Itag != 315 || optsSDR[0].Active || !optsSDR[1].Active {
+		t.Fatalf("explicit 2160 SDR pick = %+v opts=%+v", vSDR, optsSDR)
+	}
+	wantH, hdrPref = ytWantQuality("2160hdr", 0)
+	vHDR, _ := directVideo(formats, wantH, hdrPref, false, true, vp9HDR)
+	if vHDR == nil || vHDR.Itag != 337 {
+		t.Fatalf("explicit 2160hdr pick = %+v, want itag 337", vHDR)
+	}
+
+	// TV with AV1 10-bit HDR prefers AV1 MP4 (rank 4) over VP9 WebM (rank 3).
+	av1AndVP9HDR := []VideoDecodeLimit{
+		{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60, HDR: true},
+		{Codec: "av1", Width: 3840, Height: 2160, FPS: 60, HDR: true},
+	}
+	vAV1, _ := directVideo(formats, 0, 0, false, true, av1AndVP9HDR)
+	if vAV1 == nil || vAV1.Itag != 701 {
+		t.Fatalf("AV1+VP9 HDR TV auto = %+v, want AV1 itag 701", vAV1)
+	}
+
+	// Non-HDR TV stays strictly SDR (ignores both vp09.02 and av01 10-bit HDR).
+	sdrOnly := []VideoDecodeLimit{
+		{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60, HDR: false},
+		{Codec: "av1", Width: 3840, Height: 2160, FPS: 60, HDR: false},
+	}
+	vNoHDR, optsNoHDR := directVideo(formats, 0, 0, false, true, sdrOnly)
+	if vNoHDR == nil || vNoHDR.Itag != 315 || len(optsNoHDR) != 3 {
+		t.Fatalf("SDR-only TV = %+v opts=%+v", vNoHDR, optsNoHDR)
+	}
+	for _, q := range optsNoHDR {
+		if strings.Contains(q.Label, "HDR") || strings.HasSuffix(q.ID, "hdr") {
+			t.Fatalf("SDR-only TV exposed HDR option: %+v", optsNoHDR)
+		}
+	}
+}
+
+func TestAndroidYouTubeWebMWithSeparateAudio(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/video" {
+			w.Header().Set("Content-Type", "video/webm")
+		} else {
+			w.Header().Set("Content-Type", "audio/mp4")
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(strings.Repeat("x", 65536)))
+	}))
+	defer server.Close()
+	e := &env{settings: &settingsStore{}, androidVideoLimits: []VideoDecodeLimit{{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60}}}
+	m := &ytMode{e: e, svc: &fakeYT{}}
+	ws := &yt.WatchSession{Formats: []yt.Format{
+		{Itag: 315, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", Width: 3840, Height: 2160, FPS: 60, URL: server.URL + "/video"},
+		{Itag: 140, IsAudio: true, Codecs: "mp4a.40.2", MimeType: "audio/mp4", URL: server.URL + "/audio"},
+	}}
+	scope := newScope(e)
+	defer scope.release()
+	session, err := m.playDirectSession(context.Background(), scope, PlayRequest{Quality: "2160"}, "test", ws, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.StreamType != "webm-vp9" || session.StreamURL == "" || session.AudioURL == "" || session.StreamURL == session.AudioURL || len(session.Qualities) != 1 || !session.Qualities[0].Active || session.Qualities[0].ID != "2160" {
+		t.Fatalf("%+v", session)
+	}
+}
+
+func TestAndroidYouTubeHDRAndDolby51AudioSession(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/video") {
+			w.Header().Set("Content-Type", "video/webm")
+		} else {
+			w.Header().Set("Content-Type", "audio/mp4")
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(strings.Repeat("x", 65536)))
+	}))
+	defer server.Close()
+	e := &env{
+		settings:           &settingsStore{},
+		androidVideoLimits: []VideoDecodeLimit{{Codec: "vp9", Width: 3840, Height: 2160, FPS: 60, HDR: true}},
+		androidAudioCodecs: []string{"ec-3", "ac-3"},
+	}
+	m := &ytMode{e: e, svc: &fakeYT{}}
+	ws := &yt.WatchSession{Formats: []yt.Format{
+		{Itag: 337, IsVideo: true, Codecs: "vp09.02.51.10", IsHDR: true, MimeType: "video/webm", Width: 3840, Height: 2160, FPS: 60, URL: server.URL + "/video-hdr"},
+		{Itag: 315, IsVideo: true, Codecs: "vp09.00.51.08", MimeType: "video/webm", Width: 3840, Height: 2160, FPS: 60, URL: server.URL + "/video-sdr"},
+		{Itag: 328, IsAudio: true, Codecs: "ec-3", MimeType: "audio/mp4", AudioChannels: 6, Bitrate: 384000, URL: server.URL + "/audio-ec3"},
+		{Itag: 380, IsAudio: true, Codecs: "ac-3", MimeType: "audio/mp4", AudioChannels: 6, Bitrate: 384000, URL: server.URL + "/audio-ac3"},
+		{Itag: 140, IsAudio: true, Codecs: "mp4a.40.2", MimeType: "audio/mp4", AudioChannels: 2, Bitrate: 128000, URL: server.URL + "/audio-aac"},
+	}}
+	scope := newScope(e)
+	defer scope.release()
+
+	session, err := m.playDirectSession(context.Background(), scope, PlayRequest{}, "test", ws, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.VideoCodec != "vp09.02.51.10" || len(session.Qualities) != 2 || session.Qualities[0].ID != "2160hdr" || !session.Qualities[0].Active {
+		t.Fatalf("expected 4K HDR active, got codec=%q qualities=%+v", session.VideoCodec, session.Qualities)
+	}
+	if len(session.AudioQualities) != 3 || session.AudioQualities[0].ID != "ec-3" || !session.AudioQualities[0].Active || session.AudioQualities[0].Label != "杜比 5.1 (DD+)" {
+		t.Fatalf("expected Dolby 5.1 DD+ active, got audioQualities=%+v", session.AudioQualities)
+	}
+
+	// User switches audio quality to AAC stereo explicitly.
+	sessionAAC, err := m.playDirectSession(context.Background(), scope, PlayRequest{AudioQuality: "aac"}, "test", ws, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessionAAC.AudioQualities) != 3 || sessionAAC.AudioQualities[0].Active || !sessionAAC.AudioQualities[2].Active || sessionAAC.AudioQualities[2].ID != "aac" {
+		t.Fatalf("expected AAC stereo active, got audioQualities=%+v", sessionAAC.AudioQualities)
 	}
 }

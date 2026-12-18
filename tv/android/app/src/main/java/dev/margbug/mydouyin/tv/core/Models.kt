@@ -858,6 +858,7 @@ data class TvSettings(
     /** The height YouTube videos start at, or the highest below it; 0 is 自动. */
     val youtubeQuality: Int = 0,
     val biliAudioQuality: String = "",
+    @SerialName("biliSubtitles") val biliSubtitlesEnabled: Boolean = false,
     /** Platforms hidden by the user; always leaves at least one platform visible. */
     val hiddenModes: List<Mode> = emptyList(),
     /** When true, future platforms not yet in [knownModes] default to hidden. */
@@ -1000,6 +1001,15 @@ enum class ErrorAction {
     @SerialName("retry") RETRY,
 }
 
+@Serializable
+data class VideoDecodeLimit(
+    val codec: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val hdr: Boolean = false,
+)
+
 /** `startCore` input (contract §3). */
 @Serializable
 data class CoreStartConfig(
@@ -1013,6 +1023,8 @@ data class CoreStartConfig(
     val enabledModes: List<Mode> = Mode.TV_PROFILE_MODES,
     val disablePlugins: Boolean = true,
     val disableWebView: Boolean = true,
+    val androidVideoLimits: List<VideoDecodeLimit> = emptyList(),
+    val androidAudioCodecs: List<String> = emptyList(),
 )
 
 /** `startCore` output (contract §3). */

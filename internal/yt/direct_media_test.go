@@ -125,3 +125,79 @@ func TestRangeRenewalPreservesWorkingAudio(t *testing.T) {
 		t.Fatal("audio should use the same metadata response")
 	}
 }
+
+func TestRedirectedURLRetainsRenewalAndSuccessResetsBackoff(t *testing.T) {
+	orig := Format{URL: "https://rr1.googlevideo.com/v1", Itag: 315, LastModified: 9, Codecs: "vp09.00"}
+	redir := "https://rr4.googlevideo.com/v1-edge"
+	renewed1 := "https://rr2.googlevideo.com/v2"
+	renewed2 := "https://rr3.googlevideo.com/v3"
+
+	w := &renewalWatcher{replacement: orig, headers: map[string]string{"User-Agent": "fresh-ua"}}
+	w.replacement.URL = renewed1
+
+	var step atomic.Int32
+	base := &http.Client{Transport: renewalTransport(func(req *http.Request) (*http.Response, error) {
+		u := req.URL.String()
+		switch step.Load() {
+		case 0:
+			// First request to original URL returns 302 redirect to edge node.
+			if u == orig.URL {
+				h := make(http.Header)
+				h.Set("Location", redir)
+				return &http.Response{StatusCode: http.StatusFound, Body: http.NoBody, Header: h}, nil
+			}
+			// Followed redirect succeeds initially.
+			return &http.Response{StatusCode: http.StatusPartialContent, Body: http.NoBody, Header: make(http.Header)}, nil
+		case 1:
+			// Seek request sent directly to redirected edge URL gets 403 -> must renew to renewed1.
+			if u == renewed1 {
+				return &http.Response{StatusCode: http.StatusPartialContent, Body: http.NoBody, Header: make(http.Header)}, nil
+			}
+			return &http.Response{StatusCode: http.StatusForbidden, Body: http.NoBody, Header: make(http.Header)}, nil
+		default:
+			// Later seek gets 403 on renewed1 -> because renewed1 succeeded earlier, must NOT hit 60s lockout.
+			if u == renewed2 {
+				return &http.Response{StatusCode: http.StatusPartialContent, Body: http.NoBody, Header: make(http.Header)}, nil
+			}
+			return &http.Response{StatusCode: http.StatusForbidden, Body: http.NoBody, Header: make(http.Header)}, nil
+		}
+	})}
+	client := DirectMediaClient(base, w, "id", &orig, nil)
+	tr := client.Transport.(*directTransport)
+
+	req1, _ := http.NewRequest("GET", orig.URL, nil)
+	req1.Header.Set("Range", "bytes=0-100")
+	resp1, err := client.Do(req1)
+	if err != nil || resp1.StatusCode != http.StatusPartialContent {
+		t.Fatalf("initial redirect fetch = %v %v", resp1, err)
+	}
+	resp1.Body.Close()
+
+	// Step 1: seek hits the redirected edge URL directly and gets 403 -> renews to renewed1.
+	step.Store(1)
+	req2, _ := http.NewRequest("GET", redir, nil)
+	req2.Header.Set("Range", "bytes=500000-501000")
+	resp2, err := client.Do(req2)
+	if err != nil || resp2.StatusCode != http.StatusPartialContent {
+		t.Fatalf("redirected URL 403 renewal failed: %v %v", resp2, err)
+	}
+	resp2.Body.Close()
+	if time.Until(tr.nextRefresh) > 10*time.Second {
+		t.Fatalf("successful renewal should use short coalesce window, got %v", time.Until(tr.nextRefresh))
+	}
+
+	// Step 2: after short coalesce window elapses, another seek 403 renews again without 60s lockout.
+	tr.nextRefresh = time.Time{}
+	w.replacement.URL = renewed2
+	step.Store(2)
+	req3, _ := http.NewRequest("GET", renewed1, nil)
+	req3.Header.Set("Range", "bytes=900000-901000")
+	resp3, err := client.Do(req3)
+	if err != nil || resp3.StatusCode != http.StatusPartialContent {
+		t.Fatalf("second seek renewal after success failed: %v %v", resp3, err)
+	}
+	resp3.Body.Close()
+	if w.calls.Load() != 2 {
+		t.Fatalf("expected 2 renewals, got %d", w.calls.Load())
+	}
+}

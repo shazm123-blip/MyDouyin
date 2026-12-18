@@ -413,13 +413,15 @@ func (r *proxyRoute) fetchRoot(ctx context.Context, method string, extra http.He
 	cur := r.currentSource()
 	resp, err := send(cur, false)
 	badStatus := err == nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone || isRetryableUpstreamStatus(resp.StatusCode))
+	// Keep originSource when a custom client with rangeChunking (such as YouTube's
+	// DirectMediaClient) manages signed URL renewal and per-client User-Agent headers.
 	if (err != nil || badStatus) && r.originSource != "" && r.originSource != cur && ctx.Err() == nil {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
 		resp2, err2 := send(r.originSource, true)
 		if err2 == nil {
-			if resp2.StatusCode >= 200 && resp2.StatusCode < 300 && resp2.Request != nil && resp2.Request.URL != nil {
+			if r.rangeChunk <= 0 && resp2.StatusCode >= 200 && resp2.StatusCode < 300 && resp2.Request != nil && resp2.Request.URL != nil {
 				r.setSource(resp2.Request.URL.String())
 			}
 			return resp2, nil
@@ -2295,9 +2297,12 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					route.headETag = resp.Header.Get("ETag")
 					route.headMod = resp.Header.Get("Last-Modified")
 					route.headRanges = true
-					// Follow any redirect target so subsequent tail reads hit the final CDN node directly.
-					if finalURL := resp.Request.URL.String(); finalURL != "" {
-						route.setSource(finalURL)
+					// Follow any redirect target so subsequent tail reads hit the final CDN node directly,
+					// except for rangeChunked streams where a custom client manages signed URL renewal.
+					if route.rangeChunk <= 0 {
+						if finalURL := resp.Request.URL.String(); finalURL != "" {
+							route.setSource(finalURL)
+						}
 					}
 					if !opts.preloadHead && int64(len(head)) < total && wholeResponse(resp) && detach() {
 						route.headRest, route.headRestAt = resp.Body, int64(len(head))
@@ -3413,81 +3418,132 @@ func (p *streamProxy) serveVODCached(
 		// A bounded preload has no open response. Re-establish sequential
 		// reading when playback crosses its prefix, never for random seeks.
 		resume := route.slowMP4 && pos == headLen && holeEnd == end && end < route.headTotal-1
-		span := fmt.Sprintf("bytes=%d-%d", pos, holeEnd)
-		if resume {
-			span = fmt.Sprintf("bytes=%d-", pos)
+		maxAttempts := 1
+		if route.rangeChunk > 0 {
+			maxAttempts = 3
 		}
-		reqCtx, cancel := context.WithCancel(route.ctx)
-		stop := context.AfterFunc(r.Context(), cancel)
-		resp, err := route.fetchRoot(reqCtx, http.MethodGet, http.Header{
-			"Range": {span},
-		})
-		if err != nil {
-			stop()
-			cancel()
-			if !headersSent {
-				http.Error(w, err.Error(), http.StatusBadGateway)
+		var chunkDone bool
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			if r.Context().Err() != nil || route.ctx.Err() != nil {
+				return true
 			}
-			return true
-		}
-		*tailFirst = time.Since(t0)
-		if route.rangeProbed || resume || route.rangeChunk > 0 {
-			start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
-			VideoDiagf("proxy relay HTTP %d requested=%d-%d returned=%d-%d total=%d", resp.StatusCode, pos, holeEnd, start, end, total)
-			if resp.StatusCode != http.StatusPartialContent || !ok || start != pos || total != route.headTotal || end >= total || resp.Header.Get("Content-Encoding") != "" {
-				resp.Body.Close()
+			span := fmt.Sprintf("bytes=%d-%d", pos, holeEnd)
+			if resume {
+				span = fmt.Sprintf("bytes=%d-", pos)
+			}
+			reqCtx, cancel := context.WithCancel(route.ctx)
+			stop := context.AfterFunc(r.Context(), cancel)
+			resp, err := route.fetchRoot(reqCtx, http.MethodGet, http.Header{
+				"Range": {span},
+			})
+			if err != nil {
 				stop()
 				cancel()
+				if attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
+					select {
+					case <-r.Context().Done():
+						return true
+					case <-route.ctx.Done():
+						return true
+					case <-time.After(time.Duration(250*(attempt+1)) * time.Millisecond):
+					}
+					continue
+				}
 				if !headersSent {
-					http.Error(w, "inconsistent upstream range", http.StatusBadGateway)
+					http.Error(w, err.Error(), http.StatusBadGateway)
 				}
 				return true
 			}
-			resume = resume && end == total-1
-			holeEnd = min(holeEnd, end)
-		}
-		switch resp.StatusCode {
-		case http.StatusPartialContent:
-			ensureHeaders()
-			ok, _ := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
-			if stop() && ok && resume {
-				route.keepHead(&continuedBody{resp.Body, cancel}, pos)
-				return true
-			}
-			_ = resp.Body.Close()
-			cancel()
-			if !ok {
-				return true
-			}
-		case http.StatusOK:
-			if pos > 0 {
-				if _, err := io.CopyN(io.Discard, resp.Body, pos); err != nil {
-					_ = resp.Body.Close()
+			*tailFirst = time.Since(t0)
+			curHoleEnd := holeEnd
+			if route.rangeProbed || resume || route.rangeChunk > 0 {
+				rStart, rEnd, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+				VideoDiagf("proxy relay HTTP %d requested=%d-%d returned=%d-%d total=%d", resp.StatusCode, pos, curHoleEnd, rStart, rEnd, total)
+				if resp.StatusCode != http.StatusPartialContent || !ok || rStart != pos || total != route.headTotal || rEnd >= total || resp.Header.Get("Content-Encoding") != "" {
+					code := resp.StatusCode
+					resp.Body.Close()
 					stop()
 					cancel()
+					retryable := code == http.StatusForbidden || code == http.StatusTooManyRequests || code >= 500
+					if retryable && attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
+						select {
+						case <-r.Context().Done():
+							return true
+						case <-route.ctx.Done():
+							return true
+						case <-time.After(time.Duration(250*(attempt+1)) * time.Millisecond):
+						}
+						continue
+					}
 					if !headersSent {
-						http.Error(w, err.Error(), http.StatusBadGateway)
+						http.Error(w, "inconsistent upstream range", http.StatusBadGateway)
 					}
 					return true
 				}
+				resume = resume && rEnd == total-1
+				curHoleEnd = min(curHoleEnd, rEnd)
 			}
-			ensureHeaders()
-			ok, _ := streamAndCache(resp.Body, &pos, holeEnd, fromFallback)
-			_ = resp.Body.Close()
-			stop()
-			cancel()
-			if !ok {
+			switch resp.StatusCode {
+			case http.StatusPartialContent:
+				ensureHeaders()
+				ok, writeErr := streamAndCache(resp.Body, &pos, curHoleEnd, fromFallback)
+				if stop() && ok && resume {
+					route.keepHead(&continuedBody{resp.Body, cancel}, pos)
+					return true
+				}
+				_ = resp.Body.Close()
+				cancel()
+				if writeErr {
+					return true
+				}
+				if !ok {
+					if attempt+1 < maxAttempts && pos <= curHoleEnd && r.Context().Err() == nil && route.ctx.Err() == nil {
+						select {
+						case <-r.Context().Done():
+							return true
+						case <-route.ctx.Done():
+							return true
+						case <-time.After(time.Duration(250*(attempt+1)) * time.Millisecond):
+						}
+						continue
+					}
+					return true
+				}
+				chunkDone = true
+			case http.StatusOK:
+				if pos > 0 {
+					if _, err := io.CopyN(io.Discard, resp.Body, pos); err != nil {
+						_ = resp.Body.Close()
+						stop()
+						cancel()
+						if !headersSent {
+							http.Error(w, err.Error(), http.StatusBadGateway)
+						}
+						return true
+					}
+				}
+				ensureHeaders()
+				ok, _ := streamAndCache(resp.Body, &pos, curHoleEnd, fromFallback)
+				_ = resp.Body.Close()
+				stop()
+				cancel()
+				if !ok {
+					return true
+				}
+				chunkDone = true
+			default:
+				code := resp.StatusCode
+				_ = resp.Body.Close()
+				stop()
+				cancel()
+				if !headersSent {
+					http.Error(w, fmt.Sprintf("upstream HTTP %d", code), http.StatusBadGateway)
+				}
 				return true
 			}
-		default:
-			code := resp.StatusCode
-			_ = resp.Body.Close()
-			stop()
-			cancel()
-			if !headersSent {
-				http.Error(w, fmt.Sprintf("upstream HTTP %d", code), http.StatusBadGateway)
+			if chunkDone {
+				break
 			}
-			return true
 		}
 	}
 	return true

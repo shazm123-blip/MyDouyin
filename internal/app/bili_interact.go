@@ -78,6 +78,9 @@ func (a *app) biliLoadPlayerInfo(bp *biliPlayer, cid int64) {
 				bp.activeSubIdx = -1
 				bp.subCues = nil
 			}
+			if a.biliSubtitles && bp.activeSubIdx < 0 && len(bp.subtitles) > 0 && !a.aiSub.on {
+				a.biliSelectSubtitleQuiet(bp, 0, false)
+			}
 		})
 	}()
 }
@@ -144,6 +147,10 @@ func (a *app) biliPollOnline(bp *biliPlayer) {
 }
 
 func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
+	a.biliSelectSubtitleQuiet(bp, idx, true)
+}
+
+func (a *app) biliSelectSubtitleQuiet(bp *biliPlayer, idx int, notify bool) {
 	b := a.bili
 	if b == nil || b.svc == nil || bp == nil {
 		return
@@ -153,7 +160,9 @@ func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
 		bp.subCues = nil
 		bp.subLoading = false
 		bp.subGen++
-		a.biliNotify(bp, "字幕已关闭")
+		if notify {
+			a.biliNotify(bp, "字幕已关闭")
+		}
 		return
 	}
 	track := bp.subtitles[idx]
@@ -162,7 +171,9 @@ func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
 	bp.subLoading = true
 	bp.subGen++
 	gen, svc := bp.subGen, b.svc
-	a.biliNotify(bp, "字幕："+track.Label)
+	if notify {
+		a.biliNotify(bp, "字幕："+track.Label)
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)

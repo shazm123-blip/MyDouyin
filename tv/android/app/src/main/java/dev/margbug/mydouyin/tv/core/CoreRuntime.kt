@@ -1,8 +1,17 @@
 package dev.margbug.mydouyin.tv.core
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.os.Build
 import android.provider.Settings
+import android.view.Display
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.margbug.mydouyin.tv.BuildConfig
 import java.io.File
 import java.util.UUID
@@ -47,6 +56,8 @@ object CoreRuntime {
                 deviceName = deviceName(context),
                 appVersion = BuildConfig.VERSION_NAME,
                 systemProxy = systemProxy,
+                androidVideoLimits = videoDecodeLimits(context),
+                androidAudioCodecs = supportedDolbyAudioCodecs(context),
             )
             val raw = runCatching {
                 CoreBridge.startCore(
@@ -128,5 +139,118 @@ object CoreRuntime {
             null
         }
         return name?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+    }
+}
+
+// Probe independently per size. A TV that handles 4K30 may still handle 1440p60.
+// Keep the AVC path available if a vendor codec throws during enumeration.
+internal fun videoDecodeLimits(context: Context? = null): List<VideoDecodeLimit> {
+    val decoders = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }
+        .getOrNull() ?: return emptyList()
+    val displayHdr = context != null && displaySupportsHdr(context)
+    val limits = mutableSetOf<VideoDecodeLimit>()
+    for (decoder in decoders) {
+        runCatching {
+            if (decoder.isEncoder) return@runCatching
+            val hardware = if (Build.VERSION.SDK_INT >= 29) decoder.isHardwareAccelerated else {
+                val name = decoder.name.lowercase()
+                name.startsWith("omx.") && !name.startsWith("omx.google.") && !name.startsWith("omx.ffmpeg.")
+            }
+            if (!hardware) return@runCatching
+            for (mime in decoder.supportedTypes) {
+                val codec = when (mime.lowercase()) {
+                    "video/x-vnd.on2.vp9" -> "vp9"
+                    "video/av01" -> "av1"
+                    else -> continue
+                }
+                val caps = decoder.getCapabilitiesForType(mime)
+                val video = caps.videoCapabilities ?: continue
+                val profiles = caps.profileLevels?.map { it.profile }?.toIntArray() ?: IntArray(0)
+                val hdr = decoderSupportsHdr(codec, profiles, displayHdr)
+                limits += supportedVideoSizes(codec, video::areSizeAndRateSupported, hdr = hdr)
+            }
+        }
+    }
+    return limits.toList()
+}
+
+@Suppress("DEPRECATION")
+internal fun displaySupportsHdr(context: Context): Boolean = runCatching {
+    val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return false
+    val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return false
+    val types = display.hdrCapabilities?.supportedHdrTypes ?: return false
+    types.any {
+        it == Display.HdrCapabilities.HDR_TYPE_HDR10 ||
+            it == Display.HdrCapabilities.HDR_TYPE_HLG ||
+            it == Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS ||
+            it == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION
+    }
+}.getOrDefault(false)
+
+internal fun decoderSupportsHdr(
+    codec: String,
+    profiles: IntArray,
+    displaySupportsHdr: Boolean,
+): Boolean {
+    if (!displaySupportsHdr) return false
+    return when (codec) {
+        "vp9" -> profiles.any {
+            it == MediaCodecInfo.CodecProfileLevel.VP9Profile2 ||
+                it == MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR ||
+                it == MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR10Plus
+        }
+        "av1" -> profiles.any {
+            it == AV1_PROFILE_MAIN_10 ||
+                it == AV1_PROFILE_MAIN_10_HDR10 ||
+                it == AV1_PROFILE_MAIN_10_HDR10_PLUS
+        }
+        else -> false
+    }
+}
+
+private const val AV1_PROFILE_MAIN_10 = 0x2
+private const val AV1_PROFILE_MAIN_10_HDR10 = 0x1000
+private const val AV1_PROFILE_MAIN_10_HDR10_PLUS = 0x2000
+
+internal fun supportedVideoSizes(
+    codec: String,
+    supports: (Int, Int, Double) -> Boolean,
+    hdr: Boolean = false,
+): List<VideoDecodeLimit> = listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720).mapNotNull { (width, height) ->
+    val fps = listOf(60, 50, 30, 25, 24).firstOrNull {
+        runCatching { supports(width, height, it.toDouble()) }.getOrDefault(false)
+    } ?: return@mapNotNull null
+    VideoDecodeLimit(codec, width, height, fps, hdr = hdr)
+}
+
+/** Probes HDMI eARC bitstream capabilities and built-in Dolby decoders for YouTube 5.1 audio selection. */
+@OptIn(UnstableApi::class)
+internal fun supportedDolbyAudioCodecs(context: Context): List<String> {
+    var hasEac3 = false
+    var hasAc3 = false
+    runCatching {
+        val caps = AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null)
+        if (caps.supportsEncoding(C.ENCODING_E_AC3) || caps.supportsEncoding(C.ENCODING_E_AC3_JOC)) {
+            hasEac3 = true
+        }
+        if (caps.supportsEncoding(C.ENCODING_AC3)) {
+            hasAc3 = true
+        }
+    }
+    runCatching {
+        val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        for (decoder in decoders) {
+            if (decoder.isEncoder) continue
+            for (mime in decoder.supportedTypes) {
+                when (mime.lowercase()) {
+                    "audio/eac3", "audio/eac3-joc" -> hasEac3 = true
+                    "audio/ac3" -> hasAc3 = true
+                }
+            }
+        }
+    }
+    return buildList {
+        if (hasEac3) add("ec-3")
+        if (hasAc3) add("ac-3")
     }
 }

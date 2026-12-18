@@ -91,6 +91,7 @@ public final class VideoPlaybackEngine {
         client: CoreClient,
         defaultSpeed: Double,
         preferBilingualSubtitles: Bool,
+        enableBiliSubtitles: Bool = false,
         offlineURL: URL? = nil,
         overrideStartAtSec: Int? = nil
     ) async {
@@ -226,8 +227,9 @@ public final class VideoPlaybackEngine {
         guard self.session?.sessionId == session.sessionId, !usingYouTubePlayer, errorMessage == nil else { return }
         play()
 
-        // Default bilingual subtitle selection (especially YouTube).
-        if !session.subtitles.isEmpty {
+        // Default subtitle selection: Bilibili respects its own global toggle (default OFF).
+        let autoLoadSubtitles = session.source != "bili" || enableBiliSubtitles
+        if autoLoadSubtitles && !session.subtitles.isEmpty {
             let pick = (preferBilingualSubtitles ? session.subtitles.first(where: \.bilingual) : nil)
                 ?? session.subtitles.first
             if let pick {

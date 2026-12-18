@@ -1124,6 +1124,7 @@
     "hongguoResolution": 0,
     "youtubeQuality": 1440,
     "biliAudioQuality": "flac",
+    "biliSubtitles": false,
     "hiddenModes": [
       "tiktok"
     ],

@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.tv.core
 
+import android.media.MediaCodecInfo
+import dev.margbug.mydouyin.tv.ui.lowerResolutionQuality
 import java.io.File
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +30,49 @@ class ContractJsonTest {
 
     private fun <T> fixture(key: String, s: KSerializer<T>): T =
         CoreJson.decodeFromString(s, raw(key))
+
+    @Test
+    fun androidVideoLimitsKeepSizeAndRatePairedAndWebMUsesSeparateAudio() {
+        val limits = supportedVideoSizes("vp9", { width, _, fps ->
+            when (width) {
+                3840 -> fps <= 30
+                2560 -> true
+                else -> error("unsupported size")
+            }
+        }, hdr = true)
+        assertEquals(
+            listOf(
+                VideoDecodeLimit("vp9", 3840, 2160, 30, hdr = true),
+                VideoDecodeLimit("vp9", 2560, 1440, 60, hdr = true),
+            ),
+            limits,
+        )
+        assertTrue(decoderSupportsHdr("vp9", intArrayOf(MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR), displaySupportsHdr = true))
+        assertFalse(decoderSupportsHdr("vp9", intArrayOf(MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR), displaySupportsHdr = false))
+        assertFalse(decoderSupportsHdr("vp9", intArrayOf(MediaCodecInfo.CodecProfileLevel.VP9Profile0), displaySupportsHdr = true))
+        assertTrue(decoderSupportsHdr("av1", intArrayOf(0x1000), displaySupportsHdr = true))
+        assertFalse(decoderSupportsHdr("av1", intArrayOf(0x1), displaySupportsHdr = true))
+
+        val cfg = CoreStartConfig("id", "TV", "test", androidVideoLimits = limits, androidAudioCodecs = listOf("ec-3", "ac-3"))
+        val json = CoreJson.encodeToString(CoreStartConfig.serializer(), cfg)
+        val encoded = CoreJson.parseToJsonElement(json).jsonObject
+        assertTrue("androidVideoLimits" in encoded)
+        assertTrue("androidAudioCodecs" in encoded)
+        assertTrue(supportedVideoSizes("av1", { _, _, _ -> false }).isEmpty())
+        val session = CoreJson.decodeFromString(PlaySession.serializer(),
+            """{"sessionId":"test","source":"youtube","id":"x","streamType":"webm-vp9","streamUrl":"video.webm","audioUrl":"audio.m4a"}""")
+        assertEquals(StreamType.PROGRESSIVE, session.streamKind)
+        assertEquals("audio.m4a", session.audioUrl)
+
+        val fallback = lowerResolutionQuality(
+            listOf(
+                QualityOption("2160hdr", "2160p · 4K · 60 fps · HDR", active = true),
+                QualityOption("2160", "2160p · 4K · 60 fps", active = false),
+                QualityOption("1440", "1440p · 60 fps", active = false),
+            ),
+        )
+        assertEquals("2160", fallback?.id)
+    }
 
     @Test
     fun startCoreConfigAndResult() {
@@ -613,5 +658,20 @@ class ContractJsonTest {
         assertEquals("红果短剧（MyHongguo）", snap.mode)
         assertTrue(snap.report.contains("SDK=28"))
         assertEquals(snap, CoreJson.decodeFromString(DiagnosticsSnapshot.serializer(), CoreJson.encodeToString(DiagnosticsSnapshot.serializer(), snap)))
+    }
+
+    @Test
+    fun biliSubtitlesDefaultsOffAndRoundTrips() {
+        assertFalse(TvSettings().biliSubtitlesEnabled)
+        val legacy = CoreJson.decodeFromString(TvSettings.serializer(), """{"subtitles":true}""")
+        assertTrue(legacy.subtitlesEnabled)
+        assertFalse(legacy.biliSubtitlesEnabled)
+
+        val enabled = TvSettings(biliSubtitlesEnabled = true)
+        val encoded = CoreJson.encodeToString(TvSettings.serializer(), enabled)
+        val jsonObj = CoreJson.parseToJsonElement(encoded).jsonObject
+        assertEquals("true", jsonObj["biliSubtitles"]!!.jsonPrimitive.content)
+        val decoded = CoreJson.decodeFromString(TvSettings.serializer(), encoded)
+        assertTrue(decoded.biliSubtitlesEnabled)
     }
 }

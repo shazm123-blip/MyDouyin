@@ -124,10 +124,10 @@ class TvSingleModeSearchAndContextMenuTest {
                         """{"items":[{"source":"douyin","id":"dy-1","title":"抖音视频一","author":"姜姜","authorId":"sec-dy-1","aspect":"9:16","isVertical":true},{"source":"douyin","id":"dy-2","title":"抖音视频二","author":"小李","authorId":"sec-dy-2","aspect":"9:16","isVertical":true}]}""",
                     )
                     path == "/api/v1/modes/bili/channels" -> MockResponse().setResponseCode(200).setBody(
-                        """{"channels":[{"id":"popular","title":"热门","kind":"grid"}]}""",
+                        """{"channels":[{"id":"popular","title":"热门","kind":"grid"},{"id":"anime","title":"番剧","kind":"grid"}]}""",
                     )
                     path == "/api/v1/modes/bili/feed" -> MockResponse().setResponseCode(200).setBody(
-                        """{"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"}]}""",
+                        """{"filters":[{"key":"sort","label":"排序","options":[{"value":"new","label":"最新发布"},{"value":"hot","label":"最多播放"}]}],"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
                         """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100},{"source":"bili","id":"BVhist","title":"电视观看记录","progressSec":15,"durationSec":120}]}""",
@@ -522,6 +522,65 @@ class TvSingleModeSearchAndContextMenuTest {
             ShadowLooper.idleMainLooper()
             "douyin:hist-1" in deletedHistoryQueries
         }
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+    }
+
+    @Test
+    fun switchingTopChannelsPreservesFocusForRemoteAndPointer() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.channelId == "popular"
+        }
+        pumpFrames()
+        val popular = composeRule.onNodeWithText("热门")
+        val anime = composeRule.onNodeWithText("番剧")
+        popular.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        anime.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds[vm.feedKey(Mode.BILI, "anime")]?.load is Load.Ready
+        }
+        pumpFrames()
+        assertEquals("anime", vm.channelId)
+        anime.assertIsFocused()
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        popular.performTouchInput { click() }
+        pumpFrames()
+        assertEquals("popular", vm.channelId)
+        popular.assertIsFocused()
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+    }
+
+    @Test
+    fun applyingGridFilterKeepsFocusOnOptionThroughReload() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        val key = vm.feedKey(Mode.BILI, "popular")
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds[key]?.load is Load.Ready
+        }
+        pumpFrames()
+        val option = composeRule.onNodeWithText("最多播放")
+        option.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds[key]?.filter?.get("sort") == "hot" && vm.feeds[key]?.load is Load.Ready
+        }
+        pumpFrames()
+        option.assertIsFocused()
         assertEquals(RemoteState.BrowseContent, vm.remote)
     }
 

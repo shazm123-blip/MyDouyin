@@ -18,6 +18,8 @@ import (
 // log, the streams of what plays, and the ways to a WebView.
 type env struct {
 	applePlayback, appleAV1 bool
+	androidVideoLimits      []VideoDecodeLimit
+	androidAudioCodecs      []string
 	dataDir                 string
 	cacheDir                string
 	// profileDir is the desktop's settings directory, laid out the same

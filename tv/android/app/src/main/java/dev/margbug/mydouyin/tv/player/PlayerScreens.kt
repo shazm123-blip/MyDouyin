@@ -411,7 +411,8 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
 @Composable
 fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifier = Modifier) {
     val cues = pb.cues ?: return
-    if (!settings.subtitlesEnabled) return
+    val subtitlesOn = if (pb.session?.source == Mode.BILI) settings.biliSubtitlesEnabled else settings.subtitlesEnabled
+    if (!subtitlesOn) return
     var lines by remember { mutableStateOf(emptyList<String>()) }
     val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
     LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs) {
@@ -486,13 +487,58 @@ private fun TvPlayerClockBadge(visible: Boolean, modifier: Modifier = Modifier) 
     }
 }
 
-/** Chrome is shown on key or pointer input and hides 4 s later while playing. */
+internal fun playbackSessionKey(session: PlaySession?): String? =
+    session?.let { it.sessionId.ifBlank { "${it.source.id}:${it.id}:${it.currentEpisodeIndex}" } }
+
+internal fun shouldRevealChromeForSession(
+    sessionKey: String?,
+    lastAutoAdvancedSessionKey: String?,
+): Boolean = sessionKey != null && sessionKey != lastAutoAdvancedSessionKey
+
+internal fun shouldPinPlayerChrome(
+    overlayPinned: Boolean,
+    isPlaying: Boolean,
+    buffering: Boolean,
+    switching: Boolean,
+    isAutoAdvancing: Boolean,
+    playWhenReady: Boolean,
+    ended: Boolean,
+    hasError: Boolean = false,
+): Boolean {
+    if (overlayPinned) return true
+    if (hasError) return true
+    if (isAutoAdvancing || switching || buffering) return false
+    return !isPlaying && (!playWhenReady || ended)
+}
+
+/** Chrome is shown on key/pointer input or manual session changes, stays silent across auto-advance, and hides 4 s later while playing. */
 @Composable
 private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
-    var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(vm.playerInputTick, vm.playback.session?.sessionId, pinned, vm.playback.isPlaying) {
-        visible = true
-        if (!pinned && vm.playback.isPlaying) {
+    val sessionKey = playbackSessionKey(vm.playback.session)
+    var visible by remember {
+        mutableStateOf(shouldRevealChromeForSession(sessionKey, vm.lastAutoAdvancedSessionKey))
+    }
+    var lastInputTick by remember { mutableIntStateOf(vm.playerInputTick) }
+    var lastSessionKey by remember { mutableStateOf(sessionKey) }
+    LaunchedEffect(vm.playerInputTick) {
+        if (vm.playerInputTick != lastInputTick) {
+            lastInputTick = vm.playerInputTick
+            visible = true
+        }
+    }
+    LaunchedEffect(sessionKey) {
+        if (sessionKey != lastSessionKey) {
+            lastSessionKey = sessionKey
+            if (shouldRevealChromeForSession(sessionKey, vm.lastAutoAdvancedSessionKey)) {
+                visible = true
+            }
+        }
+    }
+    LaunchedEffect(pinned) {
+        if (pinned) visible = true
+    }
+    LaunchedEffect(visible, pinned, vm.playback.isPlaying, vm.playerInputTick, sessionKey) {
+        if (visible && !pinned && vm.playback.isPlaying) {
             delay(4_000)
             visible = false
         }
@@ -633,7 +679,19 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     Text(it, color = TvColors.danger, modifier = errMod)
                 }
             }
-            val chrome = rememberChromeVisible(vm, pinned = (phase != LongPhase.Playing && phase != LongPhase.Boost2x) || !pb.isPlaying || pointerSeekMs != null)
+            val chrome = rememberChromeVisible(
+                vm,
+                pinned = shouldPinPlayerChrome(
+                    overlayPinned = (phase != LongPhase.Playing && phase != LongPhase.Boost2x) || pointerSeekMs != null,
+                    isPlaying = pb.isPlaying,
+                    buffering = pb.buffering,
+                    switching = pb.switching,
+                    isAutoAdvancing = vm.isAutoAdvancing,
+                    playWhenReady = pb.playWhenReady,
+                    ended = pb.ended,
+                    hasError = pb.error != null,
+                ),
+            )
             val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer || phase == LongPhase.QuickBar
             val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
             AnimatedVisibility(chrome && !panelOpen && phase != LongPhase.Boost2x, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -1067,7 +1125,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                         Text(" · ${it.title}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     if (pb.speed != 1f) Text("  ${pb.speed}×", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
-                    if (!pb.isPlaying) Text("  ❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim, maxLines = 1, softWrap = false)
+                    if (!pb.isPlaying && !pb.buffering && !pb.switching && !vm.isAutoAdvancing) Text("  ❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim, maxLines = 1, softWrap = false)
                     if (vm.sleepTimer.state.isActive) {
                         Text("  ${sleepTimerButtonLabel(vm.sleepTimer.state)}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
                     }
@@ -1744,9 +1802,31 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
                     DrawerTab.SUBTITLES -> {
-                        item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
+                        item {
+                            PillButton(
+                                "关闭",
+                                {
+                                    vm.updateSettings {
+                                        if (s.source == Mode.BILI) it.copy(biliSubtitlesEnabled = false)
+                                        else it.copy(subtitlesEnabled = false)
+                                    }
+                                    pb.selectSubtitle(null)
+                                },
+                                selected = pb.subtitleId == null,
+                            )
+                        }
                         itemsIndexed(s.subtitles, key = { i, t -> "${t.id}:$i" }) { _, t ->
-                            PillButton(t.label, { vm.updateSettings { it.copy(subtitlesEnabled = true) }; pb.selectSubtitle(t) }, selected = pb.subtitleId == t.id)
+                            PillButton(
+                                t.label,
+                                {
+                                    vm.updateSettings {
+                                        if (s.source == Mode.BILI) it.copy(biliSubtitlesEnabled = true)
+                                        else it.copy(subtitlesEnabled = true)
+                                    }
+                                    pb.selectSubtitle(t)
+                                },
+                                selected = pb.subtitleId == t.id,
+                            )
                         }
                         item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
                         item { PillButton("字幕 -0.5s", { pb.adjustSubtitleOffset(-500L) }) }
@@ -2077,6 +2157,16 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds()
             }
 
+            val shortUserPaused = shouldPinPlayerChrome(
+                overlayPinned = false,
+                isPlaying = pb.isPlaying,
+                buffering = pb.buffering,
+                switching = pb.switching,
+                isAutoAdvancing = vm.isAutoAdvancing,
+                playWhenReady = pb.playWhenReady,
+                ended = pb.ended,
+                hasError = pb.error != null,
+            )
             ShortVideoStage(
                 vm = vm,
                 coverUrl = coverUrl,
@@ -2087,7 +2177,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     TvStageProgress(
                         positionMs = displayPositionMs,
                         durationMs = durationMs,
-                        expanded = infoShown || docked || !pb.isPlaying || pointerSeekMs != null,
+                        expanded = infoShown || docked || shortUserPaused || pointerSeekMs != null,
                         dragging = pointerSeekMs != null,
                         onPointerSeek = { pointerSeekMs = it },
                         onSeek = ::seekToPosition,
@@ -2453,7 +2543,7 @@ private fun InfoPanel(
                 if (vm.playback.speed != 1f) {
                     Text(speedText(vm.playback.speed), style = MaterialTheme.typography.labelLarge, color = LocalAccent.current)
                 }
-                if (!vm.playback.isPlaying) {
+                if (!vm.playback.isPlaying && !vm.playback.buffering && !vm.playback.switching && !vm.isAutoAdvancing) {
                     Text("❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim)
                 }
             }

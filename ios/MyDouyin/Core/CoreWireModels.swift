@@ -859,6 +859,7 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var subtitles: Bool = true
     @Lenient var subtitleBilingual: Bool = true
     @Lenient var subtitleSize: Double = 1
+    @Lenient var biliSubtitles: Bool = false
     @Lenient var oledBlack: Bool = false
     /// fit_center fit_top crop_zoom stretch_fill
     @Lenient var shortVideoScale: String = "fit_center"

@@ -61,6 +61,25 @@ func newYTMode(e *env) (adapter, error) {
 		AllowAV1:   av1,
 		PreferH264: !av1,
 	}
+	for _, limit := range e.androidVideoLimits {
+		if limit.Height > 1080 {
+			cfg.DirectHeight = func(formats []yt.Format) int {
+				var audio *yt.Format
+				if len(e.androidAudioCodecs) > 0 {
+					audio, _ = yt.PickAudioWithQuality(formats, "", "", e.androidAudioCodecs)
+				}
+				if audio == nil {
+					_, audio = yt.PickFormatsWithAudio(formats, 0, "", false, false)
+				}
+				video, _ := directVideo(formats, 0, 0, false, audio != nil, e.androidVideoLimits)
+				if video == nil {
+					return 0
+				}
+				return video.Res()
+			}
+			break
+		}
+	}
 	svc := newYTService(cfg)
 	return &ytMode{
 		e: e, svc: svc, sign: newYTSigner(e, svc),
@@ -828,17 +847,26 @@ func (m *ytMode) playDirectSession(
 			directFormats = append(directFormats, f)
 		}
 	}
-	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
+	wantH, hdrPref := ytWantQuality(req.Quality, m.e.settings.Get().YouTubeQuality)
 	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && (wantH > 1080 || m.e.applePlayback))
+	var audioQualities []Quality
+	if !isLive && len(m.e.androidAudioCodecs) > 0 {
+		if picked, tiers := yt.PickAudioWithQuality(directFormats, req.AudioTrack, req.AudioQuality, m.e.androidAudioCodecs); picked != nil {
+			af = picked
+			for _, t := range tiers {
+				audioQualities = append(audioQualities, Quality{ID: t.ID, Label: t.Label, Active: t.Active})
+			}
+		}
+	}
 	var choices []Quality
-	if m.e.applePlayback && !isLive {
-		vf, choices = appleDirectVideo(directFormats, wantH, m.allowAV1, af != nil)
+	if !isLive && (m.e.applePlayback || len(m.e.androidVideoLimits) > 0) {
+		vf, choices = directVideo(directFormats, wantH, hdrPref, m.allowAV1, af != nil && (m.e.applePlayback || !scope.muxed), m.e.androidVideoLimits)
 	}
 	// Both Apple and Android TV use the direct VOD path without a signer.
 	if watcher, ok := m.svc.(yt.DirectWatcher); ok && vf != nil && !isLive {
 		opts.Client = yt.DirectMediaClient(opts.Client, watcher, id, vf, af)
 	}
-	if m.e.applePlayback && !isLive && vf != nil && isWebMVideo(*vf) && af != nil {
+	if !isLive && vf != nil && isWebMVideo(*vf) && af != nil {
 		opts.RangeChunk = 2 << 20
 		opts.MediaDuration = time.Duration(d.DurationSec) * time.Second
 		video, err := scope.Stream(ctx, vf.URL, opts, true)
@@ -854,6 +882,7 @@ func (m *ytMode) playDirectSession(
 		s.AspectRatio = float64(vf.Width) / float64(vf.Height)
 		s.IsVertical = vf.Height > vf.Width
 		s.Qualities = choices
+		s.AudioQualities = audioQualities
 		s.AudioTracks = ytAudioTracks(directFormats, af)
 		subs := meta.Subtitles
 		if len(subs) == 0 {
@@ -883,6 +912,7 @@ func (m *ytMode) playDirectSession(
 			if len(choices) > 0 {
 				s.Qualities = choices
 			}
+			s.AudioQualities = audioQualities
 			s.AudioTracks = ytAudioTracks(directFormats, af)
 		} else {
 			dashErr = err
@@ -937,10 +967,26 @@ func ytDASHTrackPtr(f *yt.Format) *media.DASHTrack {
 // ytWantHeight is the height to play: the one picked in the player, else
 // the default from the settings (0, 自动, for neither).
 func ytWantHeight(picked string, preferred int) int {
-	if h, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(picked), "p")); err == nil && h > 0 {
-		return h
+	h, _ := ytWantQuality(picked, preferred)
+	return h
+}
+
+// ytWantQuality parses a player quality ID ("2160hdr", "2160", "1080p", "") into
+// target height and HDR preference: +1 explicit HDR, -1 explicit SDR, 0 auto.
+func ytWantQuality(picked string, preferred int) (int, int) {
+	raw := strings.ToLower(strings.TrimSpace(picked))
+	if raw == "" {
+		return preferred, 0
 	}
-	return preferred
+	explicitHDR := strings.HasSuffix(raw, "hdr")
+	num := strings.TrimSuffix(strings.TrimSuffix(raw, "hdr"), "p")
+	if h, err := strconv.Atoi(num); err == nil && h > 0 {
+		if explicitHDR {
+			return h, 1
+		}
+		return h, -1
+	}
+	return preferred, 0
 }
 
 // ytAudioTracks are a dubbed video's languages, the original first and
@@ -1295,68 +1341,150 @@ func isWebMVideo(f yt.Format) bool {
 		(strings.HasPrefix(f.Codecs, "vp09") || strings.HasPrefix(f.Codecs, "vp9"))
 }
 
-// Select the best rendition at each real resolution. Favor native playback
-// when possible and profile 0 over HDR VP9 on older devices.
-func appleDirectVideo(formats []yt.Format, want int, av1, audio bool) (*yt.Format, []Quality) {
-	byHeight := map[int]yt.Format{}
-	scores := map[int]int{}
-	var heights []int
+func androidSupportsHDR(limits []VideoDecodeLimit) bool {
+	for _, l := range limits {
+		if l.HDR {
+			return true
+		}
+	}
+	return false
+}
+
+// Android reports verified hardware size/rate pairs, not independent maxima.
+// Allow 10-bit/HDR streams only when the device advertised HDR decode capability.
+func androidCanDecode(f yt.Format, codec string, limits []VideoDecodeLimit) bool {
+	if f.Width <= 0 || f.Height <= 0 {
+		return false
+	}
+	needsHDR := f.IsHDR
+	if codec == "vp9" {
+		switch {
+		case f.Codecs == "vp9" || strings.HasPrefix(f.Codecs, "vp09.00"):
+		case strings.HasPrefix(f.Codecs, "vp09.02"):
+			needsHDR = true
+		default:
+			return false
+		}
+	}
+	if codec == "av1" {
+		fields := strings.Split(f.Codecs, ".")
+		if len(fields) < 4 || fields[1] != "0" {
+			return false
+		}
+		switch fields[3] {
+		case "08":
+		case "10":
+			needsHDR = true
+		default:
+			return false
+		}
+	}
+	for _, l := range limits {
+		if l.Codec == codec && (!needsHDR || l.HDR) && max(f.Width, f.Height) <= l.Width && f.Res() <= l.Height && max(1, f.FPS) <= l.FPS {
+			return true
+		}
+	}
+	return false
+}
+
+// Select the best rendition at each real resolution (and separate HDR/SDR tiers
+// on HDR-capable Android TVs). Favor native playback when possible and profile 0
+// over HDR VP9 on SDR-only / older devices.
+func directVideo(formats []yt.Format, wantH int, hdrPref int, av1, audio bool, android []VideoDecodeLimit) (*yt.Format, []Quality) {
+	splitHDR := androidSupportsHDR(android)
+	type slotKey struct {
+		height int
+		hdr    bool
+	}
+	bySlot := map[slotKey]yt.Format{}
+	scores := map[slotKey]int{}
+	var slots []slotKey
 	for _, f := range formats {
 		h := f.Res()
 		if h <= 0 || f.URL == "" || !f.IsVideo || f.Itag <= 0 {
 			continue
 		}
+		isHDR := f.IsHDR || strings.HasPrefix(f.Codecs, "vp09.02")
 		rank := 0
 		switch {
 		case strings.HasPrefix(f.Codecs, "avc1"), strings.HasPrefix(f.Codecs, "avc3"):
 			rank = 5
-		case av1 && strings.HasPrefix(f.Codecs, "av01") && strings.HasPrefix(f.MimeType, "video/mp4"):
+		case strings.HasPrefix(f.Codecs, "av01") && strings.HasPrefix(f.MimeType, "video/mp4") &&
+			(av1 && len(android) == 0 || androidCanDecode(f, "av1", android)):
 			rank = 4
-		case audio && isWebMVideo(f):
+		case audio && isWebMVideo(f) && (len(android) == 0 || androidCanDecode(f, "vp9", android)):
 			rank = 3
-			if f.IsHDR || strings.HasPrefix(f.Codecs, "vp09.02") {
+			if !splitHDR && isHDR {
 				rank = 2
 			}
 		default:
 			continue
 		}
-		old, ok := byHeight[h]
+		key := slotKey{height: h, hdr: splitHDR && isHDR}
+		old, ok := bySlot[key]
 		if !ok {
-			heights = append(heights, h)
+			slots = append(slots, key)
 		}
-		if !ok || rank > scores[h] || (rank == scores[h] && (f.FPS > old.FPS || f.FPS == old.FPS && f.Bitrate > old.Bitrate)) {
-			byHeight[h], scores[h] = f, rank
+		if !ok || rank > scores[key] || (rank == scores[key] && (f.FPS > old.FPS || f.FPS == old.FPS && f.Bitrate > old.Bitrate)) {
+			bySlot[key], scores[key] = f, rank
 		}
 	}
-	if len(heights) == 0 {
+	if len(slots) == 0 {
 		return nil, nil
 	}
-	slices.Sort(heights)
-	slices.Reverse(heights)
-	selected := heights[len(heights)-1]
-	for _, h := range heights {
-		if want <= 0 || h <= want {
-			selected = h
-			break
+	slices.SortFunc(slots, func(a, b slotKey) int {
+		if a.height != b.height {
+			return b.height - a.height
+		}
+		if a.hdr != b.hdr {
+			if a.hdr {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	selected := slots[len(slots)-1]
+	matched := false
+	if wantH > 0 && hdrPref != 0 {
+		wantSlot := slotKey{height: wantH, hdr: splitHDR && hdrPref > 0}
+		if _, ok := bySlot[wantSlot]; ok {
+			selected = wantSlot
+			matched = true
+		}
+	}
+	if !matched {
+		for _, sk := range slots {
+			if wantH <= 0 || sk.height <= wantH {
+				if hdrPref < 0 && sk.hdr && sk.height == wantH {
+					continue
+				}
+				selected = sk
+				break
+			}
 		}
 	}
 	var choices []Quality
-	for _, h := range heights {
-		f := byHeight[h]
-		label := strconv.Itoa(h) + "p"
-		if h == 2160 {
+	for _, sk := range slots {
+		f := bySlot[sk]
+		id := strconv.Itoa(sk.height)
+		if sk.hdr {
+			id += "hdr"
+		}
+		label := strconv.Itoa(sk.height) + "p"
+		if sk.height == 2160 {
 			label += " · 4K"
-		} else if h == 4320 {
+		} else if sk.height == 4320 {
 			label += " · 8K"
 		}
 		if f.FPS > 30 {
 			label += fmt.Sprintf(" · %d fps", f.FPS)
 		}
-		if f.IsHDR {
+		if sk.hdr || f.IsHDR {
 			label += " · HDR"
 		}
-		choices = append(choices, Quality{ID: strconv.Itoa(h), Label: label, Active: h == selected})
+		choices = append(choices, Quality{ID: id, Label: label, Active: sk == selected})
 	}
-	result := byHeight[selected]
+	result := bySlot[selected]
 	return &result, choices
 }

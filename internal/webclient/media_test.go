@@ -89,3 +89,73 @@ func TestHEVCWithoutDecoderSaysSo(t *testing.T) {
 		})
 	}
 }
+
+func TestBiliSubtitlesDefaultOffAndRespectsSetting(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"media.js", "ui.js"} {
+		b, err := os.ReadFile(filepath.Join("static", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const subHarness = `
+class Elem {
+  constructor(tag) { Object.assign(this, { tag, attrs: {}, listeners: {}, children: [], hidden: false, textContent: '' }) }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn) }
+  setAttribute(k, v) { this.attrs[k] = v }
+  removeAttribute(k) { delete this.attrs[k] }
+  append(...c) { this.children.push(...c) }
+  replaceChildren(...c) { this.children = c }
+}
+class Media extends Elem {
+  paused = true; src = ''; textTracks = [{ mode: 'showing' }]
+  play() { this.paused = false; return Promise.resolve() }
+  pause() { this.paused = true }
+  load() {}
+}
+globalThis.document = { createElement: tag => tag === 'video' || tag === 'audio' ? new Media(tag) : new Elem(tag) }
+const scenario = JSON.parse(process.argv[2])
+const { mountMedia } = await import('./media.js')
+const stage = new Elem('div'), video = new Media('video')
+const session = {
+  source: scenario.source,
+  streamUrl: '/media/ep.mp4',
+  streamType: 'progressive',
+  subtitles: [{ lang: 'zh-CN', label: '中文', url: '/api/v1/subtitle?u=1' }],
+}
+mountMedia(stage, video, session, 0, new AbortController().signal, scenario.opts)
+const track = video.children.find(c => c.tag === 'track')
+console.log(JSON.stringify({ hasDefault: Object.hasOwn(track.attrs, 'default'), mode: video.textTracks[0].mode }))
+`
+	for name, b := range map[string]string{"package.json": `{"type":"module"}`, "sub.js": subHarness} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, scenario, want string
+	}{
+		{"bili defaults off", `{"source":"bili","opts":{}}`, `{"hasDefault":false,"mode":"disabled"}`},
+		{"bili enabled via setting", `{"source":"bili","opts":{"autoSubtitles":true}}`, `{"hasDefault":true,"mode":"showing"}`},
+		{"youtube defaults on", `{"source":"youtube","opts":{}}`, `{"hasDefault":true,"mode":"showing"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), node, "sub.js", tc.scenario)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("node: %v\n%s", err, out)
+			}
+			if got := string(out); got != tc.want+"\n" {
+				t.Fatalf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}

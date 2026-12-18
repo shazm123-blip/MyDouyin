@@ -905,6 +905,7 @@ public struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient public var defaultSpeed: Double = 1
     @Lenient public var preferredQuality: String = ""
     @Lenient public var biliAudioQuality: String = ""
+    @Lenient public var biliSubtitles: Bool = false
 
     public init() {}
 }

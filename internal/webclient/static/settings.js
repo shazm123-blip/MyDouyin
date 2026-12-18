@@ -209,6 +209,15 @@ export async function accounts(root, modes, signal) {
   await refresh()
 }
 
+function playbackSettings(data, request) {
+  const on = Boolean(data.biliSubtitles)
+  return [
+    note('B 站字幕默认关闭；开启后播放 B 站视频时会自动加载字幕轨道，播放页仍可随时在字幕菜单手动切换。'),
+    row(el('span', {}, `B 站默认显示字幕：${on ? '开' : '关'}`),
+      action(on ? '关闭' : '开启', () => request('', 'PUT', { biliSubtitles: !on }))),
+  ]
+}
+
 function proxySettings(data, request) {
   const current = data.proxyUrl ? '已设置自定义代理' : '跟随服务端环境'
   return [note(`${current}。支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。`),
@@ -337,6 +346,7 @@ export async function settings(root, modes, signal) {
   root.append(el('h1', {}, '设置'), grid)
   grid.append(about(signal))
   const sections = [
+    ['播放与字幕', '/settings', playbackSettings],
     ['网络代理', '/settings', proxySettings], ['TVBox 订阅', '/tvbox/sources', tvSources],
     ['客厅伴侣', '/companion', companion], ['WebDAV 账号同步', '/webdav', webdav],
   ]

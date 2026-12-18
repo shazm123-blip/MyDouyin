@@ -777,6 +777,7 @@ type app struct {
 	bili                *biliApp
 	biliCDN             biliCDNSettings
 	biliAudioQuality    string
+	biliSubtitles       bool
 	pgcQuery            bili.PGCIndexQuery
 	pgcFilterOpen       bool
 	yt                  *ytApp

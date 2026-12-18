@@ -259,6 +259,8 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var defaultPlaybackSpeed: Double = 1.0
     public var seekStepSeconds: Int = 10
     public var youtubeBilingualSubtitles: Bool = true
+    /// Bilibili subtitles are OFF by default; users can enable globally in Settings or per-video in the player.
+    public var biliSubtitlesEnabled: Bool = false
     public var hongguoLandscapeLayout: HongguoLandscapeLayout = .splitPane
     public var menuBarVisibility: MenuBarExtraVisibility = .whenPlaying
     public var wifiOnlyDownloads: Bool = true
@@ -269,4 +271,20 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var ximalayaAlbumRules: [String: AlbumAudioRule] = [:]
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultPlaybackSpeed = try c.decodeIfPresent(Double.self, forKey: .defaultPlaybackSpeed) ?? 1.0
+        seekStepSeconds = try c.decodeIfPresent(Int.self, forKey: .seekStepSeconds) ?? 10
+        youtubeBilingualSubtitles = try c.decodeIfPresent(Bool.self, forKey: .youtubeBilingualSubtitles) ?? true
+        biliSubtitlesEnabled = try c.decodeIfPresent(Bool.self, forKey: .biliSubtitlesEnabled) ?? false
+        hongguoLandscapeLayout = try c.decodeIfPresent(HongguoLandscapeLayout.self, forKey: .hongguoLandscapeLayout) ?? .splitPane
+        menuBarVisibility = try c.decodeIfPresent(MenuBarExtraVisibility.self, forKey: .menuBarVisibility) ?? .whenPlaying
+        wifiOnlyDownloads = try c.decodeIfPresent(Bool.self, forKey: .wifiOnlyDownloads) ?? true
+        preferredBiliDownloadQuality = try c.decodeIfPresent(String.self, forKey: .preferredBiliDownloadQuality) ?? ""
+        customMacDownloadDirectory = try c.decodeIfPresent(String.self, forKey: .customMacDownloadDirectory) ?? ""
+        danmaku = try c.decodeIfPresent(DanmakuPreferences.self, forKey: .danmaku) ?? DanmakuPreferences()
+        reader = try c.decodeIfPresent(ReaderSettings.self, forKey: .reader) ?? ReaderSettings()
+        ximalayaAlbumRules = try c.decodeIfPresent([String: AlbumAudioRule].self, forKey: .ximalayaAlbumRules) ?? [:]
+    }
 }

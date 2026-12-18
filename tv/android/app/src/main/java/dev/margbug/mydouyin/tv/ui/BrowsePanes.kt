@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -94,7 +95,7 @@ private val RowPivot = PivotSpec(0.2f)
 
 /** What a channel shows depends on its kind (contract §5 ChannelTab). */
 @Composable
-fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
+fun ChannelPane(vm: AppViewModel, tab: ChannelTab, feedHolder: SaveableStateHolder) {
     val info = vm.modeInfo()
     val searchable = modeSupportsSearch(vm.mode, info)
     Column(Modifier.fillMaxSize()) {
@@ -109,11 +110,14 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
             }
         }
         Box(Modifier.weight(1f).fillMaxSize().clipToBounds()) {
-            when {
-                tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
-                tab.kind == ChannelKind.DISK -> DiskPane(vm)
-                tab.kind == ChannelKind.LIVE && vm.mode == Mode.TVBOX -> LivePane(vm)
-                else -> FeedPane(vm, tab)
+            // Switching channels must not dispose the focused tab along with its feed.
+            feedHolder.SaveableStateProvider(vm.feedKey(vm.mode, tab.id)) {
+                when {
+                    tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
+                    tab.kind == ChannelKind.DISK -> DiskPane(vm)
+                    tab.kind == ChannelKind.LIVE && vm.mode == Mode.TVBOX -> LivePane(vm)
+                    else -> FeedPane(vm, tab)
+                }
             }
         }
     }
@@ -219,20 +223,24 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
     val key = vm.feedKey(vm.mode, tab.id)
     var filtersExpanded by rememberSaveable(key) { mutableStateOf(false) }
     val state = vm.feeds[key] ?: return StatusMessage("加载中…")
-    when (val load = state.load) {
-        Load.Loading -> StatusMessage("加载中…")
-        is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
-        is Load.Ready -> {
-            val page = load.value
-            when {
-                vm.mode == Mode.YOUTUBE && tab.id == "subs" ->
-                    YouTubeSubscriptionsPane(vm, key, tab, page, state)
-                vm.mode == Mode.HONGGUO && tab.id == "recommend" ->
-                    HongguoSwipeStagePane(vm, key, tab, page, state)
-                tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE ||
-                    page.shelves.isEmpty() ->
-                    GridFeed(vm, key, tab, page, state, filtersExpanded) { filtersExpanded = !filtersExpanded }
-                else -> ShelvesFeed(vm, key, page)
+    val page = state.load.valueOrNull
+    val subscriptions = vm.mode == Mode.YOUTUBE && tab.id == "subs"
+    val swipe = vm.mode == Mode.HONGGUO && tab.id == "recommend"
+    val grid = !subscriptions && !swipe && (tab.kind == ChannelKind.GRID ||
+        tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE || page?.shelves.isNullOrEmpty())
+    Column(Modifier.fillMaxSize()) {
+        if (grid) {
+            GridFilters(page?.filters ?: state.pendingFilters, state.filter, filtersExpanded,
+                toggleFilters = { filtersExpanded = !filtersExpanded }, onSelect = vm::setFilter)
+        }
+        when (val load = state.load) {
+            Load.Loading -> StatusMessage("加载中…")
+            is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
+            is Load.Ready -> when {
+                subscriptions -> YouTubeSubscriptionsPane(vm, key, tab, load.value, state)
+                swipe -> HongguoSwipeStagePane(vm, key, tab, load.value, state)
+                grid -> GridFeed(vm, key, tab, load.value, state)
+                else -> ShelvesFeed(vm, key, load.value)
             }
         }
     }
@@ -500,7 +508,6 @@ internal fun GridFilters(
 @Composable
 private fun GridFeed(
     vm: AppViewModel, key: String, tab: ChannelTab, page: FeedPage, state: FeedState,
-    filtersExpanded: Boolean, toggleFilters: () -> Unit,
 ) {
     val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
     val isTv = LocalIsTv.current
@@ -509,7 +516,6 @@ private fun GridFeed(
     val hongguo = mode == Mode.HONGGUO
     val youtubeList = mode == Mode.YOUTUBE && vm.youtubeList
     Column(Modifier.fillMaxSize()) {
-        GridFilters(page.filters, state.filter, filtersExpanded, toggleFilters, sideBySide = false, onSelect = vm::setFilter)
         if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
             Text(
                 text = if (isTv) "按菜单键或长按确定键可移除「已上线」或取消预约" else "长按卡片可移除「已上线」或取消预约",

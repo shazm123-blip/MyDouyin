@@ -745,52 +745,66 @@ func (p *dashPlan) serveM4S(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 
 	var lastErr error
-	for _, idx := range ts.orderedURLIndices() {
-		if ctx.Err() != nil {
-			return
-		}
-		upReq, err := http.NewRequestWithContext(ctx, method, ts.track.URLs[idx], nil)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		for k, v := range p.headers {
-			upReq.Header.Set(k, v)
-		}
-		// Forward only Range (never If-Range/If-None-Match) so multi-CDN mirror
-		// failover never receives mismatched validator responses (200/412).
-		if v := r.Header.Get("Range"); v != "" {
-			upReq.Header.Set("Range", v)
-		}
-		resp, err := fetch(p.client, upReq)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound ||
-			resp.StatusCode == http.StatusGone || resp.StatusCode >= 500 {
-			resp.Body.Close()
-			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-			continue
-		}
-		ts.setActiveURL(idx)
-		defer resp.Body.Close()
-		ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
-		if ct == "" || strings.EqualFold(ct, "application/octet-stream") {
-			ct = defaultCT
-		}
-		w.Header().Set("Content-Type", ct)
-		for _, h := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
-			if v := resp.Header.Get(h); v != "" {
-				w.Header().Set(h, v)
+	indices := ts.orderedURLIndices()
+	maxPass := 1
+	if len(indices) == 1 {
+		maxPass = 2
+	}
+	for pass := 0; pass < maxPass; pass++ {
+		if pass > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(250 * time.Millisecond):
 			}
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(resp.StatusCode)
-		if method == http.MethodGet {
-			_, _ = io.Copy(w, resp.Body)
+		for _, idx := range indices {
+			if ctx.Err() != nil {
+				return
+			}
+			upReq, err := http.NewRequestWithContext(ctx, method, ts.track.URLs[idx], nil)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			for k, v := range p.headers {
+				upReq.Header.Set(k, v)
+			}
+			// Forward only Range (never If-Range/If-None-Match) so multi-CDN mirror
+			// failover never receives mismatched validator responses (200/412).
+			if v := r.Header.Get("Range"); v != "" {
+				upReq.Header.Set("Range", v)
+			}
+			resp, err := fetch(p.client, upReq)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound ||
+				resp.StatusCode == http.StatusGone || resp.StatusCode >= 500 {
+				resp.Body.Close()
+				lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+				continue
+			}
+			ts.setActiveURL(idx)
+			defer resp.Body.Close()
+			ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+			if ct == "" || strings.EqualFold(ct, "application/octet-stream") {
+				ct = defaultCT
+			}
+			w.Header().Set("Content-Type", ct)
+			for _, h := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
+				if v := resp.Header.Get(h); v != "" {
+					w.Header().Set(h, v)
+				}
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(resp.StatusCode)
+			if method == http.MethodGet {
+				_, _ = io.Copy(w, resp.Body)
+			}
+			return
 		}
-		return
 	}
 	if lastErr != nil {
 		http.Error(w, lastErr.Error(), http.StatusBadGateway)

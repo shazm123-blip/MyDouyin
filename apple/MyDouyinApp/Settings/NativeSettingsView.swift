@@ -144,6 +144,10 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.youtubeBilingualSubtitles },
                 set: { store.preferences.youtubeBilingualSubtitles = $0 }
             ))
+            Toggle("B 站默认开启字幕", isOn: Binding(
+                get: { store.preferences.biliSubtitlesEnabled },
+                set: { store.preferences.biliSubtitlesEnabled = $0 }
+            ))
             #if os(macOS)
             Toggle("允许立体声视频使用空间音频", isOn: $spatializeStereo)
                 .help("下次播放时生效。关闭可以减少音频处理，不影响多声道空间音频。")

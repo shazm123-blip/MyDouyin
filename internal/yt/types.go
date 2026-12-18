@@ -18,6 +18,9 @@ import (
 
 // Config configures a YouTube InnerTube client.
 type Config struct {
+	// DirectHeight scores a TV VOD response using the actual decoder and available audio.
+	DirectHeight func([]Format) int
+
 	ProfileDir string       // directory for youtube-session.json; "" keeps session in memory
 	ProxyURL   string       // optional explicit overseas proxy; "" follows OS/env proxy
 	PreferH264 bool         // prefer avc1 (H.264) over av01 (AV1) when selecting formats
@@ -442,6 +445,169 @@ func isCompatibleVideo(f Format, allowAV1 bool) bool {
 		return true
 	}
 	return false
+}
+
+// AudioQualityOption describes a selectable audio quality tier (e.g. Dolby 5.1 vs AAC stereo).
+type AudioQualityOption struct {
+	ID     string
+	Label  string
+	Active bool
+}
+
+// IsDolbyAudio reports whether f is an MP4 Dolby Digital (ac-3) or Dolby Digital Plus (ec-3) track.
+func IsDolbyAudio(f Format) bool {
+	return audioCodecTier(f) == "ec-3" || audioCodecTier(f) == "ac-3"
+}
+
+func audioCodecTier(f Format) string {
+	if !f.IsAudio || f.Itag <= 0 {
+		return ""
+	}
+	low := strings.ToLower(f.Codecs + " " + f.MimeType)
+	switch {
+	case strings.Contains(low, "ec-3"):
+		return "ec-3"
+	case strings.Contains(low, "ac-3"):
+		return "ac-3"
+	case strings.Contains(low, "mp4a"):
+		if f.AudioChannels >= 6 {
+			return "aac-5.1"
+		}
+		return "aac"
+	default:
+		return ""
+	}
+}
+
+func audioTierRank(tier string) int {
+	switch tier {
+	case "ec-3":
+		return 4
+	case "ac-3":
+		return 3
+	case "aac-5.1":
+		return 2
+	case "aac":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func audioTierLabel(tier string, channels int) string {
+	switch tier {
+	case "ec-3":
+		if channels >= 6 {
+			return "杜比 5.1 (DD+)"
+		}
+		return "杜比音效 (DD+)"
+	case "ac-3":
+		if channels >= 6 {
+			return "杜比 5.1 (DD)"
+		}
+		return "杜比音效 (DD)"
+	case "aac-5.1":
+		return "AAC 5.1"
+	case "aac":
+		return "AAC 立体声"
+	default:
+		return tier
+	}
+}
+
+// PickAudioWithQuality selects the best direct audio format for the requested
+// language track and quality tier, allowing Dolby (ec-3 / ac-3) tracks listed
+// in allowedDolby. When multiple tiers exist for the chosen language track,
+// it also returns the selectable AudioQualityOption list (highest tier first).
+func PickAudioWithQuality(formats []Format, wantAudioTrackID, wantAudioQuality string, allowedDolby []string) (*Format, []AudioQualityOption) {
+	allow := make(map[string]bool, len(allowedDolby))
+	for _, c := range allowedDolby {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if c == "ec-3" || c == "ac-3" {
+			allow[c] = true
+		}
+	}
+	var auds []Format
+	for _, f := range formats {
+		tier := audioCodecTier(f)
+		if tier == "" || f.URL == "" {
+			continue
+		}
+		if (tier == "ec-3" || tier == "ac-3") && !allow[tier] {
+			continue
+		}
+		auds = append(auds, f)
+	}
+	if len(auds) == 0 {
+		return nil, nil
+	}
+	// Resolve the target language track first using the same priority as PickFormatsWithAudio.
+	if wantAudioTrackID != "" {
+		var matched []Format
+		for _, f := range auds {
+			if f.AudioTrackID == wantAudioTrackID {
+				matched = append(matched, f)
+			}
+		}
+		if len(matched) > 0 {
+			auds = matched
+		}
+	} else {
+		// Pick the winning language track ID (if tracks carry IDs) so tiers belong to the same language.
+		sort.SliceStable(auds, func(i, j int) bool {
+			return compareAudioTrackPriority(
+				auds[i].AudioIsOriginal, auds[i].AudioIsAutoDubbed, auds[i].AudioIsDefault,
+				auds[j].AudioIsOriginal, auds[j].AudioIsAutoDubbed, auds[j].AudioIsDefault,
+			) < 0
+		})
+		if topID := auds[0].AudioTrackID; topID != "" {
+			var sameLang []Format
+			for _, f := range auds {
+				if f.AudioTrackID == topID {
+					sameLang = append(sameLang, f)
+				}
+			}
+			if len(sameLang) > 0 {
+				auds = sameLang
+			}
+		}
+	}
+
+	byTier := map[string]Format{}
+	for _, f := range auds {
+		tier := audioCodecTier(f)
+		old, ok := byTier[tier]
+		if !ok || (f.IsDRC != old.IsDRC && !f.IsDRC) || (f.IsDRC == old.IsDRC && (f.AudioChannels > old.AudioChannels || (f.AudioChannels == old.AudioChannels && f.Bitrate > old.Bitrate))) {
+			byTier[tier] = f
+		}
+	}
+	tiers := make([]string, 0, len(byTier))
+	for tier := range byTier {
+		tiers = append(tiers, tier)
+	}
+	sort.Slice(tiers, func(i, j int) bool { return audioTierRank(tiers[i]) > audioTierRank(tiers[j]) })
+
+	want := strings.ToLower(strings.TrimSpace(wantAudioQuality))
+	selectedTier := tiers[0]
+	if want != "" {
+		if _, ok := byTier[want]; ok {
+			selectedTier = want
+		}
+	}
+	chosen := byTier[selectedTier]
+	var opts []AudioQualityOption
+	if len(tiers) > 1 {
+		opts = make([]AudioQualityOption, 0, len(tiers))
+		for _, tier := range tiers {
+			f := byTier[tier]
+			opts = append(opts, AudioQualityOption{
+				ID:     tier,
+				Label:  audioTierLabel(tier, f.AudioChannels),
+				Active: tier == selectedTier,
+			})
+		}
+	}
+	return &chosen, opts
 }
 
 // isCompatibleAudio checks whether f is MP4 AAC audio (mp4a).

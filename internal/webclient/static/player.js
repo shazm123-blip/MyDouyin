@@ -48,6 +48,7 @@ export async function openItem(root, item, signal) {
   const route = detail.routes?.find(r => r.id === detail.resumeRouteId) || detail.routes?.[0]
   const index = detail.resumeRouteId ? detail.resumeEpisodeIndex : Math.max(0, (item.episode || 1) - 1)
   const episode = route?.episodes?.find(ep => ep.index === index)
+  const settingsPromise = api('/settings', { signal }).catch(() => ({}))
   let request = { source, id: card.id, extra: card.extra, routeId: route?.id, episodeIndex: index, episodeId: episode?.id }
   let current
   signal.addEventListener('abort', () => current?.abort(), { once: true })
@@ -82,7 +83,10 @@ export async function openItem(root, item, signal) {
     stage.classList.toggle('vertical', session.isVertical || card.isVertical)
     if (!session.isLive) trackProgress(video, session, card, episodeIndex, ep, signal)
     signal.addEventListener('abort', release, { once: true })
-    const media = mountMedia(stage, video, session, resumeAt ?? session.resumePositionSec, signal)
+    const settings = await settingsPromise
+    const media = mountMedia(stage, video, session, resumeAt ?? session.resumePositionSec, signal, {
+      autoSubtitles: source !== 'bili' || Boolean(settings?.biliSubtitles),
+    })
     const sameTime = patch => play(patch, video.currentTime)
     for (const [key, name, values] of [
       ['quality', '画质', session.qualities], ['audioQuality', '音质', session.audioQualities], ['audioTrack', '音轨', session.audioTracks],

@@ -412,4 +412,25 @@ struct MyDouyinKitTests {
         #expect(ImagePipeline.coverCandidates("", source: "youtube", mediaID: "../bad/path", previous: "").isEmpty)
         #expect(ImagePipeline.coverCandidates("", source: "bili", mediaID: id, previous: "").isEmpty)
     }
+
+    @Test("Bilibili global subtitle toggle defaults OFF and decodes legacy preferences safely")
+    func biliSubtitlesToggleDefaultsOffAndDecodesLegacy() throws {
+        #expect(AppLocalPreferences().biliSubtitlesEnabled == false)
+        let legacyLocal = try JSONDecoder().decode(AppLocalPreferences.self, from: Data("{}".utf8))
+        #expect(legacyLocal.biliSubtitlesEnabled == false)
+        #expect(legacyLocal.youtubeBilingualSubtitles == true)
+
+        var enabledLocal = AppLocalPreferences()
+        enabledLocal.biliSubtitlesEnabled = true
+        let encoded = try JSONEncoder().encode(enabledLocal)
+        let decoded = try JSONDecoder().decode(AppLocalPreferences.self, from: encoded)
+        #expect(decoded.biliSubtitlesEnabled == true)
+
+        let legacyCore = try CoreJSON.decoder().decode(CoreSettings.self, from: Data(#"{"subtitles":true}"#.utf8))
+        #expect(legacyCore.subtitles == true)
+        #expect(legacyCore.biliSubtitles == false)
+
+        let enabledCore = try CoreJSON.decoder().decode(CoreSettings.self, from: Data(#"{"biliSubtitles":true}"#.utf8))
+        #expect(enabledCore.biliSubtitles == true)
+    }
 }

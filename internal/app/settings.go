@@ -64,6 +64,7 @@ type settings struct {
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
+	BiliSubtitles         bool          `json:"biliSubtitles,omitempty"` // B 站默认显示字幕（默认关闭）
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
 	VolumeBoost           bool          `json:"volumeBoost,omitempty"` // 超 100% 音量增益 (#922)
@@ -287,6 +288,7 @@ func (s settings) equal(other settings) bool {
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
 		s.BiliAudioQuality == other.BiliAudioQuality &&
+		s.BiliSubtitles == other.BiliSubtitles &&
 		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
@@ -779,6 +781,7 @@ func (a *app) loadSettings(file string) {
 		a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
 	}
 	a.biliAudioQuality = bili.NormalizeAudioTier(s.BiliAudioQuality)
+	a.biliSubtitles = s.BiliSubtitles
 	if s.BiliDefaultSpeed > 0 && !math.IsNaN(s.BiliDefaultSpeed) && !math.IsInf(s.BiliDefaultSpeed, 0) {
 		a.defaultSpeeds[modeBili] = clampSpeed(s.BiliDefaultSpeed)
 		a.speeds[modeBili] = a.defaultSpeeds[modeBili]
@@ -984,6 +987,7 @@ func (a *app) current() settings {
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
+		BiliSubtitles:         a.biliSubtitles,
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
 		VolumeBoost:           a.volumeBoost,
@@ -2377,6 +2381,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			})
 			s.row("动态卡片密度", "控制 B 站关注动态页每行卡片列数（默认 4 列）", func() {
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
+			})
+			s.row("默认显示字幕", "B 站视频含 CC / AI 字幕时自动开启，关闭后仍可在播放器字幕菜单手动打开", func() {
+				ui.Switch(c.Key("biliSubtitles"), &a.biliSubtitles).Label(tl("B 站显示字幕开关"))
 			})
 			a.biliCDNSection(s)
 			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {

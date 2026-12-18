@@ -1956,9 +1956,20 @@ final class LongPlayerViewController: UIViewController {
         subtitleBottomConstraint.constant = isHUDVisible ? (isFullscreen ? -82 : -44) : -12
     }
 
+    private var currentSubtitlesEnabled: Bool {
+        get { card.source == .bili ? store.settings.biliSubtitlesEnabled : store.settings.subtitlesEnabled }
+        set {
+            if card.source == .bili {
+                store.settings.biliSubtitlesEnabled = newValue
+            } else {
+                store.settings.subtitlesEnabled = newValue
+            }
+        }
+    }
+
     /// Shows the cue at the current position, or hides the pill between cues.
     private func refreshSubtitleCue() {
-        let cue = store.settings.subtitlesEnabled && !useGrid ? subtitleTrack?.cue(at: playback.currentSec) : nil
+        let cue = currentSubtitlesEnabled && !useGrid ? subtitleTrack?.cue(at: playback.currentSec) : nil
         subtitleContainer.isHidden = cue == nil
         subtitleZhLabel.text = cue?.primaryText
         subtitleZhLabel.numberOfLines = 2
@@ -2046,10 +2057,10 @@ final class LongPlayerViewController: UIViewController {
 
             let tracks = session?.subtitles ?? []
             if !tracks.isEmpty {
-                let enabled = store.settings.subtitlesEnabled
+                let enabled = currentSubtitlesEnabled
                 var items = [UIAction(title: "关闭字幕", state: enabled ? .off : .on) { [weak self] _ in
                     guard let self else { return }
-                    self.store.settings.subtitlesEnabled = false
+                    self.currentSubtitlesEnabled = false
                     self.refreshDanmakuAndSubtitleVisuals()
                     self.rebuildMoreMenu()
                 }]
@@ -2057,7 +2068,7 @@ final class LongPlayerViewController: UIViewController {
                     UIAction(title: track.label.isEmpty ? track.language : track.label,
                              state: enabled && track == self.subtitleItem ? .on : .off) { [weak self] _ in
                         guard let self else { return }
-                        self.store.settings.subtitlesEnabled = true
+                        self.currentSubtitlesEnabled = true
                         self.selectSubtitle(track)
                     }
                 }
@@ -4001,7 +4012,7 @@ final class LongPlayerViewController: UIViewController {
         subtitleTask?.cancel()
         subtitleTrack = nil
         subtitleItem = nil
-        if store.settings.subtitlesEnabled,
+        if currentSubtitlesEnabled,
            let item = SubtitleLoader.preferredTrack(in: session.subtitles, bilingual: store.settings.subtitlesBilingual) {
             selectSubtitle(item)
         }
@@ -5069,11 +5080,16 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapSubtitleToggleAction() {
-        store.settings.subtitlesEnabled.toggle()
+        currentSubtitlesEnabled.toggle()
+        if currentSubtitlesEnabled, subtitleItem == nil,
+           let tracks = session?.subtitles,
+           let item = SubtitleLoader.preferredTrack(in: tracks, bilingual: store.settings.subtitlesBilingual) {
+            selectSubtitle(item)
+        }
         refreshDanmakuAndSubtitleVisuals()
         rebuildMoreMenu()
         rebuildInfoTab()
-        ToastPresenter.show(store.settings.subtitlesEnabled ? "已开启字幕" : "已关闭字幕", in: self)
+        ToastPresenter.show(currentSubtitlesEnabled ? "已开启字幕" : "已关闭字幕", in: self)
     }
 
     @objc private func didTapLoadMoreComments() {

@@ -875,6 +875,7 @@ struct AppSettings: Hashable, Sendable {
     var subtitlesEnabled: Bool = true
     var subtitlesBilingual: Bool = true
     var subtitleFontScale: Float = 1.0
+    var biliSubtitlesEnabled: Bool = false
 
     var preferredQuality: String = "智能"
     var biliAudioTier: String = "无损（跳过杜比）"

@@ -1076,10 +1076,15 @@ func (c *Client) ensureVisitorData(ctx context.Context) string {
 // InnerTube clients (IOS first, ANDROID_VR fallback) without requiring a
 // WebView or BotGuard poToken.
 func (c *Client) WatchDirect(ctx context.Context, videoID string) (*WatchSession, map[string]string, error) {
-	return c.watchDirect(ctx, videoID, false)
+	return c.fetchDirect(ctx, videoID, false, true)
 }
 
 func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool) (*WatchSession, map[string]string, error) {
+	return c.fetchDirect(ctx, videoID, preferVR, false)
+}
+
+func (c *Client) fetchDirect(ctx context.Context, videoID string, preferVR, compareQuality bool) (*WatchSession, map[string]string, error) {
+	height := c.cfg.DirectHeight
 	id := ExtractVideoID(videoID)
 	if id == "" {
 		return nil, nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
@@ -1126,6 +1131,9 @@ func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool)
 	if preferVR {
 		candidates[0], candidates[1] = candidates[1], candidates[0]
 	}
+	var fallback *WatchSession
+	var fallbackUA string
+	fallbackHeight := 0
 	var lastSess *WatchSession
 	var lastErr error
 	for _, cand := range candidates {
@@ -1183,12 +1191,29 @@ func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool)
 		sess := &WatchSession{VideoID: id, ClientVersion: cand.version, VisitorData: vis}
 		populateWatchFromPlayer(sess, doc)
 		hasDirect := sess.HLSManifestURL != ""
-		if !hasDirect {
+		if !hasDirect || height != nil && !sess.IsLive {
 			var directFormats []Format
 			for _, f := range sess.Formats {
 				if f.URL != "" {
 					directFormats = append(directFormats, f)
 				}
+			}
+			if height != nil && !sess.IsLive && sess.PlayabilityErr == "" {
+				h := height(directFormats)
+				if h > 1080 || !compareQuality && (h > 0 || hasDirect) {
+					return sess, map[string]string{"User-Agent": cand.ua}, nil
+				}
+				// An iOS response can stop at AVC even when the alternate client
+				// offers VP9. Keep its URL and headers together if the probe fails.
+				if h > fallbackHeight || fallback == nil && hasDirect {
+					fallback, fallbackUA, fallbackHeight = sess, cand.ua, h
+					if cand.name == "IOS" {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+						defer cancel()
+					}
+				}
+				continue
 			}
 			if vf, _ := PickFormatsWithAudio(directFormats, 1080, "", false, true); vf != nil {
 				hasDirect = true
@@ -1198,6 +1223,9 @@ func (c *Client) watchDirect(ctx context.Context, videoID string, preferVR bool)
 			return sess, map[string]string{"User-Agent": cand.ua}, nil
 		}
 		lastSess = sess
+	}
+	if fallback != nil {
+		return fallback, map[string]string{"User-Agent": fallbackUA}, nil
 	}
 	if lastSess != nil && lastSess.PlayabilityErr != "" {
 		return lastSess, nil, nil

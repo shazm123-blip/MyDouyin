@@ -784,6 +784,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.subtitlesEnabled = core.subtitles
         app.subtitlesBilingual = core.subtitleBilingual
         app.subtitleFontScale = Float(core.subtitleSize)
+        app.biliSubtitlesEnabled = core.biliSubtitles
         app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
         app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
         app.skipLiveInShortFeed = core.skipLive
@@ -819,6 +820,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.subtitles = app.subtitlesEnabled
         core.subtitleBilingual = app.subtitlesBilingual
         core.subtitleSize = keep(base.subtitleSize, app.subtitleFontScale)
+        core.biliSubtitles = app.biliSubtitlesEnabled
         core.preferredQuality = app.preferredQuality == automaticQuality ? "" : app.preferredQuality
         if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }) {
             core.biliAudioQuality = tier.wire

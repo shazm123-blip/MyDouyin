@@ -126,6 +126,7 @@ class PlaybackController(
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
     private val onVodStreamError: (PlaybackException, Boolean) -> Boolean = { _, _ -> false },
     private val onFirstFrame: () -> Unit = {},
+    private val onPlayingStarted: () -> Unit = {},
     private val cinemaPrefs: () -> TvCinemaPrefs = { TvCinemaPrefs() },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
@@ -135,6 +136,10 @@ class PlaybackController(
     var request: PlayRequest? by mutableStateOf(null)
         private set
     var isPlaying by mutableStateOf(false)
+        private set
+    var playWhenReady by mutableStateOf(true)
+        private set
+    var ended by mutableStateOf(false)
         private set
     var buffering by mutableStateOf(false)
         private set
@@ -213,10 +218,19 @@ class PlaybackController(
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
-            if (!switching) isPlaying = playing
+            if (!switching) {
+                isPlaying = playing
+                if (playing) {
+                    ended = false
+                    onPlayingStarted()
+                }
+            }
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!switching && !playWhenReady) isPlaying = false
+            if (!switching) {
+                this@PlaybackController.playWhenReady = playWhenReady
+                if (!playWhenReady) isPlaying = false
+            }
         }
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
@@ -288,6 +302,7 @@ class PlaybackController(
         buffering = true
         error = null
         endedFired = false
+        ended = false
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
@@ -331,6 +346,7 @@ class PlaybackController(
         buffering = true
         error = null
         endedFired = false
+        ended = false
         resetLiveRecovery()
         player?.let { p ->
             p.playWhenReady = false
@@ -409,6 +425,7 @@ class PlaybackController(
         preserveSeriesFrame = keepSeriesFrame
         error = null
         endedFired = false
+        ended = false
         behindLiveWindowRecoveries = 0
         lastBehindLiveWindowAtMs = Long.MIN_VALUE
         if (!sameEpisode) forcePcmFallback = false
@@ -421,6 +438,7 @@ class PlaybackController(
         resumeAtMs = start * 1000L
         firstFrameAnchorMs = resumeAtMs
         resumePlaying = playWhenReady
+        this.playWhenReady = playWhenReady
     }
 
     fun close() {
@@ -442,6 +460,8 @@ class PlaybackController(
         preserveSeriesFrame = false
         firstFrameAnchorMs = 0L
         isPlaying = false
+        playWhenReady = false
+        ended = false
         buffering = false
         error = null
         cues = null
@@ -710,7 +730,11 @@ class PlaybackController(
             if (rebuildPlayer(s, "manual_retry", play = true)) return
         }
         val next = !p.playWhenReady
-        if (next) pausedForSleep = false
+        if (next) {
+            pausedForSleep = false
+            ended = false
+        }
+        this.playWhenReady = next
         p.playWhenReady = next
         if (!next) {
             isPlaying = false
@@ -719,7 +743,11 @@ class PlaybackController(
     }
 
     fun playWhenReady(playing: Boolean) {
-        if (playing) pausedForSleep = false
+        if (playing) {
+            pausedForSleep = false
+            ended = false
+        }
+        this.playWhenReady = playing
         player?.playWhenReady = playing
         if (!playing) {
             isPlaying = false
@@ -732,6 +760,7 @@ class PlaybackController(
         pausedForSleep = true
         closeLive()
         resumePlaying = false
+        playWhenReady = false
         boosted = false
         player?.let {
             it.setPlaybackSpeed(speed)
@@ -746,6 +775,7 @@ class PlaybackController(
         if (session == null || endedFired) return
         pausedForSleep = false
         resumePlaying = true
+        playWhenReady = true
         player?.playWhenReady = true
         syncLiveDanmaku()
     }
@@ -948,7 +978,8 @@ class PlaybackController(
                 DanmakuMode.NONE -> Unit
             }
         }
-        val track = if (prefs.subtitlesEnabled) {
+        val subtitlesOn = if (s.source == Mode.BILI) prefs.biliSubtitlesEnabled else prefs.subtitlesEnabled
+        val track = if (subtitlesOn) {
             s.subtitles.firstOrNull { it.bilingual == prefs.subtitlesBilingual } ?: s.subtitles.firstOrNull()
         } else {
             null
@@ -1108,6 +1139,7 @@ class PlaybackController(
     private fun fireEnded() {
         if (endedFired) return
         endedFired = true
+        ended = true
         markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()
