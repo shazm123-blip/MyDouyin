@@ -284,8 +284,8 @@ func (m *ttMode) PostComment(_ context.Context, req CommentPostRequest) (Comment
 	return shortComment(m.e, ModeTikTok, c), nil
 }
 
-func (m *ttMode) Image(_ context.Context, raw string) ([]byte, string, bool, error) {
-	b, err := m.c.Image(raw)
+func (m *ttMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
+	b, err := m.c.ImageContext(ctx, raw)
 	if err != nil {
 		return nil, "", false, m.err(err)
 	}

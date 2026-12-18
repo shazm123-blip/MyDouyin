@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -1624,7 +1626,7 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("rr image HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxImageBodyBytes))
+	return httpbody.Read(resp, maxImageBodyBytes)
 }
 
 // MediaHeaders returns a fresh header map required by Renren media CDNs.

@@ -1,12 +1,82 @@
 package dev.margbug.mydouyin.tv.player
 
 import dev.margbug.mydouyin.tv.core.DanmakuItem
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OverlaySchedulingTest {
     private fun dm(t: Double, text: String = "弹幕", mode: String = "") = DanmakuItem(timeSec = t, text = text, mode = mode)
+
+    @Test
+    fun forwardSeekReleasesExpiredCapacityBeforePlacingDestination() {
+        val s = DanmakuScheduler(laneCount = 1)
+        s.density = 0.25f
+        s.add(listOf(dm(0.0, "old"), dm(30.0, "destination")))
+        assertEquals("old", s.tick(0).single().text)
+        assertEquals("destination", s.tick(30_000).single().text)
+    }
+
+    @Test
+    fun unchangedDenseFramesReuseSnapshotAndNeverMutateHistory() {
+        val s = DanmakuScheduler(laneCount = 8)
+        s.add(List(1000) { dm(0.0, "bullet-$it") })
+        val first = s.tick(0)
+        assertEquals(8, first.size)
+        repeat(480) { assertSame(first, s.tick(it * 16L)) }
+        assertEquals(0L, s.nextDelayMs(7_664, 1f))
+        s.laneCount = 2
+        assertEquals(2, s.tick(7_700).size)
+        assertTrue(s.tick(8_001).isEmpty())
+        assertEquals(8, first.size)
+        assertEquals(2, s.tick(0).size)
+        s.clear()
+        assertTrue(s.tick(0).isEmpty())
+    }
+
+    @Test
+    fun idleScheduleAccountsForSpeedSeekAndFixedExpiry() {
+        val s = DanmakuScheduler()
+        assertEquals(null, s.nextDelayMs(0, 1f))
+        s.add(listOf(dm(10.0, "fixed", "5"), dm(30.0, "scroll")))
+        s.tick(0)
+        assertEquals(5_000L, s.nextDelayMs(0, 2f))
+        assertEquals(20_000L, s.nextDelayMs(0, 0.5f))
+        assertEquals("fixed", s.tick(10_000).single().text)
+        assertEquals(4_001L, s.nextDelayMs(10_000, 1f))
+        assertTrue(s.tick(14_001).isEmpty())
+        assertEquals(15_999L, s.nextDelayMs(14_001, 1f))
+        assertEquals("scroll", s.tick(30_000).single().text)
+        assertEquals(0L, s.nextDelayMs(30_000, 1f))
+        s.tick(1_000)
+        assertEquals(9_000L, s.nextDelayMs(1_000, 1f))
+    }
+
+    @Test
+    fun idleWaitWakesOnSegmentsAndLiveMessagesWithoutPolling() = runTest {
+        val s = DanmakuScheduler()
+        val segment = async(start = CoroutineStart.UNDISPATCHED) { s.awaitChange(null) }
+        assertTrue(!segment.isCompleted)
+        s.add(listOf(dm(5.0)))
+        segment.await()
+        val earlier = async(start = CoroutineStart.UNDISPATCHED) { s.awaitChange(5_000L) }
+        s.add(listOf(dm(1.0)))
+        earlier.await()
+        assertEquals(0L, testScheduler.currentTime)
+        s.awaitChange(1_000L)
+        assertEquals(1_000L, testScheduler.currentTime)
+        val live = s.beginLive()
+        s.awaitChange(null) // clear signal
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { s.awaitChange(null) }
+        assertTrue(!waiting.isCompleted)
+        live.offer(listOf(dm(0.0)), 100)
+        waiting.await()
+        assertEquals(1, s.tick(100).size)
+    }
 
     @Test
     fun danmakuAppearAtTheirTimeAndLeaveAfterScrolling() {

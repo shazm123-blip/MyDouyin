@@ -8,14 +8,31 @@ plugins {
 
 // The release key stays outside the repository. keystore.properties (ignored)
 // names storeFile, storePassword, keyAlias and keyPassword.
+val localSigning = providers.gradleProperty("tvLocalSigning").orNull == "1"
 val keystore = Properties().apply {
-    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    val config = rootProject.file("keystore.properties")
+    if (!localSigning && config.isFile) {
+        config.inputStream().use { load(it) }
+        for (field in listOf("storeFile", "storePassword", "keyAlias", "keyPassword")) {
+            require(!getProperty(field).isNullOrBlank()) { "Missing $field in keystore.properties" }
+        }
+    }
 }
 
-// Pure Android TV build: Android 9+ (API 28+), one APK for both ARM ABIs, 0 WebView.
+// Pure Android TV build: Android 9+ (API 28+), two ARM variants and a universal APK, 0 WebView.
 val tvAbis = listOf("arm64-v8a", "armeabi-v7a")
 
+val splitTvApks = providers.gradleProperty("tvSplitApks").orNull == "1"
+
 android {
+    splits {
+        abi {
+            isEnable = splitTvApks
+            reset()
+            include(*tvAbis.toTypedArray())
+            isUniversalApk = true
+        }
+    }
     namespace = "dev.margbug.mydouyin.tv"
     // AndroidX dependencies require a newer compile SDK than targetSdk 35.
     compileSdk {
@@ -26,7 +43,7 @@ android {
         applicationId = "dev.margbug.mydouyin.tv"
         minSdk = 28
         targetSdk = 35
-        ndk { abiFilters.addAll(tvAbis) }
+        if (!splitTvApks) ndk { abiFilters.addAll(tvAbis) }
         // Mobile releases can override the desktop version, never the ABI list.
         val version = providers.gradleProperty("tvVersion").orNull
             ?: Regex(""""version"\s*:\s*"([0-9.]+)"""")
@@ -54,7 +71,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (providers.gradleProperty("tvLocalSigning").orNull == "1") {
+            signingConfig = if (localSigning) {
                 signingConfigs.getByName("debug")
             } else {
                 signingConfigs.findByName("release")
@@ -80,6 +97,8 @@ android {
         // Sideloaded TV APKs ship directly without Play App Bundles: Deflate-compressing the
         // 16 KB-aligned Go core keeps the universal APK compact while extracting cleanly on Android 9+.
         jniLibs.useLegacyPackaging = true
+        // The universal split also receives transitive libraries outside the ABI list.
+        jniLibs.excludes += setOf("**/x86/*.so", "**/x86_64/*.so")
         resources.excludes += setOf(
             "DebugProbesKt.bin",
             "META-INF/*.version",

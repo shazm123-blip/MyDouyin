@@ -25,7 +25,7 @@ Options:
   --platform, -platform <list>  Target platforms (default: darwin/arm64,darwin/amd64,windows/amd64,windows/arm64,linux/amd64)
   --keep <N>                    Number of release-* dirs to keep (default: 1;
                                 0 allowed only with --prune-only)
-  --with-android-tv             Build one signed universal Android TV APK in parallel into <output>/android-tv
+  --with-android-tv             Build signed universal and per-ABI Android TV APKs in parallel into <output>/android-tv
   --prune-only                  Only prune build.noindex/release-* without building
   -h, --help                    Show this help
 EOF

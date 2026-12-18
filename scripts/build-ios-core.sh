@@ -3,7 +3,7 @@
 # one libmydouyin_core.a per slice (-buildmode=c-archive) with the header
 # mydouyin_core.h and its module map. Check that the iOS dependency graph has
 # no macOS desktop packages (mygo, purego) and that each archive exports the
-# seven MyDouyinCore C functions.
+# MyDouyinCore C functions.
 #
 # Usage:
 #   ./scripts/build-ios-core.sh [--out DIR] [--slice device|simulator|maccatalyst]... [--copy-to DIR]
@@ -41,7 +41,7 @@ GO="${GO:-$(command -v go || true)}"
 [[ -x "$GO" ]] || { echo "go not found (set GO=...)" >&2; exit 1; }
 
 MIN_IOS=17.0
-SYMBOLS=(_MyDouyinCoreFreeString _MyDouyinCoreRequest _MyDouyinCoreResume _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreSuspend _MyDouyinCoreTrim)
+SYMBOLS=(_MyDouyinCoreBeginImage _MyDouyinCoreCancelImage _MyDouyinCoreFreeString _MyDouyinCoreImage _MyDouyinCoreRequest _MyDouyinCoreResume _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreSuspend _MyDouyinCoreTrim)
 
 echo "==> iOS dependency graph"
 deps="$(CGO_ENABLED=1 GOOS=ios GOARCH=arm64 "$GO" list -deps ./cmd/ioscore)"
@@ -69,6 +69,9 @@ void MyDouyinCoreStop(void);
 void MyDouyinCoreTrim(int level);
 void MyDouyinCoreSuspend(void);
 char* MyDouyinCoreResume(void);
+unsigned long long MyDouyinCoreBeginImage(void);
+void MyDouyinCoreCancelImage(unsigned long long id);
+char* MyDouyinCoreImage(unsigned long long id, const char* target, const char* auth, int* status, int* length);
 char* MyDouyinCoreRequest(const char* method, const char* target, const char* auth, const void* body, int size, int* status, int* length);
 void MyDouyinCoreFreeString(char* s);
 

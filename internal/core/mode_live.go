@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +21,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/httpbody"
 	"douyin/internal/hub"
 	"douyin/internal/live"
 	"douyin/internal/live/livehub"
@@ -1177,7 +1177,7 @@ func (m *liveMode) Image(ctx context.Context, rawURL string) ([]byte, string, bo
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", true, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片加载失败：" + resp.Status, Action: ActionRetry}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes))
+	data, err := httpbody.Read(resp, maxImageBytes)
 	if err != nil {
 		return nil, "", true, ErrUpstream(err)
 	}

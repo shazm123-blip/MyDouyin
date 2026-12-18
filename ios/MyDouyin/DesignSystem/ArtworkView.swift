@@ -7,24 +7,26 @@ final class RemoteImageLoader {
     private(set) var url: URL?
     private var task: Task<Void, Never>?
     private var loaded = false
+    private var requestedSize: CGSize?
 
     /// Shows `url` through `apply`: nil first (the fallback art), then the image,
-    /// `animated` when it had to be fetched. The same URL again is a no-op.
+    /// `animated` when it had to be fetched. The same URL and size again is a no-op.
     func load(
         _ url: URL?,
         targetPixelSize: CGSize? = nil,
         apply: @escaping @MainActor (UIImage?, _ animated: Bool) -> Void
     ) {
-        if url == self.url, url != nil, task != nil || loaded { return }
+        if requestedSize == targetPixelSize, url == self.url, url != nil, task != nil || loaded { return }
         task?.cancel()
         task = nil
         loaded = false
         self.url = url
+        requestedSize = targetPixelSize
         guard let url else {
             apply(nil, false)
             return
         }
-        if let cached = ImagePipeline.shared.cachedImage(for: url) {
+        if let cached = ImagePipeline.shared.cachedImage(for: url, targetPixelSize: targetPixelSize) {
             loaded = true
             apply(cached, false)
             return
@@ -245,7 +247,7 @@ final class MediaArtworkView: UIView {
         sheenLayer.colors = [colors.3.withAlphaComponent(0.42).cgColor, UIColor.clear.cgColor]
         decorativeRingLayer.strokeColor = UIColor(white: 1.0, alpha: 0.12).cgColor
 
-        let hasCachedRemote = coverURL.flatMap { ImagePipeline.shared.cachedImage(for: $0) } != nil
+        let hasCachedRemote = coverURL.flatMap { ImagePipeline.shared.cachedImage(for: $0, targetPixelSize: coverPixelSize) } != nil
         if !hasCachedRemote, let artworkImage = UIImage(named: mood.assetName) {
             imageView.image = artworkImage
             imageView.isHidden = false
@@ -297,15 +299,14 @@ final class MediaArtworkView: UIView {
     /// Shows the image at `url` over the seeded artwork, fading it in once loaded.
     /// nil, or a failed load, keeps the artwork. A new call cancels the previous load,
     /// so a reused cell never shows the cover of the card it held before.
+    private var coverPixelSize: CGSize? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = max(window?.windowScene?.screen.scale ?? traitCollection.displayScale, 2.0)
+        return CGSize(width: bounds.width * scale, height: bounds.height * scale)
+    }
+
     func setImageURL(_ url: URL?) {
-        let targetSize: CGSize?
-        if bounds.width > 0, bounds.height > 0 {
-            let scale = max(window?.windowScene?.screen.scale ?? traitCollection.displayScale, 2.0)
-            targetSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        } else {
-            targetSize = nil
-        }
-        remoteLoader.load(url, targetPixelSize: targetSize) { [weak self] image, animated in
+        remoteLoader.load(url, targetPixelSize: coverPixelSize) { [weak self] image, animated in
             self?.showRemoteImage(image, animated: animated)
         }
         applyArtworkVisibility()

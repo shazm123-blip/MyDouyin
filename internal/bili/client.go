@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/media"
 )
 
@@ -2002,7 +2003,7 @@ func (c *Client) FetchImage(ctx context.Context, rawURL string) ([]byte, error) 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("bili image HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxImageBodyBytes))
+	return httpbody.Read(resp, maxImageBodyBytes)
 }
 
 // MediaClient returns an HTTP client without a total request timeout, intended

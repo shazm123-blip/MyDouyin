@@ -48,3 +48,32 @@ func TestStopCancelsAndDrainsRequestsWhileTrimCanRun(t *testing.T) {
 		t.Fatal("stop did not finish after request drained")
 	}
 }
+
+func TestImageCancellationIsPerRequest(t *testing.T) {
+	if info := startCore(t.TempDir(), t.TempDir(), "{}"); running == nil {
+		t.Fatalf("start: %s", info)
+	}
+	defer MyDouyinCoreStop()
+	first, second := MyDouyinCoreBeginImage(), MyDouyinCoreBeginImage()
+	defer MyDouyinCoreCancelImage(second)
+	if first == 0 || first == second {
+		t.Fatal("missing unique IDs")
+	}
+	a, _ := imageSlots.Load(uint64(first))
+	b, _ := imageSlots.Load(uint64(second))
+	MyDouyinCoreCancelImage(first)
+	MyDouyinCoreCancelImage(first)
+	if _, ok := imageSlots.Load(uint64(first)); ok || a.(imageSlot).ctx.Err() == nil {
+		t.Fatal("cancelled image still active")
+	}
+	if b.(imageSlot).ctx.Err() != nil {
+		t.Fatal("other image cancelled")
+	}
+	MyDouyinCoreStop()
+	if _, ok := imageSlots.Load(uint64(second)); ok {
+		t.Fatal("stopped core retained an image handle")
+	}
+	if b.(imageSlot).ctx.Err() == nil {
+		t.Fatal("core stop left pending work")
+	}
+}

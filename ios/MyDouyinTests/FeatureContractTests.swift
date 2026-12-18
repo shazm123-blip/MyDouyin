@@ -1,9 +1,26 @@
 import XCTest
+import UIKit
 @testable import MyDouyin
 
 /// Comment posting, offline downloads and companion QR pairing: the wire shapes shared with the
 /// Go core, where offline playback reads its file from, and every QR form a desktop may show.
 final class FeatureContractTests: XCTestCase {
+
+    @MainActor
+    func testAnimatedCacheCostIncludesEveryDecodedFrame() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 19, height: 13))
+        let frames = (0..<48).map { n in
+            renderer.image { context in
+                UIColor(white: CGFloat(n) / 48, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 19, height: 13))
+            }
+        }
+        let animated = try XCTUnwrap(UIImage.animatedImage(with: frames, duration: 4.8))
+        let bitmap = try XCTUnwrap(frames[0].cgImage)
+        let bytes = bitmap.bytesPerRow * bitmap.height
+        XCTAssertEqual(ImagePipeline.decodedByteCost(frames[0]), bytes)
+        XCTAssertEqual(ImagePipeline.decodedByteCost(animated), bytes * frames.count)
+    }
 
     // MARK: - Companion pairing QR
 

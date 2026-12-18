@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/subutil"
@@ -1616,7 +1617,7 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("yt: image HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxImageBytes))
+	return httpbody.Read(resp, maxImageBytes)
 }
 
 func (c *Client) FetchText(ctx context.Context, rawURL string) (string, error) {

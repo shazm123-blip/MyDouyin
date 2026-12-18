@@ -1,3 +1,4 @@
+import UIKit
 import os
 import XCTest
 @testable import MyDouyin
@@ -7,6 +8,28 @@ import XCTest
 /// the Swift DTOs, the client speaks the routes the Go server serves, and the repository
 /// maps both into the domain models the screens use.
 final class CoreContractTests: XCTestCase {
+
+    @MainActor
+    func testImageSizesShareOnlyDiskCache() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let pipeline = ImagePipeline(diskDirectory: dir, configuration: config)
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/cache.png"))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).pngData { _ in }
+        MockURLProtocol.respond(200, png)
+        let small = CGSize(width: 24, height: 24)
+        let thumb = try await pipeline.image(for: url, targetPixelSize: small)
+        XCTAssertEqual(thumb.cgImage?.width, 24)
+        XCTAssertNil(pipeline.cachedImage(for: url))
+        MockURLProtocol.respond(500, Data())
+        let large = try await pipeline.image(for: url, targetPixelSize: CGSize(width: 96, height: 96))
+        XCTAssertEqual(large.cgImage?.width, 96)
+        XCTAssertEqual(pipeline.cachedImage(for: url, targetPixelSize: small)?.cgImage?.width, 24)
+        let bytes = await pipeline.diskCacheSizeBytes()
+        XCTAssertEqual(bytes, png.count)
+    }
 
     // MARK: - Fixtures decode
 

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"douyin/internal/hg"
 	"douyin/internal/plugin"
@@ -262,6 +263,56 @@ func TestImageProxyCachesOnlyAppliedSettings(t *testing.T) {
 		got, err := imageProxy.Proxy(req)
 		if err != nil || got == nil || got.String() != target || imageProxyLast != target {
 			t.Fatalf("proxy=%v cached=%q err=%v, want %s", got, imageProxyLast, err, target)
+		}
+	}
+}
+
+func TestImageRejectsOversizeChunkedResponse(t *testing.T) {
+	trustImageHosts(t)
+	srv, _ := countingCDN(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.(http.Flusher).Flush() // no Content-Length
+		_, _ = w.Write(make([]byte, maxImageBytes+1))
+	})
+	c := startCore(t, Config{})
+	resp, body := coverBytes(t, c, c.env.ImageURL(ModeDouyin, srv.URL+"/cover.jpg"), "")
+	if resp.StatusCode != http.StatusBadGateway || !bytes.Contains(body, []byte("exceeds byte limit")) {
+		t.Fatalf("oversized cover: status=%d length=%d", resp.StatusCode, len(body))
+	}
+}
+
+func TestEmbeddedImageCancellationStopsFetch(t *testing.T) {
+	trustImageHosts(t)
+	started, stopped := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, _ := countingCDN(t, func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-time.After(5 * time.Second):
+		}
+	})
+	c := startCore(t, Config{})
+	req, err := http.NewRequestWithContext(ctx, "GET", c.env.ImageURL(ModeDouyin, srv.URL+"/slow.jpg"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Info().Token)
+	done := make(chan struct{})
+	go func() { defer close(done); c.ServeEmbedded(httptest.NewRecorder(), req) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fetch did not start")
+	}
+	cancel()
+	for _, ch := range []chan struct{}{stopped, done} {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatal("fetch continued after cancellation")
 		}
 	}
 }

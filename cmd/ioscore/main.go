@@ -105,6 +105,9 @@ func MyDouyinCoreStop() {
 	defer mu.Unlock()
 	if running != nil {
 		stopRequests()
+		// Invalidate queued image handles even if their Swift owner hasn't
+		// resumed yet. BeginImage cannot register a new handle under this lock.
+		imageSlots.Clear()
 		requests.Wait()
 		running.Stop()
 		running = nil

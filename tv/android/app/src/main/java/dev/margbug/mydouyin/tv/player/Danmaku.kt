@@ -1,6 +1,9 @@
 package dev.margbug.mydouyin.tv.player
 
 import dev.margbug.mydouyin.tv.core.DanmakuItem
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.ceil
 
 enum class BulletKind { SCROLL, TOP, BOTTOM }
 
@@ -26,6 +29,9 @@ class DanmakuScheduler(
     private var cursor = 0
     private var lastPosMs = Long.MIN_VALUE
     private val active = ArrayList<Bullet>()
+    private var snapshot: List<Bullet>? = emptyList()
+    // One wake-up is enough even if a segment or socket delivers a burst.
+    private val changed = Channel<Unit>(Channel.CONFLATED)
     /** Per scrolling lane: when its last line entered and how many characters it has. */
     private var laneStart = LongArray(laneCount) { Long.MIN_VALUE }
     private var laneChars = IntArray(laneCount)
@@ -41,7 +47,10 @@ class DanmakuScheduler(
             laneStart = LongArray(v) { Long.MIN_VALUE }
             laneChars = IntArray(v)
             fixedFreeAt = LongArray(v) { Long.MIN_VALUE }
-            active.removeAll { it.lane >= v }
+            if (active.removeAll { it.lane >= v }) {
+                snapshot = null
+                changed.trySend(Unit)
+            }
         }
 
     private val maxOnScreen: Int get() = (laneCount * 4 * density).toInt().coerceAtLeast(1)
@@ -53,11 +62,12 @@ class DanmakuScheduler(
         entries.addAll(fresh)
         entries.sortBy { it.timeMs }
         if (lastPosMs != Long.MIN_VALUE) cursor = firstAtOrAfter(lastPosMs + 1)
+        changed.trySend(Unit)
     }
 
     // OkHttp writes directly to a bounded per-subscription inbox. No unbounded
     // queue of main-thread callbacks can form when rendering is suspended.
-    internal class LiveInbox {
+    internal class LiveInbox(private val changed: Channel<Unit>) {
         private val pending = ArrayDeque<Entry>()
 
         private var closed = false
@@ -70,7 +80,7 @@ class DanmakuScheduler(
 
         @Synchronized
         fun offer(items: List<DanmakuItem>, nowMs: Long) {
-            if (closed) return
+            if (closed || items.isEmpty()) return
             while (pending.isNotEmpty() && nowMs - pending.first().timeMs >= CATCH_UP_MS) {
                 pending.removeFirst()
             }
@@ -78,6 +88,7 @@ class DanmakuScheduler(
                 if (pending.size == MAX_LIVE_PENDING) pending.removeFirst()
                 pending.addLast(Entry(nowMs, items[i]))
             }
+            changed.trySend(Unit)
         }
 
         @Synchronized
@@ -94,7 +105,7 @@ class DanmakuScheduler(
 
     internal fun beginLive(): LiveInbox {
         clear()
-        return LiveInbox().also { live = it }
+        return LiveInbox(changed).also { live = it }
     }
 
     fun clear() {
@@ -103,6 +114,26 @@ class DanmakuScheduler(
         entries.clear()
         seen.clear()
         reset(Long.MIN_VALUE)
+        changed.trySend(Unit)
+    }
+
+    // Only scrolling bullets need a frame clock. Fixed bullets expire after
+    // fixedMs (strict > in tick). An empty schedule waits for new input.
+    internal fun nextDelayMs(posMs: Long, rate: Float): Long? {
+        var next = Long.MAX_VALUE
+        for (i in active.indices) {
+            val b = active[i]
+            if (b.kind == BulletKind.SCROLL) return 0L
+            next = minOf(next, b.startMs + fixedMs + 1)
+        }
+        if (cursor < entries.size) next = minOf(next, entries[cursor].timeMs)
+        if (next == Long.MAX_VALUE) return null
+        return ceil((next - posMs) / rate.coerceAtLeast(0.1f).toDouble()).toLong().coerceAtLeast(1L)
+    }
+
+    internal suspend fun awaitChange(delayMs: Long?) {
+        if (delayMs == null) changed.receive()
+        else withTimeoutOrNull(delayMs) { changed.receive() }
     }
 
     /**
@@ -111,6 +142,9 @@ class DanmakuScheduler(
      */
     fun tick(posMs: Long): List<Bullet> {
         if (lastPosMs == Long.MIN_VALUE || posMs < lastPosMs) reset(posMs)
+        if (active.removeAll { posMs - it.startMs > if (it.kind == BulletKind.SCROLL) scrollMs else fixedMs }) {
+            snapshot = null
+        }
         while (cursor < entries.size && entries[cursor].timeMs <= posMs) {
             val e = entries[cursor++]
             if (posMs - e.timeMs >= CATCH_UP_MS) continue
@@ -119,9 +153,8 @@ class DanmakuScheduler(
         live?.let { inbox ->
             for (i in 0 until MAX_LIVE_PENDING) place(inbox.poll(posMs) ?: break)
         }
-        active.removeAll { posMs - it.startMs > if (it.kind == BulletKind.SCROLL) scrollMs else fixedMs }
         lastPosMs = posMs
-        return active.toList()
+        return snapshot ?: active.toList().also { snapshot = it }
     }
 
     private fun place(e: Entry) {
@@ -137,6 +170,7 @@ class DanmakuScheduler(
             val order = if (kind == BulletKind.BOTTOM) fixedFreeAt.indices.reversed() else fixedFreeAt.indices
             order.firstOrNull { fixedFreeAt[it] <= e.timeMs }?.also { fixedFreeAt[it] = e.timeMs + fixedMs }
         } ?: return
+        snapshot = null
         active += Bullet(e.item.text, colorOf(e.item.color), kind, lane, e.timeMs, e.item.size)
     }
 
@@ -159,6 +193,7 @@ class DanmakuScheduler(
 
     private fun reset(posMs: Long) {
         active.clear()
+        snapshot = emptyList()
         laneStart.fill(Long.MIN_VALUE)
         fixedFreeAt.fill(Long.MIN_VALUE)
         cursor = if (posMs == Long.MIN_VALUE) 0 else firstAtOrAfter(posMs - CATCH_UP_MS + 1)
