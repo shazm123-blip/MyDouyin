@@ -52,7 +52,7 @@ actor ImagePipeline {
     private var diskBytes: Int?
     private var inFlight: [String: Task<UIImage, any Error>] = [:]
     private var activeCallers: [String: Int] = [:]
-    private var prefetchKeys: Set<String> = []
+    private var prefetchKeys: [String: String] = [:]
 
     init(
         diskDirectory: URL? = nil,
@@ -82,12 +82,12 @@ actor ImagePipeline {
     }
 
     /// The image if it is already in memory, for a cell to show at once without a fade.
-    nonisolated func cachedImage(for url: URL) -> UIImage? {
-        memory[Self.cacheKey(url)]
+    nonisolated func cachedImage(for url: URL, targetPixelSize: CGSize? = nil) -> UIImage? {
+        memory[Self.memoryKey(url, targetPixelSize)]
     }
 
     func image(for url: URL, targetPixelSize: CGSize? = nil) async throws -> UIImage {
-        let key = Self.cacheKey(url)
+        let key = Self.memoryKey(url, targetPixelSize)
         if let image = memory[key] { return image }
 
         activeCallers[key, default: 0] += 1
@@ -118,13 +118,13 @@ actor ImagePipeline {
     /// Warms memory and disk caches ahead of scrolling or swiping.
     func prefetch(urls: [URL], targetPixelSize: CGSize? = nil) {
         for url in urls {
-            let key = Self.cacheKey(url)
+            let key = Self.memoryKey(url, targetPixelSize)
             guard memory[key] == nil, inFlight[key] == nil else { continue }
             let task = Task<UIImage, any Error>(priority: .utility) {
                 try await self.load(url, key: key, targetPixelSize: targetPixelSize)
             }
             inFlight[key] = task
-            prefetchKeys.insert(key)
+            prefetchKeys[key] = Self.cacheKey(url)
             Task(priority: .utility) {
                 _ = try? await task.value
                 self.finishPrefetch(key: key, task: task)
@@ -134,9 +134,9 @@ actor ImagePipeline {
 
     /// Cancels prefetch downloads that are not currently awaited by any visible view.
     func cancelPrefetch(urls: [URL]) {
-        for url in urls {
-            let key = Self.cacheKey(url)
-            guard prefetchKeys.remove(key) != nil else { continue }
+        let cancelled = Set(urls.map(Self.cacheKey))
+        for (key, diskKey) in prefetchKeys where cancelled.contains(diskKey) {
+            prefetchKeys[key] = nil
             guard (activeCallers[key] ?? 0) == 0 else { continue }
             inFlight.removeValue(forKey: key)?.cancel()
         }
@@ -152,7 +152,7 @@ actor ImagePipeline {
 
     /// Clears both the in-memory decoded cache and on-disk image files.
     func clearCache() {
-        for key in prefetchKeys where (activeCallers[key] ?? 0) == 0 {
+        for key in prefetchKeys.keys where (activeCallers[key] ?? 0) == 0 {
             inFlight.removeValue(forKey: key)?.cancel()
         }
         prefetchKeys.removeAll()
@@ -163,20 +163,21 @@ actor ImagePipeline {
                 try? fm.removeItem(at: file)
             }
         }
-        diskBytes = 0
+        diskBytes = nil
     }
 
     private func finishPrefetch(key: String, task: Task<UIImage, any Error>) {
-        prefetchKeys.remove(key)
         if inFlight[key] == task {
+            prefetchKeys[key] = nil
             inFlight[key] = nil
         }
     }
 
     private func load(_ url: URL, key: String, targetPixelSize: CGSize?) async throws -> UIImage {
-        let file = diskDirectory.appending(path: key)
+        let file = diskDirectory.appending(path: Self.cacheKey(url))
         if let data = try? Data(contentsOf: file),
            let image = await Self.decode(data, targetPixelSize: targetPixelSize) {
+            try Task.checkCancellation()
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             memory.set(image, for: key, cost: Self.decodedByteCost(image))
             return image
@@ -195,6 +196,7 @@ actor ImagePipeline {
         guard let image = await Self.decode(data, targetPixelSize: targetPixelSize) else {
             throw ImagePipelineError.undecodable
         }
+        try Task.checkCancellation()
         memory.set(image, for: key, cost: Self.decodedByteCost(image))
         store(data, at: file)
         return image
@@ -202,15 +204,25 @@ actor ImagePipeline {
 
     /// Real decoded RGBA bitmap footprint in bytes for `NSCache.totalCostLimit`.
     static func decodedByteCost(_ image: UIImage) -> Int {
-        let frames = max(1, image.images?.count ?? 1)
-        return max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4) * min(frames, 12))
+        func cost(_ frame: UIImage) -> Int {
+            if let bitmap = frame.cgImage {
+                return bitmap.bytesPerRow * bitmap.height
+            }
+            return max(1, Int(frame.size.width * frame.size.height * frame.scale * frame.scale * 4))
+        }
+        guard let frames = image.images, !frames.isEmpty else { return cost(image) }
+        return frames.reduce(0) { $0 + cost($1) }
+    }
+
+    private static func memoryKey(_ url: URL, _ size: CGSize?) -> String {
+        cacheKey(url) + ":" + String(maxPixelDimension(for: size))
     }
 
     private static func maxPixelDimension(for targetPixelSize: CGSize?) -> Int {
         guard let targetPixelSize else { return defaultMaxPixelDimension }
         let longest = max(targetPixelSize.width, targetPixelSize.height)
         guard longest.isFinite, longest > 0 else { return defaultMaxPixelDimension }
-        return min(max(Int(ceil(longest)), 1), defaultMaxPixelDimension)
+        return Int(min(ceil(longest), CGFloat(defaultMaxPixelDimension)))
     }
 
     private static func frameDelay(source: CGImageSource, index: Int) -> TimeInterval {
@@ -281,8 +293,9 @@ actor ImagePipeline {
     private func store(_ data: Data, at file: URL) {
         let fm = FileManager.default
         try? fm.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
+        let previous = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard (try? data.write(to: file, options: .atomic)) != nil else { return }
-        let total = (diskBytes ?? measureDisk()) + data.count
+        let total = diskBytes.map { $0 - previous + data.count } ?? measureDisk()
         diskBytes = total
         if total > diskLimitBytes {
             trimDisk()
@@ -304,12 +317,12 @@ actor ImagePipeline {
 
     /// Deletes the least recently used files down to three quarters of the limit.
     private func trimDisk() {
-        var entries = diskEntries().sorted { $0.date < $1.date }
+        let entries = diskEntries().sorted { $0.date < $1.date }
         var total = entries.reduce(0) { $0 + $1.size }
         let target = diskLimitBytes / 4 * 3
-        while total > target, !entries.isEmpty {
-            let oldest = entries.removeFirst()
-            try? FileManager.default.removeItem(at: oldest.url)
+        for oldest in entries {
+            guard total > target else { break }
+            guard (try? FileManager.default.removeItem(at: oldest.url)) != nil else { continue }
             total -= oldest.size
         }
         diskBytes = total

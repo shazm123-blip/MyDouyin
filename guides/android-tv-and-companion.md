@@ -36,7 +36,7 @@ Android TV 同步涵盖全部十种内置模式（六大分类组：短视频 / 
 
 从 [官网国内加速下载页](https://mydouyin.pages.dev/#install)、Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/` 或 **[GitHub 移动端最新版（`mobile-latest`）](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** 下载：
 
-- **本分支 Android TV 9+** 的 ARM 32 位与 64 位系统统一安装 `mydouyin-tv-<版本>-universal.apk`，系统自动选择架构。[统一打包说明](../tv/android/README.md)。
+- **本分支 Android TV 9+** 按系统架构选择 `armeabi-v7a`（32 位）或 `arm64-v8a`（64 位）。不确定时安装 `mydouyin-tv-<版本>-universal.apk`。[分架构打包说明](../tv/android/README.md)。
 
 ### 2. 安装方式与 TCL / 雷鸟国行电视说明
 

@@ -152,9 +152,9 @@ public actor ImagePipeline {
             Task { await self.release(consumer, key: key, flightID: flight.id) }
         }
         // A memory warning or the final cancelled consumer invalidates this generation.
-        if inFlight[key]?.id == flight.id {
+        if let current = inFlight[key], current.id == flight.id {
             inFlight[key] = nil
-            if let decoded, !Task.isCancelled || flight.consumers.count > 0 {
+            if let decoded, !Task.isCancelled || current.consumers.contains(where: { $0 != consumer }) {
                 cache.setObject(Box(decoded), forKey: key as NSString, cost: decoded.bytesPerRow * decoded.height)
             }
         }

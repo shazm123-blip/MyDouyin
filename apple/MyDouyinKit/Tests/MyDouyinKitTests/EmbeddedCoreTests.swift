@@ -18,6 +18,21 @@ func embeddedBridge() async throws {
     var endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
     #expect(endpoint.error.isEmpty)
     let client = try CoreClient(endpoint: endpoint, embedded: true)
+    // Exercise the image-only C entry point without making external requests.
+    let imageURL = try #require(URL(string: endpoint.apiBaseUrl + "/api/v1/image"))
+    var imageRequest = URLRequest(url: imageURL)
+    imageRequest.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+    let (errorData, imageStatus) = try await CoreClient.embeddedData(for: imageRequest)
+    #expect(imageStatus == 400)
+    #expect(!errorData.isEmpty)
+    let canceledID = MyDouyinCoreBeginImage()
+    #expect(canceledID != 0)
+    MyDouyinCoreCancelImage(canceledID)
+    var status: Int32 = 0
+    var length: Int32 = 0
+    let canceled = MyDouyinCoreImage(canceledID, imageURL.absoluteString, "", &status, &length)
+    #expect(canceled == nil)
+    #expect(status == 0)
     let health = try await client.health()
     #expect(health.ok)
     let channels = try await client.channels(mode: .fanqie)

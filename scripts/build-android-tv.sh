@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One Android TV APK for arm64-v8a and armeabi-v7a (Android 9+).
+# Android TV 9+ release: arm64-v8a, armeabi-v7a and universal. Debug stays universal.
 # Usage: scripts/build-android-tv.sh [--skip-core] [--test] [--version X.Y.Z]
 #        [--local-sign | --release-dir DIR] [debug|release]
 # --local-sign signs a local release with the Android debug key. Never publish it.
@@ -25,7 +25,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--version) VERSION=$2; shift 2 ;;
 	--local-sign) LOCAL_SIGN=1; shift ;;
-	--abi) echo "APK builds always include both ARM ABIs. Use build-android-tv-core.sh --abi for native diagnostics." >&2; exit 2 ;;
+	--abi) echo "Release builds produce all three APKs. Use build-android-tv-core.sh --abi for native diagnostics." >&2; exit 2 ;;
 	--skip-core) SKIP_CORE=1; shift ;;
 	--test) RUN_TESTS=1; shift ;;
 	debug|release) VARIANT="$1"; shift ;;
@@ -39,6 +39,10 @@ if [[ $LOCAL_SIGN == 1 && ( $VARIANT != release || -n $RELEASE_DIR ) ]]; then
 fi
 if [[ -n $RELEASE_DIR && ( $VARIANT != release || ! -d $RELEASE_DIR ) ]]; then
 	echo "--release-dir requires a release build and an existing directory" >&2; exit 2
+fi
+if [[ -n $RELEASE_DIR && ! -s "$APP/keystore.properties" ]]; then
+	echo "Release signing requires tv/android/keystore.properties. Local debug keys are not accepted." >&2
+	exit 1
 fi
 [[ -n $VERSION ]] || VERSION=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$ROOT/mygo.json")
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version: $VERSION" >&2; exit 2; }
@@ -89,42 +93,80 @@ done
 cd "$APP"
 tasks=()
 [[ $RUN_TESTS -eq 1 ]] && tasks+=(testDebugUnitTest)
-if [[ $VARIANT == release ]]; then tasks+=(assembleRelease); else tasks+=(assembleDebug); fi
-echo "==> Android TV universal $VERSION ${tasks[*]}"
+if [[ $VARIANT == release ]]; then tasks+=(-PtvSplitApks=1 assembleRelease); else tasks+=(assembleDebug); fi
+echo "==> Android TV $VERSION ${tasks[*]}"
 "${gradle[@]}" "-PtvVersion=$VERSION" "-PtvLocalSigning=$LOCAL_SIGN" "${tasks[@]}"
 
 out="$app_build/outputs/apk/$VARIANT"
-apk=$(python3 - "$out" "$VERSION" <<'PYAPK'
-import json, pathlib, sys, zipfile
-out = pathlib.Path(sys.argv[1])
+python3 - "$out" "$VERSION" "$VARIANT" "$RELEASE_DIR" "$LOCAL_SIGN" "$ROOT" "$asset_prefix" <<'PYAPK'
+import hashlib, json, os, pathlib, re, shutil, subprocess, sys, zipfile
+
+_, directory, version, variant, release, local, root, prefix = sys.argv
+out = pathlib.Path(directory)
 meta = json.loads((out / 'output-metadata.json').read_text())
-[item] = meta['elements']
-if item['filters'] or item['versionName'] != sys.argv[2] + '-tv':
-    sys.exit('Unexpected split APK or version')
-apk = out / item['outputFile']
-with zipfile.ZipFile(apk) as package:
-    for abi, bits, machine in [('armeabi-v7a', 1, 40), ('arm64-v8a', 2, 183)]:
-        with package.open(f'lib/{abi}/libmydouyin_core.so') as lib:
-            hdr = lib.read(20)
-        if hdr[:4] != bytes.fromhex('7f454c46') or hdr[4:6] != bytes([bits, 1]) or int.from_bytes(hdr[18:20], 'little') != machine:
-            sys.exit(f'Invalid native library for {abi}')
-print(apk)
+targets = {'arm64-v8a': (2, 183), 'armeabi-v7a': (1, 40)}
+expected = {'universal'}
+if variant == 'release':
+    expected.update(targets)
+apks = {}
+for item in meta['elements']:
+    filters = item['filters']
+    abi = filters[0]['value'] if filters else 'universal'
+    if filters and (len(filters) != 1 or filters[0]['filterType'] != 'ABI' or abi not in targets):
+        sys.exit(f'Unexpected filters: {filters}')
+    if abi in apks or item['versionName'] != version + '-tv':
+        sys.exit(f'Duplicate ABI or incorrect version: {abi}')
+    apk = out / item['outputFile']
+    required = set(targets) if not filters else {abi}
+    with zipfile.ZipFile(apk) as package:
+        actual = {n.split('/')[1] for n in package.namelist() if n.startswith('lib/') and n.endswith('.so')}
+        if actual != required or package.testzip() is not None:
+            sys.exit(f'Unexpected libraries or damaged archive: {apk} ({actual})')
+        for arch in required:
+            bits, machine = targets[arch]
+            with package.open(f'lib/{arch}/libmydouyin_core.so') as lib:
+                hdr = lib.read(20)
+            if hdr[:6] != b'\x7fELF' + bytes([bits, 1]) or int.from_bytes(hdr[18:20], 'little') != machine:
+                sys.exit(f'Invalid native library for {arch}')
+    apks[abi] = apk
+    print(f'==> {apk} ({abi})')
+if set(apks) != expected:
+    sys.exit(f'Expected {expected}, got {set(apks)}')
+if variant == 'release' and local != '1' and not pathlib.Path('keystore.properties').is_file():
+    if release:
+        sys.exit('Release signing configuration missing')
+    print('Unsigned release. Configure keystore.properties or use --local-sign for local installation.')
+elif variant == 'release':
+    tools = pathlib.Path(os.environ['ANDROID_HOME']) / 'build-tools'
+    signers = [p for p in tools.glob('*/apksigner') if re.fullmatch(r'\d+(?:\.\d+)*', p.parent.name)]
+    if not signers:
+        sys.exit('Missing apksigner in Android SDK build-tools')
+    signer = max(signers, key=lambda p: tuple(map(int, p.parent.name.split('.'))))
+    expected_cert = os.environ.get('TV_SIGNER_SHA256', '').replace(':', '').strip().lower() if local != '1' else ''
+    for apk in apks.values():
+        report = subprocess.check_output([signer, 'verify', '--print-certs', apk], text=True)
+        certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$', report, re.M)
+        if len(certs) != 1 or (expected_cert and certs[0].lower() != expected_cert):
+            sys.exit(f'Unexpected signing certificate: {apk}')
+        if local != '1' and re.search(r'CN\s*=\s*Android Debug\b', report, re.I):
+            sys.exit('Refusing Android Debug certificate for publication')
+        expected_cert = certs[0].lower()
+    print(f'==> Verified signer SHA-256: {expected_cert}')
+if release or local == '1':
+    dest = (pathlib.Path(release) if release else pathlib.Path(root) / 'build.noindex') / 'android-tv'
+    dest.mkdir(parents=True, exist_ok=True)
+    hashes = {}
+    for abi, apk in sorted(apks.items()):
+        name = f'{prefix}-{version}-{abi}.apk'
+        shutil.copyfile(apk, dest / name)
+        hashes[name] = hashlib.sha256(apk.read_bytes()).hexdigest()
+        print(f'==> {dest / name}')
+    sums = (dest.parent if release else dest) / 'SHA256SUMS'
+    lines = []
+    if release and sums.is_file():
+        lines = [line for line in sums.read_text().splitlines() if len(line.split()) < 2 or line.split()[1] not in hashes]
+    lines.extend(f'{digest}  {name}' for name, digest in hashes.items())
+    tmp = sums.with_suffix('.tmp')
+    tmp.write_text('\n'.join(lines) + '\n')
+    tmp.replace(sums)
 PYAPK
-)
-echo "==> $apk (armeabi-v7a + arm64-v8a)"
-if [[ $apk == *-unsigned.apk ]]; then
-	[[ -z $RELEASE_DIR && $LOCAL_SIGN == 0 ]] || { echo "Refusing unsigned release" >&2; exit 1; }
-	echo "Unsigned release. Configure keystore.properties or use --local-sign for local installation."
-elif [[ -n $RELEASE_DIR || $LOCAL_SIGN == 1 ]]; then
-	dest=${RELEASE_DIR:-"$ROOT/build.noindex"}/android-tv
-	mkdir -p "$dest"
-	name="$asset_prefix-$VERSION-universal.apk"
-	cp "$apk" "$dest/$name"
-	echo "==> $dest/$name"
-	if [[ -n $RELEASE_DIR && -f $RELEASE_DIR/SHA256SUMS ]]; then
-		sums="$RELEASE_DIR/SHA256SUMS"
-		awk -v file="$name" '$2 != file' "$sums" > "$sums.tmp"
-		echo "$(shasum -a 256 "$apk" | cut -d' ' -f1)  $name" >> "$sums.tmp"
-		mv "$sums.tmp" "$sums"
-	fi
-fi

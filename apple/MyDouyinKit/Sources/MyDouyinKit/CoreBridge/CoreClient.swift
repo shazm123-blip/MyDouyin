@@ -462,24 +462,57 @@ public final class CoreClient: Sendable {
         let body = request.httpBody ?? Data()
         guard body.count <= 4 << 20 else { throw URLError(.dataLengthExceedsMaximum) }
         try Task.checkCancellation()
-        let result: (Data, Int) = try await withCheckedThrowingContinuation { continuation in
-            let queue = url.path == "/api/v1/image" ? artworkWorkers : workers
-            queue.addOperation {
-                var status: Int32 = 0
-                var length: Int32 = 0
-                let raw = body.withUnsafeBytes { bytes in
-                    MyDouyinCoreRequest(method, url.absoluteString, auth, bytes.baseAddress, Int32(body.count), &status, &length)
+        if method == "GET", url.path == "/api/v1/image" {
+            let id = MyDouyinCoreBeginImage()
+            guard id != 0 else { throw URLError(.cannotConnectToHost) }
+            defer { MyDouyinCoreCancelImage(id) }
+            return try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                do {
+                    let result = try await bridgeResponse(on: artworkWorkers) { status, length in
+                        MyDouyinCoreImage(id, url.absoluteString, auth, status, length)
+                    }
+                    try Task.checkCancellation()
+                    return result
+                } catch {
+                    // A cancelled Go request returns nil just like a stopped core.
+                    try Task.checkCancellation()
+                    throw error
                 }
-                guard let raw else {
-                    continuation.resume(throwing: URLError(.cannotConnectToHost))
-                    return
-                }
-                defer { MyDouyinCoreFreeString(raw) }
-                continuation.resume(returning: (Data(bytes: raw, count: Int(length)), Int(status)))
+            } onCancel: {
+                // Removing the slot also prevents queued work from starting.
+                MyDouyinCoreCancelImage(id)
+            }
+        }
+        let result = try await bridgeResponse(on: workers) { status, length in
+            body.withUnsafeBytes { bytes in
+                MyDouyinCoreRequest(method, url.absoluteString, auth, bytes.baseAddress, Int32(body.count), status, length)
             }
         }
         try Task.checkCancellation()
         return result
+    }
+
+    private static func bridgeResponse(
+        on queue: OperationQueue,
+        call: @escaping @Sendable (UnsafeMutablePointer<Int32>, UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<CChar>?
+    ) async throws -> (Data, Int) {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.addOperation {
+                var status: Int32 = 0
+                var length: Int32 = 0
+                guard let raw = call(&status, &length) else {
+                    continuation.resume(throwing: URLError(.cannotConnectToHost))
+                    return
+                }
+                // C.CBytes owns a malloc allocation. Data releases it exactly once,
+                // even when cancellation discards the result before decoding.
+                let data = Data(bytesNoCopy: raw, count: Int(length), deallocator: .custom { ptr, _ in
+                    MyDouyinCoreFreeString(ptr.assumingMemoryBound(to: CChar.self))
+                })
+                continuation.resume(returning: (data, Int(status)))
+            }
+        }
     }
     #endif
 

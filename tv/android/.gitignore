@@ -6,3 +6,7 @@ keystore.properties
 .kotlin/
 # Go core .so files are produced by scripts/build-android-tv-core.sh
 app/src/main/jniLibs/
+
+*.keystore
+*.p12
+*.pfx

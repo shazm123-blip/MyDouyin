@@ -105,7 +105,7 @@ targets:
       path: MyDouyinApp/App/Info-iOS.plist
       properties:
         CFBundleDisplayName: MyMedia
-        CFBundleShortVersionString: "1.0.0"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSLocalNetworkUsageDescription: "用于连接局域网内的 WebDAV 服务器（NAS）与本地语音合成（TTS）服务。"
         NSSupportsLiveActivities: true
@@ -154,7 +154,7 @@ targets:
       path: MyDouyinLiveActivity/Info.plist
       properties:
         CFBundleDisplayName: MyMedia 灵动岛
-        CFBundleShortVersionString: "1.0.0"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

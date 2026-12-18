@@ -1,6 +1,14 @@
-# Android TV 通用安装包
+# Android TV 分架构安装包
 
-Android TV 9 及以上的 ARM 32 位和 64 位设备使用同一个 APK。Android 按系统支持的 ABI 选择原生库。即使芯片支持 64 位，32 位系统也会使用 armeabi-v7a。
+Android TV 9 及以上每次 Release 生成三个独立安装包，只需安装其中一个。Debug 默认生成通用包。
+
+| 系统支持的 ABI | APK 文件后缀 |
+|---|---|
+| 32 位 ARM，包括 64 位芯片运行 32 位系统 | `-armeabi-v7a.apk` |
+| 64 位 ARM | `-arm64-v8a.apk` |
+| 不确定 ARM 系统位数 | `-universal.apk` |
+
+可用 `adb shell getprop ro.product.cpu.abilist` 查看系统支持的 ABI。通用包只含两套 ARM 库。本分支关闭了上游自动更新。
 
 在仓库根目录执行以下命令。需要 Go、JDK 17 或 21、Android SDK 和 NDK、Python 3。
 
@@ -13,12 +21,39 @@ scripts/build-android-tv.sh --test --local-sign release
 
 # 发布，先在 tv/android/keystore.properties 配置发布密钥
 mkdir -p build.noindex/release
-scripts/build-android-tv.sh --release-dir build.noindex/release release
+scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/release"
 ```
 
-本机侧载包位于 `build.noindex/android-tv/mydouyin-tv-<版本>-universal.apk`。默认版本来自 mygo.json，移动发布流程通过 `--version` 指定版本。只有发布密钥签名的产物才能进入发布目录。本机侧载密钥不能与发布密钥互换。覆盖安装前确认应用 ID、签名一致，且版本号不低于已安装版本。签名不匹配时请保留原应用。
+本机侧载包位于 `build.noindex/android-tv/mydouyin-tv-<版本>-<架构>.apk`。默认版本来自 mygo.json，移动发布流程通过 `--version` 指定版本。只有发布密钥签名的产物才能进入发布目录。本机侧载密钥不能与发布密钥互换。覆盖安装前确认应用 ID、签名一致，且版本号不低于已安装版本。签名不匹配时请保留原应用。
 
-Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标，保留 32 位旧系统的时间系统调用兼容处理，并验证 APK 内两个 ELF 文件的架构。只修改 Kotlin 时可加 `--skip-core` 复用已有的两套库。Go、JNI 或 NDK 变更后应完整重建。单独排查原生库问题可用 `scripts/build-android-tv-core.sh --abi armeabi-v7a`，出包前再运行完整构建。
+Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标，保留 32 位旧系统的时间系统调用兼容处理，并逐包检查 ABI 集合、Go 库 ELF 架构和 ZIP 完整性。只修改 Kotlin 时可加 `--skip-core` 复用已有的两套库。Go、JNI 或 NDK 变更后应完整重建。单独排查原生库问题可用 `scripts/build-android-tv-core.sh --abi armeabi-v7a`，出包前再运行完整构建。
+
+## 正式签名与发布前核验
+
+1. 已发布的应用应使用原发布私钥。用 SDK 的 `apksigner verify --print-certs 旧版.apk` 从可信的历史发布包核对证书 SHA-256。找不到原密钥时暂停升级发布，避免用户无法覆盖安装。只有首次发行才创建新密钥，例如在仓库外的私有目录运行下列命令，按提示设置密码并离线备份密钥和密码。
+
+   ```sh
+   keytool -genkeypair -keystore mydouyin-tv.p12 -storetype PKCS12 -alias mydouyin-tv -keyalg RSA -keysize 3072 -validity 10000
+   keytool -list -v -keystore mydouyin-tv.p12 -alias mydouyin-tv
+   ```
+
+2. 在仓库根目录执行以下命令，已有配置时保留原文件。
+
+   ```sh
+   (umask 077 && cp -n tv/android/keystore.properties.example tv/android/keystore.properties)
+   chmod 600 tv/android/keystore.properties
+   ```
+
+   在本机编辑 `tv/android/keystore.properties`。将 `storeFile` 设为密钥库绝对路径，相对路径从 `tv/android` 开始解析，不展开 `~`。填写 `storePassword`、`keyAlias` 和 `keyPassword`。上述 PKCS12 示例使用同一密码。按 Java Properties 规则转义反斜杠。禁止提交密钥、密码和本地配置。
+
+3. 核对 `mobile-version.txt`，确保升级时 versionCode 递增。建议将环境变量 `TV_SIGNER_SHA256` 设为先前核对的证书 SHA-256，允许带冒号。未设置时只检查 APK 签名有效、三包同证书且不使用标准 Android Debug 证书，无法证明和历史版本同签。
+
+   ```sh
+   scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/release"
+   (cd build.noindex/release/android-tv && shasum -a 256 -c ../SHA256SUMS)
+   ```
+
+4. 在对应架构的设备上用历史正式包验证覆盖安装、播放与弹幕。确认发布目标后再单独执行上传。移除 `--no-upload` 会写入远端。单平台发布会保留线上清单中另一平台的条目，并跳过旧包清理。离线演练默认只包含本次产物，可通过 `EXISTING_MOBILE_MANIFEST_FILE` 指定可信的已有清单。
 
 ## 电视本机 T3 插件信任清单
 

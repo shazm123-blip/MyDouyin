@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mobile (Android + iOS unsigned .ipa) release wrapper.
-# Builds one universal ARM Android TV APK and iOS unsigned .ipa,
+# Builds three ARM Android TV APKs and iOS unsigned .ipa,
 # generates mobile-latest.json and track SHA256SUMS, uploads immutable assets
 # before mutable manifests to R2 (merging SHA256SUMS cleanly without wiping
 # Desktop hashes), prunes old mobile R2 objects, and publishes GitHub releases
@@ -102,7 +102,7 @@ elif [[ -f "$repo/mobile-version.txt" ]]; then
 else
   version="0.4.0"
 fi
-[[ -n $version ]] || die "could not determine mobile version"
+[[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || die "invalid mobile version"
 
 tag="mobile-v${version}"
 rolling_tag="mobile-latest"
@@ -147,44 +147,31 @@ prune_script="$script_dir/prune-r2.go"
 
 printf '==> Mobile release %s (version %s)\n' "$tag" "$version"
 
+# Only accept outputs from this invocation, even when --out is reused.
+built="$work/built"
+mkdir -p "$built"
+asset_files=()
 if [[ $only != "ios" ]]; then
-  echo "==> Building universal Android TV APK"
+  echo "==> Building universal and per-ABI Android TV APKs"
   android_args=()
   [[ $skip_core -eq 1 ]] && android_args+=(--skip-core)
-  android_args+=(--version "$version" --release-dir "$stage_dir" release)
+  android_args+=(--version "$version" --release-dir "$built" release)
   "$android_script" "${android_args[@]}"
 
-  [[ -s "$stage_dir/android-tv/mydouyin-tv-$version-universal.apk" ]] || die "missing universal TV APK"
+  for abi in universal arm64-v8a armeabi-v7a; do
+    [[ -s "$built/android-tv/mydouyin-tv-$version-$abi.apk" ]] || die "missing $abi TV APK"
+    asset_files+=("$built/android-tv/mydouyin-tv-$version-$abi.apk")
+  done
 fi
 
 if [[ $only != "android" ]]; then
   echo "==> Building iOS unsigned .ipa"
-  ios_args=(--version "$version" --release-dir "$stage_dir")
+  ios_args=(--version "$version" --release-dir "$built")
   [[ $skip_core -eq 1 ]] && ios_args+=(--skip-core)
   "$ios_script" "${ios_args[@]}"
+  [[ -s "$built/ios/mydouyin-ios-$version-unsigned.ipa" ]] || die "missing unsigned iOS IPA"
+  asset_files+=("$built/ios/mydouyin-ios-$version-unsigned.ipa")
 fi
-
-asset_files=()
-while IFS= read -r -d '' f; do
-  base=$(basename "$f")
-  # Reused staging directories can contain old split APKs and other versions.
-  if [[ $base == *.apk ]]; then
-    [[ $only != ios && $base == "mydouyin-tv-$version-universal.apk" ]] || continue
-  elif [[ $only == android ]]; then
-    continue
-  fi
-  dup=0
-  for seen in ${asset_files[@]+"${asset_files[@]}"}; do
-    if [[ $(basename "$seen") == "$base" ]]; then
-      cmp -s "$seen" "$f" || die "$base differs between $seen and $f"
-      dup=1
-      break
-    fi
-  done
-  [[ $dup -eq 1 ]] || asset_files+=("$f")
-done < <(find "$stage_dir" -maxdepth 2 -type f \( -name '*.apk' -o -name '*.ipa' \) -print0 | sort -z)
-
-[[ ${#asset_files[@]} -gt 0 ]] || die "no mobile artifacts (.apk/.ipa) found in $stage_dir"
 
 manifest_path="$stage_dir/mobile-latest.json"
 sums_path="$stage_dir/SHA256SUMS"
@@ -196,14 +183,14 @@ existing_manifest=""
 if [[ -n $only ]]; then
   existing_manifest="$work/existing-mobile-latest.json"
   if [[ -n ${EXISTING_MOBILE_MANIFEST_FILE+x} ]]; then
-    if [[ -n $EXISTING_MOBILE_MANIFEST_FILE && -f $EXISTING_MOBILE_MANIFEST_FILE ]]; then
+    if [[ -n $EXISTING_MOBILE_MANIFEST_FILE ]]; then
       cp "$EXISTING_MOBILE_MANIFEST_FILE" "$existing_manifest"
     else
       existing_manifest=""
     fi
   elif [[ $dry_run -eq 0 && $no_upload -eq 0 ]]; then
     if ! curl -fsSL --connect-timeout 5 --max-time 15 "${public_url%/}/mobile-latest.json" -o "$existing_manifest" 2>/dev/null; then
-      existing_manifest=""
+      die "Cannot read current mobile manifest; refusing partial release"
     fi
   else
     existing_manifest=""
@@ -238,21 +225,18 @@ for pattern in (
         break
 
 assets = {}
-if only_os and existing_manifest_path and os.path.isfile(existing_manifest_path):
-    try:
-        prev = json.loads(pathlib.Path(existing_manifest_path).read_text(encoding="utf-8"))
-        for name, entry in (prev.get("assets") or {}).items():
-            if not isinstance(entry, dict):
-                continue
-            sha = str(entry.get("sha256") or "").strip().lower()
-            if len(sha) != 64:
-                continue
-            if only_os == "ios" and name.startswith("mydouyin-tv-") and name.endswith(".apk"):
-                assets[name] = {"sha256": sha}
-            elif only_os == "android" and name.startswith("mydouyin-ios-") and name.endswith(".ipa"):
-                assets[name] = {"sha256": sha}
-    except Exception:
-        pass
+if only_os and existing_manifest_path:
+    prev = json.loads(pathlib.Path(existing_manifest_path).read_text(encoding="utf-8"))
+    if not isinstance(prev, dict) or not isinstance(prev.get("assets"), dict) or not prev["assets"]:
+        sys.exit("Invalid existing mobile manifest")
+    for name, entry in prev["assets"].items():
+        sha = entry.get("sha256") if isinstance(entry, dict) else None
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+            sys.exit("Invalid existing mobile checksum")
+        if not re.fullmatch(r"mydouyin-(?:tv-[\w.-]+\.apk|ios-[\w.-]+\.ipa)", name):
+            sys.exit("Invalid existing mobile asset name")
+        if name.startswith("mydouyin-tv-" if only_os == "ios" else "mydouyin-ios-"):
+            assets[name] = {"sha256": sha.lower()}
 
 for fpath in sorted(files, key=lambda p: os.path.basename(p)):
     base = os.path.basename(fpath)
@@ -275,6 +259,11 @@ manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\
 sums_path.write_text("".join(sum_lines), encoding="utf-8")
 PY
 
+for f in "${asset_files[@]}"; do
+  subdir=$(basename "$(dirname "$f")")
+  mkdir -p "$stage_dir/$subdir"
+  cp "$f" "$stage_dir/$subdir/"
+done
 printf '==> Generated %s (%d assets) and %s\n' "$manifest_path" "${#asset_files[@]}" "$sums_path"
 
 if [[ $no_upload -eq 1 ]]; then
@@ -349,9 +338,6 @@ publish_r2() {
     fi
   fi
 
-  # Phase 1: immutable versioned .apk/.ipa assets.
-  upload_r2_batch "public, max-age=31536000, immutable" "${asset_files[@]}"
-
   # Merge track SHA256SUMS into existing R2 SHA256SUMS so Desktop entries stay intact.
   local r2_sums="$sums_path"
   if [[ $dry_run -eq 0 ]]; then
@@ -359,24 +345,32 @@ publish_r2() {
     local existing_sums="$work/r2-sums/existing.SHA256SUMS"
     local merged_sums="$work/r2-sums/SHA256SUMS"
     if [[ -n ${EXISTING_SHA256SUMS_FILE+x} ]]; then
-      if [[ -n $EXISTING_SHA256SUMS_FILE && -f $EXISTING_SHA256SUMS_FILE ]]; then
+      if [[ -n $EXISTING_SHA256SUMS_FILE ]]; then
         cp "$EXISTING_SHA256SUMS_FILE" "$existing_sums"
       else
         : >"$existing_sums"
       fi
     else
       if ! curl -fsSL --connect-timeout 5 --max-time 15 "${public_url%/}/SHA256SUMS" -o "$existing_sums" 2>/dev/null; then
-        : >"$existing_sums"
+        die "Cannot read current SHA256SUMS; refusing to overwrite desktop checksums"
       fi
+    fi
+    if [[ -n ${EXISTING_SHA256SUMS_FILE-unset} ]]; then
+      [[ -s $existing_sums ]] && grep -Eq '^[[:xdigit:]]{64}[[:space:]]+[^[:space:]]+' "$existing_sums" &&
+        ! grep -Evq '^[[:xdigit:]]{64}[[:space:]]+[^[:space:]]+[[:space:]]*$|^[[:space:]]*$' "$existing_sums" ||
+        die "Invalid existing SHA256SUMS"
     fi
     python3 "$merge_script" --track mobile --existing "$existing_sums" --new "$sums_path" --out "$merged_sums"
     r2_sums="$merged_sums"
   fi
 
+  # Phase 1: immutable versioned .apk/.ipa assets.
+  upload_r2_batch "public, max-age=31536000, immutable" "${asset_files[@]}"
+
   # Phase 2: mutable manifest + merged SHA256SUMS (after all immutable assets succeed).
   upload_r2_batch "no-cache" "$manifest_path" "$r2_sums"
 
-  if [[ $no_prune -eq 0 && ${R2_PRUNE:-1} != 0 && -f $prune_script ]]; then
+  if [[ -z $only && $no_prune -eq 0 && ${R2_PRUNE:-1} != 0 && -f $prune_script ]]; then
     local has_s3
     has_s3=$(python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])) if os.path.isfile(sys.argv[1]) else {}; ep=os.environ.get("R2_S3_ENDPOINT") or d.get("updates",{}).get("s3",{}).get("endpoint",""); print("1" if ep else "0")' "$repo/mygo.json")
     if [[ $has_s3 == 1 ]]; then
@@ -429,10 +423,15 @@ notes_file = pathlib.Path(sys.argv[5])
 rolling_file = pathlib.Path(sys.argv[6])
 desktop_url = f"https://github.com/{gh_repo}/releases/latest"
 
+tips = []
+for name in m["assets"]:
+    if name.endswith("-universal.apk"):
+        tips.append(f"Android TV 9+ 的 32 位 ARM 系统选 `armeabi-v7a`，64 位选 `arm64-v8a`，不确定时下载 `{name}`。")
+    elif name.endswith(".ipa"):
+        tips.append(f"iOS 侧载选 `{name}`。")
 header = (
     "> [!TIP]\n"
-    f"> **选包速查**：Android TV 9+ 的 ARM 32 位和 64 位设备统一下载 `mydouyin-tv-{ver}-universal.apk`。"
-    f"iOS 侧载选 `mydouyin-ios-{ver}-unsigned.ipa`。\n"
+    f"> **选包速查**：{''.join(tips)}\n"
     f"> 找 **macOS / Windows / Linux 桌面端**？**[点此前往桌面端最新版]({desktop_url})** · [官网全平台加速下载](https://mydouyin.pages.dev/#install)\n\n"
 )
 body = (m.get("notes") or "").strip() or f"MyMedia Mobile v{ver}"

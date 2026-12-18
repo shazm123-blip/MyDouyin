@@ -201,7 +201,6 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 
 private val SIDE_PANEL = 320.dp
@@ -351,6 +350,19 @@ internal fun danmakuLanes(heightPx: Float, lineHeightPx: Float, maxLines: Int): 
     return if (maxLines > 0) minOf(fit, maxLines) else fit
 }
 
+private class BulletLayouts {
+    private var frame: List<Bullet>? = null
+    private val layouts = HashMap<Bullet, TextLayoutResult>()
+
+    fun forFrame(next: List<Bullet>): MutableMap<Bullet, TextLayoutResult> {
+        if (next !== frame) {
+            layouts.keys.retainAll(next.toSet())
+            frame = next
+        }
+        return layouts
+    }
+}
+
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
 @Composable
 fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, modifier: Modifier = Modifier) {
@@ -361,35 +373,45 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     var now by remember { mutableLongStateOf(0L) }
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }
-    LaunchedEffect(session.sessionId, live) {
+    val playing = live || pb.isPlaying
+    val rate = if (live) 1f else pb.rate
+    LaunchedEffect(session.sessionId, live, playing, rate, pb.positionRevision) {
         while (true) {
             withFrameMillis { }
             val pos = if (live) SystemClock.uptimeMillis() else pb.positionMs()
-            now = pos
             bullets = pb.danmaku.tick(pos)
-            if (!live && !pb.isPlaying) {
-                snapshotFlow { pb.isPlaying }.first { it }
-            }
+            now = pos
+            // A seek, speed change or resume restarts this effect immediately.
+            val wait = if (playing) pb.danmaku.nextDelayMs(pos, rate) else null
+            if (wait != 0L) pb.danmaku.awaitChange(wait)
         }
     }
     val baseSp = 22f * settings.danmakuFontScale
+    val cache = remember(measurer, baseSp, settings.danmakuOpacity, session.sessionId) {
+        BulletLayouts()
+    }
     Canvas(modifier.fillMaxSize().clipToBounds()) {
         val lineH = baseSp.sp.toPx() * 1.45f
         val areaHeight = (size.height * settings.danmakuArea).coerceAtLeast(lineH)
         pb.danmaku.laneCount = danmakuLanes(areaHeight, lineH, settings.danmakuLines)
         val bottomInset = 64.dp.toPx()
-        bullets.forEach { b ->
-            val layout: TextLayoutResult = measurer.measure(
-                b.text,
-                TextStyle(
-                    color = Color(b.color).copy(alpha = settings.danmakuOpacity),
-                    fontSize = (baseSp * (b.size / 25f).coerceIn(0.7f, 1.6f)).sp,
-                    fontWeight = FontWeight.Medium,
-                    shadow = bulletShadow,
-                ),
-                maxLines = 1,
-                softWrap = false,
-            )
+        val frame = bullets
+        val layouts = cache.forFrame(frame)
+        for (i in frame.indices) {
+            val b = frame[i]
+            val layout = layouts.getOrPut(b) {
+                measurer.measure(
+                    b.text,
+                    TextStyle(
+                        color = Color(b.color).copy(alpha = settings.danmakuOpacity),
+                        fontSize = (baseSp * (b.size / 25f).coerceIn(0.7f, 1.6f)).sp,
+                        fontWeight = FontWeight.Medium,
+                        shadow = bulletShadow,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
             val w = layout.size.width.toFloat()
             val x = when (b.kind) {
                 BulletKind.SCROLL -> size.width - (now - b.startMs).toFloat() / pb.danmaku.scrollMs * (size.width + w)

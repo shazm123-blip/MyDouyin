@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/httpbody"
 	ttsign "douyin/internal/sign/tiktok"
 )
 
@@ -667,12 +668,12 @@ func (c *Client) callDirect(method, fullURL, body string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("tiktok: HTTP %d", resp.StatusCode)
+	}
+	b, err := httpbody.Read(resp, 16<<20)
+	if err != nil {
+		return nil, err
 	}
 	if len(b) == 0 {
 		return nil, ErrVerify
@@ -1425,7 +1426,11 @@ func (c *Client) MediaHeaders(_ dy.Video) map[string]string {
 
 // Image fetches a TikTok cover or avatar through the configured proxy.
 func (c *Client) Image(u string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	return c.ImageContext(context.Background(), u)
+}
+
+func (c *Client) ImageContext(ctx context.Context, u string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1442,7 +1447,7 @@ func (c *Client) Image(u string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("tiktok: image %s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return httpbody.Read(resp, 8<<20)
 }
 
 // DownloadContext saves a video to dst through the configured proxy, with the

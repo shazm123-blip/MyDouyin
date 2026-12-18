@@ -738,7 +738,10 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 mkdir -p "$rel_dir/android-tv"
-printf 'mock-tv-%s\n' "$ver" >"$rel_dir/android-tv/mydouyin-tv-$ver-universal.apk"
+for abi in universal arm64-v8a armeabi-v7a; do
+  [[ $abi != "${OMIT_TV_ABI:-}" ]] || continue
+  printf 'mock-tv-%s-%s\n' "$ver" "$abi" >"$rel_dir/android-tv/mydouyin-tv-$ver-$abi.apk"
+done
 EOF
 cat >"$mob_repo/scripts/build-ios-ipa.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -786,7 +789,7 @@ mob_capture="$tmp/mob-r2-capture"
 mob_out="$tmp/mob-out"
 mob_log="$tmp/mob-pub.log"
 mkdir -p "$mob_capture" "$mob_out/android-tv"
-printf 'stale split' >"$mob_out/android-tv/mydouyin-tv-0.4.0-arm64-v8a.apk"
+printf 'stale split' >"$mob_out/android-tv/mydouyin-tv-0.3.9-arm64-v8a.apk"
 : >"$mob_log"
 
 PATH="$mob_gh_bin:$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" \
@@ -810,6 +813,8 @@ assert manifest["version"] == "0.4.0", manifest
 assert manifest["notes"] == "- Decoupled mobile release track\n- Added unsigned iOS IPA build", manifest["notes"]
 
 want_assets = {
+    "mydouyin-tv-0.4.0-arm64-v8a.apk",
+    "mydouyin-tv-0.4.0-armeabi-v7a.apk",
     "mydouyin-tv-0.4.0-universal.apk",
     "mydouyin-ios-0.4.0-unsigned.ipa",
 }
@@ -821,7 +826,7 @@ for name, info in manifest["assets"].items():
 
 imm = [l for l in lines if "immutable" in l]
 mut = [l for l in lines if "no-cache" in l]
-assert len(imm) == 2, imm
+assert len(imm) == len(want_assets), imm
 assert len(mut) == 2, mut
 imm_ts = [float(l.split()[0]) for l in imm]
 mut_ts = [float(l.split()[0]) for l in mut]
@@ -860,6 +865,8 @@ PY
 
 # 12. Partial mobile release (--only ios) preserves live Android APKs in mobile-latest.json and SHA256SUMS.
 ios_only_out="$tmp/mobile-ios-only"
+mkdir -p "$ios_only_out/ios"
+printf stale > "$ios_only_out/ios/mydouyin-ios-0.4.0-unsigned.ipa"
 ios_only_log="$tmp/mobile-ios-only.log"
 : >"$ios_only_log"
 PATH="$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" MOCK_PUB_LOG="$ios_only_log" \
@@ -879,5 +886,38 @@ assert "mydouyin-tv-0.4.0-universal.apk" in m["assets"], m["assets"]
 assert "mydouyin-ios-0.4.0-unsigned.ipa" not in m["assets"], m["assets"]
 assert "mydouyin-tv-0.4.0-universal.apk" in sums and "mydouyin-ios-0.4.1-unsigned.ipa" in sums, sums
 PY
+
+# A partial build must fail before writing a manifest for an incomplete set.
+mkdir -p "$tmp/incomplete/android-tv"
+printf stale >"$tmp/incomplete/android-tv/mydouyin-tv-0.4.0-armeabi-v7a.apk"
+if MYDOUYIN_REPO="$mob_repo" OMIT_TV_ABI=armeabi-v7a \
+  BUILD_ANDROID_TV_SCRIPT="$mob_repo/scripts/build-android-tv.sh" \
+  "$script_dir/release-mobile.sh" --only android --no-upload --out "$tmp/incomplete" >"$tmp/incomplete.log" 2>&1; then
+  echo "incomplete APK set accepted" >&2
+  exit 1
+fi
+grep -q 'missing armeabi-v7a TV APK' "$tmp/incomplete.log"
+[[ ! -f "$tmp/incomplete/mobile-latest.json" ]]
+
+printf '{"assets":{"mydouyin-ios-0.4.0-unsigned.ipa":{"sha256":"bad"}}}' >"$tmp/bad.json"
+if MYDOUYIN_REPO="$mob_repo" EXISTING_MOBILE_MANIFEST_FILE="$tmp/bad.json" \
+  "$script_dir/release-mobile.sh" --only android --no-upload --out "$tmp/bad" >"$tmp/bad.log" 2>&1; then
+  echo "invalid existing manifest accepted" >&2
+  exit 1
+fi
+grep -q 'Invalid existing mobile checksum' "$tmp/bad.log"
+[[ ! -f "$tmp/bad/mobile-latest.json" ]]
+
+# An invalid shared checksum file must stop the upload before any R2 writes.
+printf '<html>unavailable</html>\n' >"$tmp/invalid-sums"
+: >"$tmp/invalid-upload.log"
+if PATH="$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" MOCK_PUB_LOG="$tmp/invalid-upload.log" \
+  EXISTING_SHA256SUMS_FILE="$tmp/invalid-sums" \
+  "$script_dir/release-mobile.sh" --r2-only --no-prune --jobs 1 >"$tmp/invalid.log" 2>&1; then
+  echo "invalid shared checksums accepted" >&2
+  exit 1
+fi
+grep -q 'Invalid existing SHA256SUMS' "$tmp/invalid.log"
+[[ ! -s "$tmp/invalid-upload.log" ]]
 
 echo "PASS: test-build-release.sh"

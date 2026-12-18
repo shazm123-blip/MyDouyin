@@ -36,7 +36,7 @@ Android TV covers all ten built-in modes organized into six groups (Short Video,
 
 Download from the [website mirror](https://mydouyin.pages.dev/#install), Cloudflare R2 (`https://dl.imclawd.tech/mydouyin/`), or **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)**:
 
-- **Android TV 9+ in this fork** uses one `mydouyin-tv-<version>-universal.apk` for both 32-bit and 64-bit ARM. See the [build guide](../../tv/android/README.md).
+- **Android TV 9+ in this fork** offers `armeabi-v7a` for 32-bit ARM systems and `arm64-v8a` for 64-bit ARM systems. If unsure, use `mydouyin-tv-<version>-universal.apk`. See the [build guide](../../tv/android/README.md).
 
 ### 2. Installation and TCL / Thunderbird China TV notes
 

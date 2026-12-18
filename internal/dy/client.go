@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/sign"
 )
@@ -1099,9 +1100,7 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 			return nil, pe
 		}
 	}
-	b, err := io.ReadAll(resp.Body)
 	switch {
-	case err != nil:
 	case resp.StatusCode == http.StatusForbidden && path == videoDetailPath:
 		err = &VideoForbiddenError{SignedIn: hasLoggedInOrTicketGuardCookie(l.cookie)}
 	case resp.StatusCode == http.StatusForbidden:
@@ -1113,8 +1112,10 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 		err = fmt.Errorf("dy: %s %s", path, resp.Status)
 	case resp.Header.Get("X-Vc-Bdturing-Parameters") != "":
 		err = ErrVerify
+	default:
+		return httpbody.Read(resp, 16<<20)
 	}
-	return b, err
+	return nil, err
 }
 
 // CheckLogin asks Douyin over HTTP whether cs holds a live login, without
@@ -3626,12 +3627,12 @@ func (c *Client) liveWebGet(ctx context.Context, path, encoded, referer string) 
 			return nil, err
 		}
 		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, &liveRefusedError{path, resp.Status}
+		}
+		b, err := httpbody.Read(resp, 8<<20)
+		if err != nil {
+			return nil, err
 		}
 		return bytes.TrimSpace(b), nil
 	}
@@ -4016,7 +4017,7 @@ func (c *Client) Image(u string) ([]byte, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("dy: image %s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return httpbody.Read(resp, 8<<20)
 }
 
 // Download saves a video to dst, telling progress, when not nil, how much
