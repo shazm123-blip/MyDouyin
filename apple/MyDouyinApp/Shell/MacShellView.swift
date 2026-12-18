@@ -17,6 +17,10 @@ public struct MacShellView: View {
 
     public init() {}
 
+    private var hasFullWindowOverlay: Bool {
+        store.activeVideoSession != nil || store.activeReaderCard != nil
+    }
+
     public var body: some View {
         ZStack {
             NavigationSplitView {
@@ -69,29 +73,34 @@ public struct MacShellView: View {
                             MediaDetailView(card: card) { related in
                                 detailPath.append(related)
                             }
+                            .navigationBarBackButtonHidden(hasFullWindowOverlay)
                         }
                 }
                 .toolbar {
-                    ToolbarItemGroup(placement: .automatic) {
-                        if store.audioEngine.hasActiveSession {
-                            Button {
-                                store.activeAudioExpanded = true
-                            } label: {
-                                Label(
-                                    store.audioEngine.session?.title ?? "正在收听",
-                                    systemImage: store.audioEngine.isPlaying ? "waveform" : "headphones"
-                                )
+                    if !hasFullWindowOverlay {
+                        ToolbarItemGroup(placement: .automatic) {
+                            if store.audioEngine.hasActiveSession {
+                                Button {
+                                    store.activeAudioExpanded = true
+                                } label: {
+                                    Label(
+                                        store.audioEngine.session?.title ?? "正在收听",
+                                        systemImage: store.audioEngine.isPlaying ? "waveform" : "headphones"
+                                    )
+                                }
                             }
+                            Button {
+                                Task { await store.syncWebDAVNow(upload: false) }
+                            } label: {
+                                Label("同步 WebDAV", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .help("立即同步 WebDAV（⇧⌘S）")
                         }
-                        Button {
-                            Task { await store.syncWebDAVNow(upload: false) }
-                        } label: {
-                            Label("同步 WebDAV", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .help("立即同步 WebDAV（⇧⌘S）")
                     }
                 }
             }
+            .toolbar(hasFullWindowOverlay ? .hidden : .automatic, for: .windowToolbar)
+            .allowsHitTesting(!hasFullWindowOverlay)
             .onChange(of: selection) { _, _ in
                 detailPath.removeAll()
             }
@@ -170,6 +179,7 @@ public struct MacAuxiliaryPlayerWindow: View {
     @State private var localSession: CorePlaySession?
     @State private var engine = VideoPlaybackEngine()
     @State private var errorText: String?
+    @State private var loadNonce = 0
 
     public init(card: CoreMediaCard) {
         self.card = card
@@ -179,11 +189,25 @@ public struct MacAuxiliaryPlayerWindow: View {
         Group {
             if let localSession {
                 MacPlayerContainer {
-                    AuxiliaryVideoSurface(session: localSession, engine: engine)
+                    AuxiliaryVideoSurface(
+                        session: localSession,
+                        engine: engine,
+                        onClose: { dismissWindow() }
+                    )
                 }
                 .navigationTitle(localSession.title)
             } else if let errorText {
-                ContentUnavailableView("无法播放", systemImage: "exclamationmark.triangle", description: Text(errorText))
+                ContentUnavailableView {
+                    Label("无法播放", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorText)
+                } actions: {
+                    Button("重试") {
+                        self.errorText = nil
+                        loadNonce &+= 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             } else {
                 ProgressView("正在加载 \(card.title)…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -192,7 +216,7 @@ public struct MacAuxiliaryPlayerWindow: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task(id: store.client != nil) {
+        .task(id: "\(store.client != nil)-\(loadNonce)") {
             guard localSession == nil, let client = store.client else { return }
             do {
                 let s = try await client.play(request: CorePlayRequest(source: card.source, id: card.id, extra: card.extra))
@@ -241,9 +265,21 @@ private struct AuxiliaryVideoSurface: View {
     @Environment(AppStore.self) private var store
     let session: CorePlaySession
     let engine: VideoPlaybackEngine
+    let onClose: () -> Void
+
+    @State private var showHUD = true
+    @State private var isScrubbing = false
+    @State private var scrubTimeSec: Double = 0
+    @State private var isHoveringTopHUD = false
+    @State private var isHoveringBottomHUD = false
+    @State private var hudHideTask: Task<Void, Never>?
+
+    private var isHoveringHUD: Bool {
+        isHoveringTopHUD || isHoveringBottomHUD
+    }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack {
             Color.black
             Group {
                 if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
@@ -251,49 +287,456 @@ private struct AuxiliaryVideoSurface: View {
                         engine: engine, videoURL: url, sessionID: session.sessionId,
                         fill: false, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec
                     )
-                        .allowsHitTesting(false)
+                    .allowsHitTesting(false)
                 } else {
                     NativeVideoSurface(player: engine.player)
                 }
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { screen.toggle() }
-            .onTapGesture { engine.togglePlayPause() }
-            MacVideoScreenButton().padding(16)
+            .onTapGesture {
+                engine.togglePlayPause()
+                revealHUD()
+            }
+
+            if showHUD || !engine.isPlaying {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button {
+                            onClose()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.bold))
+                                Text("关闭")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .contentShape(Capsule())
+
+                        Text(session.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            screen.toggleFloating()
+                        } label: {
+                            Image(systemName: screen.isFloating ? "pin.fill" : "pin")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : .white)
+                                .frame(width: 32, height: 32)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(screen.expanded)
+                        .help("悬浮置顶小窗 (⌥⌘F)")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, screen.expanded ? max(16, screen.topSafeInset + 8) : 12)
+                    .padding(.bottom, 10)
+                    .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom))
+                    .onHover { hovering in
+                        isHoveringTopHUD = hovering
+                        updateHUDHoverTimer()
+                    }
+
+                    Spacer()
+
+                    VStack(spacing: 8) {
+                        VideoTimelineRow(
+                            engine: engine,
+                            chapters: session.chapters,
+                            isScrubbing: $isScrubbing,
+                            scrubTimeSec: $scrubTimeSec,
+                            onSeekCommitted: { scheduleHUDAutoHide() }
+                        )
+                        HStack(spacing: 12) {
+                            Button {
+                                engine.togglePlayPause()
+                                revealHUD()
+                            } label: {
+                                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(.white.opacity(0.14), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+
+                            MacVolumeControl(engine: engine, onAdjust: { revealHUD() })
+
+                            Spacer()
+
+                            Menu {
+                                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
+                                    Button(String(format: "%.2gx", rate)) {
+                                        engine.setRate(rate)
+                                        scheduleHUDAutoHide()
+                                    }
+                                }
+                            } label: {
+                                Text(String(format: "%.2gx", engine.playbackRate))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 32)
+                                    .background(.white.opacity(0.14), in: Capsule())
+                            }
+                            MacVideoScreenButton()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+                    .padding(.top, 10)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                    .onHover { hovering in
+                        isHoveringBottomHUD = hovering
+                        updateHUDHoverTimer()
+                    }
+                }
+                .transition(.opacity)
+            }
         }
         .ignoresSafeArea()
+        .onAppear {
+            wireMacControls()
+            scheduleHUDAutoHide()
+        }
+        .onDisappear {
+            hudHideTask?.cancel()
+            isHoveringTopHUD = false
+            isHoveringBottomHUD = false
+            screen.clearHandlers()
+        }
+    }
+
+    private func wireMacControls() {
+        let step = Double(store.preferences.seekStepSeconds)
+        screen.onPlayPause = {
+            engine.togglePlayPause()
+            revealHUD()
+        }
+        screen.onSeek = { direction in
+            if !session.isLive {
+                engine.skip(by: Double(direction) * step)
+                revealHUD()
+            }
+        }
+        screen.onVolumeDelta = { delta in
+            engine.adjustVolume(by: delta)
+            revealHUD()
+        }
+        screen.onToggleMute = {
+            engine.toggleMute()
+            revealHUD()
+        }
+        screen.onEscape = { onClose() }
+        screen.onPointerActivity = { revealHUD() }
+    }
+
+    private func revealHUD() {
+        withAnimation(.easeInOut(duration: 0.16)) { showHUD = true }
+        scheduleHUDAutoHide()
+    }
+
+    private func updateHUDHoverTimer() {
+        if isHoveringHUD {
+            hudHideTask?.cancel()
+        } else {
+            scheduleHUDAutoHide()
+        }
+    }
+
+    private func scheduleHUDAutoHide() {
+        hudHideTask?.cancel()
+        guard engine.isPlaying, !isScrubbing, !isHoveringHUD else { return }
+        hudHideTask = Task {
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled, engine.isPlaying, !isScrubbing, !isHoveringHUD else { return }
+            isHoveringTopHUD = false
+            isHoveringBottomHUD = false
+            withAnimation(.easeInOut(duration: 0.2)) { showHUD = false }
+        }
+    }
+}
+
+struct MacVolumeControl: View {
+    let engine: VideoPlaybackEngine
+    let onAdjust: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                engine.toggleMute()
+                onAdjust()
+            } label: {
+                Image(systemName: volumeIcon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(.white.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(engine.isMuted ? "取消静音（M）" : "静音（M）")
+            .accessibilityLabel(engine.isMuted ? "取消静音" : "静音")
+
+            Slider(
+                value: Binding(
+                    get: { engine.isMuted ? 0.0 : Double(engine.volume) },
+                    set: {
+                        engine.setVolume(Float($0))
+                        onAdjust()
+                    }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .tint(.white)
+            .frame(width: 76)
+            .accessibilityLabel("音量")
+        }
+    }
+
+    private var volumeIcon: String {
+        if engine.isMuted || engine.volume <= 0.01 { return "speaker.slash.fill" }
+        if engine.volume < 0.45 { return "speaker.wave.1.fill" }
+        return "speaker.wave.2.fill"
     }
 }
 
 // Only the player moves to AppKit's full-screen window. The library window
 // retains its frame, toolbar, sidebar and Space, and the player stays alive.
+// On multi-monitor setups, TheaterWindow never hides on deactivate: it drops
+// from menu-bar-covering level to `.normal` when inactive so the user can work
+// on another display while video keeps playing visibly on its screen.
 @MainActor @Observable final class MacVideoScreen {
     private(set) var expanded = false
+    private(set) var isFloating = false
+    private(set) var topSafeInset: CGFloat = 0
     weak var player: NSView?
-    private var keys: Any?
+
+    @ObservationIgnored var onPlayPause: (() -> Void)?
+    @ObservationIgnored var onSeek: ((Int) -> Void)?
+    @ObservationIgnored var onVolumeDelta: ((Float) -> Void)?
+    @ObservationIgnored var onToggleMute: (() -> Void)?
+    @ObservationIgnored var onEscape: (() -> Void)?
+    @ObservationIgnored var onPointerActivity: (() -> Void)?
+
+    @ObservationIgnored private var keysMonitor: Any?
+    @ObservationIgnored private var mouseMonitor: Any?
+    @ObservationIgnored private var lastMouseActivity: CFTimeInterval = 0
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private weak var home: NSView?
+    @ObservationIgnored private weak var pinnedWindow: NSWindow?
+    @ObservationIgnored private var pinnedOriginalBehavior: NSWindow.CollectionBehavior?
     @ObservationIgnored private var theater: TheaterWindow?
     @ObservationIgnored private var switching = false
 
     private final class TheaterWindow: NSWindow {
         override var canBecomeKey: Bool { true }
-        override var canBecomeMain: Bool { false }
+        override var canBecomeMain: Bool { true }
+    }
+
+    func clearHandlers() {
+        onPlayPause = nil
+        onSeek = nil
+        onVolumeDelta = nil
+        onToggleMute = nil
+        onEscape = nil
+        onPointerActivity = nil
+    }
+
+    func setFloating(_ floating: Bool) {
+        isFloating = floating
+        if expanded {
+            // Defer applying floating level until exiting borderless fullscreen.
+            if !floating { restorePinnedWindow() }
+            return
+        }
+        applyFloatingState()
+    }
+
+    func toggleFloating() {
+        guard !expanded else { return }
+        setFloating(!isFloating)
+    }
+
+    private func applyFloatingState() {
+        if isFloating {
+            guard let target = home?.window else { return }
+            if pinnedWindow !== target {
+                restorePinnedWindow()
+                pinnedWindow = target
+                pinnedOriginalBehavior = target.collectionBehavior
+            }
+            target.level = .floating
+            target.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+        } else {
+            restorePinnedWindow()
+        }
+    }
+
+    private func restorePinnedWindow() {
+        guard let target = pinnedWindow else { return }
+        target.level = .normal
+        if let original = pinnedOriginalBehavior {
+            target.collectionBehavior = original
+        } else {
+            target.collectionBehavior.remove([.canJoinAllSpaces, .fullScreenAuxiliary])
+        }
+        pinnedWindow = nil
+        pinnedOriginalBehavior = nil
+    }
+
+    private func syncTheaterWindowLevel(appActive: Bool, windowIsKey: Bool? = nil) {
+        guard let window = theater else { return }
+        let isKey = windowIsKey ?? window.isKeyWindow
+        let aboveMenuBar = VideoPlaybackEngine.macTheaterShouldCoverMenuBar(
+            appActive: appActive,
+            windowIsKey: isKey
+        )
+        window.level = aboveMenuBar
+            ? NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+            : .normal
+    }
+
+    private func syncTheaterScreenFrame() {
+        guard let window = theater else { return }
+        guard let targetScreen = window.screen ?? home?.window?.screen ?? NSScreen.main else {
+            toggle()
+            return
+        }
+        if window.frame != targetScreen.frame {
+            window.setFrame(targetScreen.frame, display: true)
+        }
+        topSafeInset = targetScreen.safeAreaInsets.top
     }
 
     func attach(_ view: NSView) {
         player = view
         home = view.superview
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        installEventMonitors()
+        installNotificationObservers()
+    }
+
+    private func installEventMonitors() {
+        if let keysMonitor { NSEvent.removeMonitor(keysMonitor) }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+
+        keysMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = self.player?.window,
                   event.window === window || (event.window == nil && window.isKeyWindow),
-                  window.attachedSheet == nil, !(window.firstResponder is NSTextView),
-                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
-            if event.charactersIgnoringModifiers == "f" || (event.keyCode == 53 && self.expanded) {
+                  window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return event }
+
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            let ch = event.charactersIgnoringModifiers?.lowercased()
+
+            // ⌥⌘F toggles floating pin in windowed mode.
+            if mods == [.command, .option], ch == "f" {
+                if !event.isARepeat { self.toggleFloating() }
+                return nil
+            }
+            guard mods.isEmpty else { return event }
+
+            switch event.keyCode {
+            case 49: // Space
+                if let onPlayPause = self.onPlayPause {
+                    if !event.isARepeat { onPlayPause() }
+                    return nil
+                }
+            case 123: // Left arrow
+                if let onSeek = self.onSeek {
+                    onSeek(-1)
+                    return nil
+                }
+            case 124: // Right arrow
+                if let onSeek = self.onSeek {
+                    onSeek(1)
+                    return nil
+                }
+            case 126: // Up arrow
+                if let onVolumeDelta = self.onVolumeDelta {
+                    onVolumeDelta(0.1)
+                    return nil
+                }
+            case 125: // Down arrow
+                if let onVolumeDelta = self.onVolumeDelta {
+                    onVolumeDelta(-0.1)
+                    return nil
+                }
+            case 53: // Escape
+                if self.expanded {
+                    if !event.isARepeat { self.toggle() }
+                    return nil
+                }
+                if let onEscape = self.onEscape {
+                    if !event.isARepeat { onEscape() }
+                    return nil
+                }
+            default:
+                break
+            }
+
+            if ch == "f" {
                 if !event.isARepeat { self.toggle() }
+                return nil
+            }
+            if ch == "m", let onToggleMute = self.onToggleMute {
+                if !event.isARepeat { onToggleMute() }
                 return nil
             }
             return event
         }
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            guard let self, let window = self.player?.window,
+                  event.window === window,
+                  window.attachedSheet == nil else { return event }
+            let now = CACurrentMediaTime()
+            if now - self.lastMouseActivity >= 0.12 {
+                self.lastMouseActivity = now
+                self.onPointerActivity?()
+            }
+            return event
+        }
+    }
+
+    private func installNotificationObservers() {
+        let nc = NotificationCenter.default
+        for obs in observers { nc.removeObserver(obs) }
+        observers.removeAll()
+
+        observers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterWindowLevel(appActive: false, windowIsKey: false)
+            }
+        })
+        observers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterWindowLevel(appActive: true)
+            }
+        })
+        observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterWindowLevel(appActive: NSApp.isActive)
+            }
+        })
+        observers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterWindowLevel(appActive: NSApp.isActive)
+            }
+        })
+        observers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncTheaterScreenFrame()
+            }
+        })
     }
 
     // Do not reparent NSHostingView inside key/gesture dispatch. AppKit's
@@ -313,37 +756,58 @@ private struct AuxiliaryVideoSurface: View {
                 home.addSubview(player)
                 self.theater = nil
                 self.expanded = false
+                self.topSafeInset = 0
+                if self.isFloating { self.applyFloatingState() }
                 home.window?.makeKeyAndOrderFront(nil)
-            } else if let screen = home.window?.screen {
+            } else if let screen = home.window?.screen ?? NSScreen.main {
+                // Suspend floating level on the underlying host window while expanded.
+                self.restorePinnedWindow()
                 let window = TheaterWindow(contentRect: screen.frame, styleMask: .borderless,
                                            backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.backgroundColor = .black
                 window.hasShadow = false
                 window.animationBehavior = .none
-                window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-                window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-                window.hidesOnDeactivate = true
+                window.acceptsMouseMovedEvents = true
+                window.collectionBehavior = [.managed, .fullScreenNone]
+                window.hidesOnDeactivate = VideoPlaybackEngine.macTheaterWindowHidesOnDeactivate()
                 guard let root = window.contentView else { return }
                 self.theater = window
+                self.topSafeInset = screen.safeAreaInsets.top
                 player.removeFromSuperview()
                 player.frame = root.bounds
                 root.addSubview(player)
                 self.expanded = true
+                self.syncTheaterWindowLevel(appActive: NSApp.isActive, windowIsKey: true)
                 window.makeKeyAndOrderFront(nil)
             }
+            player.window?.acceptsMouseMovedEvents = true
             player.window?.makeFirstResponder(player)
         }
     }
 
     func detach() {
-        if let keys { NSEvent.removeMonitor(keys) }
-        keys = nil
+        if let keysMonitor { NSEvent.removeMonitor(keysMonitor) }
+        keysMonitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        let nc = NotificationCenter.default
+        for obs in observers { nc.removeObserver(obs) }
+        observers.removeAll()
+        clearHandlers()
+        restorePinnedWindow()
+        let returnWindow = home?.window
         // A close while expanded has no destination. Release the window
-        // after SwiftUI has completed the dismantle transaction.
+        // after SwiftUI has completed the dismantle transaction and restore
+        // key focus to the host library window.
         if let window = theater {
             theater = nil
-            DispatchQueue.main.async { window.orderOut(nil) }
+            expanded = false
+            topSafeInset = 0
+            DispatchQueue.main.async {
+                window.orderOut(nil)
+                returnWindow?.makeKeyAndOrderFront(nil)
+            }
         }
         home = nil
         player = nil
@@ -360,6 +824,7 @@ struct MacVideoScreenButton: View {
                 .frame(width: 36, height: 36).background(.white.opacity(0.14), in: Circle())
         }
         .buttonStyle(.plain)
+        .contentShape(Circle())
         .help(screen.expanded ? "退出视频全屏（Esc）" : "视频全屏（F 或双击画面）")
         .accessibilityLabel(screen.expanded ? "退出视频全屏" : "视频全屏")
     }
@@ -379,6 +844,9 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
         context.coordinator.attach(host)
+        DispatchQueue.main.async {
+            container.window?.acceptsMouseMovedEvents = true
+        }
         return container
     }
 

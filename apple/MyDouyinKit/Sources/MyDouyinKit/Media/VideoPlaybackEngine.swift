@@ -19,6 +19,8 @@ public final class VideoPlaybackEngine {
     public private(set) var durationSec: Double = 0
     public private(set) var naturalAspectRatio: Double = 0
     public private(set) var playbackRate: Double = 1.0
+    public private(set) var volume: Float = 1.0
+    public private(set) var isMuted: Bool = false
     public private(set) var activeSubtitle: SubtitleCue?
     public private(set) var selectedSubtitleID: String = ""
     public private(set) var danmakuEngine = DanmakuEngine()
@@ -490,7 +492,8 @@ public final class VideoPlaybackEngine {
         player.pause()
         waitingForVideo = false
         player.replaceCurrentItem(with: nil)
-        player.volume = 1.0
+        player.volume = volume
+        player.isMuted = isMuted
         isPlaying = false
         isBuffering = false
         subtitleEngine = SubtitleEngine()
@@ -509,6 +512,46 @@ public final class VideoPlaybackEngine {
             naturalAspectRatio = 0
             AudioSessionCoordinator.shared.activate(.idle)
         }
+    }
+
+    public func setVolume(_ value: Float) {
+        let clamped = max(0, min(1, value))
+        volume = clamped
+        player.volume = clamped
+        if clamped > 0 && isMuted {
+            isMuted = false
+            player.isMuted = false
+        }
+    }
+
+    public func adjustVolume(by delta: Float) {
+        let base: Float = isMuted ? 0 : volume
+        setVolume(base + delta)
+    }
+
+    public func toggleMute() {
+        isMuted.toggle()
+        player.isMuted = isMuted
+    }
+
+    /// Dual-monitor safe macOS theater window policy: never hide on deactivate;
+    /// stay above menu bar only while the app is active so multi-display workflows keep
+    /// video visible on its monitor while single-display app switching isn't blocked.
+    public static func macTheaterWindowHidesOnDeactivate() -> Bool {
+        false
+    }
+
+    public static func macTheaterShouldCoverMenuBar(appActive: Bool, windowIsKey: Bool) -> Bool {
+        appActive && windowIsKey
+    }
+
+    public static func shouldTrimResourcesInBackground(
+        isPlayingVideo: Bool,
+        isPlayingAudio: Bool,
+        isSpeakingTTS: Bool,
+        hasActiveDownloads: Bool
+    ) -> Bool {
+        !isPlayingVideo && !isPlayingAudio && !isSpeakingTTS && !hasActiveDownloads
     }
 
     private func installTimeObserver() {

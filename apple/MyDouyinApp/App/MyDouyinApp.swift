@@ -16,7 +16,7 @@ struct MyDouyinAppleApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        WindowGroup("MyMedia") {
+        Window("MyMedia", id: "main") {
             MacShellView()
                 .environment(store)
                 .task { await store.bootstrap() }

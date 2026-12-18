@@ -433,4 +433,32 @@ struct MyDouyinKitTests {
         let enabledCore = try CoreJSON.decoder().decode(CoreSettings.self, from: Data(#"{"biliSubtitles":true}"#.utf8))
         #expect(enabledCore.biliSubtitles == true)
     }
+
+    @Test("macOS multi-monitor theater window never hides on deactivate and preserves video playback in background")
+    @MainActor
+    func macMultiMonitorAndVolumePolicies() {
+        #expect(VideoPlaybackEngine.macTheaterWindowHidesOnDeactivate() == false)
+        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: true, windowIsKey: true) == true)
+        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: false, windowIsKey: true) == false)
+        #expect(VideoPlaybackEngine.macTheaterShouldCoverMenuBar(appActive: true, windowIsKey: false) == false)
+
+        #expect(VideoPlaybackEngine.shouldTrimResourcesInBackground(
+            isPlayingVideo: true, isPlayingAudio: false, isSpeakingTTS: false, hasActiveDownloads: false
+        ) == false)
+        #expect(VideoPlaybackEngine.shouldTrimResourcesInBackground(
+            isPlayingVideo: false, isPlayingAudio: false, isSpeakingTTS: false, hasActiveDownloads: false
+        ) == true)
+
+        let engine = VideoPlaybackEngine()
+        engine.setVolume(0.65)
+        #expect(abs(engine.volume - 0.65) < 0.001 && !engine.isMuted)
+        engine.adjustVolume(by: 0.5)
+        #expect(engine.volume == 1.0)
+        engine.toggleMute()
+        #expect(engine.isMuted && engine.player.isMuted)
+        engine.adjustVolume(by: 0.25)
+        #expect(!engine.isMuted && abs(engine.volume - 0.25) < 0.001)
+        engine.teardown(keepSessionMetadata: true)
+        #expect(abs(engine.player.volume - 0.25) < 0.001)
+    }
 }

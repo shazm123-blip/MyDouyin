@@ -186,9 +186,14 @@ public final class AppStore {
     /// Called when the app moves to background: trims memory aggressively when idle.
     public func handleEnterBackground() {
         backgroundTrimTask?.cancel()
-        let hasActiveAudio = audioEngine.isPlaying || ttsEngine.isSpeaking
+        let hasActiveVideo = activeVideoSession != nil && videoEngine.isPlaying
         let hasActiveDownloads = downloads.contains { $0.phase == .active }
-        let shouldSuspendCore = !hasActiveAudio && !hasActiveDownloads
+        let shouldSuspendCore = VideoPlaybackEngine.shouldTrimResourcesInBackground(
+            isPlayingVideo: hasActiveVideo,
+            isPlayingAudio: audioEngine.isPlaying,
+            isSpeakingTTS: ttsEngine.isSpeaking,
+            hasActiveDownloads: hasActiveDownloads
+        )
 
         #if os(iOS)
         var bgTaskID: UIBackgroundTaskIdentifier = .invalid

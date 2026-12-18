@@ -253,7 +253,7 @@ struct LiveDanmakuLayer: View {
 }
 
 /// Scoped timeline scrubber that isolates 4 Hz `currentTimeSec` reads from the root `VideoPlayerView`.
-private struct VideoTimelineRow: View {
+struct VideoTimelineRow: View {
     let engine: VideoPlaybackEngine
     let chapters: [CoreChapter]
     @Binding var isScrubbing: Bool
@@ -340,10 +340,11 @@ public struct VideoPlayerView: View {
     @State private var episodeGroupIndex: Int = 0
     @State private var detail: CoreDetail?
     @State private var showRecommends = false
-    @State private var isFloatingOnTop = false
     @State private var isScrubbing = false
     @State private var scrubTimeSec: Double = 0
+    @State private var isHoveringHUD = false
     @State private var hudHideTask: Task<Void, Never>?
+    @State private var volumeOSDTask: Task<Void, Never>?
     @State private var lastKnownWideCanvas = false
 
     // iOS / iPadOS Gesture HUD state
@@ -550,10 +551,15 @@ public struct VideoPlayerView: View {
                         revealHUDTemporarily()
                     }
                     .onTapGesture {
+                        #if os(macOS)
+                        engine.togglePlayPause()
+                        revealHUDTemporarily()
+                        #else
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                             showHUD.toggle()
                         }
                         if showHUD { scheduleHUDAutoHide() }
+                        #endif
                     }
                     #if os(iOS)
                     .gesture(iosTouchDragGesture(size: CGSize(width: videoPaneWidth, height: geo.size.height)))
@@ -740,10 +746,16 @@ public struct VideoPlayerView: View {
         }
         .onAppear {
             syncCatalogDefaults()
+            #if os(macOS)
+            wireMacScreenHandlers()
+            #endif
             scheduleHUDAutoHide()
         }
         .onChange(of: session.sessionId) { _, newSessionID in
             syncCatalogDefaults()
+            #if os(macOS)
+            wireMacScreenHandlers()
+            #endif
             if VideoPlaybackEngine.shouldSuppressHUDReveal(
                 sessionID: newSessionID,
                 lastAutoAdvancedSessionID: store.lastAutoAdvancedSessionID
@@ -762,12 +774,14 @@ public struct VideoPlayerView: View {
         }
         .onDisappear {
             hudHideTask?.cancel()
+            volumeOSDTask?.cancel()
             if !pipCoordinator.isActive {
                 pipCoordinator.detach()
             }
             #if os(macOS)
-            if isFloatingOnTop {
-                setMacWindowFloating(false)
+            screen.clearHandlers()
+            if screen.isFloating {
+                screen.setFloating(false)
             }
             #endif
         }
@@ -1096,13 +1110,32 @@ public struct VideoPlayerView: View {
                 Button {
                     onClose()
                 } label: {
+                    #if os(macOS)
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.backward")
+                            .font(.subheadline.weight(.semibold))
+                        Text("返回")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.theaterInkPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    #else
                     Image(systemName: "chevron.backward")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(Color.theaterInkPrimary)
                         .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: Circle())
+                    #endif
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .contentShape(Capsule())
+                .help("返回列表（Esc）")
+                #else
+                .contentShape(Circle())
+                #endif
                 .accessibilityLabel("返回")
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -1177,17 +1210,17 @@ public struct VideoPlayerView: View {
                 }
                 #elseif os(macOS)
                 Button {
-                    isFloatingOnTop.toggle()
-                    setMacWindowFloating(isFloatingOnTop)
+                    screen.toggleFloating()
                 } label: {
-                    Image(systemName: isFloatingOnTop ? "pin.fill" : "pin")
+                    Image(systemName: screen.isFloating ? "pin.fill" : "pin")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isFloatingOnTop ? Color.badgeHdrGold : Color.theaterInkPrimary)
+                        .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : Color.theaterInkPrimary)
                         .frame(width: 34, height: 34)
                         .background(.ultraThinMaterial, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isFloatingOnTop ? "取消窗口置顶" : "悬浮置顶小窗")
+                .contentShape(Circle())
+                .accessibilityLabel(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗")
                 .help("悬浮置顶小窗 (⌥⌘F)")
                 .disabled(screen.expanded)
                 #endif
@@ -1205,11 +1238,25 @@ public struct VideoPlayerView: View {
                 .accessibilityLabel("播放设置")
             }
             .padding(.horizontal, isCompactWidth ? 14 : 22)
+            #if os(macOS)
+            .padding(.top, screen.expanded ? max(16, screen.topSafeInset + 8) : 12)
+            #else
             .padding(.top, 8)
+            #endif
             .padding(.bottom, 12)
             .background(
                 LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom)
             )
+            #if os(macOS)
+            .onHover { hovering in
+                isHoveringHUD = hovering
+                if hovering {
+                    hudHideTask?.cancel()
+                } else {
+                    scheduleHUDAutoHide()
+                }
+            }
+            #endif
 
             Spacer()
 
@@ -1264,6 +1311,11 @@ public struct VideoPlayerView: View {
                         }
                         .accessibilityLabel("切换画质")
                     }
+                    #if os(macOS)
+                    if !isCompactWidth {
+                        MacVolumeControl(engine: engine, onAdjust: { revealHUDTemporarily() })
+                    }
+                    #endif
                     Spacer(minLength: 4)
 
                     if !isCompactWidth {
@@ -1338,12 +1390,22 @@ public struct VideoPlayerView: View {
                     #endif
                 }
             }
-            .padding(.horizontal, isCompactWidth ? 14 : 22)
-            .padding(.bottom, 8)
-            .padding(.top, 12)
-            .background(
-                LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
-            )
+                    .padding(.horizontal, isCompactWidth ? 14 : 22)
+                    .padding(.bottom, 8)
+                    .padding(.top, 12)
+                    .background(
+                        LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                    )
+                    #if os(macOS)
+                    .onHover { hovering in
+                        isHoveringHUD = hovering
+                        if hovering {
+                            hudHideTask?.cancel()
+                        } else {
+                            scheduleHUDAutoHide()
+                        }
+                    }
+                    #endif
         }
         .overlay {
             if engine.errorMessage == nil && !engine.isBuffering && !engine.waitingForVideo && activeGesture == .none {
@@ -1818,12 +1880,13 @@ public struct VideoPlayerView: View {
 
     private func scheduleHUDAutoHide() {
         hudHideTask?.cancel()
-        guard engine.isPlaying, !isScrubbing, !showControlsSheet, !showCatalogSheet else { return }
+        guard engine.isPlaying, !isScrubbing, !isHoveringHUD, !showControlsSheet, !showCatalogSheet else { return }
         hudHideTask = Task {
             try? await Task.sleep(for: .seconds(3.0))
             guard !Task.isCancelled,
                   engine.isPlaying,
                   !isScrubbing,
+                  !isHoveringHUD,
                   !showControlsSheet,
                   !showCatalogSheet,
                   !voiceOver,
@@ -1833,12 +1896,53 @@ public struct VideoPlayerView: View {
     }
 
     #if os(macOS)
-    private func setMacWindowFloating(_ floating: Bool) {
-        if let window = NSApp.keyWindow {
-            window.level = floating ? .floating : .normal
-            if floating {
-                window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+    private func showVolumeOSD() {
+        gestureVolumeValue = engine.isMuted ? 0 : Double(engine.volume)
+        activeGesture = .volume
+        volumeOSDTask?.cancel()
+        volumeOSDTask = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            if activeGesture == .volume {
+                activeGesture = .none
             }
+        }
+    }
+
+    private func wireMacScreenHandlers() {
+        screen.onPlayPause = {
+            engine.togglePlayPause()
+            revealHUDTemporarily()
+        }
+        screen.onSeek = { direction in
+            if !session.isLive {
+                engine.skip(by: Double(direction) * Double(store.preferences.seekStepSeconds))
+                revealHUDTemporarily()
+            }
+        }
+        screen.onVolumeDelta = { delta in
+            engine.adjustVolume(by: delta)
+            showVolumeOSD()
+            revealHUDTemporarily()
+        }
+        screen.onToggleMute = {
+            engine.toggleMute()
+            showVolumeOSD()
+            revealHUDTemporarily()
+        }
+        screen.onEscape = {
+            if showControlsSheet {
+                showControlsSheet = false
+            } else if showCatalogSheet {
+                showCatalogSheet = false
+            } else if showLandscapeSidePane {
+                showLandscapeSidePane = false
+            } else {
+                onClose()
+            }
+        }
+        screen.onPointerActivity = {
+            revealHUDTemporarily()
         }
     }
     #endif
