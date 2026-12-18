@@ -68,9 +68,14 @@ public struct IPadShellView: View {
                 store.activeAudioExpanded = false
             }
         }
-        .fullScreenCover(item: Bindable(store).activeVideoSession) { session in
-            VideoPlayerView(session: session) {
-                Task { await store.closeVideoPlayer() }
+        .fullScreenCover(isPresented: Binding(
+            get: { store.activeVideoSession != nil },
+            set: { if !$0 { Task { await store.closeVideoPlayer() } } }
+        )) {
+            if let session = store.activeVideoSession {
+                VideoPlayerView(session: session) {
+                    Task { await store.closeVideoPlayer() }
+                }
             }
         }
         .fullScreenCover(item: Bindable(store).activeReaderCard) { book in

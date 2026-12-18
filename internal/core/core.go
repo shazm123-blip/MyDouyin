@@ -414,6 +414,18 @@ func probeCoreAPIHealth(apiBase, token string, timeout time.Duration) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+func (c *Core) closeModeIdleConnections() {
+	c.profileMu.RLock()
+	defer c.profileMu.RUnlock()
+	for _, l := range c.snapshotLazyModes() {
+		if a := l.loaded(); a != nil {
+			if closer, ok := a.(interface{ CloseIdleConnections() }); ok {
+				closer.CloseIdleConnections()
+			}
+		}
+	}
+}
+
 // Suspend prepares the core for OS background suspension (iOS): closes pooled
 // idle upstream connections and drops active media headRest streams while
 // keeping registered routes intact for fresh Range requests on resume.
@@ -421,6 +433,7 @@ func (c *Core) Suspend() {
 	media.SuspendLoopback()
 	closeDefaultIdleConnections()
 	closeIdleImageConnections()
+	c.closeModeIdleConnections()
 }
 
 // Resume recovers the core after OS background suspension or network changes:
@@ -432,6 +445,7 @@ func (c *Core) Resume() Info {
 
 	closeDefaultIdleConnections()
 	closeIdleImageConnections()
+	c.closeModeIdleConnections()
 	media.DropIdleConnections()
 
 	c.mu.Lock()

@@ -691,6 +691,27 @@ func TestFanqieOfficialAudioTonesAndPlay(t *testing.T) {
 	mux.HandleFunc("/audio/ch2-74.mp4", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "ch2-74.mp4", time.Time{}, bytes.NewReader(audioBytes74))
 	})
+	mux.HandleFunc("/reading/reader/audio/timepoint/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		if q.Get("book_id") == bookMulti && q.Get("item_id") == ch1 && q.Get("tone_id") == "80" {
+			_, _ = io.WriteString(w, `{
+				"code": 0,
+				"message": "SUCCESS",
+				"para_match_data": {
+					"text_para_match_data": {
+						"`+bookMulti+`": [
+							{"para": 0, "container_index": 0, "start_time": 0, "item_id": "`+ch1+`"},
+							{"para": 1, "container_index": 1, "start_time": 4200, "item_id": "`+ch1+`"},
+							{"para": 2, "container_index": 2, "start_time": 8900, "item_id": "`+ch1+`"}
+						]
+					}
+				}
+			}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"code": 101048, "message": "TTS_NO_AVAILABLE_TIMEPOINT_DATA"}`)
+	})
 
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -731,7 +752,8 @@ func TestFanqieOfficialAudioTonesAndPlay(t *testing.T) {
 		play1.ToneID != 80 || play1.ToneTitle != "多角色 · 升级版" ||
 		play1.DurationMS != 12500 || play1.Codec != "opus" || play1.Bitrate != 50396 ||
 		play1.Size != int64(len(audioBytes80)) ||
-		play1.ExpiresAt == nil || !play1.ExpiresAt.Equal(time.Unix(expireUnix, 0).UTC()) {
+		play1.ExpiresAt == nil || !play1.ExpiresAt.Equal(time.Unix(expireUnix, 0).UTC()) ||
+		len(play1.ParaStartMS) != 3 || play1.ParaStartMS[0] != 0 || play1.ParaStartMS[1] != 4200 || play1.ParaStartMS[2] != 8900 {
 		t.Fatalf("unexpected play1 = %+v", play1)
 	}
 	if !strings.HasPrefix(play1.StreamURL, "http://127.0.0.1:") {

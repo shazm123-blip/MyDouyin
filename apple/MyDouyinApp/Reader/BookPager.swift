@@ -10,6 +10,8 @@ final class BookLayout {
     let manager = NSLayoutManager()
     private(set) var pages: [ReaderPageSlice] = []
     private(set) var starts: [Int] = []
+    private(set) var paragraphRanges: [NSRange] = []
+    private(set) var highlightedParagraph: Int?
     let inset: CGFloat
     let paper: UIColor
     let isDark: Bool
@@ -48,6 +50,7 @@ final class BookLayout {
             if !text.isEmpty { append(text) }
             ranges.append(NSRange(location: start, length: storage.length - start))
         }
+        paragraphRanges = ranges
         storage.addLayoutManager(manager)
         var cursor = 0
         var paragraph = 0
@@ -72,9 +75,41 @@ final class BookLayout {
         }
     }
 
+    @discardableResult
+    func highlight(paragraph: Int?, color: UIColor) -> Bool {
+        guard highlightedParagraph != paragraph else { return false }
+        highlightedParagraph = paragraph
+        storage.beginEditing()
+        storage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: storage.length))
+        if let paragraph, paragraphRanges.indices.contains(paragraph) {
+            let range = paragraphRanges[paragraph]
+            if range.length > 0 {
+                storage.addAttribute(.backgroundColor, value: color, range: range)
+            }
+        }
+        storage.endEditing()
+        return true
+    }
+
+    func pageIndex(forParagraph paragraph: Int, progress: Double = 0) -> Int {
+        guard !starts.isEmpty else { return 0 }
+        guard paragraphRanges.indices.contains(paragraph) else {
+            return CoreTextPaginator.pageIndex(in: pages, forParagraph: paragraph, progress: progress)
+        }
+        let range = paragraphRanges[paragraph]
+        guard range.length > 0 else {
+            return CoreTextPaginator.pageIndex(in: pages, forParagraph: paragraph, progress: progress)
+        }
+        let clamped = min(max(0, progress), 0.9999)
+        let offset = range.location + Int(Double(max(0, range.length - 1)) * clamped)
+        return starts.lastIndex(where: { $0 <= offset }) ?? 0
+    }
+
     func draw(_ index: Int) {
         let container = manager.textContainers[index]
-        manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: CGPoint(x: inset, y: 20))
+        let glyphRange = manager.glyphRange(for: container)
+        manager.drawBackground(forGlyphRange: glyphRange, at: CGPoint(x: inset, y: 20))
+        manager.drawGlyphs(forGlyphRange: glyphRange, at: CGPoint(x: inset, y: 20))
     }
 }
 
@@ -115,8 +150,13 @@ struct BookPager: UIViewControllerRepresentable {
     let layout: BookLayout
     let mode: ReaderPageTurnMode
     @Binding var index: Int
+    let highlightedParagraph: Int?
     let toggle: () -> Void
     let boundary: (Bool) -> Void
+
+    private var highlightColor: UIColor {
+        UIColor.systemOrange.withAlphaComponent(layout.isDark ? 0.24 : 0.18)
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -124,6 +164,7 @@ struct BookPager: UIViewControllerRepresentable {
         let pager = UIPageViewController(transitionStyle: mode == .curl ? .pageCurl : .scroll,
                                          navigationOrientation: .horizontal)
         let coordinator = context.coordinator
+        layout.highlight(paragraph: highlightedParagraph, color: highlightColor)
         // UIKit composites single-sided curls over white, even on OLED paper.
         if mode == .curl { pager.isDoubleSided = layout.isDark }
         pager.delegate = coordinator
@@ -146,6 +187,11 @@ struct BookPager: UIViewControllerRepresentable {
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        if layout.highlight(paragraph: highlightedParagraph, color: highlightColor) {
+            for controller in pager.viewControllers ?? [] {
+                controller.view.setNeedsDisplay()
+            }
+        }
         coordinator.sync(pager)
     }
 

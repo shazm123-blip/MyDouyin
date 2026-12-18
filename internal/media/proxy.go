@@ -1694,6 +1694,14 @@ var coreVODPassthrough = runtime.GOOS != "ios"
 // active (and still muxes split DASH/SABR into a single fMP4); live streams
 // keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
 func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
+	if runtime.GOOS == "ios" {
+		localProxy.mu.RLock()
+		started := localProxy.addr != ""
+		localProxy.mu.RUnlock()
+		if started {
+			_, _ = localProxy.EnsureLoopbackAlive()
+		}
+	}
 	if vod {
 		if coreVODPassthrough {
 			return ExposeProxy(ctx, source, opts, true)

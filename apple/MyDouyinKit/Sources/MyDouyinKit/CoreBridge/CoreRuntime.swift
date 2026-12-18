@@ -29,6 +29,7 @@ public actor CoreRuntime {
 
     private let externalEndpoint: CoreEndpoint?
     public private(set) var state: CoreRuntimeState = .stopped
+    private var resumeTask: Task<CoreRuntimeState, Never>?
     private var memoryWarningObserver: (any NSObjectProtocol)?
     #if os(macOS)
     private var memoryPressureSource: DispatchSourceMemoryPressure?
@@ -108,6 +109,71 @@ public actor CoreRuntime {
         guard case .running = state, externalEndpoint == nil else { return }
         #if canImport(MyDouyinCore)
         MyDouyinCoreTrim(Int32(clamping: level))
+        #endif
+    }
+
+    /// Drops idle loopback and upstream sockets before OS background suspension.
+    public func suspend() {
+        guard case .running = state, externalEndpoint == nil else { return }
+        #if canImport(MyDouyinCore)
+        MyDouyinCoreSuspend()
+        #endif
+    }
+
+    /// Probes and, if needed, rebinds the Go core's API and loopback media proxy
+    /// listeners after OS background suspension or network switches.
+    @discardableResult
+    public func resume() async -> CoreRuntimeState {
+        if let existing = resumeTask {
+            return await existing.value
+        }
+        let task = Task { await self.performResume() }
+        resumeTask = task
+        let result = await task.value
+        resumeTask = nil
+        return result
+    }
+
+    private func performResume() async -> CoreRuntimeState {
+        if let externalEndpoint {
+            state = .running(externalEndpoint)
+            await ImagePipeline.shared.configure(endpoint: externalEndpoint)
+            return state
+        }
+        #if canImport(MyDouyinCore)
+        if case .stopped = state {
+            return await start()
+        }
+        let infoJSON: String? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let raw = MyDouyinCoreResume() else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let text = String(cString: raw)
+                MyDouyinCoreFreeString(raw)
+                continuation.resume(returning: text)
+            }
+        }
+        guard let infoJSON else {
+            state = .failed("Go 内核未返回恢复信息")
+            return state
+        }
+        do {
+            let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(infoJSON.utf8))
+            if !endpoint.error.isEmpty {
+                state = .failed(endpoint.error)
+            } else {
+                state = .running(endpoint)
+                await ImagePipeline.shared.configure(endpoint: endpoint, embedded: true)
+            }
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+        return state
+        #else
+        state = .unavailable
+        return state
         #endif
     }
 

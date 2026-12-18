@@ -167,6 +167,10 @@ public struct ReaderSettings: Codable, Sendable, Hashable {
     public var systemTTSVoiceIdentifier: String = ""
     public var systemTTSRate: Double = 0.52
     public var openAITTS: OpenAITTSConfig = OpenAITTSConfig()
+    /// Number of upcoming Fanqie chapters to automatically pre-cache in the background (0 = off).
+    public var prefetchChapterCount: Int = 5
+
+    public static let prefetchChapterOptions: [Int] = [0, 3, 5, 10, 20, 50]
 
     public init() {}
 
@@ -189,6 +193,7 @@ public struct ReaderSettings: Codable, Sendable, Hashable {
         systemTTSVoiceIdentifier = try c.decodeIfPresent(String.self, forKey: .systemTTSVoiceIdentifier) ?? ""
         systemTTSRate = try c.decodeIfPresent(Double.self, forKey: .systemTTSRate) ?? 0.52
         openAITTS = try c.decodeIfPresent(OpenAITTSConfig.self, forKey: .openAITTS) ?? OpenAITTSConfig()
+        prefetchChapterCount = try c.decodeIfPresent(Int.self, forKey: .prefetchChapterCount) ?? 5
     }
 }
 

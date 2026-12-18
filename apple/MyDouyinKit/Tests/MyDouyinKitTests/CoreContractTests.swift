@@ -320,6 +320,234 @@ struct CoreContractTests {
         #expect(ContractMockURLProtocol.last?.request.url?.query?.contains("tone=97") == true)
         #expect(engine.isSpeaking && engine.isPaused && engine.currentParagraphIndex == 1)
     }
+
+    @Test("FanqieAudioTimeline aligns exact paraStartMs and falls back to rune-weighted mapping")
+    func fanqieAudioTimelineMapping() {
+        let paragraphs = ["第一段短句。", " ", "第二段稍微长一些的内容用于测试。", "第三段结尾。"]
+
+        // Exact timestamps with gap interpolation.
+        let exact = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: 20_000,
+            paraStartMs: [0: 0, 2: 5_000, 3: 15_000]
+        )
+        #expect(exact.isExact)
+        #expect(exact.startMs(forParagraph: 0) == 0)
+        #expect(exact.startMs(forParagraph: 2) == 5_000)
+        #expect(exact.startMs(forParagraph: 3) == 15_000)
+        #expect(exact.paragraph(atMs: 4_999) == 0)
+        #expect(exact.paragraph(atMs: 5_000) == 2)
+        let mid = exact.position(atMs: 10_000)
+        #expect(mid.paragraph == 2)
+        #expect(abs(mid.progress - 0.5) < 0.01)
+        #expect(exact.paragraph(atMs: 15_500) == 3)
+
+        // Short first paragraph with huge intro gap rejects exact timestamps and falls back.
+        let distorted = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: 40_000,
+            paraStartMs: [0: 0, 2: 25_000, 3: 35_000]
+        )
+        #expect(!distorted.isExact)
+        #expect(distorted.startMs(forParagraph: 2) > 0 && distorted.startMs(forParagraph: 2) < 25_000)
+        #expect(distorted.paragraph(atMs: 39_000) == 3)
+    }
+
+    @Test("DualEngineTTS official progress sync advances paragraph index and progress")
+    @MainActor
+    func fanqieOfficialPlaybackAdvancesParagraphs() throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        engine.start(
+            paragraphs: ["第一段内容", "第二段较长内容用于推进", "第三段尾声"],
+            fromParagraph: 0,
+            settings: ReaderSettings(),
+            client: client,
+            bookId: "1",
+            itemId: "2"
+        )
+        engine.installOfficialTimeline(durationMs: 30_000, paraStartMs: [0: 0, 1: 10_000, 2: 20_000])
+        engine.syncOfficialPlaybackProgress(positionSeconds: 15.0, durationSeconds: 30.0)
+        #expect(engine.currentParagraphIndex == 1)
+        #expect(abs(engine.currentParagraphProgress - 0.5) < 0.06)
+
+        engine.syncOfficialPlaybackProgress(positionSeconds: 22.0, durationSeconds: 30.0)
+        #expect(engine.currentParagraphIndex == 2)
+        #expect(engine.currentParagraphProgress < 0.3)
+    }
+
+    @Test("CoreTextPaginator resolves multi-page paragraphs by progress and populates spans")
+    func coreTextPaginatorTracksMultiPageParagraph() {
+        let longPara = String(repeating: "这是一段用来测试跨页自动翻页的长文本内容。", count: 40)
+        let paragraphs = ["开篇短段。", longPara, "结尾短段。"]
+        let pages = CoreTextPaginator.paginate(
+            chapterTitle: "测试章节",
+            paragraphs: paragraphs,
+            pageSize: CGSize(width: 260, height: 220),
+            fontSize: 20,
+            lineSpacingMultiplier: 1.5,
+            paragraphSpacing: 12
+        )
+        #expect(pages.count >= 3)
+        let longPages = pages.indices.filter { pages[$0].paragraphIndices.contains(1) }
+        #expect(longPages.count >= 2)
+        let earlyPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.0)
+        let midPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.5)
+        let latePage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 1, progress: 0.99)
+        #expect(earlyPage == longPages.first)
+        #expect(midPage > earlyPage && midPage < latePage)
+        #expect(latePage == longPages.last)
+        let endPage = CoreTextPaginator.pageIndex(in: pages, forParagraph: 2, progress: 0)
+        #expect(endPage == pages.count - 1)
+    }
+
+    @Test("FanqieAudioAligner locks onto true paragraph silence valleys across tempo changes and title")
+    func fanqieAudioAlignerLocksParagraphBoundaries() {
+        let title = "第1章 空屋"
+        let paragraphs = [
+            "一个老旧的钨丝灯悬在屋子中央，闪烁着昏暗的光芒。",
+            "静谧的气氛犹如墨汁滴入清水，正在房间内晕染蔓延。",
+            "“你终于醒了。”他低声说道。",
+            "桌上的座钟响了起来，分针与时针同时指向了十二。",
+        ]
+        // Construct a synthetic 20ms RMS envelope with non-uniform speaking speeds,
+        // shorter internal comma gaps (320ms), and longer paragraph breaks (660ms).
+        var bins: [Float] = []
+        func appendSilence(_ ms: Int) { bins.append(contentsOf: repeatElement(Float(0.0005), count: ms / 20)) }
+        func appendSpeech(_ ms: Int) { bins.append(contentsOf: repeatElement(Float(0.08), count: ms / 20)) }
+
+        appendSilence(400)            // leading silence -> 0.40s
+        appendSpeech(1_600)           // title (0.40s..2.00s)
+        appendSilence(660)            // title break -> p[0] starts at 2.66s (2660ms)
+        let p0Start = Int64(bins.count * 20)
+        appendSpeech(2_600)           // p[0] first clause (slow)
+        appendSilence(320)            // comma
+        appendSpeech(1_800)           // p[0] second clause
+        appendSilence(660)            // p[0] end -> p[1] starts
+        let p1Start = Int64(bins.count * 20)
+        appendSpeech(2_400)           // p[1] first clause
+        appendSilence(300)            // comma
+        appendSpeech(2_100)           // p[1] second clause
+        appendSilence(700)            // p[1] end -> p[2] starts
+        let p2Start = Int64(bins.count * 20)
+        appendSpeech(1_200)           // p[2] dialogue (fast)
+        appendSilence(300)            // internal period
+        appendSpeech(1_000)           // p[2] tail
+        appendSilence(660)            // p[2] end -> p[3] starts
+        let p3Start = Int64(bins.count * 20)
+        appendSpeech(2_200)           // p[3] first clause
+        appendSilence(320)            // comma
+        appendSpeech(2_400)           // p[3] second clause
+        appendSilence(400)            // trailing silence
+
+        let aligned = FanqieAudioAligner.align(chapterTitle: title, paragraphs: paragraphs, binRMS: bins, binMs: 20)
+        #expect(aligned != nil)
+        #expect(aligned?[0] == p0Start)
+        #expect(aligned?[1] == p1Start)
+        #expect(aligned?[2] == p2Start)
+        #expect(aligned?[3] == p3Start)
+
+        let tl = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: Int64(bins.count * 20),
+            paraStartMs: aligned ?? [:],
+            chapterTitle: title
+        )
+        #expect(tl.isExact)
+        #expect(tl.detailedPosition(atMs: 1_000).isTitle == true)
+        #expect(tl.detailedPosition(atMs: p0Start + 100).isTitle == false)
+        #expect(tl.detailedPosition(atMs: p0Start + 100).paragraph == 0)
+        #expect(tl.detailedPosition(atMs: p2Start + 100).paragraph == 2)
+    }
+
+    @Test("FanqieAudioAligner textWeight ignores quotation marks and counts pauses")
+    func fanqieTextWeightIgnoresQuotes() {
+        let plain = FanqieAudioAligner.textWeight("你好世界")
+        let quoted = FanqieAudioAligner.textWeight("“你好世界”")
+        #expect(plain.spoken == quoted.spoken)
+        let punctuated = FanqieAudioAligner.textWeight("你好，世界。")
+        #expect(punctuated.pause > plain.pause)
+
+        // Pure punctuation / divider paragraphs have zero spoken content.
+        for divider in ["……", "“……”", "！？", "............", "——", "。。", "***"] {
+            #expect(FanqieAudioAligner.hasSpokenContent(divider) == false)
+            #expect(FanqieAudioAligner.textWeight(divider).hasSpoken == false)
+            #expect(FanqieAudioAligner.textWeight(divider).spoken == 0)
+        }
+        // Numbers and acronyms reflect Chinese spoken syllable counts.
+        #expect(FanqieAudioAligner.textWeight("2078年！").spoken >= 4.9)
+        #expect(FanqieAudioAligner.textWeight("AM107.7").spoken >= 6.0)
+    }
+
+    @Test("FanqieAudioAligner skips punctuation-only paragraphs without shifting subsequent alignment")
+    func fanqieAlignerSkipsPunctuationOnlyParagraphs() {
+        var bins: [Float] = []
+        func addSilence(_ ms: Int) { bins.append(contentsOf: Array(repeating: Float(0.0005), count: ms / 20)) }
+        func addSpeech(_ ms: Int) { bins.append(contentsOf: Array(repeating: Float(0.16), count: ms / 20)) }
+
+        // Paragraph 0 -> silence -> Paragraph 2 (Paragraph 1 is "……", unspoken!) -> silence -> Paragraph 3
+        addSilence(400)
+        let p0Start = Int64(bins.count * 20)
+        addSpeech(3_200)
+        addSilence(640)
+        let p2Start = Int64(bins.count * 20)
+        addSpeech(2_400)
+        addSilence(640)
+        let p3Start = Int64(bins.count * 20)
+        addSpeech(4_000)
+        addSilence(400)
+
+        let paragraphs = [
+            "他快步朝着亮着灯光的小土房走去。",
+            "……",
+            "小土房前。",
+            "小男孩推开屋门，低声呼喊着屋里的老人。",
+        ]
+        let aligned = FanqieAudioAligner.align(chapterTitle: "", paragraphs: paragraphs, binRMS: bins, binMs: 20)
+        #expect(aligned?[0] == p0Start)
+        #expect(aligned?[1] == nil)
+        #expect(aligned?[2] == p2Start)
+        #expect(aligned?[3] == p3Start)
+
+        let tl = FanqieAudioTimeline(
+            paragraphs: paragraphs,
+            durationMs: Int64(bins.count * 20),
+            paraStartMs: aligned ?? [:]
+        )
+        #expect(tl.isExact)
+        #expect(tl.paragraph(atMs: p0Start + 100) == 0)
+        #expect(tl.paragraph(atMs: p2Start + 100) == 2)
+        #expect(tl.paragraph(atMs: p3Start + 100) == 3)
+    }
+
+    @Test("Fanqie upcoming chapter prefetch slice resolves from TOC and falls back to nextId")
+    func fanqiePrefetchSlice() {
+        let toc = (0..<10).map { CoreEpisode(index: $0, id: "ep-\($0)", title: "第\($0 + 1)章") }
+        #expect(AppStore.upcomingFanqieChapterIDs(currentItemID: "ep-2", nextItemID: "ep-3", toc: toc, count: 5) == ["ep-3", "ep-4", "ep-5", "ep-6", "ep-7"])
+        #expect(AppStore.upcomingFanqieChapterIDs(currentItemID: "ep-8", nextItemID: "ep-9", toc: toc, count: 5) == ["ep-9"])
+        #expect(AppStore.upcomingFanqieChapterIDs(currentItemID: "ep-2", nextItemID: "ep-3", toc: toc, count: 0).isEmpty)
+        #expect(AppStore.upcomingFanqieChapterIDs(currentItemID: "ep-2", nextItemID: "ep-3", toc: [], count: 5) == ["ep-3"])
+    }
+
+    @Test("Video player HUD auto-advance suppression and aspect-aware orientation policy")
+    func videoPlayerAutoAdvanceAndOrientationPolicy() {
+        #expect(VideoPlaybackEngine.shouldSuppressHUDReveal(sessionID: "sess-2", lastAutoAdvancedSessionID: "sess-2") == true)
+        #expect(VideoPlaybackEngine.shouldSuppressHUDReveal(sessionID: "sess-2", lastAutoAdvancedSessionID: "sess-1") == false)
+        #expect(VideoPlaybackEngine.shouldSuppressHUDReveal(sessionID: "", lastAutoAdvancedSessionID: "") == false)
+
+        #expect(VideoPlaybackEngine.shouldRevealHUDOnPause(isAutoAdvancing: true) == false)
+        #expect(VideoPlaybackEngine.shouldRevealHUDOnPause(isAutoAdvancing: false) == true)
+
+        // iPhone locks portrait videos to portrait and allows landscape videos to rotate.
+        #expect(VideoPlaybackEngine.allowsLandscapeRotation(isPortraitVideo: true, isPhone: true) == false)
+        #expect(VideoPlaybackEngine.allowsLandscapeRotation(isPortraitVideo: false, isPhone: true) == true)
+        // iPad always allows all orientations.
+        #expect(VideoPlaybackEngine.allowsLandscapeRotation(isPortraitVideo: true, isPhone: false) == true)
+        #expect(VideoPlaybackEngine.allowsLandscapeRotation(isPortraitVideo: false, isPhone: false) == true)
+    }
 }
 
 private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {

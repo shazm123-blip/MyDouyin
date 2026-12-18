@@ -33,6 +33,8 @@ public struct FanqieReaderView: View {
     @State private var showCommentsSheet = false
     @State private var commentParagraph: Int?
     @State private var marks: [ReaderBookmark] = []
+    @State private var cachedChapterIDs: Set<String> = []
+    @State private var isBatchCaching = false
     @State private var tocQuery = ""
     @State private var markError: String?
     @State private var savingMark = false
@@ -49,6 +51,17 @@ public struct FanqieReaderView: View {
     private var settings: ReaderSettings { store.preferences.reader }
     private var theme: ReaderPaperTheme {
         settings.autoNightDarkTheme && systemScheme == .dark && !settings.paperTheme.isDark ? .charcoal : settings.paperTheme
+    }
+    private var isTTSActiveForCurrentChapter: Bool {
+        guard store.ttsEngine.isSpeaking, let chapter else { return false }
+        let activeBookID = chapter.bookId.isEmpty ? book.id : chapter.bookId
+        return store.activeTTSBookID == activeBookID &&
+               store.activeTTSChapter?.itemId == chapter.itemId
+    }
+    private var activeTTSParagraph: Int? {
+        (isTTSActiveForCurrentChapter && !store.ttsEngine.isSpeakingTitle)
+            ? store.ttsEngine.currentParagraphIndex
+            : nil
     }
 
     private func toggleNight() {
@@ -92,6 +105,7 @@ public struct FanqieReaderView: View {
                         if let layout, !dual, layout.pages.indices.contains(currentPageIndex) {
                             let mode: ReaderPageTurnMode = reduceMotion ? .instant : settings.pageTurnMode
                             BookPager(layout: layout, mode: mode, index: $currentPageIndex,
+                                      highlightedParagraph: activeTTSParagraph,
                                       toggle: { showHUD.toggle() }, boundary: { turnPage(forward: $0) })
                                 .id(ObjectIdentifier(layout))
                                 .id(mode)
@@ -246,12 +260,35 @@ public struct FanqieReaderView: View {
             loadID = UUID()
             isLoading = false
             chapter = synced
+            cachedChapterIDs.insert(synced.itemId)
             repaginate(for: containerSize)
             currentPageIndex = 0
+            scrollParagraph = 0
+            schedulePrefetch()
+        }
+        .onChange(of: store.ttsEngine.currentParagraphIndex) { _, _ in
+            followTTSPosition(animated: true)
+        }
+        .onChange(of: store.ttsEngine.currentParagraphProgress) { _, _ in
+            followTTSPosition(animated: true)
+        }
+        .onChange(of: store.ttsEngine.isSpeakingTitle) { _, _ in
+            followTTSPosition(animated: true)
+        }
+        .onChange(of: store.ttsEngine.isSpeaking) { _, speaking in
+            if speaking {
+                followTTSPosition(animated: true)
+            }
+        }
+        .onChange(of: store.preferences.reader.prefetchChapterCount) { _, _ in
+            schedulePrefetch()
         }
         .onDisappear {
             resizeTask?.cancel()
             autoReadTask?.cancel()
+            if !isTTSActiveForCurrentChapter {
+                store.cancelFanqiePrefetch()
+            }
             Task {
                 await persistProgress()
                 await store.refreshHistory()
@@ -321,11 +358,11 @@ public struct FanqieReaderView: View {
             LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                 Text(chapter.title)
                     .font(readerFont(size: settings.fontSize + 5, weight: .bold))
-                    .foregroundStyle(theme.textColor)
+                    .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? Color.orange : theme.textColor)
                     .padding(.bottom, 8)
 
                 ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { idx, para in
-                    let speakingThis = store.ttsEngine.isSpeaking && store.ttsEngine.currentParagraphIndex == idx
+                    let speakingThis = activeTTSParagraph == idx
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("　　\(para)")
                             .font(readerFont(size: settings.fontSize, weight: .regular))
@@ -373,11 +410,31 @@ public struct FanqieReaderView: View {
     }
 
     private func pageTextView(_ slice: ReaderPageSlice) -> some View {
-        Text(slice.text)
+        Text(pageAttributedText(slice))
             .font(readerFont(size: settings.fontSize, weight: .regular))
             .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
             .foregroundStyle(theme.textColor)
             .multilineTextAlignment(.leading)
+    }
+
+    private func pageAttributedText(_ slice: ReaderPageSlice) -> AttributedString {
+        var attributed = AttributedString(slice.text)
+        guard let activePara = activeTTSParagraph,
+              let span = slice.paragraphSpans.first(where: { $0.paragraphIndex == activePara }),
+              span.utf16Length > 0 else {
+            return attributed
+        }
+        let nsText = slice.text as NSString
+        let start = min(max(0, span.utf16Location), nsText.length)
+        let end = min(nsText.length, start + span.utf16Length)
+        guard end > start,
+              let strRange = Range(NSRange(location: start, length: end - start), in: slice.text),
+              let lower = AttributedString.Index(strRange.lowerBound, within: attributed),
+              let upper = AttributedString.Index(strRange.upperBound, within: attributed) else {
+            return attributed
+        }
+        attributed[lower..<upper].backgroundColor = Color.orange.opacity(theme.isDark ? 0.24 : 0.18)
+        return attributed
     }
 
     private var pageTransition: AnyTransition {
@@ -432,6 +489,16 @@ public struct FanqieReaderView: View {
                     Label(theme.isDark ? "日间模式" : "夜间模式", systemImage: theme.isDark ? "sun.max" : "moon")
                         .labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
+                Menu {
+                    Button("缓存后 10 章") { startBatchCache(count: 10) }
+                    Button("缓存后 50 章") { startBatchCache(count: 50) }
+                    Button("缓存后 100 章") { startBatchCache(count: 100) }
+                    Button("缓存全本") { startBatchCache(count: nil) }
+                } label: {
+                    Label("缓存章节", systemImage: isBatchCaching ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }
+                .disabled(isBatchCaching || toc.isEmpty)
                 Menu {
                     Button("查看章评") { commentParagraph = nil; showCommentsSheet = true }
                     Toggle("滚动模式显示段评", isOn: Bindable(store).preferences.reader.showParagraphCommentBadges)
@@ -638,6 +705,37 @@ public struct FanqieReaderView: View {
                         set: { store.preferences.reader.showParagraphCommentBadges = $0 }
                     ))
                 }
+
+                Section("离线预缓存") {
+                    Picker("自动预缓存后续章节", selection: Binding(
+                        get: { store.preferences.reader.prefetchChapterCount },
+                        set: { store.preferences.reader.prefetchChapterCount = $0 }
+                    )) {
+                        ForEach(ReaderSettings.prefetchChapterOptions, id: \.self) { count in
+                            Text(count == 0 ? "关闭" : "后 \(count) 章").tag(count)
+                        }
+                    }
+
+                    HStack {
+                        Text("本书已缓存")
+                        Spacer()
+                        Text("\(cachedChapterIDs.count) / \(max(toc.count, chapter?.total ?? cachedChapterIDs.count)) 章")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("缓存后 20 章") { startBatchCache(count: 20) }
+                            .buttonStyle(.bordered)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                        Button("缓存后 50 章") { startBatchCache(count: 50) }
+                            .buttonStyle(.bordered)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                        Button("缓存全本") { startBatchCache(count: nil) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isBatchCaching || toc.isEmpty)
+                    }
+                }
             }
             .navigationTitle("阅读排版与听书设置")
             .toolbar {
@@ -708,11 +806,20 @@ public struct FanqieReaderView: View {
                             }
                         }
                     }
-                    Section("章节（\(toc.count)）") {
+                    Section(cachedChapterIDs.isEmpty ? "章节（\(toc.count)）" : "章节（\(toc.count) · 已缓存 \(cachedChapterIDs.count)）") {
                         ForEach(toc.filter { tocQuery.isEmpty || $0.title.localizedStandardContains(tocQuery) }) { ep in
                             Button { goTo(ep.id) } label: {
-                                Text(ep.title).fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
-                                    .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                                HStack {
+                                    Text(ep.title)
+                                        .fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
+                                        .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                                    Spacer()
+                                    if cachedChapterIDs.contains(ep.id) {
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             }.id(ep.id)
                         }
                     }
@@ -761,6 +868,9 @@ public struct FanqieReaderView: View {
             pages = next.pages
             currentPageIndex = anchor.flatMap { offset in next.starts.lastIndex { $0 <= offset } }
                 ?? pageIndex(forParagraph: anchoredParagraph)
+            if isTTSActiveForCurrentChapter {
+                followTTSPosition(animated: false)
+            }
             return
         }
         layout = nil
@@ -778,6 +888,9 @@ public struct FanqieReaderView: View {
             paragraphSpacing: settings.paragraphSpacing
         )
         currentPageIndex = pageIndex(forParagraph: anchoredParagraph)
+        if isTTSActiveForCurrentChapter {
+            followTTSPosition(animated: false)
+        }
     }
 
     private func turnPage(forward: Bool, step: Int = 1) {
@@ -805,6 +918,9 @@ public struct FanqieReaderView: View {
         autoReadTask?.cancel()
         autoReadTask = nil
         guard isAutoReading else { return }
+        if store.ttsEngine.isSpeaking {
+            store.ttsEngine.stop()
+        }
         autoReadTask = Task { @MainActor in
             while isAutoReading && !Task.isCancelled {
                 let chars = pages.indices.contains(currentPageIndex) ? max(80, pages[currentPageIndex].text.count) : 200
@@ -822,6 +938,9 @@ public struct FanqieReaderView: View {
             store.ttsEngine.stop()
             return
         }
+        if isAutoReading {
+            toggleAutoRead()
+        }
         guard let chapter else { return }
         let startPara = position
         let activeBookId = chapter.bookId.isEmpty ? book.id : chapter.bookId
@@ -829,22 +948,65 @@ public struct FanqieReaderView: View {
     }
 
     private func loadBookAndChapter(itemID: String) async {
-        let saved = UserDefaults.standard.dictionary(forKey: "reader.position." + book.id)
-        if itemID.isEmpty, let last = saved?["item"] as? String,
-           await OfflineBookCache.shared.chapter(bookId: book.id, itemId: last) != nil {
-            await loadChapter(itemID: last)
+        cachedChapterIDs = await OfflineBookCache.shared.cachedItemIDs(bookId: book.id)
+        if itemID.isEmpty, store.ttsEngine.isSpeaking,
+           store.activeTTSBookID == book.id,
+           let activeChapter = store.activeTTSChapter, !activeChapter.itemId.isEmpty {
+            await loadChapter(itemID: activeChapter.itemId, targetParagraph: store.ttsEngine.currentParagraphIndex)
         } else {
-            await loadChapter(itemID: itemID)
+            let saved = UserDefaults.standard.dictionary(forKey: "reader.position." + book.id)
+            if itemID.isEmpty, let last = saved?["item"] as? String,
+               await OfflineBookCache.shared.chapter(bookId: book.id, itemId: last) != nil {
+                await loadChapter(itemID: last)
+            } else {
+                await loadChapter(itemID: itemID)
+            }
         }
         if let client = store.client {
             async let detTask = try? client.detail(card: book)
             async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
             if let det = await detTask {
                 toc = det.routes.first?.episodes ?? []
+                schedulePrefetch()
             }
             if let toneResp = await tonesTask {
                 officialTones = toneResp.tones
             }
+        }
+    }
+
+    private func schedulePrefetch() {
+        guard let chapter, !chapter.paragraphs.isEmpty else { return }
+        let count = settings.prefetchChapterCount
+        guard count > 0 else {
+            store.cancelFanqiePrefetch()
+            return
+        }
+        store.prefetchFanqieChapters(
+            book: book,
+            currentChapter: chapter,
+            toc: toc,
+            count: count
+        ) { cachedID in
+            cachedChapterIDs.insert(cachedID)
+        }
+    }
+
+    private func startBatchCache(count: Int?) {
+        guard !isBatchCaching, !toc.isEmpty else { return }
+        let startIdx: Int
+        if let currentID = chapter?.itemId,
+           let pos = toc.firstIndex(where: { $0.id == currentID }) {
+            startIdx = count == nil ? 0 : min(toc.count, pos + 1)
+        } else {
+            startIdx = 0
+        }
+        isBatchCaching = true
+        Task {
+            await store.cacheFanqieChapters(book: book, chapters: toc, startIndex: startIdx, count: count)
+            let targetBookID = (chapter?.bookId.isEmpty == false ? chapter?.bookId : nil) ?? book.id
+            cachedChapterIDs = await OfflineBookCache.shared.cachedItemIDs(bookId: targetBookID)
+            isBatchCaching = false
         }
     }
 
@@ -876,38 +1038,83 @@ public struct FanqieReaderView: View {
                 loadError = loaded.notice.isEmpty ? "本章暂无正文" : loaded.notice
                 return
             }
+            if !loaded.paragraphs.isEmpty {
+                cachedChapterIDs.insert(loaded.itemId)
+            }
             chapter = loaded
             repaginate(for: containerSize)
             let key = "reader.position." + book.id
             let saved = UserDefaults.standard.dictionary(forKey: key)
             let sameChapter = saved?["item"] as? String == loaded.itemId
-            let paragraph = targetParagraph ?? (sameChapter ? saved?["paragraph"] as? Int : nil) ?? loaded.paragraph
-            currentPageIndex = landAtEnd ? max(0, pages.count - 1) : pageIndex(forParagraph: paragraph)
+            let paragraph = targetParagraph
+                ?? (isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphIndex : nil)
+                ?? (sameChapter ? saved?["paragraph"] as? Int : nil)
+                ?? loaded.paragraph
+            let progress = isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphProgress : 0
+            currentPageIndex = landAtEnd ? max(0, pages.count - 1) : pageIndex(forParagraph: paragraph, progress: progress)
             #if os(iOS)
-            if targetParagraph == nil, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int,
+            if targetParagraph == nil, !isTTSActiveForCurrentChapter, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int,
                let index = layout.starts.lastIndex(where: { $0 <= offset }) {
                 currentPageIndex = index
             }
             #endif
             scrollParagraph = landAtEnd ? max(0, loaded.paragraphs.count - 1) : (paragraph > 0 || targetParagraph != nil ? paragraph : nil)
             showHUD = false
+            schedulePrefetch()
         } catch {
             if ticket == loadID && !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 
-    private func pageIndex(forParagraph targetParagraph: Int) -> Int {
-        guard targetParagraph > 0, !pages.isEmpty else { return 0 }
-        if let match = pages.lastIndex(where: { $0.firstParagraphIndex <= targetParagraph }) {
-            return match
+    private func followTTSPosition(animated: Bool) {
+        guard isTTSActiveForCurrentChapter, let chapter, !isLoading else { return }
+        let para = max(0, min(store.ttsEngine.currentParagraphIndex, max(0, chapter.paragraphs.count - 1)))
+        let progress = store.ttsEngine.currentParagraphProgress
+        if settings.pageTurnMode == .verticalScroll {
+            if scrollParagraph != para {
+                let anim: Animation? = (animated && !reduceMotion) ? .easeInOut(duration: 0.25) : nil
+                withAnimation(anim) {
+                    scrollParagraph = para
+                }
+            }
+            return
         }
-        return 0
+        guard !pages.isEmpty else { return }
+        let targetPage = pageIndex(forParagraph: para, progress: progress)
+        let dual = isDualColumn(for: containerSize.width)
+        if dual {
+            if targetPage == currentPageIndex || targetPage == currentPageIndex + 1 {
+                return
+            }
+            let spreadStart = max(0, min(pages.count - 1, targetPage - (targetPage % 2)))
+            if spreadStart != currentPageIndex {
+                let anim: Animation? = (animated && !reduceMotion && settings.pageTurnMode != .instant) ? .easeOut(duration: 0.2) : nil
+                withAnimation(anim) {
+                    currentPageIndex = spreadStart
+                }
+            }
+        } else if targetPage != currentPageIndex {
+            let anim: Animation? = (animated && !reduceMotion && settings.pageTurnMode != .instant) ? .easeOut(duration: 0.2) : nil
+            withAnimation(anim) {
+                currentPageIndex = targetPage
+            }
+        }
+    }
+
+    private func pageIndex(forParagraph targetParagraph: Int, progress: Double = 0) -> Int {
+        #if os(iOS)
+        if let layout, !isDualColumn(for: containerSize.width) {
+            return layout.pageIndex(forParagraph: targetParagraph, progress: progress)
+        }
+        #endif
+        return CoreTextPaginator.pageIndex(in: pages, forParagraph: targetParagraph, progress: progress)
     }
 
     private func persistProgress() async {
         guard let chapter, !chapter.paragraphs.isEmpty else { return }
-        let para = settings.pageTurnMode == .verticalScroll ? (scrollParagraph ?? 0) :
-            (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0)
+        let para = isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphIndex :
+            (settings.pageTurnMode == .verticalScroll ? (scrollParagraph ?? 0) :
+                (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0))
         var position: [String: Any] = ["item": chapter.itemId, "paragraph": para]
         #if os(iOS)
         if settings.pageTurnMode != .verticalScroll, let layout, layout.starts.indices.contains(currentPageIndex) {

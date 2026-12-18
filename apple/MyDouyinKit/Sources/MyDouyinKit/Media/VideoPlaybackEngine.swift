@@ -457,6 +457,25 @@ public final class VideoPlaybackEngine {
         return next
     }
 
+    /// Suppresses automatic HUD pop-ups when the player seamlessly auto-advances to the next episode/season.
+    public nonisolated static func shouldSuppressHUDReveal(
+        sessionID: String,
+        lastAutoAdvancedSessionID: String
+    ) -> Bool {
+        !sessionID.isEmpty && sessionID == lastAutoAdvancedSessionID
+    }
+
+    /// Pauses caused by seamless episode auto-advance must not reveal the HUD/progress bar.
+    public nonisolated static func shouldRevealHUDOnPause(isAutoAdvancing: Bool) -> Bool {
+        !isAutoAdvancing
+    }
+
+    /// On iPhone, only landscape videos may rotate to landscape fullscreen; portrait videos stay portrait-locked.
+    /// iPad always allows all interface orientations.
+    public nonisolated static func allowsLandscapeRotation(isPortraitVideo: Bool, isPhone: Bool) -> Bool {
+        isPhone ? !isPortraitVideo : true
+    }
+
     /// Fully releases the hardware video decoder and buffers.
     public func teardown(keepSessionMetadata: Bool = false) {
         sleepTimerTask?.cancel()
