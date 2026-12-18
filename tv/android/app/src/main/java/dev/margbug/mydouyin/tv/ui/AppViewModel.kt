@@ -1449,12 +1449,13 @@ class AppViewModel internal constructor(
                 val closing = playback.session
                 closing?.let(::syncDetailWatched)
                 playback.close()
+                // 继续观看 shows what was just watched once its last report has landed (#979).
                 if (closing != null && !closing.isLive) viewModelScope.launch {
                     playback.lastProgressReport?.join()
                     if (closing.source == Mode.HONGGUO) {
                         refreshHongguoHistory()
                         detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
-                    } else if (page == Page.HUB || page == Page.HISTORY) {
+                    } else {
                         refreshHistory()
                     }
                 }

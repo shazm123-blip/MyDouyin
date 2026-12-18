@@ -361,8 +361,17 @@ func (c *Core) modeProgress(r *http.Request) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
+// resumeSec is where a video stopped at pos of dur seconds goes on from when opened again:
+// from the start when it barely began (5s) or is played through (its last 5%, at least 5s).
+func resumeSec(pos, dur int) int {
+	if pos <= 5 || (dur > 0 && dur-pos <= max(5, dur/20)) {
+		return 0
+	}
+	return pos
+}
+
 // fillResume puts the hub's record of the item into a detail the site
-// gave no resume point for.
+// gave no resume point for, unless that record starts over (resumeSec).
 func (c *Core) fillResume(m Mode, d *Detail) {
 	if d.ResumePositionSec > 0 || d.Card.ID == "" || (m == ModeHongguo && d.Card.Episode > 0) {
 		return
@@ -371,7 +380,11 @@ func (c *Core) fillResume(m Mode, d *Detail) {
 	if !ok {
 		return
 	}
-	d.ResumePositionSec = int(it.Progress.Seconds())
+	pos := resumeSec(int(it.Progress.Seconds()), int(it.Duration.Seconds()))
+	if pos == 0 {
+		return
+	}
+	d.ResumePositionSec = pos
 	for _, rt := range d.Routes {
 		for _, ep := range rt.Episodes {
 			if (it.Ref != 0 && ep.Ref == it.Ref) || (it.Ref == 0 && it.Episode > 0 && ep.Index == it.Episode-1) {

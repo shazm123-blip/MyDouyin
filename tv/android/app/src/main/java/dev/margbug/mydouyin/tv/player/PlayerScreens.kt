@@ -351,6 +351,8 @@ internal fun danmakuLanes(heightPx: Float, lineHeightPx: Float, maxLines: Int): 
     return if (maxLines > 0) minOf(fit, maxLines) else fit
 }
 
+internal const val DANMAKU_LAYER_TAG = "danmaku_layer"
+
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
 @Composable
 fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, modifier: Modifier = Modifier) {
@@ -373,7 +375,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
         }
     }
     val baseSp = 22f * settings.danmakuFontScale
-    Canvas(modifier.fillMaxSize().clipToBounds()) {
+    Canvas(modifier.fillMaxSize().clipToBounds().testTag(DANMAKU_LAYER_TAG)) {
         val lineH = baseSp.sp.toPx() * 1.45f
         val areaHeight = (size.height * settings.danmakuArea).coerceAtLeast(lineH)
         pb.danmaku.laneCount = danmakuLanes(areaHeight, lineH, settings.danmakuLines)
@@ -2184,6 +2186,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     )
                 } else null,
             )
+            // Over the whole screen, not the narrow stage of a 9:16 video (#1017).
+            DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
 
             // Hongguo Split Mode: single persistent 400dp right panel across FEED_PLAYING and SIDE_DRAWER.
             // During FEED_PLAYING focus is disabled so D-Pad stays with RemoteMachine; pressing RIGHT
@@ -2423,7 +2427,6 @@ private fun ShortVideoStage(
     )
     Box(modifier) {
         PlayerSurface(pb, tvSurfaceModifier)
-        DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
         SubtitleLayer(
             pb, vm.settings,
             Modifier.align(Alignment.BottomCenter).padding(bottom = if (raisedSubtitles) 84.dp else 56.dp, start = 16.dp, end = 16.dp),
