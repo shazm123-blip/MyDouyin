@@ -27,6 +27,7 @@ public final class AppStore {
     public private(set) var client: CoreClient?
 
     public private(set) var browseErrors: [String: String] = [:]
+    public private(set) var loadMoreErrors: [String: String] = [:]
     private var starting = false
     private var checkingConnection = false
 
@@ -331,6 +332,7 @@ public final class AppStore {
         guard !loadingFeedKeys.contains(key) else { return }
 
         browseErrors[key] = nil
+        loadMoreErrors[key] = nil
         loadingFeedKeys.insert(key)
         defer { loadingFeedKeys.remove(key) }
 
@@ -346,31 +348,44 @@ public final class AppStore {
         }
     }
 
-    public func loadMoreFeed(mode: AppleMode, channel: String) async {
+    public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false) async {
         guard let client else { return }
         let key = feedKey(mode: mode, channel: channel)
         guard let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty else { return }
         guard !loadingFeedKeys.contains(key) else { return }
+        if !retry, loadMoreErrors[key] != nil { return }
 
+        loadMoreErrors[key] = nil
         loadingFeedKeys.insert(key)
         defer { loadingFeedKeys.remove(key) }
 
         do {
             let filters = activeFiltersByFeed[key] ?? [:]
-            let next = try await client.feed(mode: mode, channel: channel, cursor: current.nextCursor, filter: filters)
             var merged = current
             var seen = Set(current.items.map(\.stableKey))
-            for item in next.items where seen.insert(item.stableKey).inserted {
-                merged.items.append(item)
+            var cursor = current.nextCursor
+            // Skip up to 2 empty-delta pages when heavy deduplication leaves zero new cards.
+            for _ in 0..<3 {
+                let next = try await client.feed(mode: mode, channel: channel, cursor: cursor, filter: filters)
+                var added = 0
+                for item in next.items where seen.insert(item.stableKey).inserted {
+                    merged.items.append(item)
+                    added += 1
+                }
+                merged.nextCursor = next.nextCursor
+                merged.hasMore = next.hasMore
+                if added > 0 || !next.hasMore || next.nextCursor.isEmpty || next.nextCursor == cursor {
+                    break
+                }
+                cursor = next.nextCursor
             }
             if merged.items.count > Self.maxItemsPerFeed {
                 merged.items.removeFirst(merged.items.count - Self.maxItemsPerFeed)
             }
-            merged.nextCursor = next.nextCursor
-            merged.hasMore = next.hasMore
             feedByModeChannel[key] = merged
             touchFeedLRU(key)
         } catch {
+            loadMoreErrors[key] = error.localizedDescription
             showToast(error.localizedDescription)
         }
     }

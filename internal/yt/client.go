@@ -227,6 +227,9 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	if len(items) == 0 && continuation == "" {
 		return c.topicWall(ctx)
 	}
+	if cont == "" && len(items) > 0 {
+		return withRelatedTail(items, ""), nil
+	}
 	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
 }
 
@@ -350,6 +353,9 @@ func (c *Client) relatedFeed(ctx context.Context, token string) (page FeedPage, 
 	items, cont := collectVideosAndContinuation(root)
 	if cont != "" {
 		cont = relatedNextPrefix + cont
+	} else if len(items) > 0 {
+		// Sidebar ran out of its own continuation; hop to another video's related feed.
+		return withRelatedTail(items, ""), true, nil
 	}
 	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, true, nil
 }
@@ -372,6 +378,78 @@ func (c *Client) Subscriptions(ctx context.Context, continuation string) (FeedPa
 		return FeedPage{}, ErrNeedLogin
 	}
 	return c.authBrowseFeed(ctx, BrowseSubs, continuation)
+}
+
+// SubscribedChannels fetches the signed-in account's subscribed channels
+// (channel ID, title, avatar, and unread/live indicators). It queries InnerTube
+// guide first (which preserves YouTube's sidebar order and new-content dots),
+// then enriches/falls back with FEchannels.
+func (c *Client) SubscribedChannels(ctx context.Context) ([]SubscribedChannel, error) {
+	if !c.HasSession() {
+		return nil, ErrNeedLogin
+	}
+	var (
+		guideList []SubscribedChannel
+		chanList  []SubscribedChannel
+		guideErr  error
+		chanErr   error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		doc, err := c.postAuthInnerTube(ctx, "guide", map[string]any{})
+		if err != nil {
+			guideErr = err
+			return
+		}
+		guideList = collectSubscribedChannels(doc)
+	}()
+	go func() {
+		defer wg.Done()
+		doc, err := c.postAuthInnerTube(ctx, "browse", map[string]any{"browseId": BrowseChannels})
+		if err != nil {
+			chanErr = err
+			return
+		}
+		chanList = collectSubscribedChannels(doc)
+		// Fetch one extra page of FEchannels when the user follows many channels.
+		_, cont := collectVideosAndContinuation(doc)
+		if cont != "" {
+			if nextDoc, nerr := c.postAuthInnerTube(ctx, "browse", map[string]any{"continuation": cont}); nerr == nil {
+				chanList = append(chanList, collectSubscribedChannels(nextDoc)...)
+			}
+		}
+	}()
+	wg.Wait()
+	if len(guideList) == 0 && len(chanList) == 0 {
+		if chanErr != nil {
+			return nil, chanErr
+		}
+		return nil, guideErr
+	}
+	merged := make([]SubscribedChannel, 0, len(guideList)+len(chanList))
+	seen := make(map[string]int, len(guideList)+len(chanList))
+	appendMerged := func(list []SubscribedChannel) {
+		for _, ch := range list {
+			if idx, ok := seen[ch.ID]; ok {
+				if merged[idx].Avatar == "" && ch.Avatar != "" {
+					merged[idx].Avatar = ch.Avatar
+				}
+				if merged[idx].SubCountText == "" && ch.SubCountText != "" {
+					merged[idx].SubCountText = ch.SubCountText
+				}
+				merged[idx].HasNew = merged[idx].HasNew || ch.HasNew
+				merged[idx].IsLive = merged[idx].IsLive || ch.IsLive
+				continue
+			}
+			seen[ch.ID] = len(merged)
+			merged = append(merged, ch)
+		}
+	}
+	appendMerged(guideList)
+	appendMerged(chanList)
+	return merged, nil
 }
 
 func (c *Client) LibraryFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {

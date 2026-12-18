@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -188,6 +189,10 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if ok {
+				if isHTMLImageError(ct, data) {
+					writeError(w, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片返回了网页内容", Action: ActionRetry})
+					return
+				}
 				data, ct = maybeTranscodeHEIC(r, ct, data)
 				writeImage(w, ct, data)
 				return
@@ -227,8 +232,23 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		writeError(w, ErrUpstream(err))
 		return
 	}
+	if isHTMLImageError(resp.Header.Get("Content-Type"), data) {
+		writeError(w, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片返回了网页内容", Action: ActionRetry})
+		return
+	}
 	data, ct := maybeTranscodeHEIC(r, resp.Header.Get("Content-Type"), data)
 	writeImage(w, ct, data)
+}
+
+func isHTMLImageError(ct string, data []byte) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "text/html") {
+		return true
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(http.DetectContentType(trimmed)), "text/html")
 }
 
 func writeImage(w http.ResponseWriter, ct string, data []byte) {

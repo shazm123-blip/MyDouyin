@@ -1637,6 +1637,32 @@ func parseDanmaku(raw json.RawMessage) string {
 
 // ---------------------------------------------------------------- Images & subtitles
 
+var doubanImageMirrors = []string{
+	"img3.doubanio.com",
+	"img2.doubanio.com",
+	"img1.doubanio.com",
+}
+
+func isDoubanImageHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com")
+}
+
+func isHTMLPayload(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return false
+	}
+	ct := strings.ToLower(http.DetectContentType(trimmed))
+	if strings.HasPrefix(ct, "text/html") {
+		return true
+	}
+	if len(trimmed) >= 5 && (bytes.EqualFold(trimmed[:5], []byte("<html")) || bytes.EqualFold(trimmed[:5], []byte("<!doc"))) {
+		return true
+	}
+	return false
+}
+
 func (c *Client) FetchImage(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if strings.HasPrefix(rawURL, "data:") {
@@ -1658,14 +1684,35 @@ func (c *Client) FetchImage(ctx context.Context, rawURL string, headers map[stri
 	if len(inlineHeaders) > 0 {
 		headers = mergeHeaders(inlineHeaders, headers)
 	}
-	if u, err := url.Parse(rawURL); err == nil {
-		host := strings.ToLower(u.Hostname())
-		if (host == "doubanio.com" || strings.HasSuffix(host, ".doubanio.com")) && !hasHeader(headers, "Referer") {
-			headers = mergeHeaders(headers, map[string]string{"Referer": doubanReferer})
-		}
+	parsed, parseErr := url.Parse(rawURL)
+	isDouban := parseErr == nil && isDoubanImageHost(parsed.Hostname())
+	if isDouban && !hasHeader(headers, "Referer") {
+		headers = mergeHeaders(headers, map[string]string{"Referer": doubanReferer})
 	}
 	data, _, err := c.do(ctx, http.MethodGet, rawURL, nil, headers, DefaultUserAgent, maxImageBytes)
-	return data, err
+	if err == nil && !isHTMLPayload(data) {
+		return data, nil
+	}
+	if err == nil {
+		err = fmt.Errorf("tvbox: upstream returned non-image HTML payload")
+	}
+	// Douban's img9.doubanio.com intermittently serves a ~1 KB HTML challenge page
+	// with HTTP 200 to Go clients while img3/img2/img1 mirror the exact same poster.
+	if isDouban {
+		origHost := strings.ToLower(parsed.Hostname())
+		for _, mirror := range doubanImageMirrors {
+			if mirror == origHost {
+				continue
+			}
+			alt := *parsed
+			alt.Host = mirror
+			altData, _, altErr := c.do(ctx, http.MethodGet, alt.String(), nil, headers, DefaultUserAgent, maxImageBytes)
+			if altErr == nil && !isHTMLPayload(altData) {
+				return altData, nil
+			}
+		}
+	}
+	return nil, err
 }
 
 // splitTVBoxImageURL strips TVBox inline header suffixes such as

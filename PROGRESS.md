@@ -1,5 +1,28 @@
 # PROGRESS
 
+## 已修复 · Android TV & Apple 浏览分页、YouTube 订阅频道、红果刷剧与影视海报白板（2026-12-18）
+
+- [x] **YouTube / B站推荐页与分类页视频少、滑到底不续加载**：
+  - Go 内核：修复 `internal/yt/parse.go` 的 `collectVideosAndContinuation` 因 Go map 遍历随机被内部 `horizontalListRenderer` 抢占整页 `sectionListRenderer` continuation 的问题；增强 `internal/yt/client.go` 首页与相关视频续页；在 `internal/core/mode_youtube.go`、`internal/core/mode_bili.go` 为稀疏首屏自动补拉一页。
+  - Android TV：移除 `BrowsePanes.kt`、`CreatorScreen.kt`、`Panes.kt` 滚动触底分页的 `!isTv` 限制，改为滚动触底 + D-Pad 焦点双触发；在 `AppViewModel.kt` 补齐去重空增量自动续翻与失败重试，并在网格底部增加可聚焦的加载/重试尾行。
+  - Apple（macOS / iPadOS / iOS）：在 `ModeBrowseView.swift` 与 `AppStore.swift` 接入滚动触底自动加载、稀疏首屏补页与空增量保护。
+- [x] **YouTube 已订阅频道列表（TV 方案 B + Apple HIG）**：
+  - Go 内核：`internal/yt` 新增 `SubscribedChannels`（`guide` + `FEchannels` 合并解析，含圆形头像与未读/直播指示，并在 `mode_youtube.go` 的 `subs` 频道通过 `yt_channels` shelf 返回；支持 `filter[channel]` 或 `author:<id>` 独立分页）。
+  - Android TV：实现方案 B `YouTubeSubscriptionsPane`（左侧 236dp 频道栏含「全部订阅」及圆形头像/更新蓝点 + 细分割线 + 右侧 3 列视频网格与「进入频道主页」入口；遥控器支持 `↑/↓` 260ms 防抖预览、`OK` 直达右侧网格、`←` 经 `focusRestorer` 精准回到左侧当前选中频道）。
+  - Apple：遵循 Apple HIG（`sidebars.md` / `split-views.md` / `layout.md`），macOS & iPadOS Regular 在订阅页内提供可折叠左侧频道列表（1pt 分割线 + 频道筛选）+ 右侧自适应网格；iPhone / Compact 采用顶部横向圆形头像条 + `全部` 全屏可搜索列表 sheet。
+- [x] **红果短剧「刷剧」与「推荐」区分（方案 2）**：
+  - Android TV：`BrowsePanes.kt` 为「刷剧」提供沉浸连刷舞台（焦点大海报 + 待刷剧单），点击后进入 `RemoteState.ShortFeed` 连刷流，`AppViewModel.kt` 中 `↑/↓` 直接切换下一部/上一部短剧、`→` 打开选集与追剧；「推荐」保持纯海报墙选剧。
+  - Apple：`ModeBrowseView.swift` 为「刷剧」增加沉浸开刷启动卡与一键起播。
+- [x] **「影视 (TVBox)」发现页大量海报白板（`img9.doubanio.com` 返回 HTML）**：
+  - 实测定位 `img9.doubanio.com` 对 Go 客户端返回 HTTP 200 + ~988 字节 `text/html` 反爬页，原图片代理未校验类型并附加 24 小时缓存。已在 `internal/tvbox/client.go` 校验非 HTML 载荷并自动降级 `img3/img2/img1.doubanio.com` 镜像，同时在 `internal/core/image.go` 拒绝将 HTML 以 200 返回给客户端。
+- [x] **回归新发现：`ShelvesFeed` 顶部残余半行标题紧贴 `HeroHeader`**：
+  - 在 `BrowsePanes.kt` 将 `ShelvesFeed` 调整为 `ShelvesPivot = PivotSpec(0.08f)` 并增加顶部留白与 12dp 柔和淡出遮罩。
+- **验证与测试记录**：
+  - Go 全量短测试：`go test -short . ./internal/...` 全部通过（含新增单测 `TestFetchImageDoubanMirrorFallbackOnHTML`、`TestCollectVideosPrioritizesPageContinuationOverHorizontalShelf`、`TestCollectSubscribedChannelsParsesGuideAndTiles`）。
+  - Android TV：`scripts/build-android-tv.sh --skip-core --test --local-sign release` 单元测试、R8 Release 优化与通用双架构（`armeabi-v7a` + `arm64-v8a`）打包全部通过，产物 `build.noindex/android-tv/mydouyin-tv-0.3.21-universal.apk`。
+  - Apple 编译：`xcodebuild` 验证 `MyDouyinMac`（macOS arm64）与 `MyDouyinMobile`（iOS Simulator）均 `BUILD SUCCEEDED`。
+  - 模拟器实测（Android API 35 ARM64 平板模拟器 `MyDouyin TV Audit`）：验证了影视发现页豆瓣海报全量出图零白板、YouTube 订阅左侧频道栏与右侧视频流、红果刷剧沉浸舞台、B站连续下滑自动分页及最终 Release APK 安装启动零应用报错。实体 32 位电视与 macOS/iPhone 真机交互验收待后续补测。
+
 ## 已修复 · 番茄听书意外回落到 Apple 离线语音（2026-12-17）
 
 - [x] 首次注册或需要重新注册时，旧域名无法解析，官方朗读请求返回 502。将默认注册地址改为红果已使用的 `log-lq.snssdk.com`，保留现有设备资料和自定义地址。

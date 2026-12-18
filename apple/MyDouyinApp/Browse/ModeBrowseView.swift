@@ -4,10 +4,18 @@ import SwiftUI
 public struct ModeBrowseView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     public let mode: AppleMode
     public let onOpenDetail: (CoreMediaCard) -> Void
     public var onOpenNewWindow: ((CoreMediaCard) -> Void)? = nil
+
+    @State private var selectedYouTubeChannelID: String = ""
+    @State private var youtubeChannelFilterText: String = ""
+    @State private var showYouTubeChannelSidebar: Bool = true
+    @State private var showAllYouTubeChannelsSheet: Bool = false
 
     public init(
         mode: AppleMode,
@@ -17,6 +25,43 @@ public struct ModeBrowseView: View {
         self.mode = mode
         self.onOpenDetail = onOpenDetail
         self.onOpenNewWindow = onOpenNewWindow
+    }
+
+    private var isCompactLayout: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
+    private var isYouTubeSubscriptions: Bool {
+        mode == .youtube && activeChannelID == "subs"
+    }
+
+    private var subscribedYouTubeChannels: [CoreMediaCard] {
+        guard isYouTubeSubscriptions else { return [] }
+        return store.feedByModeChannel[store.feedKey(mode: .youtube, channel: "subs")]?
+            .shelves.first(where: { $0.id == "yt_channels" })?.items ?? []
+    }
+
+    private var effectiveChannelID: String {
+        if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
+            return "author:\(selectedYouTubeChannelID)"
+        }
+        return activeChannelID
+    }
+
+    private var effectiveFeedKey: String {
+        store.feedKey(mode: mode, channel: effectiveChannelID)
+    }
+
+    private var effectiveFeed: CoreFeedPage? {
+        store.feedByModeChannel[effectiveFeedKey]
+    }
+
+    private var effectiveIsLoading: Bool {
+        store.loadingFeedKeys.contains(effectiveFeedKey)
     }
 
     private var channels: [CoreChannelTab] {
@@ -63,9 +108,11 @@ public struct ModeBrowseView: View {
     }
 
     private func refresh() async {
-        if store.browseErrors[feedKey] != nil || store.client == nil { await store.checkConnection() }
+        if store.browseErrors[effectiveFeedKey] != nil || store.client == nil { await store.checkConnection() }
         if channels.isEmpty {
             await store.ensureChannelsLoaded(for: mode)
+        } else if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
+            await store.ensureFeedLoaded(mode: .youtube, channel: effectiveChannelID, forceRefresh: true)
         } else {
             await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true)
         }
@@ -77,98 +124,39 @@ public struct ModeBrowseView: View {
                 channelBar
                 Divider()
             }
-            if let filters = currentFeed?.filters, !filters.isEmpty {
+            if !isYouTubeSubscriptions, let filters = currentFeed?.filters, !filters.isEmpty {
                 filterBar(filters)
                 Divider()
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let page = currentFeed {
-                        if !page.shelves.isEmpty {
-                            ForEach(page.shelves) { shelf in
-                                if page.shelves.count == 1 && page.items.isEmpty {
-                                    Text(shelf.title).font(.title3.weight(.semibold))
-                                    cardGrid(shelf.items)
-                                } else {
-                                    shelfSection(shelf)
-                                }
-                            }
-                        }
-
-                        if !page.items.isEmpty {
-                            cardGrid(page.items)
-
-                            if page.hasMore {
-                                HStack {
-                                    Spacer()
-                                    if isLoading {
-                                        ProgressView()
-                                    } else {
-                                        Button("加载更多") {
-                                            Task { await store.loadMoreFeed(mode: mode, channel: activeChannelID) }
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .clipShape(Capsule())
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.vertical, 12)
-                            }
-                        }
-
-                        if page.shelves.isEmpty && page.items.isEmpty && !isLoading {
-                            ContentUnavailableView(
-                                "暂无内容",
-                                systemImage: mode.sfSymbol,
-                                description: Text("下拉或点击刷新重新获取 \(mode.displayName) 内容")
-                            )
-                            .padding(.top, 60)
-                        }
-                    } else if let message = store.browseErrors[feedKey] {
-                        ContentUnavailableView {
-                            Label("加载失败", systemImage: "exclamationmark.circle")
-                        } description: { Text(message) } actions: {
-                            Button("重新加载") { Task { await refresh() } }
-                                .buttonStyle(.borderedProminent)
-                        }
-                    } else if isLoading {
-                        VStack(spacing: 12) {
-                            ProgressView()
-                            Text("正在加载 \(mode.displayName)…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 90)
-                    } else {
-                        ContentUnavailableView(
-                            mode.displayName,
-                            systemImage: mode.sfSymbol,
-                            description: Text("正在准备频道列表…")
-                        )
-                        .padding(.top, 80)
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 20)
-            }
-            .safeAreaInset(edge: .top) {
-                if currentFeed != nil, let message = store.browseErrors[feedKey] {
-                    HStack {
-                        Text(message).font(.footnote)
-                        Button("重试") { Task { await refresh() } }
-                    }.padding().background(.regularMaterial)
-                }
-            }
-            .refreshable {
-                await refresh()
+            if isYouTubeSubscriptions && !subscribedYouTubeChannels.isEmpty {
+                youtubeSubscriptionsBody
+            } else {
+                standardFeedScroll(
+                    page: currentFeed,
+                    channelID: activeChannelID,
+                    fKey: feedKey,
+                    loading: isLoading
+                )
             }
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle(mode.displayName)
         .toolbar {
-            ToolbarItem(placement: .automatic) {
+            ToolbarItemGroup(placement: .automatic) {
+                if isYouTubeSubscriptions && !subscribedYouTubeChannels.isEmpty && !isCompactLayout {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showYouTubeChannelSidebar.toggle()
+                        }
+                    } label: {
+                        Label(
+                            showYouTubeChannelSidebar ? "隐藏订阅频道" : "显示订阅频道",
+                            systemImage: "sidebar.left"
+                        )
+                    }
+                    .help("显示或隐藏订阅频道栏")
+                }
                 Button {
                     Task { await refresh() }
                 } label: {
@@ -179,6 +167,553 @@ public struct ModeBrowseView: View {
         .task(id: "\(mode.rawValue)-\(store.client != nil)") {
             await store.ensureChannelsLoaded(for: mode)
         }
+        .task(id: "\(mode.rawValue)|\(activeChannelID)|\(selectedYouTubeChannelID)") {
+            if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
+                await store.ensureFeedLoaded(mode: .youtube, channel: "author:\(selectedYouTubeChannelID)")
+            }
+        }
+        .onChange(of: activeChannelID) { _, newValue in
+            if newValue != "subs" {
+                selectedYouTubeChannelID = ""
+            }
+        }
+        .sheet(isPresented: $showAllYouTubeChannelsSheet) {
+            youtubeChannelsSheet
+        }
+    }
+
+    @ViewBuilder
+    private func standardFeedScroll(
+        page: CoreFeedPage?,
+        channelID: String,
+        fKey: String,
+        loading: Bool,
+        excludeYouTubeChannelShelf: Bool = false
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if let page {
+                    let visibleShelves = excludeYouTubeChannelShelf
+                        ? page.shelves.filter { $0.id != "yt_channels" }
+                        : page.shelves
+
+                    if mode == .hongguo && channelID == "recommend", let firstDrama = page.items.first {
+                        hongguoSwipeBanner(firstDrama, queueCount: page.items.count, hasMore: page.hasMore)
+                    }
+
+                    if !visibleShelves.isEmpty {
+                        ForEach(visibleShelves) { shelf in
+                            if visibleShelves.count == 1 && page.items.isEmpty {
+                                Text(shelf.title).font(.title3.weight(.semibold))
+                                cardGrid(shelf.items)
+                            } else {
+                                shelfSection(shelf)
+                            }
+                        }
+                    }
+
+                    if !page.items.isEmpty {
+                        cardGrid(page.items)
+                            .task(id: "\(fKey)|\(page.items.count)|\(page.nextCursor)") {
+                                if page.hasMore && page.items.count < 16 && store.loadMoreErrors[fKey] == nil {
+                                    await store.loadMoreFeed(mode: mode, channel: channelID)
+                                }
+                            }
+
+                        if page.hasMore || loading || store.loadMoreErrors[fKey] != nil {
+                            HStack(spacing: 12) {
+                                Spacer()
+                                if loading {
+                                    ProgressView()
+                                    Text("正在加载更多…")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                } else if let loadErr = store.loadMoreErrors[fKey] {
+                                    Text(loadErr)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Button("重试加载") {
+                                        Task { await store.loadMoreFeed(mode: mode, channel: channelID, retry: true) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .clipShape(Capsule())
+                                } else {
+                                    Button("加载更多") {
+                                        Task { await store.loadMoreFeed(mode: mode, channel: channelID, retry: true) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .clipShape(Capsule())
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 12)
+                            .onAppear {
+                                if page.hasMore && !loading && store.loadMoreErrors[fKey] == nil {
+                                    Task { await store.loadMoreFeed(mode: mode, channel: channelID) }
+                                }
+                            }
+                        }
+                    }
+
+                    if visibleShelves.isEmpty && page.items.isEmpty && !loading {
+                        ContentUnavailableView(
+                            "暂无内容",
+                            systemImage: mode.sfSymbol,
+                            description: Text("下拉或点击刷新重新获取 \(mode.displayName) 内容")
+                        )
+                        .padding(.top, 60)
+                    }
+                } else if let message = store.browseErrors[fKey] {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "exclamationmark.circle")
+                    } description: { Text(message) } actions: {
+                        Button("重新加载") { Task { await refresh() } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                } else if loading {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在加载 \(mode.displayName)…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 90)
+                } else {
+                    ContentUnavailableView(
+                        mode.displayName,
+                        systemImage: mode.sfSymbol,
+                        description: Text("正在准备频道列表…")
+                    )
+                    .padding(.top, 80)
+                }
+            }
+            .padding(.horizontal, isCompactLayout ? 16 : 24)
+            .padding(.vertical, 20)
+        }
+        .safeAreaInset(edge: .top) {
+            if page != nil, let message = store.browseErrors[fKey] {
+                HStack {
+                    Text(message).font(.footnote)
+                    Button("重试") { Task { await refresh() } }
+                }.padding().background(.regularMaterial)
+            }
+        }
+        .refreshable {
+            await refresh()
+        }
+    }
+
+    /// Apple HIG adaptive YouTube subscriptions view:
+    /// - macOS & iPadOS Regular: leading channel list pane (1pt thin divider, collapsible) + trailing adaptive video grid.
+    /// - iPhone / Compact width: top horizontal avatar strip + "全部" full-list sheet (no narrow split panes).
+    @ViewBuilder
+    private var youtubeSubscriptionsBody: some View {
+        let selectedChannel = subscribedYouTubeChannels.first(where: { $0.authorId == selectedYouTubeChannelID })
+        if isCompactLayout {
+            VStack(spacing: 0) {
+                compactYouTubeChannelStrip
+                Divider()
+                standardFeedScroll(
+                    page: effectiveFeed,
+                    channelID: effectiveChannelID,
+                    fKey: effectiveFeedKey,
+                    loading: effectiveIsLoading,
+                    excludeYouTubeChannelShelf: true
+                )
+            }
+        } else {
+            HStack(spacing: 0) {
+                if showYouTubeChannelSidebar {
+                    wideYouTubeChannelList
+                        .frame(width: 232)
+                    Divider()
+                }
+                VStack(spacing: 0) {
+                    if let selectedChannel {
+                        HStack(spacing: 12) {
+                            AsyncCoverImage(
+                                url: selectedChannel.cover,
+                                source: selectedChannel.source,
+                                mediaID: selectedChannel.id,
+                                maxPixels: 120,
+                                alignment: .center
+                            )
+                            .frame(width: 32, height: 32)
+                            .clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(selectedChannel.title)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                if !selectedChannel.subtitle.isEmpty {
+                                    Text(selectedChannel.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Button("全部订阅") {
+                                selectedYouTubeChannelID = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 10)
+                        Divider()
+                    }
+                    standardFeedScroll(
+                        page: effectiveFeed,
+                        channelID: effectiveChannelID,
+                        fKey: effectiveFeedKey,
+                        loading: effectiveIsLoading,
+                        excludeYouTubeChannelShelf: true
+                    )
+                }
+            }
+        }
+    }
+
+    private var filteredYouTubeChannels: [CoreMediaCard] {
+        let q = youtubeChannelFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return subscribedYouTubeChannels }
+        return subscribedYouTubeChannels.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var wideYouTubeChannelList: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("筛选订阅频道", text: $youtubeChannelFilterText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                if !youtubeChannelFilterText.isEmpty {
+                    Button {
+                        youtubeChannelFilterText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.appSurfaceControl, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    youtubeChannelRow(
+                        title: "全部订阅",
+                        avatarURL: "",
+                        cardID: "all",
+                        hasNew: false,
+                        isLive: false,
+                        isAll: true,
+                        selected: selectedYouTubeChannelID.isEmpty
+                    ) {
+                        selectedYouTubeChannelID = ""
+                    }
+                    ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
+                        let isSelected = selectedYouTubeChannelID == ch.authorId
+                        let hasNew = ch.extra["hasNew"]?.boolValue == true
+                        let isLive = ch.isLive || ch.extra["isLive"]?.boolValue == true
+                        youtubeChannelRow(
+                            title: ch.title,
+                            avatarURL: ch.cover,
+                            cardID: ch.id,
+                            hasNew: hasNew,
+                            isLive: isLive,
+                            isAll: false,
+                            selected: isSelected
+                        ) {
+                            selectedYouTubeChannelID = ch.authorId
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+            }
+        }
+        .background(Color.appCanvasPrimary)
+    }
+
+    private func youtubeChannelRow(
+        title: String,
+        avatarURL: String,
+        cardID: String,
+        hasNew: Bool,
+        isLive: Bool,
+        isAll: Bool,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if isAll {
+                    ZStack {
+                        Circle()
+                            .fill(Color.accentColor.opacity(selected ? 0.24 : 0.14))
+                        Image(systemName: "rectangle.stack.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(width: 28, height: 28)
+                } else {
+                    AsyncCoverImage(
+                        url: avatarURL,
+                        source: AppleMode.youtube.rawValue,
+                        mediaID: cardID,
+                        maxPixels: 96,
+                        alignment: .center
+                    )
+                    .frame(width: 28, height: 28)
+                    .clipShape(Circle())
+                }
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isLive || hasNew {
+                    Circle()
+                        .fill(isLive ? Color.red : Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                selected ? Color.accentColor.opacity(0.16) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var compactYouTubeChannelStrip: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    compactChannelAvatar(
+                        title: "全部",
+                        avatarURL: "",
+                        cardID: "all",
+                        hasNew: false,
+                        isLive: false,
+                        isAll: true,
+                        selected: selectedYouTubeChannelID.isEmpty
+                    ) {
+                        selectedYouTubeChannelID = ""
+                    }
+                    ForEach(subscribedYouTubeChannels.prefix(24), id: \.stableKey) { ch in
+                        compactChannelAvatar(
+                            title: ch.title,
+                            avatarURL: ch.cover,
+                            cardID: ch.id,
+                            hasNew: ch.extra["hasNew"]?.boolValue == true,
+                            isLive: ch.isLive || ch.extra["isLive"]?.boolValue == true,
+                            isAll: false,
+                            selected: selectedYouTubeChannelID == ch.authorId
+                        ) {
+                            selectedYouTubeChannelID = ch.authorId
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            Button {
+                showAllYouTubeChannelsSheet = true
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "chevron.right.circle")
+                        .font(.title3)
+                    Text("全部")
+                        .font(.caption2)
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看全部订阅频道")
+        }
+        .background(Color.appCanvasPrimary)
+    }
+
+    private func compactChannelAvatar(
+        title: String,
+        avatarURL: String,
+        cardID: String,
+        hasNew: Bool,
+        isLive: Bool,
+        isAll: Bool,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack(alignment: .bottomTrailing) {
+                    Group {
+                        if isAll {
+                            ZStack {
+                                Circle().fill(Color.accentColor.opacity(0.16))
+                                Image(systemName: "rectangle.stack.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        } else {
+                            AsyncCoverImage(
+                                url: avatarURL,
+                                source: AppleMode.youtube.rawValue,
+                                mediaID: cardID,
+                                maxPixels: 120,
+                                alignment: .center
+                            )
+                            .clipShape(Circle())
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        Circle()
+                            .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2)
+                    }
+                    if isLive || hasNew {
+                        Circle()
+                            .fill(isLive ? Color.red : Color.accentColor)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color.appCanvasPrimary, lineWidth: 1.5))
+                    }
+                }
+                Text(title)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .lineLimit(1)
+                    .frame(width: 56)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var youtubeChannelsSheet: some View {
+        NavigationStack {
+            List {
+                Button {
+                    selectedYouTubeChannelID = ""
+                    showAllYouTubeChannelsSheet = false
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "rectangle.stack.fill")
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 32, height: 32)
+                        Text("全部订阅")
+                            .fontWeight(selectedYouTubeChannelID.isEmpty ? .semibold : .regular)
+                        Spacer()
+                        if selectedYouTubeChannelID.isEmpty {
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
+                    let isSelected = selectedYouTubeChannelID == ch.authorId
+                    let hasNew = ch.extra["hasNew"]?.boolValue == true
+                    Button {
+                        selectedYouTubeChannelID = ch.authorId
+                        showAllYouTubeChannelsSheet = false
+                    } label: {
+                        HStack(spacing: 12) {
+                            AsyncCoverImage(
+                                url: ch.cover,
+                                source: ch.source,
+                                mediaID: ch.id,
+                                maxPixels: 96,
+                                alignment: .center
+                            )
+                            .frame(width: 32, height: 32)
+                            .clipShape(Circle())
+                            Text(ch.title)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            if hasNew {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 7, height: 7)
+                            }
+                            if isSelected {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $youtubeChannelFilterText, prompt: "搜索订阅频道")
+            .navigationTitle("订阅频道")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showAllYouTubeChannelsSheet = false }
+                }
+            }
+        }
+    }
+
+    private func hongguoSwipeBanner(_ drama: CoreMediaCard, queueCount: Int, hasMore: Bool) -> some View {
+        HStack(spacing: 16) {
+            AsyncCoverImage(
+                url: drama.cover,
+                source: drama.source,
+                mediaID: drama.id,
+                maxPixels: 320,
+                alignment: .top
+            )
+            .frame(width: 72, height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("沉浸刷剧 · \(queueCount)\(hasMore ? "+" : "") 部连刷推荐")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mode.accentColor(for: scheme))
+                Text(drama.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                if !drama.subtitle.isEmpty {
+                    Text(drama.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await store.openCardForPlayback(drama) }
+                    } label: {
+                        Label("立即开刷", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button("查看详情") {
+                        onOpenDetail(drama)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Color.appSurfaceControl, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var channelBar: some View {

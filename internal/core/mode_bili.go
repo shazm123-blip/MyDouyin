@@ -136,9 +136,22 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		out.Filters = []FilterGroup{biliPartitionFilter("tid", "分区", bili.HomePartitions)}
 		if tid := adaptAtoi(q.Filter.Get("tid")); tid > 0 {
 			vs, more, err = svc.RegionFeed(ctx, tid, page)
+			if err == nil && page == 1 && more && len(vs) < 18 {
+				if vs2, more2, err2 := svc.RegionFeed(ctx, tid, 2); err2 == nil && len(vs2) > 0 {
+					vs = appendUniqueBiliVideos(vs, vs2)
+					more = more2
+					page = 2
+				}
+			}
 		} else {
 			vs, err = svc.Recommend(ctx, page)
 			more = len(vs) > 0
+			if err == nil && page == 1 && more && len(vs) < 18 {
+				if vs2, err2 := svc.Recommend(ctx, 2); err2 == nil && len(vs2) > 0 {
+					vs = appendUniqueBiliVideos(vs, vs2)
+					page = 2
+				}
+			}
 		}
 	case biliChDynamic:
 		if !svc.LoggedIn() {
@@ -291,6 +304,23 @@ func biliCount(n int64, unit string) string {
 		return ""
 	}
 	return adaptCount(n) + unit
+}
+
+func appendUniqueBiliVideos(base, extra []bili.Video) []bili.Video {
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, v := range base {
+		if v.BVID != "" {
+			seen[v.BVID] = true
+		}
+	}
+	out := append(make([]bili.Video, 0, len(base)+len(extra)), base...)
+	for _, v := range extra {
+		if v.BVID != "" && !seen[v.BVID] {
+			seen[v.BVID] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (b *biliMode) mine(ctx context.Context, svc bili.CollectionService, tab string) (FeedPage, error) {
