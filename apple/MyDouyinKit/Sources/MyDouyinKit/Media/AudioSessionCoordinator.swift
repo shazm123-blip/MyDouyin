@@ -23,6 +23,7 @@ public final class AudioSessionCoordinator {
     private let audioQueue = DispatchQueue(label: "dev.margbug.mydouyin.audio-session", qos: .userInitiated)
     private var interruptionObserver: (any NSObjectProtocol)?
     private var routeChangeObserver: (any NSObjectProtocol)?
+    private var secondaryAudioObserver: (any NSObjectProtocol)?
     #endif
 
     private init() {
@@ -90,6 +91,21 @@ public final class AudioSessionCoordinator {
                 guard let self, let reasonRaw,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
                 if reason == .oldDeviceUnavailable {
+                    self.onPauseRequested?()
+                }
+            }
+        }
+
+        secondaryAudioObserver = center.addObserver(
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let typeRaw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt
+            Task { @MainActor [weak self] in
+                guard let self, let typeRaw,
+                      let hintType = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: typeRaw) else { return }
+                if hintType == .begin {
                     self.onPauseRequested?()
                 }
             }

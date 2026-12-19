@@ -58,6 +58,8 @@ public extension Color {
     static let theaterCanvas = Color.black
     /// Deep midnight-slate echoing the MyMedia cobalt glass icon without tinting video content.
     static let theaterSidePane = Color(hex: 0x0B101B)
+    /// Opaque fallback surface for floating dark video HUD chrome when Reduce Transparency is enabled.
+    static let theaterChromeOpaque = Color(hex: 0x16181E)
     static let theaterInkPrimary = Color(hex: 0xF5F5F7)
     static let theaterInkSecondary = Color(hex: 0xAEAEB2)
     static let badgeHdrGold = Color(hex: 0xF5B742)
@@ -98,5 +100,61 @@ public enum MediaFormatting {
     public static func byteCount(_ bytes: Int64) -> String {
         guard bytes > 0 else { return "0 KB" }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+public enum PlatformMetrics {
+    #if os(iOS)
+    public static let minTouchTarget: CGFloat = 44
+    public static let minPillHeight: CGFloat = 44
+    #else
+    public static let minTouchTarget: CGFloat = 28
+    public static let minPillHeight: CGFloat = 34
+    #endif
+}
+
+private struct AdaptiveChromeShapeModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let material: Material
+    let opaqueColor: Color
+    let shape: S
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(opaqueColor, in: shape)
+        } else {
+            content.background(material, in: shape)
+        }
+    }
+}
+
+private struct AdaptiveChromeFillModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let material: Material
+    let opaqueColor: Color
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(opaqueColor)
+        } else {
+            content.background(material)
+        }
+    }
+}
+
+public extension View {
+    func adaptiveChrome<S: InsettableShape>(
+        _ material: Material,
+        opaque: Color = .appSurfaceCard,
+        in shape: S
+    ) -> some View {
+        modifier(AdaptiveChromeShapeModifier(material: material, opaqueColor: opaque, shape: shape))
+    }
+
+    func adaptiveChrome(
+        _ material: Material,
+        opaque: Color = .appSurfaceCard
+    ) -> some View {
+        modifier(AdaptiveChromeFillModifier(material: material, opaqueColor: opaque))
     }
 }

@@ -297,7 +297,7 @@ public struct ModeBrowseView: View {
                 HStack {
                     Text(message).font(.footnote)
                     Button("重试") { Task { await refresh() } }
-                }.padding().background(.regularMaterial)
+                }.padding().adaptiveChrome(.regularMaterial)
             }
         }
         .refreshable {
@@ -398,8 +398,11 @@ public struct ModeBrowseView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("清除筛选")
                 }
             }
             .padding(.horizontal, 10)
@@ -729,7 +732,8 @@ public struct ModeBrowseView: View {
                             .foregroundStyle(active ? mode.onAccentColor(for: scheme) : Color.primary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .frame(minHeight: 36)
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
+                            .contentShape(Capsule())
                             .background(
                                 active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
                                 in: Capsule()
@@ -770,15 +774,18 @@ public struct ModeBrowseView: View {
                         } label: {
                             Text(opt.label)
                                 .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .foregroundStyle(selected ? mode.onAccentColor(for: scheme) : Color.primary)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5)
+                                .frame(minHeight: PlatformMetrics.minPillHeight)
+                                .contentShape(Capsule())
                                 .background(
                                     selected ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
                                     in: Capsule()
                                 )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }

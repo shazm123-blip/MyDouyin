@@ -427,7 +427,7 @@ public struct HubHomeView: View {
                     onSelectMode(.bili)
                 } label: {
                     Label("立即浏览", systemImage: "play.circle.fill")
-                        .frame(minHeight: 36)
+                        .frame(minHeight: PlatformMetrics.minPillHeight)
                 }
                 .buttonStyle(.borderedProminent)
                 .clipShape(Capsule())
@@ -436,7 +436,7 @@ public struct HubHomeView: View {
                     onOpenSettings()
                 } label: {
                     Label("账号与同步", systemImage: "person.crop.circle")
-                        .frame(minHeight: 36)
+                        .frame(minHeight: PlatformMetrics.minPillHeight)
                 }
                 .buttonStyle(.bordered)
                 .clipShape(Capsule())

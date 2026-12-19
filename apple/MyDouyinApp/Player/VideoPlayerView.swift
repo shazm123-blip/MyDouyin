@@ -323,6 +323,7 @@ public struct VideoPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ScaledMetric(relativeTo: .title) private var skipIconSize: CGFloat = 32
     #if os(macOS)
     @Environment(MacVideoScreen.self) private var screen
     #endif
@@ -642,7 +643,7 @@ public struct VideoPlayerView: View {
                             .buttonStyle(.borderedProminent)
                         }
                         .padding(24)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     } else if engine.isBuffering || engine.waitingForVideo {
                         ProgressView()
                             .controlSize(.large)
@@ -1009,7 +1010,7 @@ public struct VideoPlayerView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
+                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                 .padding(.top, 56)
             }
 
@@ -1029,7 +1030,7 @@ public struct VideoPlayerView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case .brightness:
                 meterPill(icon: "sun.max.fill", label: "亮度", value: gestureBrightnessValue)
             case .volume:
@@ -1060,7 +1061,7 @@ public struct VideoPlayerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
+        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
     }
 
     // MARK: - HUD Overlay
@@ -1072,7 +1073,7 @@ public struct VideoPlayerView: View {
             revealHUDTemporarily()
         } label: {
             Image(systemName: forward ? "goforward" : "gobackward")
-                .font(.system(size: 32, weight: .medium))
+                .font(.system(size: min(skipIconSize, 48), weight: .medium))
                 .overlay(Text("\(step)").font(.caption2.bold()).offset(y: 2))
                 .frame(width: 52, height: 52)
                 .background(.black.opacity(0.45), in: Circle())
@@ -1124,13 +1125,13 @@ public struct VideoPlayerView: View {
                     .foregroundStyle(Color.theaterInkPrimary)
                     .padding(.horizontal, 14)
                     .frame(height: 36)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                     #else
                     Image(systemName: "chevron.backward")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(Color.theaterInkPrimary)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                     #endif
                 }
                 .buttonStyle(.plain)
@@ -1187,8 +1188,9 @@ public struct VideoPlayerView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
+                            .contentShape(Capsule())
+                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("b", modifiers: [.command, .shift])
@@ -1207,7 +1209,7 @@ public struct VideoPlayerView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.theaterInkPrimary)
                             .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(pipCoordinator.isActive ? "退出画中画" : "开启画中画")
@@ -1220,7 +1222,7 @@ public struct VideoPlayerView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : Color.theaterInkPrimary)
                         .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
@@ -1236,7 +1238,7 @@ public struct VideoPlayerView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.theaterInkPrimary)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("播放设置")
@@ -1331,7 +1333,8 @@ public struct VideoPlayerView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkSecondary)
                                 .padding(.horizontal, 10)
-                                .frame(minHeight: 36)
+                                .frame(minHeight: PlatformMetrics.minPillHeight)
+                                .contentShape(Capsule())
                                 .background(.white.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -1349,7 +1352,8 @@ public struct VideoPlayerView: View {
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
+                            .contentShape(Capsule())
                             .background(.white.opacity(0.14), in: Capsule())
                     }
                     .accessibilityLabel("播放倍速")
@@ -1490,7 +1494,8 @@ public struct VideoPlayerView: View {
                                     .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
                                     .foregroundStyle(active ? accentMode.onAccentColor(for: .dark) : Color.theaterInkPrimary)
                                     .padding(.horizontal, 12)
-                                    .frame(minHeight: 34)
+                                    .frame(minHeight: PlatformMetrics.minPillHeight)
+                                    .contentShape(Capsule())
                                     .background(
                                         active ? Color(hex: accentMode.darkAccentHex) : Color.white.opacity(0.09),
                                         in: Capsule()

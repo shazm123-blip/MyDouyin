@@ -161,7 +161,7 @@ public struct FanqieReaderView: View {
                         Text(settings.pageTurnMode == .verticalScroll ? "轻点正文打开阅读菜单" : "左右翻页 · 轻点中央打开阅读菜单")
                             .font(.footnote.weight(.medium))
                             .padding(.horizontal, 16).padding(.vertical, 12)
-                            .background(.regularMaterial, in: Capsule())
+                            .adaptiveChrome(.regularMaterial, in: Capsule())
                             .padding(.bottom, 40)
                     }
                     .allowsHitTesting(false)
@@ -170,13 +170,13 @@ public struct FanqieReaderView: View {
                         showTip = false
                     }
                 }
-                if isLoading && chapter != nil { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
+                if isLoading && chapter != nil { ProgressView().padding().adaptiveChrome(.regularMaterial, in: Capsule()) }
                 if let loadError, chapter != nil {
                     VStack {
                         Text(loadError)
                         Button("重试") { Task { await retryChapter() } }
                         Button("取消") { self.loadError = nil }
-                    }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }.padding().adaptiveChrome(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
                 if showHUD || chapter == nil || chapter?.paragraphs.isEmpty == true {
                     readerHUDOverlay
@@ -376,8 +376,11 @@ public struct FanqieReaderView: View {
                                 Image(systemName: "text.bubble")
                                     .font(.caption2)
                                     .foregroundStyle(theme.secondaryColor.opacity(0.65))
+                                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("查看第 \(idx + 1) 段评论")
                         }
                     }
                 }
@@ -508,7 +511,7 @@ public struct FanqieReaderView: View {
             }
             .padding(.horizontal, compact ? 10 : 20)
             .padding(.vertical, 12)
-            .background(.regularMaterial)
+            .adaptiveChrome(.regularMaterial)
 
             Spacer()
 
@@ -568,13 +571,13 @@ public struct FanqieReaderView: View {
                             Text("排版").font(.caption2)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
                 }
                 .padding(.horizontal, 12)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
-            .background(.regularMaterial)
+            .adaptiveChrome(.regularMaterial)
         }
     }
 
@@ -609,6 +612,8 @@ public struct FanqieReaderView: View {
                                         .font(.caption2)
                                         .foregroundStyle(.primary)
                                 }
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(item.displayName)
@@ -818,6 +823,7 @@ public struct FanqieReaderView: View {
                                         Image(systemName: "arrow.down.circle.fill")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
+                                            .accessibilityLabel("已缓存")
                                     }
                                 }
                             }.id(ep.id)

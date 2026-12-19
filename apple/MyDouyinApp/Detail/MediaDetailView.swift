@@ -202,7 +202,7 @@ public struct MediaDetailView: View {
                 Label(primaryLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: sizeClass == .compact ? .infinity : nil)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: PlatformMetrics.minPillHeight)
             }
             .buttonStyle(.borderedProminent)
             .clipShape(Capsule())
@@ -304,12 +304,15 @@ public struct MediaDetailView: View {
                             } label: {
                                 Text("\(rt.name) (\(rt.episodes.count))")
                                     .font(.caption.weight(active ? .semibold : .regular))
-                                    .foregroundStyle(active ? .white : .primary)
+                                    .foregroundStyle(active ? mode.onAccentColor(for: scheme) : .primary)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
+                                    .frame(minHeight: PlatformMetrics.minPillHeight)
+                                    .contentShape(Capsule())
                                     .background(active ? mode.accentColor(for: scheme) : Color.appSurfaceControl, in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                 }
@@ -368,7 +371,8 @@ public struct MediaDetailView: View {
                                     .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
                                     .foregroundStyle(active ? mode.onAccentColor(for: scheme) : .primary)
                                     .padding(.horizontal, 12)
-                                    .frame(minHeight: 34)
+                                    .frame(minHeight: PlatformMetrics.minPillHeight)
+                                    .contentShape(Capsule())
                                     .background(
                                         active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
                                         in: Capsule()

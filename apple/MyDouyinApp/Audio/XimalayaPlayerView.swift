@@ -6,6 +6,7 @@ public struct XimalayaPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var playIconSize: CGFloat = 56
 
     public let onClose: () -> Void
 
@@ -84,7 +85,7 @@ public struct XimalayaPlayerView: View {
 
                         Button { engine.togglePlayPause() } label: {
                             Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 56))
+                                .font(.system(size: min(playIconSize, 80)))
                                 .foregroundStyle(AppleMode.ximalaya.accentColor(for: scheme))
                                 .frame(minWidth: 60, minHeight: 60)
                                 .contentShape(Circle())

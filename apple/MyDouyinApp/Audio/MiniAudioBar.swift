@@ -88,7 +88,7 @@ public struct MiniAudioBar: View {
                 row
             } else {
                 row
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .adaptiveChrome(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                     .padding(.horizontal, 14)
@@ -149,7 +149,7 @@ public struct MiniAudioBar: View {
                 row
             } else {
                 row
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .adaptiveChrome(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)

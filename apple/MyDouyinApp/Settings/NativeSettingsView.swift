@@ -40,7 +40,7 @@ public struct NativeSettingsView: View {
             storageAndAboutForm
                 .tabItem { Label("存储与关于", systemImage: "internaldrive") }
         }
-        .frame(width: 600, height: 480)
+        .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 500)
         .sheet(item: $qrLoginMode) { mode in
             PureGoQRLoginSheet(mode: mode)
         }

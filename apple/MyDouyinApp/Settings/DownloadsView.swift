@@ -93,9 +93,12 @@ public struct DownloadsView: View {
                                 }
                             } label: {
                                 Image(systemName: "trash")
+                                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(.red)
+                            .accessibilityLabel("删除离线书本")
                         }
                     }
                 }
@@ -162,6 +165,7 @@ public struct DownloadsView: View {
                     }
                     .buttonStyle(.bordered)
                     .help("在 Finder 中显示 / 导出 MP4")
+                    .accessibilityLabel("在 Finder 中显示")
                 }
                 #endif
             } else if item.phase == .active {
@@ -189,9 +193,12 @@ public struct DownloadsView: View {
                 }
             } label: {
                 Image(systemName: "trash")
+                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.red)
+            .accessibilityLabel("删除下载任务")
         }
         .padding(.vertical, 4)
     }

@@ -193,7 +193,7 @@ private struct MinimalLiveActivityView: View {
                 .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Image(systemName: context.attributes.kind == .audio ? "headphones" : "arrow.down")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.white)
         }
         .frame(width: 24, height: 24)

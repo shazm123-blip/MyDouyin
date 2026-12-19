@@ -320,7 +320,7 @@ private struct AuxiliaryVideoSurface: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .frame(height: 32)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .contentShape(Capsule())
@@ -337,7 +337,7 @@ private struct AuxiliaryVideoSurface: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : .white)
                                 .frame(width: 32, height: 32)
-                                .background(.ultraThinMaterial, in: Circle())
+                                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(screen.expanded)

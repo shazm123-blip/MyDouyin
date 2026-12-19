@@ -45,6 +45,28 @@ struct MyDouyinKitTests {
         #expect(!engine.usingYouTubePlayer && !engine.isPlaying && engine.currentTimeSec == 0)
     }
 
+    @Test @MainActor func youtubeBackwardSeekDoesNotFreezeClock() async throws {
+        let engine = VideoPlaybackEngine()
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+        var session = CorePlaySession(sessionId: "yt-seek", source: "youtube", id: "0SXVsOH_HLw",
+                                      streamUrl: "http://127.0.0.1:1/")
+        session.durationSec = 300
+        await engine.load(session: session, client: client, defaultSpeed: 1, preferBilingualSubtitles: false)
+        engine.seek(to: 100)
+        #expect(engine.currentTimeSec == 100)
+        // Simulate backward scrub (100 -> 10): pre-seek ticks are ignored while seeking,
+        // and once seek settles, playback at 10.5s is accepted without freezing at 100s.
+        engine.seek(to: 10)
+        #expect(engine.currentTimeSec == 10)
+        #expect(!engine.shouldApplyObservedTime(100.1))
+        engine.player.replaceCurrentItem(with: nil)
+        engine.seek(to: 10)
+        #expect(engine.shouldApplyObservedTime(10.5))
+        #expect(VideoPlaybackEngine.preferredForwardBufferDuration(isLive: true) == 0)
+        #expect(VideoPlaybackEngine.preferredForwardBufferDuration(isLive: false) == 12)
+        engine.teardown()
+    }
+
     @Test func offlinePartsAndDramaTail() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

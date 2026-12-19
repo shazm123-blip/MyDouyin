@@ -217,7 +217,7 @@ public struct IPadShellView: View {
                     Label(message, systemImage: "exclamationmark.circle").font(.subheadline)
                     Spacer()
                     Button("重连") { Task { await store.checkConnection() } }
-                }.padding().background(.regularMaterial)
+                }.padding().adaptiveChrome(.regularMaterial)
             }
         }
 

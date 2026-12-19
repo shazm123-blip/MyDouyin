@@ -244,7 +244,7 @@ public struct ToastOverlay: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
+                .adaptiveChrome(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.appHairline, lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .padding(.bottom, 20)
