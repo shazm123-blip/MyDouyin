@@ -256,6 +256,12 @@ type apiError struct {
 	Voucher bool
 }
 
+// IsRateLimited reports explicit server backoff or verification challenges.
+func IsRateLimited(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && (e.Voucher || e.Code == riskCodeRateLimit || e.Code == riskCodeBlocked)
+}
+
 func (e *apiError) Error() string {
 	if e.Voucher {
 		return "触发B站风控验证（v_voucher），请稍后重试"

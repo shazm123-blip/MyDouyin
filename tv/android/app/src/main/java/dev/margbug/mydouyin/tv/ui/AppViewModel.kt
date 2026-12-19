@@ -23,6 +23,7 @@ import dev.margbug.mydouyin.tv.isPlayerRemoteState
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthModeStatus
 import dev.margbug.mydouyin.tv.core.AuthStatus
+import dev.margbug.mydouyin.tv.core.CatalogJob
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
 import dev.margbug.mydouyin.tv.core.Comment
@@ -1735,44 +1736,58 @@ class AppViewModel internal constructor(
                 ensureActive()
                 return !activityStopped && launchCatalogs && client === c && app.warmNetwork() == network
             }
-            for (secondary in listOf(false, true)) {
-                jobs.filter { it.secondary == secondary }.warmParallel(if (light) 1 else 3) pageJob@{ job ->
-                    if (!idle()) return@pageJob
-                    if (job.mode in hiddenModes || modes.none { it.id == job.mode }) return@pageJob
-                    val key = feedKey(job.mode, job.channel)
-                    if (feeds.containsKey(key)) return@pageJob
-                    val page = runCatching {
-                        val local = c.feedPreview(job.mode, job.channel, prefetch = true)
-                        if (local.warmFresh) local else {
-                            if (!idle() || job.mode in hiddenModes || feeds.containsKey(key)) return@pageJob
-                            if (job.mode == Mode.HONGGUO && job.channel == "recommend" && local.items.isEmpty()) {
-                                val warm = DramaWarmup()
-                                warmingDrama = warm
-                                try {
-                                    c.feed(job.mode, job.channel, batch = warm.id, prefetch = true)
-                                } finally {
-                                    if (warmingDrama === warm) warmingDrama = null
-                                }
-                            } else {
-                                c.feed(job.mode, job.channel, prefetch = true)
+            suspend fun prepare(job: CatalogJob) {
+                if (!idle()) return
+                if (job.mode in hiddenModes || modes.none { it.id == job.mode }) return
+                val key = feedKey(job.mode, job.channel)
+                fun claimed() = feeds[key]?.filter == job.filter
+                if (claimed()) return
+                val page = runCatching {
+                    val local = c.feedPreview(job.mode, job.channel, filter = job.filter, prefetch = true)
+                    if (local.warmFresh) local else {
+                        if (job.filter.isNotEmpty() && job.mode == Mode.BILI) delay(400)
+                        if (!idle() || job.mode in hiddenModes || claimed()) return
+                        if (job.mode == Mode.HONGGUO && job.channel == "recommend" && local.items.isEmpty()) {
+                            val warm = DramaWarmup()
+                            warmingDrama = warm
+                            try {
+                                c.feed(job.mode, job.channel, batch = warm.id, prefetch = true)
+                            } finally {
+                                if (warmingDrama === warm) warmingDrama = null
                             }
+                        } else {
+                            c.feed(job.mode, job.channel, filter = job.filter, prefetch = true)
                         }
-                    }.getOrNull() ?: return@pageJob
-                    if (light) return@pageJob
-                    val config = app.resources.configuration
-                    val columns = when {
-                        job.mode == Mode.YOUTUBE && youtubeList -> 1
-                        job.mode == Mode.HONGGUO && hongguoList -> 1
-                        job.mode == Mode.HONGGUO -> 5
-                        else -> 4
                     }
-                    val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
-                    val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
-                    page.warmCards(columns * rows * 2, anchor.index).warmParallel(2) cover@{ card ->
-                        if (!idle() || job.mode in hiddenModes || feeds.containsKey(key)) return@cover
-                        runCatching { prepareCover(app, loader, c, card) }
-                    }
+                }.getOrNull() ?: return
+                if (light || job.filter.isNotEmpty()) return
+                val config = app.resources.configuration
+                val columns = when {
+                    job.mode == Mode.YOUTUBE && youtubeList -> 1
+                    job.mode == Mode.HONGGUO && hongguoList -> 1
+                    job.mode == Mode.HONGGUO -> 5
+                    else -> 4
                 }
+                val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
+                val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
+                page.warmCards(columns * rows * 2, anchor.index).warmParallel(1) cover@{ card ->
+                    if (!idle() || job.mode in hiddenModes || claimed()) return@cover
+                    runCatching { prepareCover(app, loader, c, card) }
+                }
+            }
+            val lanes = jobs.groupBy { it.mode }.values.toList()
+            lanes.warmParallel(if (light) 1 else lanes.size) lane@{ group ->
+                val source = group.first().mode
+                for (job in group) prepare(job)
+                if (light) return@lane
+                suspend fun stage(name: String) {
+                    if (!idle() || source in hiddenModes) return
+                    val next = runCatching { c.warmPlan(preferred, false, name, source) }.getOrDefault(emptyList())
+                    for (job in next) if (job.mode == source && (name == "channels" || job.filter.isNotEmpty())) prepare(job)
+                }
+                if (source == Mode.RENREN) stage("channels")
+                if (source in listOf(Mode.BILI, Mode.HONGGUO, Mode.RENREN)) stage("filters")
+                if (source == Mode.HONGGUO) stage("boards")
             }
         }
     }
@@ -1787,7 +1802,7 @@ class AppViewModel internal constructor(
         coverJob = viewModelScope.launch {
             delay(180)
             val window = cards.asSequence().drop(first).take(visible.coerceAtMost(30) * 2).distinctBy { it.cover }
-            window.toList().warmParallel(2) { card ->
+            window.toList().warmParallel(1) { card ->
                 ensureActive()
                 if (activityStopped || pendingPlay != null || playback.session != null || client !== c ||
                     app.warmNetwork() != WarmNetwork.FULL || card.source in hiddenModes

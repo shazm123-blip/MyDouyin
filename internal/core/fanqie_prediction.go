@@ -235,5 +235,10 @@ func (c *Core) warmBookCategory(r *http.Request) (any, error) {
 	if err != nil || (q.Get("directory") == "") != (len(filter) == 0) {
 		return nil, errBadRequest("无效的分类预加载参数")
 	}
+	release, err := c.env.warmSlot(r.Context(), ModeFanqie)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return c.env.prepareCategory(r.Context(), f, q.Get("directory"), filter, q.Get("covers") == "1"), nil
 }

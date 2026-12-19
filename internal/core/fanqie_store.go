@@ -103,14 +103,12 @@ func (f *fanqieMode) bookstore(ctx context.Context, q FeedQuery) (FeedPage, erro
 		if !fq.HasPUA(rows[i].Title) && !fq.HasPUA(rows[i].Author) {
 			continue
 		}
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
+		catalogPart(ctx, &wg, func() {
 			detail, e := f.book(ctx, rows[i].BookID)
 			if e == nil {
 				rows[i] = detail.BookSummary
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	clean := make([]fq.BookSummary, 0, len(rows))

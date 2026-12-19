@@ -712,9 +712,7 @@ func (t *tvboxMode) discoverFeed(ctx context.Context) (FeedPage, error) {
 	ctx, cancel := context.WithTimeout(ctx, tvboxRequestTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	catalogPart(ctx, &wg, func() {
 		cfg, err := t.vodConfig(ctx)
 		if err != nil || cfg == nil {
 			return
@@ -726,11 +724,9 @@ func (t *tvboxMode) discoverFeed(ctx context.Context) (FeedPage, error) {
 		if site, h, err := t.defaultHome(ctx, cfg, site); err == nil {
 			shelves[0] = Shelf{ID: "home", Title: site.Name + " · 推荐", Aspect: Aspect2x3, Items: t.vodCards(h.Items, site)}
 		}
-	}()
+	})
 	for i, cat := range cats {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		catalogPart(ctx, &wg, func() {
 			items, more, err := t.discoverItems(ctx, cat.ID, 1)
 			if err != nil {
 				return
@@ -750,7 +746,7 @@ func (t *tvboxMode) discoverFeed(ctx context.Context) (FeedPage, error) {
 					emit(preview)
 				})
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	for _, sh := range shelves {

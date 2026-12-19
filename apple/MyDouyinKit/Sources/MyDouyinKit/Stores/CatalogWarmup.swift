@@ -4,6 +4,7 @@ struct CatalogJob: Decodable, Equatable, Sendable {
     let mode: AppleMode
     let channel: String
     let secondary: Bool
+    let filter: [String: String]?
 }
 
 struct WarmBooks: Decodable, Sendable {
@@ -53,6 +54,15 @@ struct CatalogWindow {
 // Pull the next job when a slot is released, without a barrier between
 // fast and slow providers. A stop decision drains only the active requests.
 enum CatalogBatch {
+    // Preserve the preferred platform and each provider's original ordering.
+    static func lanes(_ jobs: [CatalogJob]) -> [[CatalogJob]] {
+        var seen = Set<AppleMode>()
+        return jobs.compactMap { next in
+            guard seen.insert(next.mode).inserted else { return nil }
+            return jobs.filter { $0.mode == next.mode }
+        }
+    }
+
     static func run<Item: Sendable>(_ items: [Item], limit: Int,
                                     _ action: @escaping @MainActor @Sendable (Item) async -> Bool) async {
         guard limit > 0, !Task.isCancelled else { return }

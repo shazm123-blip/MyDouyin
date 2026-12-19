@@ -111,7 +111,7 @@ func firstHongguo(ctx context.Context, svc hg.Service, channel, genre string, sh
 			cancel()
 		}
 	}
-	timer := time.AfterFunc(delay, func() {
+	preview := func() {
 		if side.Err() != nil {
 			return
 		}
@@ -149,8 +149,15 @@ func firstHongguo(ctx context.Context, svc hg.Service, channel, genre string, sh
 			}
 		}
 		publish(rows, "catalog")
-	})
-	defer timer.Stop()
+	}
+	// A launch preview (no fallback genre) must finish before the SDK
+	// starts. A user-initiated request retains its bounded fast preview.
+	if genre == "" {
+		preview()
+	} else {
+		timer := time.AfterFunc(delay, preview)
+		defer timer.Stop()
+	}
 	main := hg.WithDiscoverPreview(ctx, channel, func(rows []hg.Series) { publish(rows, "tab") })
 	main = hg.SkipDiscoverPreviewWhen(main, func() bool {
 		mu.Lock()

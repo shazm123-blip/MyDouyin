@@ -40,6 +40,8 @@ type Adaptation struct {
 
 // RelatedOptions configures optional enrichment behavior for ResolveRelated.
 type RelatedOptions struct {
+	// Serial avoids concurrent requests when warming the adjacent drama.
+	Serial bool
 	// IncludeComicRecs gathers parallel same-genre motion-comic recommendations.
 	IncludeComicRecs bool
 	// AllowComicDiscover permits querying Discover("漫剧") when IncludeComicRecs
@@ -361,49 +363,50 @@ func ResolveRelated(ctx context.Context, svc Service, s Series, opts RelatedOpti
 		wg              sync.WaitGroup
 	)
 
+	run := func(work func()) {
+		if opts.Serial {
+			if rctx.Err() == nil {
+				work()
+			}
+			return
+		}
+		wg.Go(work)
+	}
 	if len(seasons) == 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		run(func() {
 			if got, err := safeOptional(func() ([]Season, error) {
 				return svc.Seasons(rctx, s.ID)
 			}); err == nil {
 				seasons = got
 			}
-		}()
+		})
 	}
 	if len(recommends) == 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		run(func() {
 			if got, err := safeOptional(func() ([]Series, error) {
 				return svc.SeriesRecommend(rctx, s.ID)
 			}); err == nil {
 				recommends = got
 			}
-		}()
+		})
 	}
 	if searchQuery != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		run(func() {
 			if page, err := safeOptional(func() (Page[Series], error) {
 				return svc.Search(rctx, searchQuery, "", SearchAll)
 			}); err == nil {
 				searchHits = page.Items
 			}
-		}()
+		})
 	}
 	if opts.IncludeComicRecs && comicQuery != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		run(func() {
 			if page, err := safeOptional(func() (Page[Series], error) {
 				return svc.Search(rctx, comicQuery, "", SearchComic)
 			}); err == nil {
 				comicSearchHits = page.Items
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

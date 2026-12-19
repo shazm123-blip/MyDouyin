@@ -97,8 +97,18 @@ const (
 )
 
 func (x *ximalayaMode) Channels(ctx context.Context) ([]ChannelTab, error) {
+	return publicAudioTabs(x.loadHomeChannels(ctx)), nil
+}
+
+func (x *ximalayaMode) warmTabs() []ChannelTab {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return publicAudioTabs(x.homeChannels)
+}
+
+func publicAudioTabs(channels []xm.HomeChannel) []ChannelTab {
 	out := []ChannelTab{{ID: xmChHome, Title: "推荐", Kind: "shelves"}}
-	for _, ch := range x.loadHomeChannels(ctx) {
+	for _, ch := range channels {
 		if ch.PageID <= 0 || ch.Title == "" || ch.Title == "推荐" {
 			continue
 		}
@@ -112,7 +122,7 @@ func (x *ximalayaMode) Channels(ctx context.Context) ([]ChannelTab, error) {
 		ChannelTab{ID: xmChFilter, Title: "分类库", Kind: "grid"},
 		ChannelTab{ID: xmChRank, Title: "榜单", Kind: "grid"},
 		ChannelTab{ID: xmChMine, Title: "订阅", Kind: "mine"},
-	), nil
+	)
 }
 
 func (x *ximalayaMode) loadHomeChannels(ctx context.Context) []xm.HomeChannel {

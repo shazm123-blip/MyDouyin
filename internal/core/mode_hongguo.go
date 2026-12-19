@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
@@ -912,9 +913,8 @@ func (h *hongguoMode) seriesAndEpisodes(ctx context.Context, id string) (hg.Seri
 		eerr error
 		wg   sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() { defer wg.Done(); s, serr = h.getSeries(ctx, id) }()
-	go func() { defer wg.Done(); eps, eerr = h.listEpisodes(ctx, id) }()
+	catalogPart(ctx, &wg, func() { s, serr = h.getSeries(ctx, id) })
+	catalogPart(ctx, &wg, func() { eps, eerr = h.listEpisodes(ctx, id) })
 	wg.Wait()
 	if serr != nil {
 		return s, nil, serr
@@ -1052,6 +1052,7 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) hg.RelatedW
 	}
 	preloaded, _ := h.seasons.get(s.ID)
 	rel := hg.ResolveRelated(ctx, h.svc, s, hg.RelatedOptions{
+		Serial:           assetcache.IsSpeculative(ctx),
 		PreloadedSeasons: preloaded,
 		Timeout:          hg.DefaultRelatedTimeout,
 	})

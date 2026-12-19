@@ -319,6 +319,13 @@ func (c *Core) feed(r *http.Request) (any, error) {
 			return FeedPage{}, nil
 		}
 		ctx = assetcache.Speculative(ctx)
+		if q.Get("preview") != "read" {
+			release, err := c.env.warmSlot(ctx, m)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
 	}
 	if id := q.Get("batch"); len(id) > 0 && len(id) <= 64 && m == ModeHongguo && query.Cursor == "" && len(filter) == 0 && hgDiscoverChannel[query.Channel] != "" {
 		if h, ok := a.(*hongguoMode); ok && q.Get("preview") == "save" {
@@ -378,7 +385,12 @@ func (c *Core) detail(r *http.Request) (any, error) {
 		if scope == "" || hgDiscoverChannel[ch] == "" || q.Get("positionKey") != feedIdentity(m, FeedQuery{Channel: ch}, scope) {
 			return nil, errBadRequest("推荐列表已变更")
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		release, err := c.env.warmSlot(r.Context(), m)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		ctx, cancel := context.WithTimeout(assetcache.Speculative(r.Context()), 6*time.Second)
 		defer cancel()
 		content, err := h.detailContent(ctx, dq.ID)
 		if err != nil {

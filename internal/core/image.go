@@ -204,6 +204,14 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	if m != "" {
 		a, _ = c.mode(m)
 	}
+	if assetcache.IsSpeculative(r.Context()) {
+		release, err := c.env.warmSlot(r.Context(), m)
+		if err != nil {
+			writeError(w, asError(err))
+			return
+		}
+		defer release()
+	}
 	refresh, canRefresh := a.(coverRefresher)
 	canRefresh = canRefresh && id != "" && len(id) <= 128
 	timeout := 20 * time.Second

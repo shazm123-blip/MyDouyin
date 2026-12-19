@@ -58,3 +58,10 @@ func TestLiveRankingFreshness(t *testing.T) {
 		}
 	}
 }
+
+func TestRankingChallengeBackoff(t *testing.T) {
+	if !IsRateLimited(&apiError{Code: -352}) || !IsRateLimited(&apiError{Code: -412}) || !IsRateLimited(&apiError{Voucher: true}) ||
+		IsRateLimited(&apiError{Code: -404}) || IsRateLimited(nil) {
+		t.Fatal("unexpected challenge classification")
+	}
+}

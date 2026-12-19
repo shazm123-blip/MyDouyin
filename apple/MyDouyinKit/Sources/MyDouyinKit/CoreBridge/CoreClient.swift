@@ -87,13 +87,16 @@ public final class CoreClient: Sendable {
         try await (get(["modes", mode.rawValue, "channels"]) as CoreChannelsResponse).channels
     }
 
-    public func feed(mode: AppleMode, channel: String, cursor: String = "", filter: [String: String] = [:]) async throws -> CoreFeedPage {
-        try await get(["modes", mode.rawValue, "feed"], query: [
+    public func feed(mode: AppleMode, channel: String, cursor: String = "", filter: [String: String] = [:],
+                     prefetch: Bool = false) async throws -> CoreFeedPage {
+        var query = [
             "channel": channel,
             "cache": "prefer",
             "cursor": cursor,
             "filter": Self.encodeFilter(filter),
-        ])
+        ]
+        if prefetch { query["prefetch"] = "1" }
+        return try await get(["modes", mode.rawValue, "feed"], query: query)
     }
 
     public func recommendations(mode: AppleMode, channel: String, filter: [String: String],
@@ -105,12 +108,12 @@ public final class CoreClient: Sendable {
         return try await get(["modes", mode.rawValue, "feed"], query: query)
     }
 
-    func publicBookRecommendations() async throws -> CoreFeedPage {
-        try await get(["modes", "fanqie", "feed"], query: ["channel": "discover", "preview": "public"])
+    func publicBookRecommendations(prefetch: Bool = false) async throws -> CoreFeedPage {
+        try await get(["modes", "fanqie", "feed"], query: ["channel": "discover", "preview": "public", "prefetch": prefetch ? "1" : "0"])
     }
 
-    func warmPlan(preferred: AppleMode?, light: Bool) async throws -> [CatalogJob] {
-        try await get(["catalog", "warmup"], query: ["preferred": preferred?.rawValue ?? "", "light": light ? "1" : "0"])
+    func warmPlan(preferred: AppleMode?, light: Bool, stage: String = "", mode: AppleMode? = nil) async throws -> [CatalogJob] {
+        try await get(["catalog", "warmup"], query: ["preferred": preferred?.rawValue ?? "", "light": light ? "1" : "0", "stage": stage, "mode": mode?.rawValue ?? ""])
     }
 
     func warmBookCategory(directory: String = "", filter: [String: String] = [:], covers: Bool = true) async throws -> WarmBooks {

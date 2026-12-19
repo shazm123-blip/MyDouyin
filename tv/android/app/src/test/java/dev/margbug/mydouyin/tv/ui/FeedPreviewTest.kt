@@ -1,6 +1,9 @@
 package dev.margbug.mydouyin.tv.ui
 
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.CatalogJob
+import dev.margbug.mydouyin.tv.core.CoreJson
+import kotlinx.serialization.decodeFromString
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Shelf
@@ -10,6 +13,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FeedPreviewTest {
+    @Test fun stagedJobsKeepTheForegroundFilter() {
+        val jobs = CoreJson.decodeFromString<List<CatalogJob>>(
+            """[{"mode":"renren","channel":"cat:CHANNEL_KR","secondary":true},
+                {"mode":"bili","channel":"hot","filter":{"rid":"0"},"secondary":true}]""",
+        )
+        assertTrue(jobs.all { it.secondary && supportsFeedPreview(it.mode, it.channel) })
+        assertTrue(jobs.first().filter.isEmpty())
+        assertEquals(mapOf("rid" to "0"), jobs.last().filter)
+    }
+
     @Test fun sharedCatalogKeepsIndependentNavigation() {
         assertEquals(catalogFeedKey(Mode.HONGGUO, "recommend"), catalogFeedKey(Mode.HONGGUO, "discover"))
         assertNotEquals(catalogFeedKey(Mode.HONGGUO, "comic"), catalogFeedKey(Mode.HONGGUO, "discover"))

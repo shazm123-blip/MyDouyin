@@ -106,6 +106,13 @@ func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]by
 	if err != nil {
 		return nil, false, err
 	}
+	if assetcache.IsSpeculative(ctx) {
+		release, err := c.env.warmSlot(ctx, m)
+		if err != nil {
+			return nil, false, err
+		}
+		defer release()
+	}
 	first, stop := context.WithTimeout(ctx, 5*time.Second)
 	b, _, err := c.fetchImage(first, a, m, raw)
 	stop()

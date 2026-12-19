@@ -298,7 +298,12 @@ data class FeedPage(
 )
 
 @Serializable
-internal data class CatalogJob(val mode: Mode, val channel: String, val secondary: Boolean = false)
+internal data class CatalogJob(
+    val mode: Mode,
+    val channel: String,
+    val secondary: Boolean = false,
+    val filter: Map<String, String> = emptyMap(),
+)
 
 @Immutable
 @Serializable

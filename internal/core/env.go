@@ -24,6 +24,7 @@ type env struct {
 	dataDir                 string
 	cacheDir                string
 	cacheMu                 sync.Mutex
+	warmSlots               sync.Map // Mode -> chan struct{}, shared by speculative catalog operations
 	learning                cacheLearning
 	thumbnails              *assetcache.Store
 	catalog                 *catalogCache

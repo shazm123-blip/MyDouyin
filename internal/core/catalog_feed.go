@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"douyin/internal/assetcache"
+	"douyin/internal/fq"
 )
 
 type tvboxPreviewKey struct{}
@@ -82,6 +83,11 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 		}
 		// Old releases wrote a single account-checked file per channel.
 		return e.recommendationFeed(ctx, m, a, q, "read")
+	}
+	if m == ModeFanqie && q.Channel == "charts" && q.Filter.Get("board") != "" && assetcache.IsSpeculative(ctx) {
+		promote := make(chan struct{})
+		ctx = context.WithValue(ctx, promoteCatalogKey{}, promote)
+		ctx = fq.WithBackground(ctx, promote)
 	}
 	category := m == ModeFanqie && q.Channel == "category"
 	if q.Cursor != "" && !category {

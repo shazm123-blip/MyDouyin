@@ -30,7 +30,11 @@ private final class FeedProtocol: URLProtocol, @unchecked Sendable {
         let next = nextCursor ?? (cursor.isEmpty ? "next" : "")
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         let body: String
-        if let dramaIDs {
+        if query("stage") == "filters" {
+            body = #"[{"mode":"bili","channel":"hot","secondary":true,"filter":{"rid":"0"}},{"mode":"fanqie","channel":"charts","secondary":true,"filter":{"board":"1_2_42"}}]"#
+        } else if query("stage") == "channels" {
+            body = #"[{"mode":"ximalaya","channel":"hc:22","secondary":true}]"#
+        } else if let dramaIDs {
             let cards = dramaIDs.map { #"{"source":"hongguo","id":"\#($0)"}"# }.joined(separator: ",")
             body = #"{"items":[\#(cards)],"hasMore":\#(!next.isEmpty),"nextCursor":"\#(next)"}"#
         } else if itemID == "fresh-preview" {
@@ -115,6 +119,34 @@ struct FeedFilterTests {
         }
     }
 
+    @Test func stagedJobsDecodeDirectoryAndExactNavigationFilters() async throws {
+        let client = try Fixture.client()
+        FeedProtocol.handle = { request in
+            #expect(request.query("light") == "0")
+            request.finish()
+        }
+        defer { FeedProtocol.handle = nil }
+        let tabs = try await client.warmPlan(preferred: nil, light: false, stage: "channels")
+        #expect(tabs.first?.channel == "hc:22")
+        #expect(tabs.first?.filter == nil)
+        let jobs = try await client.warmPlan(preferred: .bili, light: false, stage: "filters")
+        #expect(jobs.count == 2)
+        #expect(jobs.allSatisfy { $0.secondary && $0.mode.supportsPreview($0.channel) })
+        #expect(jobs.first?.filter == ["rid": "0"])
+        #expect(jobs.last?.filter == ["board": "1_2_42"])
+    }
+
+    @Test func speculativeContinuationUsesThePlatformQueue() async throws {
+        let client = try Fixture.client()
+        FeedProtocol.handle = { request in
+            #expect(request.query("prefetch") == (request.query("cursor") == "auto" ? "1" : ""))
+            request.finish()
+        }
+        defer { FeedProtocol.handle = nil }
+        _ = try await client.feed(mode: .bili, channel: "home", cursor: "auto", prefetch: true)
+        _ = try await client.feed(mode: .bili, channel: "home", cursor: "manual")
+    }
+
     @Test func repeatedEndSignalsShareOnePageAndStopAtEnd() async throws {
         let f = try Fixture()
         await f.choose("A")
@@ -194,6 +226,14 @@ struct FeedFilterTests {
         page.hero = card("hero")
         page.items = [card("skip"), card(""), live, card("hero"), card("b"), card("c")]
         #expect(CatalogWindow.cards(page, count: 2, anchor: 1).map(\.id) == ["hero", "b"])
+    }
+
+    @Test func catalogLanesPreservePriorityAndKeepEachPlatformTogether() {
+        let first = CatalogJob(mode: .youtube, channel: "home", secondary: false, filter: nil)
+        let second = CatalogJob(mode: .bili, channel: "home", secondary: false, filter: nil)
+        let last = CatalogJob(mode: .youtube, channel: "music", secondary: true, filter: nil)
+        #expect(CatalogBatch.lanes([first, second, last]) == [[first, last], [second]])
+        #expect(CatalogBatch.lanes([]).isEmpty)
     }
 
     @Test func batchHasBoundedParallelismAndStopsDispatching() async {

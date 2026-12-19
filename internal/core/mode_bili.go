@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/bili"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -41,13 +42,14 @@ type biliMode struct {
 	svc tvBiliService
 	// refs maps an episode's Ref (a part's cid, a Bangumi episode's ep id)
 	// to the aid and cid the progress report and danmaku need.
-	refs        map[int64]biliRef
-	details     *adaptCache[bili.VideoDetail]
-	seasons     *adaptCache[bili.PGCSeason]
-	collections *adaptCache[Detail]
-	danmaku     *adaptCache[[]bili.Danmaku]
-	shots       *adaptCache[*SeekPreview] // by bvid:cid
-	lastReport  map[int64]time.Time
+	refs          map[int64]biliRef
+	details       *adaptCache[bili.VideoDetail]
+	seasons       *adaptCache[bili.PGCSeason]
+	collections   *adaptCache[Detail]
+	danmaku       *adaptCache[[]bili.Danmaku]
+	shots         *adaptCache[*SeekPreview] // by bvid:cid
+	lastReport    map[int64]time.Time
+	rankWarmAfter time.Time
 }
 
 // biliRef is what a report needs of a part: its aid and cid, and for a
@@ -185,7 +187,22 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 		out.Filters = []FilterGroup{rank}
 		if rid := q.Filter.Get("rid"); rid != "" {
+			// Stop the background sweep on a provider challenge. Foreground
+			// requests and the normal popular feed remain independent.
+			if assetcache.IsSpeculative(ctx) {
+				b.mu.Lock()
+				paused := time.Now().Before(b.rankWarmAfter)
+				b.mu.Unlock()
+				if paused {
+					return FeedPage{}, errBadRequest("B站分区榜单预热已暂停")
+				}
+			}
 			vs, err = svc.Ranking(ctx, adaptAtoi(rid))
+			if bili.IsRateLimited(err) {
+				b.mu.Lock()
+				b.rankWarmAfter = time.Now().Add(15 * time.Minute)
+				b.mu.Unlock()
+			}
 		} else {
 			vs, more, err = svc.Popular(ctx, page)
 		}
