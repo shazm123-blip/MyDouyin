@@ -176,6 +176,7 @@ data class FeedState(
     val pendingFilters: List<FilterGroup> = emptyList(),
     val batchId: String? = null,
     val loadedAt: Long = 0,
+    val lastPageSize: Int = 0,
 )
 
 data class CommentsState(
@@ -1312,6 +1313,7 @@ class AppViewModel internal constructor(
                     eventsJob = launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
                     initializeBrowsing(c)
+                    restartCatalogs()
                     silentWebDavPull()
                     if (r.endpoint.remoteWebUrl.isBlank() || r.endpoint.remoteWebUrl.contains("127.0.0.1") || r.endpoint.remoteWebUrl.contains("localhost")) {
                         refreshRemoteUrl()
@@ -1557,6 +1559,7 @@ class AppViewModel internal constructor(
                 }
             }
             is CoreEvent.HongguoPreview -> {
+                warmingDrama?.accept(event.requestId, event.items)
                 val key = feeds.entries.firstOrNull {
                     it.key.startsWith("hongguo/") && it.value.batchId == event.requestId
                 }?.key ?: return
@@ -1693,25 +1696,106 @@ class AppViewModel internal constructor(
             .putString("groupModes", groupMemory.encode())
             .apply()
         selectMode(m)
-        // The local Hub stays offline. Start at most once after entering an online platform.
-        if (!preparedHongguo && m != Mode.HONGGUO && Mode.HONGGUO !in hiddenModes &&
-            modes.any { it.id == Mode.HONGGUO } && client != null
-        ) {
-            val network = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val capabilities = network?.getNetworkCapabilities(network.activeNetwork)
-            val power = getApplication<Application>().getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) && power?.isPowerSaveMode == false
-            ) {
-                preparedHongguo = true
-                ensureFeed(Mode.HONGGUO, "recommend", prefetch = true)
+        catalogQuietUntil = SystemClock.elapsedRealtime() + 800
+    }
+
+    var launchCatalogs by mutableStateOf(modePreferences.all["launchCatalogs"] as? Boolean ?: true)
+        private set
+    private var catalogJob: Job? = null
+    private var warmingDrama: DramaWarmup? = null
+    private var coverJob: Job? = null
+    private var catalogQuietUntil = 0L
+
+    fun toggleLaunchCatalogs() {
+        launchCatalogs = !launchCatalogs
+        modePreferences.edit().putBoolean("launchCatalogs", launchCatalogs).apply()
+        restartCatalogs()
+    }
+
+    private fun restartCatalogs() {
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
+        val c = client ?: return
+        val app = getApplication<Application>()
+        val loader = imageLoader ?: return
+        if (!launchCatalogs || activityStopped || core != CoreUi.Ready) return
+        catalogJob = viewModelScope.launch {
+            delay(350)
+            val network = app.warmNetwork()
+            if (network == WarmNetwork.OFF) return@launch
+            val light = network == WarmNetwork.LIGHT
+            val preferred = modePreferences.all["lastMode"] as? String ?: history.valueOrNull?.firstOrNull()?.source?.id
+            val jobs = runCatching { c.warmPlan(preferred, light) }.getOrNull() ?: return@launch
+            suspend fun idle(): Boolean {
+                while (catalogQuietUntil > SystemClock.elapsedRealtime() || playback.session != null || pendingPlay != null ||
+                    feeds.values.any { it.load == Load.Loading || it.loadingMore || it.refreshing }
+                ) delay(350)
+                ensureActive()
+                return !activityStopped && launchCatalogs && client === c && app.warmNetwork() == network
+            }
+            for (secondary in listOf(false, true)) {
+                jobs.filter { it.secondary == secondary }.warmParallel(if (light) 1 else 3) pageJob@{ job ->
+                    if (!idle()) return@pageJob
+                    if (job.mode in hiddenModes || modes.none { it.id == job.mode }) return@pageJob
+                    val key = feedKey(job.mode, job.channel)
+                    if (feeds.containsKey(key)) return@pageJob
+                    val page = runCatching {
+                        val local = c.feedPreview(job.mode, job.channel, prefetch = true)
+                        if (local.warmFresh) local else {
+                            if (!idle() || job.mode in hiddenModes || feeds.containsKey(key)) return@pageJob
+                            if (job.mode == Mode.HONGGUO && job.channel == "recommend" && local.items.isEmpty()) {
+                                val warm = DramaWarmup()
+                                warmingDrama = warm
+                                try {
+                                    c.feed(job.mode, job.channel, batch = warm.id, prefetch = true)
+                                } finally {
+                                    if (warmingDrama === warm) warmingDrama = null
+                                }
+                            } else {
+                                c.feed(job.mode, job.channel, prefetch = true)
+                            }
+                        }
+                    }.getOrNull() ?: return@pageJob
+                    if (light) return@pageJob
+                    val config = app.resources.configuration
+                    val columns = when {
+                        job.mode == Mode.YOUTUBE && youtubeList -> 1
+                        job.mode == Mode.HONGGUO && hongguoList -> 1
+                        job.mode == Mode.HONGGUO -> 5
+                        else -> 4
+                    }
+                    val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
+                    val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
+                    page.warmCards(columns * rows * 2, anchor.index).warmParallel(2) cover@{ card ->
+                        if (!idle() || job.mode in hiddenModes || feeds.containsKey(key)) return@cover
+                        runCatching { prepareCover(app, loader, c, card) }
+                    }
+                }
             }
         }
     }
 
-    private var preparedHongguo = false
+    fun prepareCardWindow(cards: List<MediaCard>, first: Int, visible: Int) {
+        if (!launchCatalogs || first !in cards.indices || visible <= 0) return
+        val c = client ?: return
+        val loader = imageLoader ?: return
+        val app = getApplication<Application>()
+        catalogQuietUntil = SystemClock.elapsedRealtime() + 800
+        coverJob?.cancel()
+        coverJob = viewModelScope.launch {
+            delay(180)
+            val window = cards.asSequence().drop(first).take(visible.coerceAtMost(30) * 2).distinctBy { it.cover }
+            window.toList().warmParallel(2) { card ->
+                ensureActive()
+                if (activityStopped || pendingPlay != null || playback.session != null || client !== c ||
+                    app.warmNetwork() != WarmNetwork.FULL || card.source in hiddenModes
+                ) return@warmParallel
+                runCatching { prepareCover(app, loader, c, card) }
+            }
+        }
+    }
+
 
     /** Switches active mode without leaving the current pane (e.g. when hiding the active mode in Settings). */
     private fun switchActiveModeInBackground(m: Mode) {
@@ -1913,9 +1997,13 @@ class AppViewModel internal constructor(
             }
             val canStream = (m == Mode.HONGGUO && channel in listOf("recommend", "discover", "live_action", "comic")) ||
                 (m == Mode.TVBOX && channel == "discover")
-            val batch = if (canStream && filter.isEmpty() && owner === pending) java.util.UUID.randomUUID().toString() else null
+            val warm = warmingDrama?.takeIf { it.matches(m, channel, filter) }
+            val batch = if (canStream && filter.isEmpty() && owner === pending) {
+                warm?.id ?: java.util.UUID.randomUUID().toString()
+            } else null
             if (batch != null) {
-                owner = pending.copy(batchId = batch)
+                owner = warm?.preview?.let { pending.copy(load = Load.Ready(it), refreshing = true, batchId = batch) }
+                    ?: pending.copy(batchId = batch)
                 feeds[key] = owner
             }
             val resume = m == Mode.HONGGUO && getApplication<Application>()
@@ -2026,7 +2114,7 @@ class AppViewModel internal constructor(
                 hasMore = fetched.hasMore && fetched.nextCursor.isNotEmpty() && (fetchErr != null || fetched.nextCursor !in visited),
             )
             feeds[key] = current.copy(
-                load = Load.Ready(merged), loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
+                load = Load.Ready(merged), lastPageSize = additions.size, loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
             )
             updateFocusedList(key, merged.items)
             playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
@@ -2034,6 +2122,7 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateMode(m: Mode) {
+        restartCatalogs()
         feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
         if (m == Mode.FANQIE) {
             feeds.remove(feedKey(Mode.HONGGUO, "track"))
@@ -2045,6 +2134,7 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateAllModes() {
+        restartCatalogs()
         feeds.clear()
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
@@ -2058,6 +2148,9 @@ class AppViewModel internal constructor(
     ) {
         restoreFocusKey = null
         lastFocusKey = focusKey
+        // Grids report their actual viewport. Only horizontal shelves need
+        // the focus-based fallback.
+        if (list.size > 1 && !focusKey.startsWith("$feedKey/grid/")) prepareCardWindow(list, list.indexOf(card), 6)
         focusedTarget = FocusedTarget.Card(
             card = card,
             list = list,
@@ -5024,6 +5117,7 @@ class AppViewModel internal constructor(
 
     fun onStart() {
         activityStopped = false
+        restartCatalogs()
         val wasStopped = playbackStopped
         playbackStopped = false
         if (sleepTimer.state.isExpired) return
@@ -5048,6 +5142,9 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
         if (playbackStopped) {
             // Cancel the worker only. A fresh resolve owns the target after onStart.
@@ -5094,6 +5191,9 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()

@@ -307,3 +307,65 @@ func TestCatalogManifestMissingDependency(t *testing.T) {
 		t.Fatal("incorrect charge")
 	}
 }
+
+func TestUnusedPrefetchLimitRestartAndPromotion(t *testing.T) {
+	dir := t.TempDir()
+	p := policy()
+	p.Limit = 20 * 4096
+	s := New(dir, p)
+	ctx := Speculative(t.Context())
+	for i := range 3 {
+		if !s.PutContext(ctx, key(i), []byte{1}) {
+			t.Fatal(i)
+		}
+	}
+	if s.PutContext(ctx, key(3), []byte{1}) || s.Stats().Unused != 3*4096 {
+		t.Fatal("15% cap", s.Stats())
+	}
+	s.Close()
+	s = New(dir, p)
+	defer s.Close()
+	if _, err := s.Get(ctx, key(0), nil); err != nil || s.Stats().Unused != 3*4096 {
+		t.Fatal("background read promoted", err)
+	}
+	if _, err := s.Get(t.Context(), key(0), nil); err != nil || s.Stats().Unused != 2*4096 || s.Stats().Promoted != 1 {
+		t.Fatal("not promoted", err)
+	}
+	if !s.PutContext(ctx, key(3), []byte{1}) {
+		t.Fatal("quota not reclaimed")
+	}
+	s.Resize(10 * 4096)
+	if s.Stats().Unused > 4096 || !s.Contains(key(0)) {
+		t.Fatal("resize", s.Stats())
+	}
+	for i := 4; i < 11; i++ {
+		s.Put(key(i), []byte{1})
+	}
+	if _, err := s.Get(t.Context(), key(0), nil); err != nil {
+		t.Fatal(err)
+	}
+	s.Put(key(11), []byte{1})
+	if s.Stats().Unused != 0 || !s.Contains(key(0)) {
+		t.Fatal("unused entries must go first", s.Stats())
+	}
+	if err := s.Clear(); err != nil || s.Stats().Used != 0 {
+		t.Fatal("clear", err)
+	}
+}
+
+func TestUnusedPrefetchFetchDoesNotCrowdOutForeground(t *testing.T) {
+	s := New(t.TempDir(), policy())
+	defer s.Close()
+	for i := range 2 {
+		data, err := s.Get(Speculative(t.Context()), key(i), body("ok"))
+		if err != nil || string(data) != "ok" {
+			t.Fatal(err)
+		}
+	}
+	if s.Stats().Unused != 4096 || s.Stats().Skipped != 1 || s.Contains(key(1)) {
+		t.Fatal(s.Stats())
+	}
+	if !s.Put(key(1), []byte("foreground")) {
+		t.Fatal("foreground bypassed")
+	}
+}

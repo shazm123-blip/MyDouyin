@@ -22,18 +22,29 @@ type Policy struct {
 	Fresh, Retain   time.Duration
 }
 
+type preloadKey struct{}
+
+// Speculative reads do not promote unused objects, even after a process restart.
+func Speculative(ctx context.Context) context.Context {
+	return context.WithValue(ctx, preloadKey{}, true)
+}
+func IsSpeculative(ctx context.Context) bool { return ctx.Value(preloadKey{}) == true }
+
 type Stats struct {
+	Unused, Promoted, Skipped                                            int64
 	Preloaded, WarmHits                                                  int64
 	Hits, Stale, Misses, Joined, Fetches, Writes, Evictions, WriteErrors int64
 	Used, Limit                                                          int64
 }
 
 type entry struct {
+	unused      bool
 	size        int64
 	saved, used time.Time
 }
 
 type flight struct {
+	unused  bool
 	done    chan struct{}
 	cancel  context.CancelFunc
 	waiters int
@@ -83,15 +94,15 @@ func (s *Store) initLocked() bool {
 		return false
 	}
 	index := make(map[string]entry)
-	var total int64
+	var total, unused int64
 	for _, f := range files {
-		name := f.Name()
+		name, speculative := strings.CutPrefix(f.Name(), "p-")
 		if f.IsDir() {
 			continue
 		}
 		if !valid(name) {
 			if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
-				if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !os.IsNotExist(err) {
+				if err := os.Remove(filepath.Join(s.dir, f.Name())); err != nil && !os.IsNotExist(err) {
 					return false
 				}
 			}
@@ -102,7 +113,7 @@ func (s *Store) initLocked() bool {
 			return false
 		}
 		if !info.Mode().IsRegular() || info.Size() <= sha256.Size || info.Size() > s.policy.MaxEntry+sha256.Size {
-			if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(filepath.Join(s.dir, f.Name())); err != nil && !os.IsNotExist(err) {
 				return false
 			}
 			continue
@@ -111,21 +122,65 @@ func (s *Store) initLocked() bool {
 		if prior, ok := s.index[name]; ok {
 			used = prior.used
 		}
-		index[name] = entry{charge(info.Size()), info.ModTime(), used}
+		index[name] = entry{speculative, charge(info.Size()), info.ModTime(), used}
+		if speculative {
+			unused += charge(info.Size())
+		}
 		total += charge(info.Size())
 	}
 	s.index = index
 	s.indexed = true
 	s.stats.Used = total
+	s.stats.Unused = unused
+	s.trimUnusedLocked()
 	if total > s.policy.Limit {
 		s.trimLocked("", 0)
 	}
 	return true
 }
 
-func (s *Store) removeLocked(key string) {
-	if err := os.Remove(filepath.Join(s.dir, key)); err != nil && !os.IsNotExist(err) {
+// The file name records unused prefetch state without a second index file.
+// Promotion is a rename, never a copy, and retains the original modification time.
+func (s *Store) path(key string, unused bool) string {
+	if unused {
+		key = "p-" + key
+	}
+	return filepath.Join(s.dir, key)
+}
+func (s *Store) promoteLocked(key string) {
+	e := s.index[key]
+	if e.unused && os.Rename(s.path(key, true), s.path(key, false)) == nil {
+		e.unused = false
+		s.index[key] = e
+		s.stats.Unused -= e.size
+		s.stats.Promoted++
+	}
+}
+func (s *Store) trimUnusedLocked() {
+	if s.stats.Unused <= s.policy.Limit*15/100 {
 		return
+	}
+	var keys []string
+	for key, e := range s.index {
+		if e.unused {
+			keys = append(keys, key)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool { return s.index[keys[i]].used.Before(s.index[keys[j]].used) })
+	for _, key := range keys {
+		if s.stats.Unused <= s.policy.Limit*15/100 {
+			break
+		}
+		s.removeLocked(key)
+	}
+}
+
+func (s *Store) removeLocked(key string) {
+	if err := os.Remove(s.path(key, s.index[key].unused)); err != nil && !os.IsNotExist(err) {
+		return
+	}
+	if s.index[key].unused {
+		s.stats.Unused -= s.index[key].size
 	}
 	s.stats.Used -= s.index[key].size
 	delete(s.warm, key)
@@ -148,6 +203,9 @@ func (s *Store) trimLocked(keep string, extra int64) {
 	now := s.now()
 	sort.Slice(keys, func(i, j int) bool {
 		a, b := s.index[keys[i]], s.index[keys[j]]
+		if a.unused != b.unused {
+			return a.unused
+		}
 		ea, eb := now.Sub(a.saved) >= s.policy.Retain, now.Sub(b.saved) >= s.policy.Retain
 		if ea != eb {
 			return ea
@@ -176,14 +234,21 @@ func (s *Store) readLocked(key string) (data []byte, stale bool) {
 	}
 	e, ok := s.index[key]
 	if !ok && !s.indexed {
-		fi, err := os.Lstat(filepath.Join(s.dir, key))
+		fi, err := os.Lstat(s.path(key, false))
+		unused := os.IsNotExist(err)
+		if unused {
+			fi, err = os.Lstat(s.path(key, true))
+		}
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() > s.policy.MaxEntry+sha256.Size || charge(fi.Size()) > s.policy.Limit {
 			return nil, false
 		}
 		if s.index == nil {
 			s.index = make(map[string]entry)
 		}
-		e = entry{charge(fi.Size()), fi.ModTime(), fi.ModTime()}
+		e = entry{unused, charge(fi.Size()), fi.ModTime(), fi.ModTime()}
+		if unused {
+			s.stats.Unused += e.size
+		}
 		s.index[key] = e
 		s.stats.Used += e.size
 		ok = true
@@ -201,7 +266,7 @@ func (s *Store) readLocked(key string) (data []byte, stale bool) {
 			s.stats.WarmHits++
 			return warm, age >= s.policy.Fresh
 		}
-		b, err := os.ReadFile(filepath.Join(s.dir, key))
+		b, err := os.ReadFile(s.path(key, e.unused))
 		if err == nil && len(b) > sha256.Size && int64(len(b)) <= s.policy.MaxEntry+sha256.Size &&
 			string(b[:sha256.Size]) == string(checksum(key, b[sha256.Size:])) {
 			e.used = now
@@ -213,7 +278,7 @@ func (s *Store) readLocked(key string) (data []byte, stale bool) {
 	return nil, false
 }
 
-func (s *Store) writeLocked(key string, data []byte) {
+func (s *Store) writeLocked(key string, data []byte, speculative bool) {
 	if len(data) == 0 || int64(len(data)) > s.policy.MaxEntry || !s.initLocked() {
 		return
 	}
@@ -221,18 +286,35 @@ func (s *Store) writeLocked(key string, data []byte) {
 	if size > s.policy.Limit {
 		return
 	}
-	s.trimLocked(key, size)
+	prior := s.index[key]
+	unused := speculative && (prior.unused || prior.size == 0)
+	if speculative && (s.stats.Used+size > s.policy.Limit*9/10 || (unused && s.stats.Unused+size-prior.size > s.policy.Limit*15/100)) {
+		s.stats.Skipped++
+		return
+	}
+	if !speculative {
+		s.trimLocked(key, size)
+	}
+	if prior.unused && !unused {
+		s.promoteLocked(key)
+		if s.index[key].unused {
+			return
+		}
+	}
 	if s.stats.Used+size > s.policy.Limit {
 		return
 	}
 	buf := append(checksum(key, data), data...)
-	if err := atomicfile.Write(filepath.Join(s.dir, key), buf, 0600); err != nil {
+	if err := atomicfile.Write(s.path(key, unused), buf, 0600); err != nil {
 		s.stats.WriteErrors++
 		return
 	}
 	s.stats.Used += size - s.index[key].size
 	now := s.now()
-	s.index[key] = entry{size, now, now}
+	if unused {
+		s.stats.Unused += size - prior.size
+	}
+	s.index[key] = entry{unused, size, now, now}
 	delete(s.warm, key)
 	s.stats.Writes++
 }
@@ -255,6 +337,9 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	data, stale := s.readLocked(key)
 	if data != nil {
 		s.stats.Hits++
+		if !IsSpeculative(ctx) {
+			s.promoteLocked(key)
+		}
 	} else {
 		s.stats.Misses++
 	}
@@ -271,12 +356,15 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	f := s.pending[key]
 	if f == nil {
 		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		f = &flight{done: make(chan struct{}), cancel: cancel}
+		f = &flight{unused: IsSpeculative(ctx), done: make(chan struct{}), cancel: cancel}
 		s.pending[key] = f
 		s.stats.Fetches++
 		s.wg.Add(1)
 		go s.run(work, key, f, fetch)
 	} else {
+		if !IsSpeculative(ctx) {
+			f.unused = false
+		}
 		s.stats.Joined++
 	}
 	// A stale refresh keeps a background reference until completion.
@@ -309,7 +397,7 @@ func (s *Store) run(ctx context.Context, key string, f *flight, fetch Fetch) {
 	if s.pending[key] == f {
 		delete(s.pending, key)
 		if err == nil && ok {
-			s.writeLocked(key, data)
+			s.writeLocked(key, data, f.unused)
 		}
 	} else {
 		data, err = nil, context.Canceled
@@ -361,6 +449,10 @@ func (s *Store) Close() {
 // Put publishes already validated, caller-supplied bytes (e.g. a redacted
 // snapshot). Never let a previous fetch replace a newer explicit publication.
 func (s *Store) Put(key string, data []byte) bool {
+	return s.PutContext(context.Background(), key, data)
+}
+
+func (s *Store) PutContext(ctx context.Context, key string, data []byte) bool {
 	if !valid(key) {
 		return false
 	}
@@ -374,7 +466,7 @@ func (s *Store) Put(key string, data []byte) bool {
 		f.cancel()
 	}
 	before := s.stats.Writes
-	s.writeLocked(key, data)
+	s.writeLocked(key, data, IsSpeculative(ctx))
 	return s.stats.Writes > before
 }
 
@@ -389,6 +481,7 @@ func (s *Store) Resize(limit int64) {
 	old := s.policy.Limit
 	s.policy.Limit, s.stats.Limit = limit, limit
 	if limit < old && s.initLocked() {
+		s.trimUnusedLocked()
 		s.trimLocked("", 0)
 	}
 }
@@ -485,19 +578,25 @@ func (s *Store) Fresh(key string) bool {
 // PutManifest checks dependency residency after making room and before
 // replacing a previous snapshot. Later independent eviction is a safe miss.
 func (s *Store) PutManifest(key string, data []byte, dependencies []string) bool {
+	return s.PutManifestContext(context.Background(), key, data, dependencies)
+}
+
+func (s *Store) PutManifestContext(ctx context.Context, key string, data []byte, dependencies []string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || !valid(key) || len(data) == 0 || int64(len(data)) > s.policy.MaxEntry || !s.initLocked() {
 		return false
 	}
-	s.trimLocked(key, charge(int64(len(data))+sha256.Size))
+	if !IsSpeculative(ctx) {
+		s.trimLocked(key, charge(int64(len(data))+sha256.Size))
+	}
 	for _, id := range dependencies {
 		if _, ok := s.index[id]; !ok || id == key {
 			return false
 		}
 	}
 	before := s.stats.Writes
-	s.writeLocked(key, data)
+	s.writeLocked(key, data, IsSpeculative(ctx))
 	return s.stats.Writes > before
 }
 

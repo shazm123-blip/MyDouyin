@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
@@ -60,6 +61,7 @@ func (c *Core) routes() http.Handler {
 	h("POST /api/v1/update/download", c.startDownload)
 	h("DELETE /api/v1/update/download", c.cancelDownload)
 	mode("GET /api/v1/modes", c.listModes)
+	mode("GET /api/v1/catalog/warmup", c.catalogWarmup)
 	mux.HandleFunc("GET /api/v1/modes/{mode}/icon", c.modeIcon)
 	mode("POST /api/v1/modes/{mode}/ai_search", c.modeAISearch)
 	mode("GET /api/v1/plugins", c.listPlugins)
@@ -103,6 +105,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/tvbox/sources/{id}/activate", c.tvActivate)
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
+	mode("POST /api/v1/fanqie/category/warm", c.warmBookCategory)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
 	mode("GET /api/v1/fanqie/bookmarks", c.fqBookmarks)
 	mode("POST /api/v1/fanqie/bookmarks", c.fqBookmarks)
@@ -310,6 +313,12 @@ func (c *Core) feed(r *http.Request) (any, error) {
 	filter, _ := url.ParseQuery(q.Get("filter"))
 	query := FeedQuery{Channel: q.Get("channel"), Cursor: q.Get("cursor"), Filter: filter}
 	ctx := r.Context()
+	if q.Get("prefetch") == "1" {
+		if c.env.settings != nil && slices.Contains(c.env.settings.Get().HiddenModes, m) {
+			return FeedPage{}, nil
+		}
+		ctx = assetcache.Speculative(ctx)
+	}
 	if id := q.Get("batch"); len(id) > 0 && len(id) <= 64 && m == ModeHongguo && query.Cursor == "" && len(filter) == 0 && hgDiscoverChannel[query.Channel] != "" {
 		if h, ok := a.(*hongguoMode); ok && q.Get("preview") == "save" {
 			scope := previewScope(a, query.Channel)
@@ -334,10 +343,18 @@ func (c *Core) feed(r *http.Request) (any, error) {
 			}
 		})
 	}
+	if s := c.env.catalog; s != nil && m == ModeFanqie && query.Channel == "category" && q.Get("prefetch") != "1" && filter.Get("category") != "" {
+		s.mu.Lock()
+		s.categoryActiveUntil = s.now().Add(2 * time.Second)
+		s.mu.Unlock()
+	}
 	start := time.Now()
 	page, err := c.env.cachedFeed(ctx, m, a, query, q.Get("preview"), q.Get("cache"))
 	if err == nil && q.Get("preview") != "public" && q.Get("prefetch") != "1" && query.Cursor == "" && page.PositionKey != "" && len(page.Items)+len(page.Shelves)+len(page.Filters) > 0 {
 		c.env.cacheAccess(true, time.Since(start), q.Get("preview") == "read")
+		if m == ModeFanqie && q.Get("preview") != "read" && q.Get("cache") == "prefer" {
+			c.env.catalog.noteCategory(ctx, a, query, page)
+		}
 	}
 	return page, err
 }
@@ -351,6 +368,26 @@ func (c *Core) detail(r *http.Request) (any, error) {
 	dq := DetailQuery{ID: q.Get("id"), SiteKey: q.Get("siteKey")}
 	if dq.ID == "" {
 		return nil, errBadRequest("缺少 id")
+	}
+	if h, ok := a.(*hongguoMode); ok && q.Get("prefetch") == "1" {
+		// Warm only catalog data, never cloud progress or playback. Discard
+		// delayed work from a different user or a different feed.
+		ch := q.Get("channel")
+		scope := previewScope(h, ch)
+		if scope == "" || hgDiscoverChannel[ch] == "" || q.Get("positionKey") != feedIdentity(m, FeedQuery{Channel: ch}, scope) {
+			return nil, errBadRequest("推荐列表已变更")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		content, err := h.detailContent(ctx, dq.ID)
+		if err != nil {
+			return nil, err
+		}
+		if content.Series.ID != dq.ID || len(content.Episodes) == 0 || previewScope(h, ch) != scope {
+			return map[string]bool{"ok": false}, nil
+		}
+		_, err = h.catalogRelated(ctx, content.Series)
+		return map[string]bool{"ok": err == nil}, err
 	}
 	if x := q.Get("extra"); x != "" {
 		if err := json.Unmarshal([]byte(x), &dq.Extra); err != nil {

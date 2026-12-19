@@ -98,14 +98,18 @@ public actor ImagePipeline {
         return nil
     }
 
-    public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520) async -> CGImage? {
+    public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let clampedPx = max(120, min(maxPixelDimension, 1440))
         // Local recommendation previews have no live URL. A miss must not
         // trigger a detail request or share a failed flight with the live cover.
         if rawURL.hasPrefix("cached-cover:") {
             let key = String(rawURL.dropFirst("cached-cover:".count))
-            guard Self.isCoverKey(key), let data = Self.cachedCover(key: key, cache: encodedCache) else { return nil }
+            guard Self.isCoverKey(key) else { return nil }
+            // The warmed public cover may still be decoded even if no native
+            // disk copy was written. Never fall through to a network fetch.
+            if let hit = cache.object(forKey: "\(source)|\(clampedPx)|\(key)" as NSString) { return hit.image }
+            guard let data = Self.cachedCover(key: key, cache: encodedCache) else { return nil }
             return Self.downsample(data: data, maxPixelDimension: clampedPx)
         }
         guard let targetURL = resolveURL(rawURL: rawURL, source: source) else { return nil }
@@ -129,9 +133,12 @@ public actor ImagePipeline {
         let encodedCache = self.encodedCache
         let session = self.session
 
-        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
+        // Only tag our own loopback requests. Never forward credentials to a CDN.
+        guard !prefetch || local else { return nil }
+        let requestURL = prefetch && mode != nil ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
+        let task = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
             guard !Task.isCancelled else { return nil }
-            var req = URLRequest(url: targetURL)
+            var req = URLRequest(url: requestURL)
             req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
             if !token.isEmpty {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -145,7 +152,7 @@ public actor ImagePipeline {
                 guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status), !Task.isCancelled,
                       let image = Self.downsample(data: data, maxPixelDimension: clampedPx) else { return nil }
-                if let digest = nativeDigest, !Task.isCancelled {
+                if let digest = nativeDigest, !Task.isCancelled, !prefetch {
                     Self.storeCover(data, key: digest, cache: encodedCache)
                 }
                 return image

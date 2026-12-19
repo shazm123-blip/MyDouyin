@@ -109,13 +109,16 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 // Called while holding the catalog publication lock. Account and mode are
 // included in every key, even when two accounts return identical artwork.
 func (s *catalogCache) writeSnapshot(m Mode, key string, h feedPreview) bool {
+	return s.writeSnapshotContext(context.Background(), m, key, h)
+}
+func (s *catalogCache) writeSnapshotContext(ctx context.Context, m Mode, key string, h feedPreview) bool {
 	plain, err := json.Marshal(h)
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
 		return false
 	}
 	directory := catalogKey("card-index-v1", string(m), h.Scope)
 	var index []entityBatch
-	ctx := context.Background()
+
 	if b, err := s.disk.Get(ctx, directory, nil); err == nil {
 		if json.Unmarshal(b, &index) != nil || len(index) > 24 {
 			index = nil
@@ -184,7 +187,7 @@ func (s *catalogCache) writeSnapshot(m Mode, key string, h feedPreview) bool {
 			return false
 		}
 		id := catalogKey("cards-v1", string(m), h.Scope, string(b))
-		if !s.disk.Put(id, b) {
+		if !s.disk.PutContext(ctx, id, b) {
 			return false
 		}
 		page.Batches[batches[""]] = id
@@ -197,9 +200,9 @@ func (s *catalogCache) writeSnapshot(m Mode, key string, h feedPreview) bool {
 			}
 		}
 		if data, err := json.Marshal(index); err == nil {
-			s.disk.Put(directory, data)
+			s.disk.PutContext(ctx, directory, data)
 		}
 	}
 	data, err := json.Marshal(page)
-	return err == nil && s.disk.PutManifest(key, data, page.Batches)
+	return err == nil && s.disk.PutManifestContext(ctx, key, data, page.Batches)
 }

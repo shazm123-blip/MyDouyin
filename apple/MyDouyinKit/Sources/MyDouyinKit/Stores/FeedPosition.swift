@@ -56,6 +56,8 @@ struct FeedPositionStore {
 private struct FeedPositionModifier: ViewModifier {
     let key: String
     let ids: [String]
+    let onWindow: ((Set<String>) -> Void)?
+    let onUserScroll: ((Set<String>) -> Void)?
     @State private var position = ScrollPosition(idType: String.self)
     @State private var restored = ""
     @State private var width: CGFloat = 0
@@ -66,7 +68,10 @@ private struct FeedPositionModifier: ViewModifier {
         content
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, w in width = w }
-            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visible = Set($0) }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
+                visible = Set($0)
+                onWindow?(visible)
+            }
             .task(id: key.isEmpty || ids.isEmpty || width <= 0 ? "" : key) {
                 guard !key.isEmpty, !ids.isEmpty, width > 0, restored != key else { return }
                 restored = key
@@ -88,14 +93,17 @@ private struct FeedPositionModifier: ViewModifier {
                 let y = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
                 storage.save(FeedAnchor(saved: Date(), digest: FeedAnchor.hash(ids[index]), index: index,
                                         width: geometry.containerSize.width, offset: y), for: key)
+                if y > 0, !visible.isEmpty { onUserScroll?(visible) }
             }
     }
 }
 
 public extension View {
     @ViewBuilder
-    func restoringFeedPosition(key: String, ids: [String]) -> some View {
-        if key.isEmpty || ids.isEmpty { self }
-        else { modifier(FeedPositionModifier(key: key, ids: ids)) }
+    func restoringFeedPosition(key: String, ids: [String], onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
+        if key.isEmpty || ids.isEmpty {
+            self.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { onWindow?(Set($0)) }
+        }
+        else { modifier(FeedPositionModifier(key: key, ids: ids, onWindow: onWindow, onUserScroll: onUserScroll)) }
     }
 }

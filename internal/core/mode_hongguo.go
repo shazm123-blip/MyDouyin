@@ -267,7 +267,7 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		ch = hgChRecommend
 	}
 	if name, ok := hgDiscoverChannel[ch]; ok {
-		p, err := h.discover(ctx, name, q.Cursor)
+		p, err := h.channelPage(ctx, name, q)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return FeedPage{}, err
 		}
@@ -1843,8 +1843,12 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 	if r.Finished && uploadPos <= 0 && dur > 0 {
 		uploadPos = dur
 	}
+	scope := previewScope(h, hgChRecommend)
 	if err := h.hist.RecordProgress(s, ep, uploadPos); err != nil {
 		return err
+	}
+	if uploadPos > 0 || r.Finished {
+		h.markPlayed(ctx, scope, s.ID)
 	}
 	if r.Finished {
 		if r.EpisodeIndex == count-1 {

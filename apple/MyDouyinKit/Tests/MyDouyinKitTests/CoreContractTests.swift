@@ -715,14 +715,19 @@ struct CoreContractTests {
         engine.start(paragraphs: ["第一段"], fromParagraph: 0, settings: settings, client: client, bookId: "1", itemId: "2")
 
         let enteredDeadline = ContinuousClock.now + .seconds(3)
-        while !gate.hasEntered() && ContinuousClock.now < enteredDeadline {
+        // AVPlayer startup can outlast the first poll. Pause only once
+        // the test audio has actually ended and the next poll is pending.
+        while (!gate.hasEntered() || !engine.waitingForNextSegment) && ContinuousClock.now < enteredDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(gate.hasEntered())
-        try await Task.sleep(for: .milliseconds(250))
+        try #require(gate.hasEntered() && engine.waitingForNextSegment)
         engine.pause()
         gate.openRelease()
-        try await Task.sleep(for: .milliseconds(150))
+        let errorDeadline = ContinuousClock.now + .seconds(2)
+        while !engine.streamIsEnd && ContinuousClock.now < errorDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(engine.streamIsEnd)
 
         #expect(engine.isSpeaking && engine.isPaused && !finished)
         #expect(engine.currentParagraphIndex == 0)

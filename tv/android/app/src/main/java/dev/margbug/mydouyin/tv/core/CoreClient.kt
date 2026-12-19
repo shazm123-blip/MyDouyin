@@ -134,6 +134,10 @@ class CoreClient(
     suspend fun dmThread(id: String, refresh: Boolean): DmThread =
         get(v1("douyin", "dms", id).apply { if (refresh) addQueryParameter("refresh", "1") })
 
+    internal suspend fun warmPlan(preferred: String?, light: Boolean): List<CatalogJob> =
+        get(v1("catalog", "warmup").addQueryParameter("preferred", preferred.orEmpty())
+            .addQueryParameter("light", if (light) "1" else "0"))
+
     suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap(), batch: String? = null, refresh: Boolean = false, resume: Boolean = false, prefetch: Boolean = false): FeedPage =
         get(
             v1("modes", mode.id, "feed")

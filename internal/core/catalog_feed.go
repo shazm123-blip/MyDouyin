@@ -3,10 +3,11 @@ package core
 import (
 	"context"
 	"crypto/sha256"
-
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/assetcache"
 )
 
 type tvboxPreviewKey struct{}
@@ -18,7 +19,7 @@ func pageTTL(m Mode, q FeedQuery) time.Duration {
 			return 24 * time.Hour
 		}
 		return 30 * time.Minute
-	case q.Channel == "rank" || q.Channel == "charts":
+	case q.Channel == "rank" || q.Channel == "charts" || q.Channel == "home" || q.Channel == "discover" || q.Channel == "recommend" || q.Channel == "hot":
 		return 15 * time.Minute
 	default:
 		return 5 * time.Minute
@@ -30,7 +31,13 @@ func feedIdentity(m Mode, q FeedQuery, scope string) string {
 	if m == ModeHongguo && ch == hgChRecommend {
 		ch = hgChDiscover
 	}
-	return catalogKey("feed", string(m), scope, ch, q.Filter.Encode())
+	filter := q.Filter.Encode()
+	// The native Mac directory omits the default gender. iOS asks for
+	// gender=-1. Only the unfiltered directory shares this cache entry.
+	if m == ModeFanqie && ch == "category" && filter == "" {
+		filter = "gender=-1"
+	}
+	return catalogKey("feed", string(m), scope, ch, filter)
 }
 
 func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
@@ -39,13 +46,21 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 		return e.recommendationFeed(ctx, m, a, q, preview)
 	}
 	scope := previewScope(a, q.Channel)
+	expected, predicting := ctx.Value(predictedCategoryKey{}).(string)
+	if predicting && (scope == "" || scope != expected) {
+		return FeedPage{}, context.Canceled
+	}
 	if scope == "" || q.Channel == "live" {
+		if assetcache.IsSpeculative(ctx) {
+			return FeedPage{}, nil
+		}
 		if preview == "read" {
 			return FeedPage{}, nil
 		}
 		return a.Feed(ctx, q)
 	}
 	key := feedIdentity(m, q, scope)
+	queue := m == ModeHongguo && (q.Channel == hgChRecommend || q.Channel == hgChDiscover) && len(q.Filter) == 0
 	endpoint := e.getAPIBase()
 	memKey := catalogKey(key, endpoint)
 	valid := func() bool { return scope == previewScope(a, q.Channel) && endpoint == e.getAPIBase() }
@@ -57,7 +72,10 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 			if valid() {
 				age := s.now().Sub(p.Saved)
 				if age >= 0 && age < 24*time.Hour {
-					return e.bindPreview(FeedPage{PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
+					if queue {
+						p.Items = s.pendingDramas(ctx, scope, p.Items)
+					}
+					return e.bindPreview(FeedPage{WarmFresh: assetcache.IsSpeculative(ctx) && age < pageTTL(m, q), PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
 				}
 			}
 			return FeedPage{}, nil
@@ -74,7 +92,11 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 			s.forgetLocked(memKey)
 		}
 		s.mu.Unlock()
-		return a.Feed(ctx, q)
+		p, err := a.Feed(ctx, q)
+		if queue && err == nil && valid() {
+			s.advanceDramas(ctx, key, scope, q.Cursor, p)
+		}
+		return p, err
 	}
 	ttl := pageTTL(m, q)
 	if q.Cursor != "" {
@@ -95,7 +117,7 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 	}
 	var restored time.Time
 	resume := policy == "resume" && q.Cursor == "" && len(q.Filter) == 0 &&
-		((m == ModeHongguo && (q.Channel == hgChRecommend || q.Channel == hgChDiscover)) || (m == ModeFanqie && q.Channel == fqChDiscover))
+		(queue || (m == ModeFanqie && q.Channel == fqChDiscover))
 	fetch := func() (FeedPage, error) {
 		p, err := a.Feed(ctx, q)
 		if err == nil && category && q.Filter.Get("category") != "" && q.Cursor == "" && len(p.Items) == 0 && ctx.Err() == nil {
@@ -103,11 +125,17 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 				return FeedPage{}, errBadRequest("本次未收到书目，保留上次结果，请稍后重试")
 			}
 		}
-		if resume && err == nil && len(p.Items) > 0 && valid() {
+		if (resume || (queue && policy == "prefer" && preview == "save")) && err == nil && len(p.Items) > 0 && valid() {
 			if old, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil {
+				if queue {
+					old.Items = s.pendingDramas(ctx, scope, old.Items)
+				}
 				if len(old.Items) > 0 {
 					age := s.now().Sub(old.Saved)
 					if age >= 0 && age < 24*time.Hour {
+						if queue {
+							p.Items = s.pendingDramas(ctx, scope, p.Items)
+						}
 						p.Items = e.resumeRecommendations(m, old.Items, p.Items)
 						restored = old.Saved
 						ttl = min(ttl, 24*time.Hour-age)
@@ -169,8 +197,18 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 		if len(snapshot.Items)+len(snapshot.Shelves)+len(snapshot.Filters) == 0 {
 			return
 		}
-		if s.writeSnapshot(m, key, snapshot) {
-			s.disk.Put(catalogKey("last-page", string(m)), []byte(key))
+		if queue {
+			s.hgNext = ""
+			rows := s.pendingDramas(ctx, scope, snapshot.Items)
+			snapshot.Items = rows[:min(hgPendingLimit, len(rows))]
+		}
+		if s.writeSnapshotContext(ctx, m, key, snapshot) {
+			if queue {
+				s.hgNext = catalogKey(key, p.NextCursor)
+			}
+			if !assetcache.IsSpeculative(ctx) {
+				s.disk.Put(catalogKey("last-page", string(m)), []byte(key))
+			}
 			if m == ModeTVBox {
 				s.tvPublished, s.tvPublishedAt = fingerprint, now
 			}

@@ -109,6 +109,23 @@ public final class CoreClient: Sendable {
         try await get(["modes", "fanqie", "feed"], query: ["channel": "discover", "preview": "public"])
     }
 
+    func warmPlan(preferred: AppleMode?, light: Bool) async throws -> [CatalogJob] {
+        try await get(["catalog", "warmup"], query: ["preferred": preferred?.rawValue ?? "", "light": light ? "1" : "0"])
+    }
+
+    func warmBookCategory(directory: String = "", filter: [String: String] = [:], covers: Bool = true) async throws -> WarmBooks {
+        try await send("POST", ["fanqie", "category", "warm"],
+                       query: ["directory": directory, "filter": Self.encodeFilter(filter), "covers": covers ? "1" : "0"],
+                       body: [String: String]())
+    }
+
+    func warmDrama(id: String, channel: String, positionKey: String) async throws -> Bool {
+        let response: [String: Bool] = try await get(["modes", "hongguo", "detail"], query: [
+            "id": id, "prefetch": "1", "channel": channel, "positionKey": positionKey
+        ])
+        return response["ok"] == true
+    }
+
     public func detail(card: CoreMediaCard) async throws -> CoreDetail {
         var extraJSON = ""
         if !card.extra.isEmpty {

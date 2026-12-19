@@ -263,6 +263,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var biliSubtitlesEnabled: Bool = false
     public var hongguoLandscapeLayout: HongguoLandscapeLayout = .splitPane
     public var menuBarVisibility: MenuBarExtraVisibility = .whenPlaying
+    public var warmCatalogsOnLaunch: Bool = true
     public var wifiOnlyDownloads: Bool = true
     public var preferredBiliDownloadQuality: String = ""
     public var customMacDownloadDirectory: String = ""
@@ -280,6 +281,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
         biliSubtitlesEnabled = try c.decodeIfPresent(Bool.self, forKey: .biliSubtitlesEnabled) ?? false
         hongguoLandscapeLayout = try c.decodeIfPresent(HongguoLandscapeLayout.self, forKey: .hongguoLandscapeLayout) ?? .splitPane
         menuBarVisibility = try c.decodeIfPresent(MenuBarExtraVisibility.self, forKey: .menuBarVisibility) ?? .whenPlaying
+        warmCatalogsOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .warmCatalogsOnLaunch) ?? true
         wifiOnlyDownloads = try c.decodeIfPresent(Bool.self, forKey: .wifiOnlyDownloads) ?? true
         preferredBiliDownloadQuality = try c.decodeIfPresent(String.self, forKey: .preferredBiliDownloadQuality) ?? ""
         customMacDownloadDirectory = try c.decodeIfPresent(String.self, forKey: .customMacDownloadDirectory) ?? ""

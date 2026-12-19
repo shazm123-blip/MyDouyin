@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
@@ -166,6 +167,9 @@ func (c *Core) modeNeedsProxy(m Mode) bool {
 func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	raw, id := q.Get("url"), q.Get("cover")
+	if q.Get("prefetch") == "1" {
+		r = r.WithContext(assetcache.Speculative(r.Context()))
+	}
 	w.Header().Add("Vary", "Accept")
 	m, _ := c.parseMode(q.Get("source"))
 	if q.Get("cache") == thumbnailStore {
@@ -189,7 +193,9 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			writeError(w, asError(err))
 			return
 		}
-		c.env.cacheAccess(false, time.Since(start), false)
+		if !assetcache.IsSpeculative(r.Context()) {
+			c.env.cacheAccess(false, time.Since(start), false)
+		}
 		data, ct := maybeTranscodeHEIC(r, "", data)
 		writeImage(w, ct, data)
 		return

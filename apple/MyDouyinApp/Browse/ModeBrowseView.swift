@@ -175,6 +175,10 @@ public struct ModeBrowseView: View {
             }
         }
         .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init),
+                               channel: "category-warmup", revision: store.recommendationRevision[mode])) {
+            if mode == .hongguo { await store.prepareDramaCategories() }
+        }
+        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init),
                                revision: store.recommendationRevision[mode])) {
             await store.ensureChannelsLoaded(for: mode)
         }
@@ -278,8 +282,10 @@ public struct ModeBrowseView: View {
                                     Text(option.label).frame(maxWidth: .infinity, minHeight: 44)
                                 }
                                 .buttonStyle(.bordered)
+                                .id(option.id)
                             }
                         }
+                        .scrollTargetLayout()
                     } else if visibleShelves.isEmpty && page.items.isEmpty && !loading {
                         ContentUnavailableView(
                             "暂无内容",
@@ -317,7 +323,20 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 20)
         }
-        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page))
+        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page), onWindow: { visible in
+            guard let page else { return }
+            if mode == .fanqie, channelID == "category", page.items.isEmpty {
+                store.prepareBookDirectory(page, gender: "-1", visible: visible)
+            } else if page.shelves.count > 1 {
+                let rows = page.shelves.filter { visible.contains($0.id) }.flatMap { $0.items.prefix(6) }
+                store.prepareVisibleCards(rows, visible: Set(rows.map(\.stableKey)), mode: mode)
+            } else {
+                store.prepareVisibleCards(page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items, visible: visible, mode: mode)
+            }
+        }) { visible in
+            guard let page, page.hasMore else { return }
+            store.prepareContinuation(mode: mode, channel: channelID, cursor: page.nextCursor, visible: visible)
+        }
         .safeAreaInset(edge: .top) {
             if page != nil, let message = store.browseErrors[fKey] {
                 HStack {

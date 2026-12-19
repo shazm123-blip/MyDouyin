@@ -130,3 +130,25 @@ func TestFanqieCategorySourceAndPreview(t *testing.T) {
 		t.Fatal("exact word filter should use the web library")
 	}
 }
+
+func TestFanqieDirectoryWarmupUsesDefaultOnly(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	a := &catalogFixture{mode: ModeFanqie}
+	a.load = func(n int, q FeedQuery) (FeedPage, error) {
+		return FeedPage{Filters: []FilterGroup{{Key: "category", Options: []FilterOption{{Value: fmt.Sprint(n)}}}}}, nil
+	}
+	q := FeedQuery{Channel: "category", Filter: url.Values{"gender": {"-1"}}}
+	catalogPage(t, e, a, q, "prefer")
+	mac := FeedQuery{Channel: "category"}
+	if p := catalogPage(t, e, a, mac, "prefer"); a.feeds.Load() != 1 || len(p.Filters) != 1 {
+		t.Fatal("default directory reloaded")
+	}
+	if p := catalogPage(t, e, a, mac, "read"); len(p.Filters) != 1 {
+		t.Fatal("default snapshot not shared")
+	}
+	for _, filter := range []url.Values{{"gender": {"0"}}, {"gender": {"1"}}, {"category": {"1014"}}, {"gender": {"-1"}, "sort": {"0"}}} {
+		if feedIdentity(a.mode, FeedQuery{Channel: "category", Filter: filter}, "a") == feedIdentity(a.mode, mac, "a") {
+			t.Fatal("unrelated filter reused default")
+		}
+	}
+}

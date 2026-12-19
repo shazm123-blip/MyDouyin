@@ -19,6 +19,18 @@ func embeddedBridge() async throws {
     var endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
     #expect(endpoint.error.isEmpty)
     let client = try CoreClient(endpoint: endpoint, embedded: true)
+    if ProcessInfo.processInfo.environment["MYDOUYIN_MOBILE_BOOK_PROBE"] == "1" {
+        try await probeMobileBookDirectories(client)
+        return
+    }
+    if ProcessInfo.processInfo.environment["MYDOUYIN_BATCH_PROBE"] == "1" {
+        try await probeCatalogBatches(client)
+        return
+    }
+    if let delay = Int(ProcessInfo.processInfo.environment["MYDOUYIN_CATEGORY_DELAY"] ?? "") {
+        try await probeCategory(client, directory: directory, config: json, delay: delay)
+        return
+    }
     if ProcessInfo.processInfo.environment["MYDOUYIN_GUEST_SWEEP"] == "1",
        ProcessInfo.processInfo.environment["MYDOUYIN_GUEST_ACTIONS"] == "1" {
         let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
@@ -34,6 +46,15 @@ func embeddedBridge() async throws {
     if ProcessInfo.processInfo.environment["MYDOUYIN_GUEST_SWEEP"] == "1" { await probeGuestCatalog(client) }
     if ProcessInfo.processInfo.environment["MYDOUYIN_HG_FIRST"] == "1" {
         try await probeHongguoFirstPage(client)
+    }
+    if ProcessInfo.processInfo.environment["MYDOUYIN_HG_REFILL"] == "1" {
+        try await probeHongguoRefill(client)
+    }
+    if ProcessInfo.processInfo.environment["MYDOUYIN_HG_WARM"] == "1" {
+        try await probeDramaWarmup(client)
+    }
+    if let target = ProcessInfo.processInfo.environment["MYDOUYIN_LAUNCH_TARGET"] {
+        try await probeLaunch(client, target: target)
     }
     // Exercise the image-only C entry point without making external requests.
     let imageURL = try #require(URL(string: endpoint.apiBaseUrl + "/api/v1/image"))
@@ -162,5 +183,228 @@ private func probeHongguoFirstPage(_ client: CoreClient) async throws {
     #expect(Set(page.items.map(\.id)).count == page.items.count)
     print("HG_FIRST", stage, preview.items.count, ms, page.items.count, finalMS)
     if measureTab { #expect(ms < 1000) }
+}
+// Model a two-second pause before reaching the end. Use the live continuation
+// once, with the same store and merge path as a scroll from the UI.
+@MainActor
+private func probeHongguoRefill(_ client: CoreClient) async throws {
+    let store = AppStore()
+    store.replaceClient(client)
+    let key = store.feedKey(mode: .hongguo, channel: "recommend")
+    await store.selectChannel(mode: .hongguo, channelID: "recommend")
+    let first = try #require(store.feedByModeChannel[key])
+    let card = try #require(first.items.dropLast(3).last)
+    let start = ProcessInfo.processInfo.systemUptime
+    let refill = try #require(store.startHongguoRefill(channel: "recommend", cursor: first.nextCursor,
+                                                      visible: [card.stableKey]))
+    let finished = Task {
+        await refill.value
+        return ProcessInfo.processInfo.systemUptime
+    }
+    try await Task.sleep(for: .seconds(2))
+    let boundary = ProcessInfo.processInfo.systemUptime
+    let end = await finished.value
+    let page = try #require(store.feedByModeChannel[key])
+    #expect(page.items.count > first.items.count)
+    #expect(page.items.starts(with: first.items))
+    #expect(Set(page.items.map(\.stableKey)).count == page.items.count)
+    print("HG_REFILL", first.items.count, page.items.count, (end-start)*1000,
+          (boundary-start)*1000, max(0, end-boundary)*1000)
+}
+
+@MainActor
+private func probeDramaWarmup(_ client: CoreClient) async throws {
+    let store = AppStore()
+    store.replaceClient(client)
+    func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    let start = now()
+    let first = Task { await store.ensureChannelsLoaded(for: .hongguo) }
+    defer { first.cancel() }
+    await store.prepareDramaCategories()
+    if ProcessInfo.processInfo.environment["MYDOUYIN_HG_EARLY"] != "1" {
+        try await Task.sleep(for: .milliseconds(2300))
+    }
+    for ch in ["live_action", "comic"] {
+        let key = store.feedKey(mode: .hongguo, channel: ch)
+        let ready = store.feedByModeChannel[key] != nil
+        let tap = now()
+        await store.selectChannel(mode: .hongguo, channelID: ch)
+        while store.loadingFeedKeys.contains(key) && now() - tap < 10000 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let page = try #require(store.feedByModeChannel[key])
+        print("HG_SWITCH", ch, ready, page.items.count, tap - start, now() - tap)
+        #expect(!page.items.isEmpty && page.hasMore)
+    }
+    await first.value
+    let channel = "recommend"
+    await store.selectChannel(mode: .hongguo, channelID: channel)
+    let page = try #require(store.feedByModeChannel[store.feedKey(mode: .hongguo, channel: channel)])
+    let current = try #require(page.items.first)
+    let next = try #require(page.nextDrama(after: current))
+    let before = now()
+    await store.prepareNextDrama(after: current)
+    let tap = now()
+    let result = try await client.detail(card: next)
+    #expect(result.card.id == next.id && !result.routes.isEmpty)
+    print("HG_WARM_NEXT", tap - before, now() - tap)
+}
+
+// One target per temporary profile. An in-flight page is not a cache hit.
+@MainActor
+private func probeLaunch(_ client: CoreClient, target: String) async throws {
+    let store = AppStore()
+    store.replaceClient(client)
+    defer { store.replaceClient(nil) }
+    func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    let delay = Int(ProcessInfo.processInfo.environment["MYDOUYIN_LAUNCH_DELAY"] ?? "0") ?? 0
+    let start = now()
+    if delay > 0 && ProcessInfo.processInfo.environment["MYDOUYIN_LAUNCH_CONTROL"] != "1" { store.scheduleLaunchWarmup() }
+    let setup = now() - start
+    if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+    let tap = now()
+    if target == "category" {
+        let page = try await client.recommendations(mode: .fanqie, channel: target, filter: ["gender": "-1"], previewOnly: false)
+        let count = page.filters.first?.options.count ?? 0
+        print("LAUNCH", target, delay, setup, tap - start, "directory", now() - tap, count)
+        #expect(count > 1)
+        return
+    }
+    let mode: AppleMode = target == "discover" ? .fanqie : .hongguo
+    let key = store.feedKey(mode: mode, channel: target)
+    let state = store.feedByModeChannel[key] != nil ? "ready" : (store.loadingFeedKeys.contains(key) ? "joining" : "cold")
+    let preview = store.feedPreviews[key]?.items.count ?? 0
+    await store.selectChannel(mode: mode, channelID: target)
+    while store.loadingFeedKeys.contains(key) && now() - tap < 18000 {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    let count = store.feedByModeChannel[key]?.items.count ?? 0
+    print("LAUNCH", target, delay, setup, tap - start, state, now() - tap, count, preview)
+    #expect(count > 0)
+}
+
+// Opt-in network probe. Keep the same temporary profile across two visits and a measured restart.
+@MainActor
+private func probeCategory(_ initial: CoreClient, directory: URL, config: String, delay: Int) async throws {
+    let filter = ["category": "1014", "gender": "-1", "status": "-1", "words": "-1", "sort": "0"]
+    let cache = directory.appendingPathComponent("Cache")
+    func restart() throws -> CoreClient {
+        MyDouyinCoreStop()
+        let info = try #require(MyDouyinCoreStart(directory.path, cache.path, config))
+        defer { MyDouyinCoreFreeString(info) }
+        let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+        return try CoreClient(endpoint: endpoint, embedded: true)
+    }
+    func charge() throws -> Int {
+        let files = try FileManager.default.contentsOfDirectory(at: cache.appendingPathComponent("catalog-v2"),
+                                                                includingPropertiesForKeys: [.fileSizeKey])
+        return try files.reduce(0) { total, file in
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            return total + ((size + 4095) / 4096) * 4096
+        }
+    }
+    func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    var client = initial
+    for visit in 1...2 {
+        let start = now()
+        let page = try await client.recommendations(mode: .fanqie, channel: "category", filter: filter, previewOnly: false)
+        let elapsed = now() - start
+        try #require(!page.items.isEmpty)
+        print("PREDICT_SEED", visit, elapsed, page.items.count, try charge())
+        client = try restart()
+    }
+    let store = AppStore()
+    store.replaceClient(client)
+    defer { store.replaceClient(nil) }
+    let start = now()
+    store.scheduleLaunchWarmup()
+    try await Task.sleep(for: .milliseconds(delay))
+    let tap = now()
+    let ready = store.launchCategoryReady
+    let preview = try await client.recommendations(mode: .fanqie, channel: "category", filter: filter, previewOnly: true)
+    let first = now() - tap
+    let page = try await client.recommendations(mode: .fanqie, channel: "category", filter: filter, previewOnly: false)
+    let full = now() - tap
+    print("PREDICT_TAP", delay, tap - start, first, preview.items.count, full, page.items.count, !page.nextCursor.isEmpty, ready)
+    #expect(!page.items.isEmpty)
+}
+
+// Exercise the iOS filters against the embedded guest core on the build host.
+@MainActor
+private func probeMobileBookDirectories(_ client: CoreClient) async throws {
+    let store = AppStore()
+    store.replaceClient(client)
+    defer { store.replaceClient(nil) }
+    try await Task.sleep(for: .milliseconds(250))
+    let start = ProcessInfo.processInfo.systemUptime
+    await store.fillBookCategories(client, enabled: true, mobile: true)
+    print("MOBILE_BATCH", (ProcessInfo.processInfo.systemUptime - start) * 1000, store.warmBookCount)
+    for gender in ["-1", "1", "0"] {
+        let directory = try await client.recommendations(mode: .fanqie, channel: "category", filter: ["gender": gender], previewOnly: true)
+        let options = try #require(directory.filters.first?.options)
+        var available = 0
+        for option in options {
+            let filter = AppStore.bookFilter(option.value, gender: gender, mobile: true)
+            let page = try await client.recommendations(mode: .fanqie, channel: "category", filter: filter, previewOnly: true)
+            if !page.items.isEmpty { available += 1 }
+        }
+        print("MOBILE_BOOKS", gender, available, options.count)
+        #expect(!options.isEmpty && available == options.count)
+    }
+}
+
+// Opt-in real network check. Apps use the shared pipeline configured by CoreRuntime;
+// the embedded test owns a temporary guest endpoint and configures it explicitly.
+@MainActor
+private func probeCatalogBatches(_ client: CoreClient) async throws {
+    let store = AppStore()
+    store.replaceClient(client)
+    store.updateCatalogSize(CGSize(width: 940, height: 700))
+    await ImagePipeline.shared.configure(endpoint: client.endpoint, embedded: true)
+    defer { store.replaceClient(nil) }
+    let plan = try await client.warmPlan(preferred: nil, light: false)
+    #expect(Set(plan.map(\.mode)) == Set(AppleMode.allCases))
+    func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    let start = now()
+    store.scheduleLaunchWarmup()
+    var seen = Set<String>()
+    while !store.finishedCatalogBatch && now() - start < 180_000 {
+        for job in plan where !job.secondary && job.channel != "category" {
+            let key = store.feedKey(mode: job.mode, channel: job.channel)
+            if let page = store.feedByModeChannel[key], seen.insert(key).inserted {
+                print("BATCH_PAGE", key, now() - start, page.items.count, page.shelves.count)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    print("BATCH_END", now() - start, store.finishedCatalogBatch, store.warmBookCount)
+    #expect(store.finishedCatalogBatch)
+    for job in plan {
+        let filter = job.channel == "category" ? ["gender": "-1"] : [:]
+        let begin = now()
+        let page = try await client.recommendations(mode: job.mode, channel: job.channel, filter: filter, previewOnly: true)
+        let elapsed = now() - begin
+        #expect(!page.items.isEmpty || !page.shelves.isEmpty || !page.filters.isEmpty)
+        let count = CatalogWindow.count(mode: job.mode, size: CGSize(width: 940, height: 700))
+        let cards = CatalogWindow.cards(page, count: count)
+        var hits = 0
+        let images = now()
+        for card in cards where card.cover.contains("thumb-v1") {
+            if await ImagePipeline.shared.loadImage(rawURL: card.cover, source: card.source, maxPixelDimension: 640) != nil { hits += 1 }
+        }
+        print("BATCH_LOCAL", job.mode.rawValue, job.channel, elapsed, page.items.count, page.shelves.count, cards.count, hits, now() - images)
+        if job.channel == "category" {
+            let options = page.filters.first?.options ?? []
+            var available = 0
+            for option in options {
+                let filter = AppStore.bookFilter(option.value, gender: "-1")
+                let preview = try await client.recommendations(mode: .fanqie, channel: "category", filter: filter, previewOnly: true)
+                if !preview.items.isEmpty { available += 1 }
+            }
+            print("BATCH_BOOKS", available, options.count)
+            #expect(!options.isEmpty && available == options.count)
+        }
+    }
+    await ImagePipeline.shared.configure(endpoint: nil)
 }
 #endif

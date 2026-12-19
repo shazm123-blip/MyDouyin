@@ -22,7 +22,7 @@ private final class FeedProtocol: URLProtocol, @unchecked Sendable {
         return components?.queryItems?.first { $0.name == key }?.value ?? ""
     }
 
-    func finish(status: Int = 200, itemID: String? = nil, nextCursor: String? = nil) {
+    func finish(status: Int = 200, itemID: String? = nil, nextCursor: String? = nil, dramaIDs: [String]? = nil) {
         guard !lock.withLock({ stopped }), let url = request.url else { return }
         let filter = query("filter")
         let cursor = query("cursor")
@@ -30,7 +30,12 @@ private final class FeedProtocol: URLProtocol, @unchecked Sendable {
         let next = nextCursor ?? (cursor.isEmpty ? "next" : "")
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         let body: String
-        if itemID == "no-preview" {
+        if let dramaIDs {
+            let cards = dramaIDs.map { #"{"source":"hongguo","id":"\#($0)"}"# }.joined(separator: ",")
+            body = #"{"items":[\#(cards)],"hasMore":\#(!next.isEmpty),"nextCursor":"\#(next)"}"#
+        } else if itemID == "fresh-preview" {
+            body = #"{"items":[{"source":"bili","id":"saved"}],"warmFresh":true}"#
+        } else if itemID == "no-preview" {
             body = "{}"
         } else if query("channel") == "category" {
             body = filter.isEmpty
@@ -173,6 +178,152 @@ struct FeedFilterTests {
         #expect(f.store.feedByModeChannel[key]?.items.count == 2)
         #expect(f.previews == ["recommend"])
         #expect(f.requests == ["/", "/next"])
+    }
+
+    @Test func twoScreensFollowTheViewportAndRestoredAnchor() {
+        let size = CGSize(width: 940, height: 700)
+        let one = CatalogWindow.count(mode: .bili, size: size, light: true)
+        #expect(one == 9)
+        #expect(CatalogWindow.count(mode: .bili, size: size) == one * 2)
+        #expect(CatalogWindow.count(mode: .fanqie, size: size, list: true) == 14)
+        #expect(CatalogWindow.count(mode: .hongguo, size: CGSize(width: 4000, height: 3000)) == 60)
+        func card(_ id: String) -> CoreMediaCard { CoreMediaCard(source: "bili", id: id, title: "", cover: id) }
+        var live = card("live")
+        live.isLive = true
+        var page = CoreFeedPage()
+        page.hero = card("hero")
+        page.items = [card("skip"), card(""), live, card("hero"), card("b"), card("c")]
+        #expect(CatalogWindow.cards(page, count: 2, anchor: 1).map(\.id) == ["hero", "b"])
+    }
+
+    @Test func batchHasBoundedParallelismAndStopsDispatching() async {
+        var running = 0, peak = 0, visited = [Int]()
+        await CatalogBatch.run(Array(0..<10), limit: 3) { item in
+            running += 1
+            peak = max(peak, running)
+            try? await Task.sleep(for: .milliseconds(5))
+            visited.append(item)
+            running -= 1
+            return true
+        }
+        #expect(peak == 3)
+        #expect(visited.sorted() == Array(0..<10))
+        visited.removeAll()
+        await CatalogBatch.run(Array(0..<10), limit: 2) { visited.append($0); return false }
+        #expect(visited.sorted() == [0, 1])
+    }
+
+    @Test func freshLaunchPreviewDefersTheLiveCursorUntilOpen() async throws {
+        let f = try Fixture()
+        FeedProtocol.handle = { request in
+            if request.query("preview") == "read" {
+                request.finish(itemID: "fresh-preview")
+            } else {
+                f.requests.append(request.query("channel"))
+                request.finish(itemID: "live-page")
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        let task = try #require(f.store.beginLaunchFeed(.bili, channel: "home"))
+        await task.value
+        #expect(f.requests.isEmpty)
+        #expect(f.store.feedPreviews[f.key]?.items.first?.id == "saved")
+        await f.store.ensureFeedLoaded(mode: .bili, channel: "home")
+        #expect(f.requests == ["home"])
+        #expect(f.store.feedByModeChannel[f.key]?.nextCursor == "next")
+    }
+
+    @Test func launchWarmupSharesAnAdoptedRequestAndStopsUnusedWork() async throws {
+        let f = try Fixture()
+        f.holdNext = true
+        let work = try #require(f.store.beginLaunchFeed(.hongguo, channel: "comic"))
+        try await f.waitForRequest()
+        #expect(f.held?.query("prefetch") == "1")
+        #expect(f.store.beginLaunchFeed(.hongguo, channel: "comic") == nil)
+        await f.store.selectChannel(mode: .hongguo, channelID: "comic")
+        f.store.stopLaunchWarmup()
+        #expect(!work.isCancelled)
+        f.held?.finish()
+        await work.value
+        #expect(f.requests.count == 1)
+        #expect(f.store.feedByModeChannel["hongguo::comic"]?.items.count == 1)
+        f.holdNext = true
+        f.held = nil
+        let idle = try #require(f.store.beginLaunchFeed(.fanqie, channel: "discover"))
+        try await f.waitForRequest()
+        f.store.stopLaunchWarmup()
+        await idle.value
+        #expect(idle.isCancelled)
+        #expect(f.store.feedPreviews["fanqie::discover"] == nil)
+        #expect(f.store.browseErrors.isEmpty && f.store.loadingFeedKeys.isEmpty)
+    }
+
+    @Test func failedLaunchWarmupDoesNotBlockAnInteractiveRetry() async throws {
+        let f = try Fixture()
+        f.failNext = true
+        let task = try #require(f.store.beginLaunchFeed(.hongguo, channel: "live_action"))
+        await task.value
+        #expect(f.store.browseErrors.isEmpty && f.store.feedPreviews.isEmpty)
+        await f.store.selectChannel(mode: .hongguo, channelID: "live_action")
+        #expect(f.requests.count == 2)
+        #expect(f.store.feedByModeChannel["hongguo::live_action"] != nil)
+    }
+
+    @Test func launchWarmupPreferenceMigratesAndKeepsOptOut() throws {
+        var p = try JSONDecoder().decode(AppLocalPreferences.self, from: Data("{}".utf8))
+        #expect(p.warmCatalogsOnLaunch)
+        p.warmCatalogsOnLaunch = false
+        let data = try JSONEncoder().encode(p)
+        #expect(try !JSONDecoder().decode(AppLocalPreferences.self, from: data).warmCatalogsOnLaunch)
+    }
+
+    @Test func nextDramaFollowsTheActiveListWithoutWrapping() {
+        var page = CoreFeedPage()
+        let first = CoreMediaCard(source: "hongguo", id: "one", title: "甲")
+        let second = CoreMediaCard(source: "hongguo", id: "two", title: "乙")
+        page.items = [first, first, CoreMediaCard(source: "bili", id: "other", title: "其他"),
+                      CoreMediaCard(source: "hongguo", id: "later", title: "未开播", badge: "待上线"), second]
+        #expect(page.nextDrama(after: first) == second)
+        #expect(page.nextDrama(after: second) == nil)
+        #expect(page.nextDrama(after: page.items[2]) == nil)
+    }
+
+    @Test func hongguoRefillUsesOneCursorAcrossBothPresentations() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .hongguo, channel: "recommend")
+        let ids = ["1", "2", "3", "4", "5"]
+        FeedProtocol.handle = { req in
+            if req.query("preview") == "read" { req.finish(itemID: "no-preview") }
+            else if req.query("cursor").isEmpty { req.finish(dramaIDs: ids) }
+            else { f.requests.append(req.query("cursor")); f.held = req }
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.selectChannel(mode: .hongguo, channelID: "recommend")
+        func refill(_ visible: Set<String>, cursor: String = "next") -> Task<Void, Never>? {
+            f.store.startHongguoRefill(channel: "recommend", cursor: cursor, visible: visible)
+        }
+        #expect(refill(["hongguo::1"]) == nil)
+        #expect(refill(["hongguo::4", "hongguo::5"]) == nil)
+        #expect(refill(["hongguo::2"], cursor: "stale") == nil)
+        let pending = try #require(refill(["hongguo::2"]))
+        try await f.waitForRequest()
+        #expect(refill(["hongguo::4"]) == nil)
+        await f.store.loadMoreFeed(mode: .hongguo, channel: "discover")
+        #expect(f.requests == ["next"])
+        f.held?.finish(nextCursor: "later", dramaIDs: ["5", "6", "7"])
+        await pending.value
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ids + ["6", "7"])
+        #expect(refill(["hongguo::6"]) == nil)
+        f.held = nil
+        let second = try #require(refill(["hongguo::6"], cursor: "later"))
+        try await f.waitForRequest()
+        f.held?.finish(status: 503)
+        await second.value
+        #expect(f.store.toastMessage == nil)
+        #expect(f.store.feedByModeChannel[key]?.nextCursor == "later")
+        #expect(f.store.loadMoreErrors[key] != nil)
+        #expect(refill(["hongguo::6"], cursor: "later") == nil)
+        #expect(f.requests == ["next", "later"])
     }
 
     @Test func fanqieDirectorySurvivesFailedRefreshAndBookSelection() async throws {

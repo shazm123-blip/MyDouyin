@@ -294,7 +294,11 @@ data class FeedPage(
     val nextCursor: String = "",
     val hasMore: Boolean = false,
     val positionKey: String = "",
+    val warmFresh: Boolean = false,
 )
+
+@Serializable
+internal data class CatalogJob(val mode: Mode, val channel: String, val secondary: Boolean = false)
 
 @Immutable
 @Serializable

@@ -107,6 +107,11 @@ public struct MediaDetailView: View {
         .task(id: card.stableKey) {
             await loadDetail()
         }
+        .task(id: detail?.card.stableKey, priority: .utility) {
+            if mode == .hongguo, detail?.card.id == card.id, !Task.isCancelled {
+                await store.prepareNextDrama(after: card)
+            }
+        }
     }
 
     @ViewBuilder

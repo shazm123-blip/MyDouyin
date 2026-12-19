@@ -130,6 +130,7 @@ type Shelf struct {
 }
 
 type FeedPage struct {
+	WarmFresh   bool          `json:"warmFresh,omitempty"`
 	PositionKey string        `json:"positionKey,omitempty"`
 	Hero        *MediaCard    `json:"hero"`
 	Shelves     []Shelf       `json:"shelves"`

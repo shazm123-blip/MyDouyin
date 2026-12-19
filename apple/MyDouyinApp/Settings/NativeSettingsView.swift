@@ -320,6 +320,12 @@ public struct NativeSettingsView: View {
     @ViewBuilder
     private var storageAndAboutSections: some View {
         Section("存储与缓存") {
+            Toggle("启动时分批预加载", isOn: Binding(
+                get: { store.preferences.warmCatalogsOnLaunch },
+                set: { store.preferences.warmCatalogsOnLaunch = $0 }
+            ))
+            Text("优先准备常用页面，再加载各平台首页、两屏封面和番茄分类书目。计费网络仅准备轻量内容，低电量或低数据模式下暂停。")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("自动分配封面与页面缓存", isOn: Binding(
                 get: { store.coreSettings.adaptiveCache },
                 set: { enabled in Task { await store.setAdaptiveCache(enabled) } }

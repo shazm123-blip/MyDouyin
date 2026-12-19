@@ -296,6 +296,35 @@ internal fun jpegFallbackCoverUrl(url: String): String? {
     return base + "&format=jpeg" + url.substring(base.length)
 }
 
+internal fun coverRequest(
+    context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
+    speculative: Boolean = false,
+): Any {
+    val mode = coreThumbnailMode(activeUrl)
+    val key = if (mode == null) stableCoverKey(activeUrl) else {
+        // Short-lived decoded variants only. Disk freshness belongs to the core.
+        "thumb:$mode:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
+    }
+    val preview = activeUrl.startsWith("cached-cover:")
+    val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
+    return if (!speculative && key == null && !sized) activeUrl else ImageRequest.Builder(context)
+        // Use Coil's HTTP disk reader, with network disabled on a preview miss.
+        .data(if (preview) "http://127.0.0.1/preview/$key" else if (speculative && mode != null) "$activeUrl&prefetch=1" else activeUrl)
+        .apply {
+            if (speculative) {
+                size(640, 480).precision(Precision.INEXACT)
+                if (!preview && mode == null) diskCachePolicy(CachePolicy.READ_ONLY)
+            }
+            if (preview) networkCachePolicy(CachePolicy.DISABLED)
+            if (key != null) {
+                if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
+                memoryCacheKey("$key:$maxDecodeWidthPx:$maxDecodeHeightPx")
+            }
+            if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
+        }
+        .build()
+}
+
 @Composable
 fun Cover(
     url: String,
@@ -316,25 +345,7 @@ fun Cover(
     var loaded by remember(url) { mutableStateOf(false) }
     val context = LocalContext.current
     val model: Any = remember(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
-        val mode = coreThumbnailMode(activeUrl)
-        val key = if (mode == null) stableCoverKey(activeUrl) else {
-            // Short-lived decoded variants only. Disk freshness belongs to the core.
-            "thumb:$mode:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
-        }
-        val preview = activeUrl.startsWith("cached-cover:")
-        val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
-        if (key == null && !sized) activeUrl else ImageRequest.Builder(context)
-            // Use Coil's HTTP disk reader, with network disabled on a preview miss.
-            .data(if (preview) "http://127.0.0.1/preview/$key" else activeUrl)
-            .apply {
-                if (preview) networkCachePolicy(CachePolicy.DISABLED)
-                if (key != null) {
-                    if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
-                    memoryCacheKey("$key:$maxDecodeWidthPx:$maxDecodeHeightPx")
-                }
-                if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
-            }
-            .build()
+        coverRequest(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx)
     }
     AsyncImage(
         model = model,

@@ -339,11 +339,11 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     private var streamSegments: [CoreFanqieAudioStreamSegment] = []
     private var streamSeenKeys: Set<String> = []
     private var streamIndex = 0
-    private var streamIsEnd = false
+    private(set) var streamIsEnd = false
     private var streamTaskId = ""
     private var streamSessionId = ""
     private var streamToneTitle = ""
-    private var waitingForNextSegment = false
+    private(set) var waitingForNextSegment = false
     private var streamGeneration = 0
 
     private static let maxInitialEmptyStreamPolls = 12

@@ -19,16 +19,20 @@ import (
 // Only redacted projections reach disk. Full pages, including signed links
 // and pagination state, are scoped to this adapter session and API endpoint.
 type catalogCache struct {
-	mu            sync.Mutex
-	disk          *assetcache.Store
-	now           func() time.Time
-	limit         int
-	entries       map[string]catalogEntry
-	loading       map[string]*catalogFlight
-	revision      uint64
-	stats         catalogStats
-	tvPublished   [32]byte
-	tvPublishedAt time.Time
+	mu                  sync.Mutex
+	disk                *assetcache.Store
+	now                 func() time.Time
+	started             time.Time
+	categoryActiveUntil time.Time
+	limit               int
+	entries             map[string]catalogEntry
+	loading             map[string]*catalogFlight
+	revision            uint64
+	stats               catalogStats
+	hgNext              string
+	hgLastPlayed        hgPlayed
+	tvPublished         [32]byte
+	tvPublishedAt       time.Time
 }
 type catalogEntry struct {
 	page        *sharedFeed
@@ -41,11 +45,15 @@ type catalogStats struct {
 	Hits, Misses, Joined, Evicted, Bypassed int64
 	Bytes                                   int
 }
+type promoteCatalogKey struct{}
+
 type catalogFlight struct {
+	promote    chan struct{}
 	done       chan struct{}
 	data       []byte
 	err        error
 	superseded bool
+	predicted  bool
 }
 
 func newCatalogCache(dir string, size int) *catalogCache {
@@ -56,7 +64,7 @@ func newCatalogCache(dir string, size int) *catalogCache {
 	}
 	return &catalogCache{disk: assetcache.New(filepath.Join(dir, "catalog-v2"), assetcache.Policy{
 		Limit: pages, MaxEntry: 2 << 20, Fresh: 24 * time.Hour, Retain: 7 * 24 * time.Hour,
-	}), now: time.Now, limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
+	}), now: time.Now, started: time.Now(), limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
 }
 func catalogKey(parts ...string) string {
 	b, _ := json.Marshal(parts)
@@ -99,6 +107,7 @@ func (s *catalogCache) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
+	s.hgNext, s.hgLastPlayed = "", hgPlayed{}
 	s.tvPublishedAt = time.Time{}
 	clear(s.entries)
 	clear(s.loading)
@@ -172,6 +181,10 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 		}
 		if pending := s.loading[key]; pending != nil {
 			s.stats.Joined++
+			if pending.promote != nil && !assetcache.IsSpeculative(ctx) {
+				close(pending.promote)
+				pending.promote = nil
+			}
 			s.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -181,7 +194,9 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 			if pending.superseded || !valid() {
 				return zero, context.Canceled
 			}
-			if errors.Is(pending.err, context.Canceled) || errors.Is(pending.err, context.DeadlineExceeded) {
+			// An interactive waiter gets its own attempt after a failed speculative fetch.
+			retry := pending.predicted && pending.err != nil && !assetcache.IsSpeculative(ctx)
+			if retry || errors.Is(pending.err, context.Canceled) || errors.Is(pending.err, context.DeadlineExceeded) {
 				continue
 			}
 			if pending.err != nil {
@@ -193,7 +208,8 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 			}
 			return hit, nil
 		}
-		f := &catalogFlight{done: make(chan struct{})}
+		f := &catalogFlight{done: make(chan struct{}), predicted: assetcache.IsSpeculative(ctx)}
+		f.promote, _ = ctx.Value(promoteCatalogKey{}).(chan struct{})
 		s.loading[key] = f
 		s.stats.Misses++
 		s.mu.Unlock()
@@ -220,7 +236,11 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 		} else {
 			delete(s.loading, key)
 			if shouldSave {
-				s.putLocked(key, encoded, ttl(), page)
+				// Bulk sweeps can exceed the memory LRU. Keep six foreground slots
+				// free and publish remaining pages to disk only.
+				if !f.predicted || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
+					s.putLocked(key, encoded, ttl(), page)
+				}
 				if publish != nil {
 					publish(result, encoded)
 				}

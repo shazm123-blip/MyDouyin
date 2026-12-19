@@ -17,6 +17,42 @@ type hgFirstRequest struct {
 	preloadHome bool
 }
 
+// Guest categories can load a whole page in one request. Keep the cursor
+// attached to its source even when the landing page was unavailable.
+func (h *hongguoMode) channelPage(ctx context.Context, name string, q FeedQuery) (hg.Page[hg.Series], error) {
+	genre := map[string]string{hgChLive: "short_play", hgChComic: "comic_series"}[q.Channel]
+	const prefix = "category."
+	cursor, category := strings.CutPrefix(q.Cursor, prefix)
+	eligible := genre != "" && len(q.Filter) == 0 && !h.signedIn()
+	request := ctx
+	if category {
+		var matched bool
+		cursor, matched = strings.CutPrefix(cursor, genre+".")
+		if !eligible || !matched || cursor == "" {
+			return hg.Page[hg.Series]{}, errBadRequest("分类已变更，请刷新")
+		}
+	} else if !eligible || q.Cursor != "" {
+		return h.discover(ctx, name, q.Cursor)
+	} else {
+		var stop, cancel context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 9*time.Second)
+		defer stop()
+		request, cancel = context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+	}
+	page, err := h.svc.ShortFilter(request, genre, nil, cursor)
+	if ctx.Err() != nil {
+		return hg.Page[hg.Series]{}, ctx.Err()
+	}
+	if !category && (err != nil || len(page.Items) == 0) {
+		return h.discover(ctx, name, "")
+	}
+	if page.Cursor != "" {
+		page.Cursor = prefix + genre + "." + page.Cursor
+	}
+	return page, err
+}
+
 // Only a real first-page cache miss reaches this function. Never use a
 // public list for a signed-in viewer or for a specific filter or cursor.
 func (h *hongguoMode) discover(ctx context.Context, channel, cursor string) (hg.Page[hg.Series], error) {
@@ -26,21 +62,17 @@ func (h *hongguoMode) discover(ctx context.Context, channel, cursor string) (hg.
 	}
 	ctx, stop := context.WithTimeout(ctx, 9*time.Second)
 	defer stop()
-	genre := map[string]string{"推荐": "short_play", "漫剧": "comic_series"}[channel]
+	genre := "short_play"
 	// An unmetered cold prefetch can become the visible page while still
 	// running. Give it the same fast batch, without a second fallback request.
 	preload := req.preloadHome && channel == "推荐"
-	if (!req.supplement && !preload) || genre == "" || h.signedIn() {
+	if (!req.supplement && !preload) || channel != "推荐" || h.signedIn() {
 		return h.svc.Discover(hg.WithDiscoverPreview(ctx, channel, func(rows []hg.Series) { req.show(rows, "tab") }), channel, "")
 	}
 	if preload {
 		genre = ""
 	}
-	delay := 120 * time.Millisecond
-	if channel == "推荐" {
-		delay = 0
-	}
-	return firstHongguo(ctx, h.svc, channel, genre, req.show, delay)
+	return firstHongguo(ctx, h.svc, channel, genre, req.show, 0)
 }
 
 func firstHongguo(ctx context.Context, svc hg.Service, channel, genre string, show func([]hg.Series, string) bool, delay time.Duration) (hg.Page[hg.Series], error) {

@@ -559,6 +559,10 @@ private fun GridFeed(
                     if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                 }
             }
+            LaunchedEffect(grid, key, items) {
+                snapshotFlow { grid.firstVisibleItemIndex to grid.layoutInfo.visibleItemsInfo.size }
+                    .collect { (first, visible) -> vm.prepareCardWindow(items, first, visible) }
+            }
             // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
             if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
@@ -613,7 +617,7 @@ private fun GridFeed(
                             onLongClick = cardLongClick,
                             onFocused = {
                                 vm.onCardFocused(card, focusKey, items, key)
-                                if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(mode, tab.id)
+                                if (isTv && (nearGridEnd(i, items.size, columns) || i >= halfwayPoint(items.size, state.lastPageSize))) vm.loadMore(mode, tab.id)
                             },
                             restoreFocus = vm.restoreFocusKey == focusKey || (i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },

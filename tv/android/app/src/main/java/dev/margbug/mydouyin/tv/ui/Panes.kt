@@ -1281,6 +1281,7 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item { SettingsHeader("存储与缓存") }
+    item { SettingRow("启动时分批预加载", onOff(vm.launchCatalogs)) { vm.toggleLaunchCatalogs() } }
     item {
         var editing by remember { mutableStateOf(false) }
         SettingRow("通用缓存上限", "${s.cacheMiB} MiB" + if (s.cacheMiB == 512) "（默认）" else "") {

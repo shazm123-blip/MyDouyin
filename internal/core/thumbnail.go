@@ -146,7 +146,9 @@ func (e *env) bindPreview(page FeedPage) FeedPage {
 func (c *Core) thumbnailPreview(w http.ResponseWriter, r *http.Request, key string) {
 	if c.env.thumbnails != nil {
 		if b, err := c.env.thumbnails.Get(r.Context(), key, nil); err == nil {
-			c.env.cacheAccess(false, 0, true)
+			if !assetcache.IsSpeculative(r.Context()) {
+				c.env.cacheAccess(false, 0, true)
+			}
 			writeImage(w, "", b)
 			return
 		}

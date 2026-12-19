@@ -358,6 +358,7 @@ public struct CoreShelf: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct CoreFeedPage: Codable, Sendable, Hashable {
+    @Lenient public var warmFresh: Bool = false
     @Lenient public var positionKey: String = ""
     public var hero: CoreMediaCard? = nil
     @Lenient public var shelves: [CoreShelf] = []

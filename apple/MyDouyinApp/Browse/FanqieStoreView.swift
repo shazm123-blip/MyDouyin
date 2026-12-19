@@ -30,6 +30,7 @@ struct FanqieStoreView: View {
     @State private var search = ""
     @State private var searching = false
     @State private var localPage = CoreFeedPage()
+    @State private var lastPageSize = 0
     @State private var localLoading = false
     @State private var localFailure: String?
     @State private var retryNextPage = false
@@ -134,7 +135,25 @@ struct FanqieStoreView: View {
                 .scrollTargetLayout(isEnabled: !usesSharedFeed)
                 .padding(.horizontal, 18).padding(.vertical, 14).padding(.bottom, 36)
             }
-            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey))
+            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey), onWindow: { visible in
+                if directory {
+                    store.prepareBookDirectory(page, gender: gender, visible: visible)
+                } else {
+                    store.prepareVisibleCards(page.items, visible: visible, mode: .fanqie, list: section != .mall)
+                }
+            }) { visible in
+                if usesSharedFeed {
+                    store.prepareContinuation(mode: .fanqie, channel: request.channel, cursor: page.nextCursor, visible: visible)
+                    return
+                }
+                guard !loading, failure == nil, page.hasMore, !page.nextCursor.isEmpty,
+                      page.items.suffix((lastPageSize + 1) / 2).contains(where: { visible.contains($0.stableKey) }) else { return }
+                let target = request, cursor = page.nextCursor
+                Task {
+                    guard target == request, cursor == page.nextCursor, !loading, failure == nil else { return }
+                    await load(more: true)
+                }
+            }
             .id(request)
             .refreshable { await load() }
         }
@@ -271,9 +290,10 @@ struct FanqieStoreView: View {
                     Text(option.label).font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(Color.appSurfaceControl, in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).id(option.id)
             }
         }
+        .scrollTargetLayout()
     }
 
     @ViewBuilder private var books: some View {
@@ -374,6 +394,7 @@ struct FanqieStoreView: View {
 
     private func load(more: Bool = false, refresh: Bool = true) async {
         guard let client = store.client else { return }
+        store.catalogInteraction()
         let current = request
         if usesSharedFeed {
             if more {
@@ -436,9 +457,11 @@ struct FanqieStoreView: View {
             if directory { categories = result.filters.first?.options ?? [] }
             if current.channel == "charts" && board.isEmpty { charts = result.filters }
             if !more { localPage = CoreFeedPage(); localPage.positionKey = result.positionKey }
+            if directory { localPage.filters = result.filters }
             loadedRequest = current
             var seen = Set(page.items.map(\.stableKey))
             let fresh = result.items.filter { seen.insert($0.stableKey).inserted }
+            lastPageSize = fresh.count
             localPage.items += fresh
             localPage.nextCursor = result.nextCursor
             localPage.hasMore = result.hasMore && !fresh.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
