@@ -1174,7 +1174,56 @@ func (h *hongguoMode) Search(ctx context.Context, q, cursor string) (SearchSecti
 	if err != nil {
 		return SearchSection{}, hgError(err)
 	}
+	if cursor == "" {
+		p.Items = h.searchSeasons(ctx, q, p.Items)
+	}
 	return SearchSection{Items: h.cards(p.Items), NextCursor: hgNext(p.HasMore, p.Cursor)}, nil
+}
+
+// Hongguo exposes only a few seasons in search, even across pages. Expand
+// the leading title match once, leaving specific-season and broad queries alone.
+func (h *hongguoMode) searchSeasons(ctx context.Context, q string, items []hg.Series) []hg.Series {
+	if len(items) == 0 {
+		return items
+	}
+	first := items[0]
+	if !strings.Contains(first.Title, "季") || !strings.EqualFold(hg.CoreTitle(first.Title), strings.Trim(strings.TrimSpace(q), "《》")) {
+		return items
+	}
+	seasons, ok := h.listSeasons(ctx, first.ID)
+	if !ok || len(seasons) < 2 {
+		return items
+	}
+	hits := make(map[string]hg.Series, len(items))
+	for _, item := range items {
+		hits[item.ID] = item
+	}
+	out := make([]hg.Series, 0, len(items)+len(seasons))
+	seen := make(map[string]bool)
+	for _, sn := range seasons {
+		if !hgSeasonPlayable(sn) || seen[sn.SeriesID] {
+			continue
+		}
+		s := hg.MergeRelatedSeries(hg.Series{
+			ID: sn.SeriesID, Title: sn.Title, CoverURL: sn.CoverURL,
+			EpisodeCount: sn.EpisodeCount, ReleaseStatus: sn.ReleaseStatus, StatusText: sn.StatusText,
+		}, hits[sn.SeriesID])
+		if s.Title == "" {
+			continue
+		}
+		seen[s.ID] = true
+		out = append(out, s)
+	}
+	if !seen[first.ID] {
+		return items
+	}
+	for _, s := range items {
+		if !seen[s.ID] {
+			seen[s.ID] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (h *hongguoMode) Suggest(ctx context.Context, q string) ([]string, error) {

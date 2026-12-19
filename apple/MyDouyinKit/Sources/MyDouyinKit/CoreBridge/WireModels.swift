@@ -488,6 +488,14 @@ public struct CoreSearchSection: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var nextCursor: String = ""
 
     public var id: String { "\(source)-\(kind)-\(label)" }
+
+    public mutating func appendPage(_ page: CoreSearchSection) {
+        var seen = Set(items.map(\.stableKey))
+        let fresh = page.items.filter { seen.insert($0.stableKey).inserted }
+        items.append(contentsOf: fresh)
+        // Hongguo can repeat a whole page with a new offset and has_more set.
+        nextCursor = fresh.isEmpty || page.nextCursor == nextCursor ? "" : page.nextCursor
+    }
 }
 
 public struct CoreSearchResponse: Codable, Sendable, Hashable {

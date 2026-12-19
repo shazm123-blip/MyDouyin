@@ -571,7 +571,7 @@ func (c *Client) Search(ctx context.Context, query, cursor string, filter Search
 		return Page[Series]{}, err
 	}
 	out := mapSummaryPage(page)
-	out.Items = withSearchAlbums(out.Items, searchAlbums(rc.bytes()))
+	out.Items = mergeSearchCards(out.Items, searchCards(rc.bytes()))
 	for _, s := range out.Items {
 		c.noteContentType(s.ID, s.ContentType)
 	}

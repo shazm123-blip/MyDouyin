@@ -1287,3 +1287,42 @@ func TestHongguoChannelsBingeSwipesAndRecommendShowsPosters(t *testing.T) {
 		t.Fatalf("Discover channels = %v, want both from 推荐", asked)
 	}
 }
+
+func TestHongguoSearchExpandsOnlyExactTitleFirstPage(t *testing.T) {
+	const title = "持械入宋"
+	hits := []hg.Series{{ID: "1", Title: title + "：第一季"}, {ID: "3", Title: title + "：第三季", EpisodeCount: 113}, {ID: "alt", Title: title}}
+	svc := &fakeHGRelatedService{
+		searchHits: map[string][]hg.Series{title: hits, "持械": hits, title + "第三季": hits},
+		seasons: []hg.Season{
+			{SeriesID: "1", Title: title + "：第一季", EpisodeCount: 100},
+			{SeriesID: "2", Title: title + "：第二季", EpisodeCount: 100},
+			{SeriesID: "3", Title: title + "：第三季", EpisodeCount: 110},
+			{SeriesID: "4", Title: title + "：第四季", ReleaseStatus: hg.ReleaseUpcoming},
+		},
+	}
+	h := &hongguoMode{svc: svc, seasons: newAdaptCache[[]hg.Season](2)}
+	check := func(q, cursor, want string) {
+		t.Helper()
+		section, err := h.Search(t.Context(), q, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, item := range section.Items {
+			ids = append(ids, item.ID)
+			if item.ID == "3" && item.TotalEpisodes != 113 {
+				t.Fatalf("lost search metadata: %+v", item)
+			}
+		}
+		if strings.Join(ids, ",") != want {
+			t.Fatalf("search %q cursor %q: got %v want %s", q, cursor, ids, want)
+		}
+	}
+	check(title, "", "1,2,3,alt")
+	check(title, "6", "1,3,alt")
+	check("持械", "", "1,3,alt")
+	check(title+"第三季", "", "1,3,alt")
+	h.seasons = newAdaptCache[[]hg.Season](2)
+	svc.seasonsErr = errors.New("unavailable")
+	check(title, "", "1,3,alt")
+}

@@ -166,14 +166,15 @@ func settleAlbum(ctx context.Context, sc *sdk.Client, m *model.Series) {
 	m.Status = album.Status
 }
 
-// searchAlbums reads the 合集 cards of a search answer, in answer order, with
-// the series ids of the other cards around them so the albums keep their
-// rank.
-func searchAlbums(raw []byte) []searchCard {
+// Search mixes ordinary SDK cards with 合集 and nested 系列剧 / 其他版本
+// rows. Keep IDs of ordinary cards as anchors for the extra results.
+func searchCards(raw []byte) []searchCard {
 	var env struct {
 		Tabs []struct {
+			Type int `json:"tab_type"`
 			Data []struct {
 				Videos json.RawMessage `json:"video_data"`
+				Lynx   json.RawMessage `json:"lynx_data"`
 			} `json:"data"`
 		} `json:"search_tabs"`
 	}
@@ -195,9 +196,13 @@ func searchAlbums(raw []byte) []searchCard {
 		Album       *albumInfo      `json:"album_info"`
 	}
 	var out []searchCard
-	hasAlbum := false
+
 	for _, tab := range env.Tabs {
+		if tab.Type != 11 { // 综合
+			continue
+		}
 		for _, row := range tab.Data {
+			out = append(out, groupedSearchCards(row.Lynx)...)
 			var videos []video
 			if json.Unmarshal(row.Videos, &videos) != nil {
 				var one video
@@ -218,11 +223,10 @@ func searchAlbums(raw []byte) []searchCard {
 						continue
 					}
 					status := formatSeriesStatus(model.SeriesStatus(a.Status), a.Count)
-					card = searchCard{ID: id, Album: &Series{
+					card = searchCard{ID: id, Extra: &Series{
 						ID: id, Title: title, CoverURL: a.Cover, Abstract: a.Intro,
 						EpisodeCount: a.Count, StatusText: status, ContentType: ContentTypeAlbum,
 					}}
-					hasAlbum = true
 				}
 				if card.ID != "" {
 					out = append(out, card)
@@ -230,20 +234,68 @@ func searchAlbums(raw []byte) []searchCard {
 			}
 		}
 	}
-	if !hasAlbum {
-		return nil
-	}
 	return out
 }
 
 type searchCard struct {
 	ID    string
-	Album *Series
+	Extra *Series
 }
 
-// withSearchAlbums puts the albums of cards among items at their rank: each
-// album goes before the first item ranked after it.
-func withSearchAlbums(items []Series, cards []searchCard) []Series {
+func groupedSearchCards(raw json.RawMessage) []searchCard {
+	if len(raw) == 0 {
+		return nil
+	}
+	if raw[0] == '"' {
+		var encoded string
+		if json.Unmarshal(raw, &encoded) != nil {
+			return nil
+		}
+		raw = json.RawMessage(encoded)
+	}
+	var group struct {
+		Name  string `json:"cell_name"`
+		Cells []struct {
+			Videos []struct {
+				ID     json.RawMessage `json:"series_id"`
+				Detail struct {
+					ID          string          `json:"series_id_str"`
+					Num         json.RawMessage `json:"series_id"`
+					Title       string          `json:"series_title"`
+					Intro       string          `json:"series_intro"`
+					Cover       string          `json:"series_cover"`
+					Count       int             `json:"episode_cnt"`
+					Status      int             `json:"series_status"`
+					ContentType int             `json:"content_type"`
+				} `json:"video_detail"`
+			} `json:"video_data"`
+		} `json:"cell_data"`
+	}
+	if json.Unmarshal(raw, &group) != nil || (group.Name != "系列剧" && group.Name != "其他版本") {
+		return nil
+	}
+	var cards []searchCard
+	for _, cell := range group.Cells {
+		for _, v := range cell.Videos {
+			d := v.Detail
+			id := firstNonEmpty(d.ID, parseRawID(d.Num), parseRawID(v.ID))
+			title := strings.TrimSpace(d.Title)
+			if !isValidSeriesID(id) || title == "" {
+				continue
+			}
+			cards = append(cards, searchCard{ID: id, Extra: &Series{
+				ID: id, Title: title, CoverURL: d.Cover, Abstract: d.Intro,
+				EpisodeCount: d.Count, StatusText: formatSeriesStatus(model.SeriesStatus(d.Status), d.Count),
+				ContentType: d.ContentType,
+			}})
+		}
+	}
+	return cards
+}
+
+// Insert each extra card before the next ranked SDK item. Unrecognized
+// rows (including video previews) keep their original SDK order.
+func mergeSearchCards(items []Series, cards []searchCard) []Series {
 	if len(cards) == 0 {
 		return items
 	}
@@ -259,9 +311,9 @@ func withSearchAlbums(items []Series, cards []searchCard) []Series {
 	}
 	out := make([]Series, 0, len(items)+len(cards))
 	next := 0
-	emitAlbumsBefore := func(limit int) {
+	emitBefore := func(limit int) {
 		for ; next < limit && next < len(cards); next++ {
-			if a := cards[next].Album; a != nil && !have[a.ID] {
+			if a := cards[next].Extra; a != nil && !have[a.ID] {
 				have[a.ID] = true
 				out = append(out, *a)
 			}
@@ -269,10 +321,10 @@ func withSearchAlbums(items []Series, cards []searchCard) []Series {
 	}
 	for _, s := range items {
 		if r, ok := rank[s.ID]; ok {
-			emitAlbumsBefore(r)
+			emitBefore(r)
 		}
 		out = append(out, s)
 	}
-	emitAlbumsBefore(len(cards))
+	emitBefore(len(cards))
 	return out
 }

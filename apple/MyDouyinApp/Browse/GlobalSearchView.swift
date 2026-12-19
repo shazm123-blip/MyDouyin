@@ -17,6 +17,8 @@ public struct GlobalSearchView: View {
     @State private var submittedQuery = ""
     @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var pageTasks: [String: Task<Void, Never>] = [:]
+    @State private var failedPages: Set<String> = []
 
     public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
         self.onOpenDetail = onOpenDetail
@@ -87,7 +89,7 @@ public struct GlobalSearchView: View {
         .onChange(of: query) { _, value in
             guard value != submittedQuery else { return }
             submittedQuery = ""
-            searchTask?.cancel()
+            cancelSearch()
             isSearching = false
             hasSearched = false
             searchError = nil
@@ -97,7 +99,7 @@ public struct GlobalSearchView: View {
             await loadSuggestions()
         }
         .onDisappear {
-            searchTask?.cancel()
+            cancelSearch()
             isSearching = false
         }
     }
@@ -154,6 +156,16 @@ public struct GlobalSearchView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                if let mode, !section.nextCursor.isEmpty {
+                    if pageTasks[section.id] != nil {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(failedPages.contains(section.id) ? "加载失败，重试" : "加载更多") {
+                            loadMore(section, mode: mode)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
@@ -252,9 +264,37 @@ public struct GlobalSearchView: View {
         }
     }
 
+    private func cancelSearch() {
+        searchTask?.cancel()
+        for task in pageTasks.values { task.cancel() }
+        pageTasks.removeAll()
+        failedPages.removeAll()
+    }
+
+    private func loadMore(_ section: CoreSearchSection, mode: AppleMode) {
+        let id = section.id
+        guard let client = store.client, pageTasks[id] == nil else { return }
+        let term = submittedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        failedPages.remove(id)
+        pageTasks[id] = Task {
+            defer { if !Task.isCancelled { pageTasks[id] = nil } }
+            do {
+                let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor)
+                guard !Task.isCancelled, let index = sections.firstIndex(where: { $0.id == id }) else { return }
+                guard let page = response.sections.first(where: { $0.id == id }), page.error.isEmpty else {
+                    failedPages.insert(id)
+                    return
+                }
+                sections[index].appendPage(page)
+            } catch {
+                if !Task.isCancelled { failedPages.insert(id) }
+            }
+        }
+    }
+
     private func triggerSearch() {
         submittedQuery = query
-        searchTask?.cancel()
+        cancelSearch()
         searchTask = Task { await performSearch() }
     }
 
@@ -269,7 +309,12 @@ public struct GlobalSearchView: View {
         do {
             let res = try await client.search(query: trimmed, mode: modeSnapshot)
             guard !Task.isCancelled else { return }
-            sections = res.sections
+            sections = res.sections.map { section in
+                var result = section
+                var seen = Set<String>()
+                result.items = section.items.filter { seen.insert($0.stableKey).inserted }
+                return result
+            }
         } catch {
             guard !Task.isCancelled else { return }
             searchError = error.localizedDescription

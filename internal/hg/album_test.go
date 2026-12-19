@@ -121,3 +121,22 @@ func TestAlbumDetailAndEpisodes(t *testing.T) {
 		t.Fatalf("GetSeriesBatch = (%+v, %v), want the released album", batch, err)
 	}
 }
+
+// Search puts these groups in JSON-encoded Lynx cells, outside the SDK's
+// video_data rows. A season can also appear on its own later in the page.
+func TestSearchGroupedSeriesAndVersions(t *testing.T) {
+	const raw = `{"search_tabs":[{"tab_type":11,"data":[
+		{"video_data":[{"series_id":"1001"}]},
+		{"lynx_data":"{\"cell_name\":\"系列剧\",\"cell_data\":[{\"video_data\":[{\"video_detail\":{\"series_id\":7676706788724460568,\"series_title\":\"持械入宋：第二季\",\"episode_cnt\":100,\"series_cover\":\"cover\",\"content_type\":1004}},{\"series_id\":\"1003\",\"video_detail\":{\"series_title\":\"第三季\"}}]}]}"},
+		{"lynx_data":"invalid"},
+		{"video_data":{"series_id":"1003"}},
+		{"lynx_data":{"cell_name":"其他版本","cell_data":[{"video_data":[{"series_id":"2001","video_detail":{"series_title":"持械入宋"}},{"series_id":"2002","title":"讨论"}]}]}}
+	]}]}`
+	items := mergeSearchCards([]Series{{ID: "1001"}, {ID: "1003", Title: "持械入宋：第三季"}}, searchCards([]byte(raw)))
+	if len(items) != 4 || items[0].ID != "1001" || items[2].Title != "持械入宋：第三季" || items[3].ID != "2001" {
+		t.Fatalf("unexpected search order or duplicates: %+v", items)
+	}
+	if s := items[1]; s.ID != "7676706788724460568" || s.Title != "持械入宋：第二季" || s.EpisodeCount != 100 || s.CoverURL != "cover" || s.ContentType != 1004 {
+		t.Fatalf("missing grouped metadata: %+v", s)
+	}
+}

@@ -67,6 +67,27 @@ struct CoreContractTests {
         #expect(detail.canCollect)
     }
 
+    @Test("Search pages preserve rank and stop on repeated results or cursors")
+    func mergeSearchPages() throws {
+        let data = Data(#"{"source":"hongguo","items":[{"source":"hongguo","id":"1"}],"nextCursor":"6"}"#.utf8)
+        var section = try CoreJSON.decoder().decode(CoreSearchSection.self, from: data)
+        var page = section
+        let second = CoreMediaCard(source: "hongguo", id: "2")
+        page.items += [second, second]
+        page.nextCursor = "26"
+        var stalled = section
+        section.appendPage(page)
+        #expect(section.items.map(\.id) == ["1", "2"])
+        #expect(section.nextCursor == "26")
+        page.nextCursor = "46"
+        section.appendPage(page)
+        #expect(section.nextCursor.isEmpty)
+        page.nextCursor = "6"
+        stalled.appendPage(page)
+        #expect(stalled.items.count == 2)
+        #expect(stalled.nextCursor.isEmpty)
+    }
+
     @Test("PlaySession, comments, danmaku, search, and reader chapter decode cleanly")
     func playCommentsSearchReaderDecode() throws {
         let session = try decode(CorePlaySession.self, "playSession")
