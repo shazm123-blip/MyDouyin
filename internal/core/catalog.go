@@ -19,6 +19,7 @@ import (
 // Only redacted projections reach disk. Full pages, including signed links
 // and pagination state, are scoped to this adapter session and API endpoint.
 type catalogCache struct {
+	cardIndex           sync.Map // Mode -> *batchIndex for the last active scope
 	mu                  sync.Mutex
 	disk                *assetcache.Store
 	now                 func() time.Time
@@ -30,6 +31,7 @@ type catalogCache struct {
 	revision            uint64
 	stats               catalogStats
 	hgNext              string
+	hgStaged            []hgPendingPage
 	hgLastPlayed        hgPlayed
 	tvPublished         [32]byte
 	tvPublishedAt       time.Time
@@ -107,7 +109,9 @@ func (s *catalogCache) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
+	s.cardIndex.Clear()
 	s.hgNext, s.hgLastPlayed = "", hgPlayed{}
+	s.hgStaged = nil
 	s.tvPublishedAt = time.Time{}
 	clear(s.entries)
 	clear(s.loading)

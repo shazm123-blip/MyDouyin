@@ -903,7 +903,7 @@ public struct CoreSettings: Codable, Sendable, Hashable {
     #if os(macOS)
     public static let defaultCacheMiB = 2048
     #else
-    public static let defaultCacheMiB = 512
+    public static let defaultCacheMiB = 1024
     #endif
     public static let cacheOptions = [256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192]
     @Lenient public var adaptiveCache: Bool = true

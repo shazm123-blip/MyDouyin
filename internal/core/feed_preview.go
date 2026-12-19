@@ -14,7 +14,7 @@ import (
 	"douyin/internal/atomicfile"
 )
 
-// Public first screens only. Never replay a cursor, playback token or loopback URL.
+// Display-only first screens, scoped to the active account. Never replay a cursor, playback token or loopback URL.
 type feedPreview struct {
 	Scope   string
 	Saved   time.Time
@@ -25,6 +25,10 @@ type feedPreview struct {
 
 type previewProvider interface {
 	previewAccount(channel string) (string, bool)
+}
+
+func ytPersonalPage(channel string) bool {
+	return channel == "subs" || channel == "library" || (strings.HasPrefix(channel, "author:") && len(channel) > len("author:"))
 }
 
 func previewScope(a adapter, channel string) string {
@@ -69,14 +73,26 @@ func previewScope(a adapter, channel string) string {
 			}
 		}
 	case *ytMode:
-		if channel != "home" && ytTopics[channel] == "" {
+		if !ytPersonalPage(channel) && channel != "home" && ytTopics[channel] == "" {
 			return ""
 		}
 		if v.svc.HasSession() {
 			account = v.svc.CurrentAccount().ChannelID
+			// Some signed-in profiles have no channel ID. Only an active
+			// saved login can identify them. Display names are not unique.
+			if accounts, ok := v.svc.(ytAccounts); ok && (account == "" || ytPersonalPage(channel)) {
+				for _, login := range accounts.Accounts() {
+					if login.Active && login.ID != "" {
+						account = "login:" + login.ID
+						break
+					}
+				}
+			}
 			if account == "" {
 				return ""
 			}
+		} else if ytPersonalPage(channel) {
+			return ""
 		}
 	case *pluginMode:
 		if v.mode != ModeDongpian {

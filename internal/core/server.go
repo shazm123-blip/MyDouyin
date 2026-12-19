@@ -506,13 +506,25 @@ func (c *Core) fillResume(m Mode, d *Detail) {
 }
 
 func (c *Core) comments(r *http.Request) (any, error) {
-	_, a, err := c.pathMode(r)
+	m, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
 	}
 	q := r.URL.Query()
 	if q.Get("id") == "" {
 		return nil, errBadRequest("缺少 id")
+	}
+	if q.Get("prefetch") == "1" && m == ModeYouTube {
+		if q.Get("cursor") == "" || q.Get("replyId") != "" {
+			return nil, errBadRequest("仅支持续页")
+		}
+		ctx := assetcache.Speculative(r.Context())
+		release, err := c.env.warmSlot(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		return a.Comments(ctx, q.Get("id"), q.Get("cursor"))
 	}
 	if replyID := strings.TrimSpace(q.Get("replyId")); replyID != "" {
 		if replier, ok := a.(commentReplier); ok {
@@ -604,6 +616,18 @@ func (c *Core) search(r *http.Request) (any, error) {
 		singleMode = true
 	}
 	cursor := q.Get("cursor")
+	if q.Get("prefetch") == "1" {
+		if !singleMode || targets[0] != ModeYouTube || cursor == "" {
+			return nil, errBadRequest("仅支持 YouTube 搜索续页")
+		}
+		ctx := assetcache.Speculative(r.Context())
+		release, err := c.env.warmSlot(ctx, ModeYouTube)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		r = r.WithContext(ctx)
+	}
 	// A native global search can render one provider at a time. Match the
 	// aggregate endpoint's single section per provider and record only once.
 	part := q.Get("aggregate")
@@ -1406,8 +1430,13 @@ func dyPicksFilter(tabs []dy.Tab) FilterGroup {
 // Report only disk space charged to the shared budget. Each client adds
 // its actual native image usage, which may be below the reserved capacity.
 func (c *Core) cacheUsage(*http.Request) (any, error) {
-	used := c.env.thumbnails.Stats().Used + c.env.catalog.disk.Stats().Used
-	return map[string]int64{"usedBytes": used}, nil
+	images, pages := c.env.thumbnails.Stats(), c.env.catalog.disk.Stats()
+	return map[string]int64{
+		"usedBytes":           images.Used + pages.Used,
+		"pageBytes":           pages.Used,
+		"thumbnailBytes":      images.Used,
+		"unusedPrefetchBytes": images.Unused + pages.Unused,
+	}, nil
 }
 
 // The category catalog includes hidden tabs so the client can show them again.

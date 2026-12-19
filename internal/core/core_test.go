@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/companion"
 	"douyin/internal/hub"
 )
@@ -172,6 +173,21 @@ func TestCacheUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(4096)
+	if !c.env.catalog.disk.PutContext(assetcache.Speculative(t.Context()), catalogKey("warm"), []byte("unused")) {
+		t.Fatal("seed")
+	}
+	var usage map[string]int64
+	call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+	if usage["usedBytes"] != 8192 || usage["pageBytes"] != 4096 || usage["thumbnailBytes"] != 4096 || usage["unusedPrefetchBytes"] != 4096 {
+		t.Fatal(usage)
+	}
+	if _, err := c.env.catalog.disk.Get(t.Context(), catalogKey("warm"), nil); err != nil {
+		t.Fatal(err)
+	}
+	call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+	if usage["usedBytes"] != 8192 || usage["unusedPrefetchBytes"] != 0 {
+		t.Fatal(usage)
+	}
 }
 
 func TestSettingsPatchAndProxyValidation(t *testing.T) {

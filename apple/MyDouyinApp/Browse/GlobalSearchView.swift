@@ -14,6 +14,9 @@ public struct GlobalSearchView: View {
     @State private var hotQueries: [String] = []
     @State private var isSearching: Bool = false
     @State private var hasSearched: Bool = false
+    @State private var resultWindow = YouTubeWindow()
+    @State private var visibleVideos = Set<String>()
+    @State private var bufferedResults: CoreSearchSection?
     @State private var submittedQuery = ""
     @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
@@ -84,6 +87,8 @@ public struct GlobalSearchView: View {
         #else
         .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
         #endif
+        .onChange(of: visibleVideos) { _, _ in prepareResults() }
+        .onChange(of: sections.first(where: { $0.source == "youtube" })?.nextCursor) { _, _ in prepareResults() }
         .onSubmit(of: .search) {
             triggerSearch()
         }
@@ -164,6 +169,7 @@ public struct GlobalSearchView: View {
                         onSelect: { onOpenDetail(card) },
                         onPlayDirect: { Task { await store.openCardForPlayback(card) } }
                     )
+                    .trackYouTube(card.stableKey, in: $visibleVideos, enabled: mode == .youtube)
                 }
             }
             if let mode, !section.nextCursor.isEmpty {
@@ -265,28 +271,55 @@ public struct GlobalSearchView: View {
     }
 
     private func cancelSearch() {
+        resultWindow.reset()
+        bufferedResults = nil
         searchTask?.cancel()
         for task in pageTasks.values { task.cancel() }
         pageTasks.removeAll()
         failedPages.removeAll()
     }
 
-    private func loadMore(_ section: CoreSearchSection, mode: AppleMode) {
+    private func prepareResults() {
+        guard !submittedQuery.isEmpty, let section = sections.first(where: { $0.source == "youtube" }) else { return }
+        let fill = resultWindow.update(store, key: submittedQuery, items: bufferedResults?.items ?? section.items, visible: visibleVideos)
+        if fill, bufferedResults == nil, !failedPages.contains(section.id) {
+            loadMore(section, mode: .youtube, prefetch: true)
+        }
+    }
+
+    private func loadMore(_ section: CoreSearchSection, mode: AppleMode, prefetch: Bool = false) {
         let id = section.id
         guard let client = store.client, pageTasks[id] == nil, !section.nextCursor.isEmpty,
               sections.first(where: { $0.id == id })?.nextCursor == section.nextCursor else { return }
+        if mode == .youtube, !prefetch, let staged = bufferedResults, let index = sections.firstIndex(where: { $0.id == id }) {
+            sections[index] = staged
+            bufferedResults = nil
+            return
+        }
         let term = submittedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         failedPages.remove(id)
         pageTasks[id] = Task {
             defer { if !Task.isCancelled { pageTasks[id] = nil } }
             do {
-                let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor)
+                let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor, prefetch: prefetch)
                 guard !Task.isCancelled, let index = sections.firstIndex(where: { $0.id == id }) else { return }
                 guard let page = response.sections.first(where: { $0.id == id }), page.error.isEmpty else {
                     failedPages.insert(id)
                     return
                 }
-                sections[index].appendPage(page)
+                guard sections[index].nextCursor == section.nextCursor else { return }
+                var merged = sections[index]
+                merged.appendPage(page)
+                if mode == .youtube && merged.items.count > 300 {
+                    merged.items.removeFirst(merged.items.count - 300)
+                }
+                if prefetch && selectedMode == nil {
+                    // Keep the positions of the other search providers stable.
+                    bufferedResults = merged
+                    prepareResults()
+                } else {
+                    sections[index] = merged
+                }
             } catch {
                 if !Task.isCancelled { failedPages.insert(id) }
             }

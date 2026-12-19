@@ -382,6 +382,13 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
     SaveFeedPosition(anchor) {
         if (rowState.isScrollInProgress) null else rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset
     }
+    val library = key == vm.feedKey(Mode.YOUTUBE, "library")
+    if (library && shelf.id in setOf("FEhistory", "VLWL", "VLLL")) {
+        CatalogWindowEffect(vm, key + shelf.id, shelf.items, shelf.cursor,
+            { rowState.layoutInfo.visibleItemsInfo.map { it.index } }, localOnly = shelf.id == "FEhistory") {
+            vm.loadYouTubeShelf(shelf.id, shelf.cursor, it)
+        }
+    }
     val aspect = if (vm.modeInfo().isVertical && shelf.aspect == Aspect.LANDSCAPE) Aspect.VERTICAL else shelf.aspect
     Column {
         SectionTitle(shelf.title)
@@ -403,6 +410,12 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
                         restoreFocus = vm.restoreFocusKey == focusKey || (first && i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                         onRestored = { vm.restoreFocusKey = null },
                     )
+                }
+                if (library && shelf.hasMore) {
+                    item {
+                        PillButton(if (vm.feeds[key]?.failedShelves?.contains(shelf.id) == true) "重试" else "加载更多",
+                            { vm.loadYouTubeShelf(shelf.id, shelf.cursor, false) })
+                    }
                 }
             }
         }
@@ -526,6 +539,7 @@ private fun GridFeed(
     val mode = vm.mode
     val aspect = gridFeedAspect(mode, vm.modeInfo().isVertical, tab, items)
     val hongguo = mode == Mode.HONGGUO
+    val useWindow = usesCatalogWindow(mode, tab.id)
     val youtubeList = mode == Mode.YOUTUBE && vm.youtubeList
     Column(Modifier.fillMaxSize()) {
         if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
@@ -559,24 +573,30 @@ private fun GridFeed(
                     if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                 }
             }
-            LaunchedEffect(grid, key, items) {
-                snapshotFlow { grid.firstVisibleItemIndex to grid.layoutInfo.visibleItemsInfo.size }
-                    .collect { (first, visible) -> vm.prepareCardWindow(items, first, visible) }
-            }
-            // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
-            if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
-                LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
-            }
-            // Always watch scroll position (works for D-Pad, touch, mouse wheel, and air mouse alike).
-            if (page.hasMore && state.loadMoreError == null) {
-                LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
-                    snapshotFlow {
-                        val layout = grid.layoutInfo
-                        val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
-                        val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
-                        layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
-                    }.distinctUntilChanged().collect { nearEnd ->
-                        if (nearEnd) vm.loadMore(mode, tab.id)
+            if (useWindow) {
+                CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "", { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
+                    vm.loadMore(mode, tab.id, prefetch = it)
+                }
+            } else {
+                LaunchedEffect(grid, key, items) {
+                    snapshotFlow { grid.firstVisibleItemIndex to grid.layoutInfo.visibleItemsInfo.size }
+                        .collect { (first, visible) -> vm.prepareCardWindow(items, first, visible) }
+                }
+                // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
+                if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
+                    LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
+                }
+                // Always watch scroll position (works for D-Pad, touch, mouse wheel, and air mouse alike).
+                if (page.hasMore && state.loadMoreError == null) {
+                    LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
+                        snapshotFlow {
+                            val layout = grid.layoutInfo
+                            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
+                            val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
+                            layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
+                        }.distinctUntilChanged().collect { nearEnd ->
+                            if (nearEnd) vm.loadMore(mode, tab.id)
+                        }
                     }
                 }
             }
@@ -617,7 +637,7 @@ private fun GridFeed(
                             onLongClick = cardLongClick,
                             onFocused = {
                                 vm.onCardFocused(card, focusKey, items, key)
-                                if (isTv && (nearGridEnd(i, items.size, columns) || i >= halfwayPoint(items.size, state.lastPageSize))) vm.loadMore(mode, tab.id)
+                                if (!useWindow && isTv && (nearGridEnd(i, items.size, columns) || i >= halfwayPoint(items.size, state.lastPageSize))) vm.loadMore(mode, tab.id)
                             },
                             restoreFocus = vm.restoreFocusKey == focusKey || (i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },
@@ -686,6 +706,8 @@ private fun YouTubeSubscriptionsPane(
     val activeChannelFocus = remember(key) { FocusRequester() }
     val rightGridFocus = remember(key) { FocusRequester() }
     val channelListState = rememberLazyListState()
+    CatalogWindowEffect(vm, key + "/channels", channels, "",
+        { channelListState.layoutInfo.visibleItemsInfo.map { it.index - 1 } }) {}
 
     // Debounce focus-follow so pressing ↑/↓ down the channel rail previews channels smoothly.
     LaunchedEffect(focusedChannelId) {
@@ -854,22 +876,9 @@ private fun YouTubeSubscriptionsPane(
                                 if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                             }
                         }
-                        if (activePage.hasMore && st.loadMoreError == null && items.size < columns * 3) {
-                            LaunchedEffect(activeFeedKey, activePage.nextCursor, columns) {
-                                vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
-                            }
-                        }
-                        if (activePage.hasMore && st.loadMoreError == null) {
-                            LaunchedEffect(grid, activeFeedKey, activePage.nextCursor, columns, items.size) {
-                                snapshotFlow {
-                                    val layout = grid.layoutInfo
-                                    val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
-                                    val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
-                                    layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
-                                }.distinctUntilChanged().collect { nearEnd ->
-                                    if (nearEnd) vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
-                                }
-                            }
+                        CatalogWindowEffect(vm, activeFeedKey, items, activePage.nextCursor,
+                            { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
+                            vm.loadMore(Mode.YOUTUBE, activeFeedChannel, prefetch = it)
                         }
                         CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
                             LazyVerticalGrid(
@@ -892,9 +901,6 @@ private fun YouTubeSubscriptionsPane(
                                         onLongClick = { vm.openCardMenu(card, focusKey, items, activeFeedKey) },
                                         onFocused = {
                                             vm.onCardFocused(card, focusKey, items, activeFeedKey)
-                                            if (isTv && nearGridEnd(i, items.size, columns)) {
-                                                vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
-                                            }
                                         },
                                         restoreFocus = vm.restoreFocusKey == focusKey,
                                         onRestored = { vm.restoreFocusKey = null },
@@ -1024,9 +1030,6 @@ private fun HongguoSwipeStagePane(
     state: FeedState,
 ) {
     val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
-    if (page.hasMore && state.loadMoreError == null && items.size < 12) {
-        LaunchedEffect(key, page.nextCursor) { vm.loadMore(Mode.HONGGUO, tab.id) }
-    }
     if (items.isEmpty()) {
         StatusMessage("暂无推荐短剧")
         return
@@ -1045,14 +1048,9 @@ private fun HongguoSwipeStagePane(
             if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
         }
     }
-    if (page.hasMore && state.loadMoreError == null) {
-        LaunchedEffect(rowState, key, page.nextCursor, items.size) {
-            snapshotFlow {
-                nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, items.size)
-            }.collect { nearEnd ->
-                if (nearEnd) vm.loadMore(Mode.HONGGUO, tab.id)
-            }
-        }
+    CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "",
+        { rowState.layoutInfo.visibleItemsInfo.map { it.index } }) {
+        vm.loadMore(Mode.HONGGUO, tab.id, prefetch = it)
     }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -1160,7 +1158,6 @@ private fun HongguoSwipeStagePane(
                             onFocused = {
                                 spotlightId = card.id
                                 vm.onCardFocused(card, focusKey, items, key)
-                                if (nearRowEnd(i, items.size)) vm.loadMore(Mode.HONGGUO, tab.id)
                             },
                             restoreFocus = vm.restoreFocusKey == focusKey || (i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },

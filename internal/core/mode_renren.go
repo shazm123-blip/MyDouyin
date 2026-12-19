@@ -125,15 +125,7 @@ func (r *renrenMode) home(ctx context.Context, position, cursor string) (FeedPag
 			return FeedPage{}, errBadRequest("cursor 无效")
 		}
 		flow := rr.InfoFlow{ComponentID: parts[1], Playlet: parts[2] == "1"}
-		fp, err := r.svc.RecommendFlow(ctx, flow, adaptAtoi(parts[0]))
-		if err != nil {
-			return FeedPage{}, err
-		}
-		out := FeedPage{Items: r.cards(fp.Items)}
-		if fp.HasMore && len(fp.Items) > 0 {
-			out.NextCursor, out.HasMore = rrFlowCursor(fp.Next, flow), true
-		}
-		return out, nil
+		return r.flowPage(ctx, flow, adaptAtoi(parts[0]))
 	}
 	page := max(1, adaptAtoi(strings.TrimPrefix(cursor, "p:")))
 	hp, err := r.svc.HomePage(ctx, position, page)
@@ -156,8 +148,29 @@ func (r *renrenMode) home(ctx context.Context, position, cursor string) (FeedPag
 	switch {
 	case hp.HasMore && len(hp.Sections) > 0:
 		out.NextCursor, out.HasMore = "p:"+strconv.Itoa(max(hp.Page, page)+1), true
+	case page == 1 && len(out.Shelves) == 0 && hp.Flow != nil:
+		// Flow-only channels (e.g. 短剧) have no cards to display or scroll
+		// past until the first batch of this channel's own flow arrives.
+		first, err := r.flowPage(ctx, *hp.Flow, 0)
+		if err != nil {
+			return FeedPage{}, err
+		}
+		first.Hero = out.Hero
+		return first, nil
 	case hp.Flow != nil:
 		out.NextCursor, out.HasMore = rrFlowCursor(0, *hp.Flow), true
+	}
+	return out, nil
+}
+
+func (r *renrenMode) flowPage(ctx context.Context, flow rr.InfoFlow, pos int) (FeedPage, error) {
+	fp, err := r.svc.RecommendFlow(ctx, flow, pos)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	out := FeedPage{Items: r.cards(fp.Items)}
+	if fp.HasMore && len(out.Items) > 0 && fp.Next > pos {
+		out.NextCursor, out.HasMore = rrFlowCursor(fp.Next, flow), true
 	}
 	return out, nil
 }

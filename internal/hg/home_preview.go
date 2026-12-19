@@ -90,7 +90,8 @@ func parseHomePreview(raw []byte) ([]Series, error) {
 			}
 			seen[v.ID] = true
 			out = append(out, Series{ID: v.ID, Title: title, CoverURL: v.Cover, EpisodeCount: v.Episodes, StatusText: v.Label})
-			if len(out) == 3 {
+			// Reuse the validated public shelf already in this response.
+			if len(out) == 16 {
 				return out, nil
 			}
 		}

@@ -137,7 +137,7 @@ public actor ImagePipeline {
 
         // Only tag our own loopback requests. Never forward credentials to a CDN.
         guard !prefetch || local else { return nil }
-        let requestURL = prefetch && mode != nil ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
+        let requestURL = prefetch ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
         let task = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
             guard !Task.isCancelled else { return nil }
             var req = URLRequest(url: requestURL)

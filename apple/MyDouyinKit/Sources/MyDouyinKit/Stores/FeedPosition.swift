@@ -56,6 +56,7 @@ struct FeedPositionStore {
 private struct FeedPositionModifier: ViewModifier {
     let key: String
     let ids: [String]
+    let cursor: String
     let onWindow: ((Set<String>) -> Void)?
     let onUserScroll: ((Set<String>) -> Void)?
     @State private var position = ScrollPosition(idType: String.self)
@@ -71,6 +72,9 @@ private struct FeedPositionModifier: ViewModifier {
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
                 visible = Set($0)
                 onWindow?(visible)
+            }
+            .onChange(of: cursor) { _, _ in
+                if !visible.isEmpty { onWindow?(visible) }
             }
             .task(id: key.isEmpty || ids.isEmpty || width <= 0 ? "" : key) {
                 guard !key.isEmpty, !ids.isEmpty, width > 0, restored != key else { return }
@@ -98,12 +102,28 @@ private struct FeedPositionModifier: ViewModifier {
     }
 }
 
+private struct UnpositionedWindow: ViewModifier {
+    let cursor: String
+    let onWindow: ((Set<String>) -> Void)?
+    @State private var visible = Set<String>()
+
+    func body(content: Content) -> some View {
+        content.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
+            visible = Set($0)
+            onWindow?(visible)
+        }
+        .onChange(of: cursor) { _, _ in
+            if !visible.isEmpty { onWindow?(visible) }
+        }
+    }
+}
+
 public extension View {
     @ViewBuilder
-    func restoringFeedPosition(key: String, ids: [String], onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
+    func restoringFeedPosition(key: String, ids: [String], cursor: String = "", onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
         if key.isEmpty || ids.isEmpty {
-            self.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { onWindow?(Set($0)) }
+            modifier(UnpositionedWindow(cursor: cursor, onWindow: onWindow))
         }
-        else { modifier(FeedPositionModifier(key: key, ids: ids, onWindow: onWindow, onUserScroll: onUserScroll)) }
+        else { modifier(FeedPositionModifier(key: key, ids: ids, cursor: cursor, onWindow: onWindow, onUserScroll: onUserScroll)) }
     }
 }

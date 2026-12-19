@@ -5,11 +5,23 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"douyin/internal/assetcache"
 )
 
 // The redacted feed snapshot doubles as the pending queue. No new store,
 // private cursor or second copy of a card is needed.
 const hgPendingLimit = 30
+
+// Match the sliding client feed. A large lookahead must not evict the
+// very next page from memory before its first real playback.
+const hgStagedLimit = 300
+
+// Keep page boundaries so playing one page never publishes a later prefetch.
+type hgPendingPage struct {
+	key   string
+	items []MediaCard
+}
 
 type hgPlayed struct {
 	Key string
@@ -29,7 +41,7 @@ func (s *catalogCache) played(ctx context.Context, scope string) []hgPlayed {
 // Only actual playback consumes a pending item. Browsing, opening a detail
 // and speculative requests must leave it untouched.
 func (h *hongguoMode) markPlayed(ctx context.Context, scope, id string) {
-	if h.e == nil || h.e.catalog == nil || scope == "" || id == "" || ctx.Err() != nil {
+	if h.e == nil || h.e.catalog == nil || scope == "" || id == "" || ctx.Err() != nil || assetcache.IsSpeculative(ctx) {
 		return
 	}
 	s := h.e.catalog
@@ -51,6 +63,14 @@ func (h *hongguoMode) markPlayed(ctx context.Context, scope, id string) {
 	raw, err := json.Marshal(list[max(0, len(list)-128):])
 	if err == nil && s.disk.Put(catalogKey("hg-played", scope), raw) {
 		s.hgLastPlayed = list[len(list)-1]
+		feed := feedIdentity(ModeHongguo, FeedQuery{Channel: hgChRecommend}, scope)
+		for i, page := range s.hgStaged {
+			if page.key == feed && slices.ContainsFunc(page.items, func(c MediaCard) bool { return c.ID == id }) {
+				s.extendDramaSnapshot(ctx, feed, scope, page.items)
+				s.hgStaged = slices.Delete(s.hgStaged, 0, i+1)
+				break
+			}
+		}
 	}
 }
 
@@ -82,11 +102,36 @@ func (s *catalogCache) advanceDramas(ctx context.Context, key, scope, cursor str
 		return
 	}
 	s.hgNext = catalogKey(key, p.NextCursor)
+	items := previewCards(ModeHongguo, p.Items, hgStagedLimit)
+	if len(items) == 0 {
+		return
+	}
+	if assetcache.IsSpeculative(ctx) {
+		// Advance the single-use cursor, but never read or rewrite the
+		// restart queue until a real progress event reaches this page.
+		s.hgStaged = append(s.hgStaged, hgPendingPage{key, slices.Clone(items)})
+		remaining := hgStagedLimit
+		for i := len(s.hgStaged) - 1; i >= 0; i-- {
+			remaining -= len(s.hgStaged[i].items)
+			if remaining <= 0 {
+				s.hgStaged[i].items = s.hgStaged[i].items[-remaining:]
+				s.hgStaged = slices.Delete(s.hgStaged, 0, i)
+				break
+			}
+		}
+		return
+	}
+	s.hgStaged = nil
+	s.extendDramaSnapshot(ctx, key, scope, items)
+}
+
+// Caller holds s.mu and has validated the active scope and queue.
+func (s *catalogCache) extendDramaSnapshot(ctx context.Context, key, scope string, items []MediaCard) {
 	prior, err := s.readSnapshot(ctx, ModeHongguo, key, scope)
 	if err != nil {
 		return
 	}
-	rows := s.pendingDramas(ctx, scope, append(prior.Items, previewCards(ModeHongguo, p.Items, 300)...))
+	rows := s.pendingDramas(ctx, scope, append(prior.Items, items...))
 	prior.Items = rows[max(0, len(rows)-hgPendingLimit):]
 	if ctx.Err() == nil {
 		s.writeSnapshot(ModeHongguo, key, prior)

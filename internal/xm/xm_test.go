@@ -1264,3 +1264,26 @@ func TestHistoryReadsNyxCloudStoreAndMergesLocal(t *testing.T) {
 		t.Fatalf("expected legacy fallback entry 201 in %+v", fallback)
 	}
 }
+
+func TestRankAlbumsIdentityAndEmptyBoard(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		mismatch   bool
+	}{
+		{"empty", `{"typeId":14,"clusterId":346,"rankList":[{"count":0,"albums":[],"ids":[],"anchors":[]}]}`, false},
+		{"wrong cluster", `{"typeId":14,"clusterId":70,"rankList":[{"albums":[{"id":123,"albumTitle":"other"}]}]}`, true},
+		{"wrong type", `{"typeId":12,"clusterId":346,"rankList":[]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `{"ret":200,"data":`+tc.body+`}`)
+			}))
+			defer srv.Close()
+			c := xm.New(xm.Config{Client: srv.Client(), BaseURLs: allHostsMap(srv.URL)})
+			albums, err := c.RankAlbums(t.Context(), 14, 346)
+			if len(albums) != 0 || (err != nil) != tc.mismatch {
+				t.Fatalf("albums=%v err=%v", albums, err)
+			}
+		})
+	}
+}

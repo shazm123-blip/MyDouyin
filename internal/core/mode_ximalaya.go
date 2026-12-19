@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/xm"
@@ -27,6 +28,11 @@ type xmAlbumBundle struct {
 	TotalCount int
 }
 
+type emptyRank struct {
+	scope string
+	until time.Time
+}
+
 type ximalayaMode struct {
 	base
 	e   *env
@@ -38,6 +44,7 @@ type ximalayaMode struct {
 	homeChannels []xm.HomeChannel
 	categories   []xm.Category
 	rankBoards   []xm.RankBoard
+	emptyRanks   map[string]emptyRank
 	activeTracks map[string]string
 	lastReport   map[string]time.Time
 
@@ -80,6 +87,7 @@ func (x *ximalayaMode) Trim() {
 	x.homeChannels = nil
 	x.categories = nil
 	x.rankBoards = nil
+	x.emptyRanks = nil
 	clear(x.activeTracks)
 	x.mu.Unlock()
 }
@@ -292,18 +300,39 @@ func (x *ximalayaMode) rankFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 		g.Options = append(g.Options, FilterOption{Value: b.ID, Label: b.Title})
 	}
 	sel := adaptFirst(q.Filter.Get("board"), boards[0].ID)
-	typeID, clusterID := boards[0].TypeID, boards[0].ClusterID
-	for _, b := range boards {
-		if b.ID == sel {
-			typeID, clusterID = b.TypeID, b.ClusterID
-			break
+	idx := slices.IndexFunc(boards, func(b xm.RankBoard) bool { return b.ID == sel })
+	if idx < 0 {
+		return FeedPage{}, errNotFound("喜马拉雅榜单已变更，请重新选择")
+	}
+	// An empty sub-board is not a usable preview. Remember the miss only
+	// for background requests in this session. Never delay a user refresh.
+	scope := previewScope(x, xmChRank)
+	background := assetcache.IsSpeculative(ctx) && scope != "" && q.Filter.Get("board") != ""
+	if background {
+		x.mu.Lock()
+		miss := x.emptyRanks[sel]
+		x.mu.Unlock()
+		if miss.scope == scope && time.Now().Before(miss.until) {
+			return FeedPage{Filters: []FilterGroup{g}, Items: []MediaCard{}}, nil
 		}
 	}
-	albums, err := x.svc.RankAlbums(ctx, typeID, clusterID)
+	albums, err := x.svc.RankAlbums(ctx, boards[idx].TypeID, boards[idx].ClusterID)
 	if err != nil {
 		return FeedPage{}, xmError(err)
 	}
 	cards := x.albumCards(albums)
+	if ctx.Err() == nil && scope != "" && scope == previewScope(x, xmChRank) {
+		x.mu.Lock()
+		if len(cards) > 0 {
+			delete(x.emptyRanks, sel)
+		} else if background {
+			if x.emptyRanks == nil {
+				x.emptyRanks = make(map[string]emptyRank)
+			}
+			x.emptyRanks[sel] = emptyRank{scope, time.Now().Add(pageTTL(ModeXimalaya, q))}
+		}
+		x.mu.Unlock()
+	}
 	for i := range cards {
 		cards[i].Badge = adaptFirst(strconv.Itoa(i+1), cards[i].Badge)
 	}

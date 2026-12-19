@@ -11,6 +11,9 @@ func defaultCacheMiB(os string) int {
 	if os == "darwin" {
 		return 2048
 	}
+	if os == "ios" {
+		return 1024
+	}
 	return 512
 }
 

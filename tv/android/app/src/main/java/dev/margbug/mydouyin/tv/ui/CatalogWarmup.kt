@@ -46,12 +46,20 @@ internal fun FeedPage.warmCards(limit: Int, first: Int): List<MediaCard> {
     }.filter { !it.isLive && it.cover.isNotBlank() && seen.add(it.cover) }.take(limit).toList()
 }
 
-internal suspend fun prepareCover(context: Context, loader: ImageLoader, client: CoreClient, card: MediaCard): Boolean {
-    if (card.cover.isBlank() || card.isLive) return false
-    val raw = client.imageUrl(card.cover, card.source)
+internal suspend fun prepareCover(context: Context, loader: ImageLoader, client: CoreClient, card: MediaCard,
+                                  localOnly: Boolean = false, interactive: Boolean = false): Boolean {
+    if (card.cover.isBlank() || (card.isLive && !interactive)) return false
+    var raw = client.imageUrl(card.cover, card.source)
     if (!raw.startsWith("cached-cover:")) {
         val url = raw.toHttpUrlOrNull() ?: return false
         if (!client.isCoreUrl(url) || url.encodedPath != "/api/v1/image") return false
+        if (localOnly) {
+            if (url.queryParameter("cache") != "thumb-v1" || url.queryParameter("ck").isNullOrEmpty()) return false
+            raw = url.newBuilder().removeAllQueryParameters("url").removeAllQueryParameters("cover")
+                .setQueryParameter("preview", "1").build().toString()
+        } else if (interactive && url.queryParameter("cache") != "thumb-v1") {
+            raw = url.newBuilder().setQueryParameter("prefetch", "1").build().toString()
+        }
     }
     val model = coverRequest(context, raw, 0, 0, speculative = true) as? ImageRequest ?: return false
     return loader.execute(model) is SuccessResult
@@ -91,4 +99,28 @@ internal class DramaWarmup(val id: String = java.util.UUID.randomUUID().toString
 
     fun matches(mode: Mode, channel: String, filter: Map<String, String>): Boolean =
         mode == Mode.HONGGUO && (channel == "recommend" || channel == "discover") && filter.isEmpty()
+}
+
+internal fun usesCatalogWindow(mode: Mode, channel: String): Boolean =
+    mode == Mode.YOUTUBE || ((mode == Mode.HONGGUO || mode == Mode.FANQIE) && supportsFeedPreview(mode, channel))
+
+internal fun catalogLifetimeMs(mode: Mode, channel: String, filter: Map<String, String>): Long {
+    if (mode != Mode.HONGGUO && mode != Mode.FANQIE) return 86_400_000L
+    return when (channel) {
+        "category" -> if (filter["category"].isNullOrEmpty()) 86_400_000L else 1_800_000L
+        "recommend", "discover", "rank", "hot", "charts" -> 900_000L
+        else -> 300_000L
+    }
+}
+
+internal fun FeedPage.missingCatalog(mode: Mode, channel: String, filter: Map<String, String>): Boolean {
+    if ((mode != Mode.HONGGUO && mode != Mode.FANQIE) || !supportsFeedPreview(mode, channel)) return false
+    if (items.isNotEmpty() || shelves.any { it.items.isNotEmpty() }) return false
+    if (mode == Mode.FANQIE && channel == "category" && filter["category"].isNullOrEmpty()) {
+        return filters.none { it.key == "category" && it.options.isNotEmpty() }
+    }
+    if (mode == Mode.FANQIE && channel == "charts" && filter["board"].isNullOrEmpty()) {
+        return filters.none { it.options.isNotEmpty() }
+    }
+    return true
 }

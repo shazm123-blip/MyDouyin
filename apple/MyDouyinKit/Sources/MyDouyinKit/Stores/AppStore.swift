@@ -47,6 +47,7 @@ public final class AppStore {
     public private(set) var recommendationRevision: [AppleMode: UUID] = [:]
     // Keep the controls available while a new filter has no results yet.
     public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
+    @ObservationIgnored var feedNow: () -> Date = { Date() }
     private var feedLoadedAt: [String: Date] = [:]
     private var feedRequests: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     public var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
@@ -149,8 +150,8 @@ public final class AppStore {
 
     private var allowsCatalogPrefetch: Bool {
         let path = browsingNetwork.currentPath
-        return path.status == .satisfied && !path.isExpensive && !path.isConstrained &&
-            (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)) &&
+        return path.status == .satisfied && !path.isConstrained &&
+            (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) || path.usesInterfaceType(.cellular)) &&
             !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
@@ -191,8 +192,10 @@ public final class AppStore {
     // category request only populates Go's cache, never the selected feed.
     @ObservationIgnored private var catalogSize = CGSize(width: 390, height: 800)
     @ObservationIgnored private var quietUntil = ContinuousClock.now
+    @ObservationIgnored private var lookahead = FeedLookahead()
+    @ObservationIgnored private var windowCovers = Set<String>()
     @ObservationIgnored private var windowTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var finishedCatalogBatch = false
+    public private(set) var finishedCatalogBatch = false
     @ObservationIgnored private(set) var warmBookCount = 0
     @ObservationIgnored private(set) var launchCategoryReady = false
 
@@ -204,24 +207,18 @@ public final class AppStore {
         quietUntil = .now.advanced(by: .milliseconds(800))
     }
 
-    private var lightNetwork: Bool {
-        let path = browsingNetwork.currentPath
-        return path.status == .satisfied && !path.isConstrained && !ProcessInfo.processInfo.isLowPowerModeEnabled &&
-            (path.isExpensive || path.usesInterfaceType(.cellular))
-    }
-
-    private func canPrepare(light: Bool) -> Bool {
+    private func canPrepare() -> Bool {
         !Task.isCancelled && !inBackground && preferences.warmCatalogsOnLaunch &&
-        (light ? lightNetwork : allowsCatalogPrefetch) && activeReaderCard == nil && activeVideoSession == nil &&
+        allowsCatalogPrefetch && activeReaderCard == nil && activeVideoSession == nil &&
         !audioEngine.isPlaying && !ttsEngine.isSpeaking && !downloads.contains { $0.phase == .active }
     }
 
-    private func waitForIdle(_ light: Bool) async -> Bool {
+    private func waitForIdle() async -> Bool {
         // A temporary foreground activity suspends the current slot. Returning
         // false would discard the rest of the queue until the next app launch.
         while !Task.isCancelled && !inBackground && preferences.warmCatalogsOnLaunch {
             if browsingNetwork.currentPath.status != .satisfied { return false }
-            if canPrepare(light: light), ContinuousClock.now >= quietUntil,
+            if canPrepare(), ContinuousClock.now >= quietUntil,
                !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) { return true }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return false }
         }
@@ -239,14 +236,13 @@ public final class AppStore {
             // once and let the path monitor reschedule if networking isn't ready.
             await Task.yield()
             guard let self, self.client === client, !Task.isCancelled else { return }
-            let light = self.lightNetwork
             let preferred = self.history.first(where: { $0.appleMode != nil })?.appleMode
-            guard await self.waitForIdle(light),
-                  let jobs = try? await client.warmPlan(preferred: preferred, light: light),
+            guard await self.waitForIdle(),
+                  let jobs = try? await client.warmPlan(preferred: preferred, light: false),
                   !Task.isCancelled, self.client === client else { return }
             let lanes = CatalogBatch.lanes(jobs)
-            await CatalogBatch.run(lanes, limit: light ? 1 : lanes.count) { lane in
-                await self.warmPlatform(client, lane, light: light)
+            await CatalogBatch.run(lanes, limit: lanes.count) { lane in
+                await self.warmPlatform(client, lane)
                 return !Task.isCancelled
             }
             if !Task.isCancelled, self.client === client { self.finishedCatalogBatch = true }
@@ -255,50 +251,76 @@ public final class AppStore {
 
     // One worker owns the whole platform, including dynamic tabs, covers and
     // nested menus. A slow provider never holds another platform's queue.
-    private func warmPlatform(_ client: CoreClient, _ jobs: [CatalogJob], light: Bool) async {
+    private func warmPlatform(_ client: CoreClient, _ jobs: [CatalogJob]) async {
         guard let mode = jobs.first?.mode else { return }
-        if mode == .fanqie {
-            await warmLaunchBooks(client, light: light)
-            await warmBatch(jobs.filter(\.secondary), light: light)
-            await fillBookCategories(client, enabled: !light)
-        } else {
-            await warmBatch(jobs, light: light)
+        if mode == .youtube, authStatus.modes[mode.rawValue]?.signedIn == true {
+            for channel in ["subs", "library"] {
+                guard await waitForIdle(), self.client === client else { return }
+                await restoreAccountSnapshot(client, channel: channel)
+            }
         }
-        guard !light, await waitForIdle(false), self.client === client else { return }
+        if mode == .fanqie {
+            await warmLaunchBooks(client)
+            await fillLaunchWindow(client, mode: mode, channel: "discover", screens: 3)
+            await warmBatch(jobs.filter(\.secondary))
+            await fillBookCategories(client, enabled: true)
+        } else {
+            await warmBatch(jobs)
+            if mode == .hongguo {
+                await fillLaunchWindow(client, mode: mode, channel: "recommend", screens: 3)
+            }
+        }
+        guard await waitForIdle(), self.client === client else { return }
         if mode == .ximalaya,
            let extra = try? await client.warmPlan(preferred: nil, light: false, stage: "channels", mode: mode) {
-            await warmBatch(extra.filter { $0.mode == mode }, light: false)
+            await warmBatch(extra.filter { $0.mode == mode })
         }
         guard mode != .youtube, mode != .fanqie || Self.mobileBookDirectory,
-              await waitForIdle(false), self.client === client,
+              await waitForIdle(), self.client === client,
               let sections = try? await client.warmPlan(preferred: nil, light: false, stage: "filters", mode: mode),
               await warmSectionGroup(client, sections.filter { $0.mode == mode }) else { return }
-        if mode == .hongguo, await waitForIdle(false), self.client === client,
+        if mode == .hongguo, await waitForIdle(), self.client === client,
            let boards = try? await client.warmPlan(preferred: nil, light: false, stage: "boards", mode: mode) {
             _ = await warmSectionGroup(client, boards.filter { $0.mode == mode })
         }
     }
 
+    func restoreAccountSnapshot(_ client: CoreClient, channel: String) async {
+        let key = feedKey(mode: .youtube, channel: channel)
+        let revision = recommendationRevision[.youtube]
+        func vacant() -> Bool {
+            self.client === client && !Task.isCancelled && revision == recommendationRevision[.youtube] &&
+                feedByModeChannel[key] == nil && feedPreviews[key] == nil && !hasFeedRequest(key) &&
+                feedLRUOrder.count + launchRequests.count < Self.maxCachedFeeds
+        }
+        guard AppleMode.youtube.usesAccountSnapshot(channel), vacant(),
+              let page = try? await client.recommendations(mode: .youtube, channel: channel, filter: [:],
+                                                         previewOnly: true, prefetch: true),
+              !page.items.isEmpty || !page.shelves.isEmpty, vacant() else { return }
+        feedPreviews[key] = page
+        touchFeedLRU(key)
+    }
+
     private func warmSectionGroup(_ client: CoreClient, _ jobs: [CatalogJob]) async -> Bool {
         for job in jobs {
             guard let filter = job.filter, !filter.isEmpty else { continue }
-            guard await waitForIdle(false), self.client === client else { return false }
+            guard await waitForIdle(), self.client === client else { return false }
             _ = await preparedPage(client, job.mode, job.channel, filter)
         }
         return true
     }
 
-    private func warmBatch(_ jobs: [CatalogJob], light: Bool) async {
+    private func warmBatch(_ jobs: [CatalogJob]) async {
         await CatalogBatch.run(jobs, limit: 1) { [self] job in
-            guard await waitForIdle(light), let client else { return false }
+            guard await waitForIdle(), let client else { return false }
             let mode = job.mode, channel = job.channel
             let key = feedKey(mode: mode, channel: channel)
             let page: CoreFeedPage?
             if job.secondary || feedLRUOrder.count + launchRequests.count >= Self.maxCachedFeeds {
-                let first = await preparedPage(client, mode, channel, [:], light: light)
-                if first == nil, !light, !Task.isCancelled {
+                let first = await preparedPage(client, mode, channel, [:])
+                if first == nil, !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return false }
-                    guard await waitForIdle(false), self.client === client else { return false }
+                    guard await waitForIdle(), self.client === client else { return false }
                     page = await preparedPage(client, mode, channel, [:])
                 } else {
                     page = first
@@ -308,45 +330,69 @@ public final class AppStore {
                 await owned?.value
                 // A transient cold failure should not leave a hole in the batch.
                 // Retry once only while the page is still unclaimed.
-                if !light, owned != nil, feedByModeChannel[key] == nil, feedPreviews[key] == nil,
+                if owned != nil, feedByModeChannel[key] == nil, feedPreviews[key] == nil,
                    browseErrors[key] == nil, !hasFeedRequest(key) {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return false }
-                    guard self.client === client, await waitForIdle(false) else { return false }
+                    guard self.client === client, await waitForIdle() else { return false }
                     await beginLaunchFeed(mode, channel: channel)?.value
                 }
                 page = feedByModeChannel[key] ?? feedPreviews[key]
             }
-            guard await waitForIdle(light), self.client === client else { return false }
-            if let page { await prepareWindow(page, mode: mode, light: light) }
+            guard await waitForIdle(), self.client === client else { return false }
+            if let page { await prepareWindow(page, mode: mode, home: mode == .hongguo && channel == "recommend") }
+            if mode == .hongguo, channel == "recommend" {
+                await fillLaunchWindow(client, mode: .hongguo, channel: channel, screens: 1)
+            }
             return true
         }
     }
 
+    // Fill by unique cards, not cursor count. Let the other root channels
+    // run between the first visible screen and the two screens ahead.
+    func fillLaunchWindow(_ client: CoreClient, mode: AppleMode, channel: String, screens: Int) async {
+        let key = feedKey(mode: mode, channel: channel)
+        let revision = recommendationRevision[mode]
+        func unclaimed() -> Bool {
+            activeChannelByMode[mode] == nil && self.client === client &&
+                recommendationRevision[mode] == revision && (activeFiltersByFeed[key] ?? [:]).isEmpty
+        }
+        while unclaimed(), canPrepare(), await waitForIdle(), unclaimed() {
+            let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens)
+            guard !hasFeedRequest(key), let page = feedByModeChannel[key],
+                  page.hasMore, !page.nextCursor.isEmpty, !page.items.isEmpty, page.items.count < target,
+                  let task = startFeedRequest(mode: mode, channel: channel, appendingTo: page, prefetch: true)
+            else { return }
+            launchRequests[key] = feedRequests[key]?.id
+            await task.value
+            guard !Task.isCancelled, unclaimed(), let updated = feedByModeChannel[key],
+                  updated.items.count > page.items.count, updated.nextCursor != page.nextCursor else { return }
+            let limit = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
+            let added = updated.items.prefix(limit).dropFirst(page.items.count)
+            await prepareImages(Array(added), mode: mode)
+        }
+    }
+
     private func preparedPage(_ client: CoreClient, _ mode: AppleMode, _ channel: String,
-                              _ filter: [String: String], light: Bool = false) async -> CoreFeedPage? {
+                              _ filter: [String: String]) async -> CoreFeedPage? {
         if let p = try? await client.recommendations(mode: mode, channel: channel, filter: filter, previewOnly: true, prefetch: true),
            p.warmFresh { return p }
         if !filter.isEmpty, mode == .bili {
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
         }
-        guard self.client === client, await waitForIdle(light) else { return nil }
+        guard self.client === client, await waitForIdle() else { return nil }
         return try? await client.recommendations(mode: mode, channel: channel, filter: filter, previewOnly: false, prefetch: true)
     }
 
-    private func warmLaunchBooks(_ client: CoreClient, light: Bool) async {
-        guard await waitForIdle(light) else { return }
-        if light {
-            _ = await preparedPage(client, .fanqie, "category", ["gender": "-1"], light: true)
-            return
-        }
+    private func warmLaunchBooks(_ client: CoreClient) async {
+        guard await waitForIdle() else { return }
         await beginLaunchFeed(.fanqie, channel: "discover")?.value
-        if await waitForIdle(false), !hasFeedRequest(feedKey(mode: .fanqie, channel: "category")),
+        if await waitForIdle(), !hasFeedRequest(feedKey(mode: .fanqie, channel: "category")),
            let result = try? await client.warmBookCategory(), result.warmed, !Task.isCancelled, self.client === client {
             launchCategoryReady = true
-            await prepareImages(result.items ?? [], mode: .fanqie, light: false, list: true)
+            await prepareImages(result.items ?? [], mode: .fanqie, list: true)
         }
         if let page = feedByModeChannel["fanqie::discover"] ?? feedPreviews["fanqie::discover"] {
-            await prepareWindow(page, mode: .fanqie, light: false)
+            await prepareWindow(page, mode: .fanqie, home: true)
         }
     }
 
@@ -368,7 +414,7 @@ public final class AppStore {
         let groups = mobile ? ["-1", "1", "0"] : ["-1"]
         var failures = 0
         for gender in groups {
-            guard await waitForIdle(false) else { return }
+            guard await waitForIdle() else { return }
             guard let directory = await preparedPage(client, .fanqie, "category", ["gender": gender]),
                   !directory.positionKey.isEmpty, let options = directory.filters.first(where: { $0.key == "category" })?.options else { continue }
             var missed = [String]()
@@ -381,7 +427,7 @@ public final class AppStore {
                 }
                 await CatalogBatch.run(values, limit: 1) { [self] value in
                     let filter = Self.bookFilter(value, gender: gender, mobile: mobile)
-                    while await waitForIdle(false) {
+                    while await waitForIdle() {
                         guard self.client === client, failures < 3 else { return false }
                         let result = try? await client.warmBookCategory(directory: directory.positionKey, filter: filter, covers: false)
                         if result?.paused == true {
@@ -404,58 +450,103 @@ public final class AppStore {
         }
     }
 
-    private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, light: Bool) async {
+    private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, home: Bool) async {
         let ids = page.items.map(\.stableKey)
         let anchor = FeedPositionStore(defaults: .standard).read(page.positionKey)?.target(in: ids, now: Date()) ?? 0
-        let count = CatalogWindow.count(mode: mode, size: catalogSize, light: light)
-        await prepareImages(CatalogWindow.cards(page, count: count, anchor: anchor), mode: mode, light: light)
+        let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
+            : CatalogWindow.count(mode: mode, size: catalogSize)
+        await prepareImages(CatalogWindow.cards(page, count: count, anchor: anchor), mode: mode)
     }
 
-    private func prepareImages(_ cards: [CoreMediaCard], mode: AppleMode, light: Bool,
-                               list: Bool = false, interactive: Bool = false) async {
-        let count = CatalogWindow.count(mode: mode, size: catalogSize, list: list, light: light)
-        await CatalogBatch.run(Array(cards.prefix(count)), limit: 1) { [self] card in
+    private func prepareImages(_ cards: [CoreMediaCard], mode: AppleMode,
+                               list: Bool = false, interactive: Bool = false, trackWindow: Bool = false) async {
+        let count = list && !interactive ? CatalogWindow.count(mode: mode, size: catalogSize, list: true) : Self.maxItemsPerFeed
+        for card in cards.prefix(count) {
             if interactive {
-                guard canPrepare(light: light) else { return false }
-            } else if !(await waitForIdle(light)) { return false }
-            guard !card.cover.isEmpty, !card.isLive, card.appleMode == mode else { return true }
-            if light && (mode == .bili || mode == .youtube) { return true }
+                guard canPrepare() else { return }
+            } else if !(await waitForIdle()) { return }
+            guard !card.cover.isEmpty, (!card.isLive || (interactive && mode == .youtube)), card.appleMode == mode else { continue }
+            if trackWindow && windowCovers.contains(card.cover) { continue }
             #if os(iOS)
             let pixels = mode == .fanqie ? 420 : (card.resolvedAspectRatio >= 1.3 ? 640 : 480)
             #else
             let pixels = card.resolvedAspectRatio >= 1.3 ? 640 : 480
             #endif
-            _ = await ImagePipeline.shared.loadImage(rawURL: card.cover, source: card.source, maxPixelDimension: pixels, prefetch: true)
-            return true
+            let decoded = await ImagePipeline.shared.loadImage(rawURL: card.cover, source: card.source, maxPixelDimension: pixels, prefetch: true)
+            if trackWindow, decoded != nil, !Task.isCancelled { windowCovers.insert(card.cover) }
         }
     }
 
-    public func prepareVisibleCards(_ items: [CoreMediaCard], visible: Set<String>, mode: AppleMode, list: Bool = false) {
-        guard !visible.isEmpty, let first = items.firstIndex(where: { visible.contains($0.stableKey) }) else { return }
+    var canPrepareYouTube: Bool { canPrepare() }
+
+    func prepareYouTubeImages(_ cards: [CoreMediaCard], authors: [CoreMediaCard], localOnly: Bool) async {
+        guard canPrepareYouTube, let client else { return }
+        // Only the active account's saved authors. No speculative channel requests.
+        for author in authors where !author.authorId.isEmpty {
+            guard canPrepareYouTube, self.client === client else { return }
+            await restoreAccountSnapshot(client, channel: "author:" + author.authorId)
+        }
+        let candidates = localOnly ? cards.compactMap { card -> CoreMediaCard? in
+            if card.cover.hasPrefix("cached-cover:") { return card }
+            guard let url = URL(string: card.cover), ImagePipeline.thumbnailMode(url) != nil,
+                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            // Only address the core's read-only thumbnail endpoint. No CDN URL.
+            parts.queryItems = (parts.queryItems ?? []).filter { ["ck", "cache", "token"].contains($0.name) }
+                + [URLQueryItem(name: "preview", value: "1")]
+            guard let preview = parts.url else { return nil }
+            var copy = card
+            copy.cover = preview.absoluteString
+            return copy
+        } : cards
+        await prepareImages(candidates, mode: .youtube, interactive: true)
+    }
+
+    public func leaveCatalogWindow() {
+        windowTask?.cancel()
+        windowCovers.removeAll()
+        lookahead = FeedLookahead()
+    }
+
+    @discardableResult
+    public func prepareVisibleCards(_ items: [CoreMediaCard], visible: Set<String>, mode: AppleMode,
+                                    list: Bool = false, pageKey: String = "") -> Bool {
+        if mode.usesScreenWindow && visible.isEmpty { windowTask?.cancel() }
+        guard !visible.isEmpty, let first = items.firstIndex(where: { visible.contains($0.stableKey) }) else { return false }
         catalogInteraction()
         windowTask?.cancel()
-        let light = lightNetwork
-        let count = min(60, visible.count * (light ? 1 : 2))
-        let cards = Array(items.dropFirst(first).prefix(count))
-        windowTask = Task(priority: .utility) { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            await self?.prepareImages(cards, mode: mode, light: light, list: list, interactive: true)
+        guard canPrepare() else { return false }
+        let end = (items.lastIndex(where: { visible.contains($0.stableKey) }) ?? first) + 1
+        let screen = min(visible.count, end - first)
+        let key = mode.rawValue + "|" + pageKey + "|" + (mode.usesScreenWindow && !pageKey.isEmpty ? "" : items.first?.stableKey ?? "")
+        let plan = lookahead.update(key: key, end: end, total: items.count, screen: screen)
+        // Visible images are requested by their views. Only prepare the missing tail.
+        let cards = Array(items.dropFirst(end).prefix(plan.count))
+        // Successful covers in overlapping short responses need no new
+        // decode or request. Drop the marker when a cover leaves the tail.
+        let track = mode == .hongguo || mode == .fanqie
+        if track { windowCovers.formIntersection(cards.map(\.cover)) }
+        else { windowCovers.removeAll() }
+        if !cards.isEmpty {
+            windowTask = Task(priority: .utility) { [weak self] in
+                await self?.prepareImages(cards, mode: mode, list: list, interactive: true, trackWindow: track)
+            }
         }
+        return plan.needsPage
     }
 
     public func prepareBookDirectory(_ directory: CoreFeedPage, gender: String, visible: Set<String>) {
-        guard !directory.positionKey.isEmpty, canPrepare(light: false),
+        guard !directory.positionKey.isEmpty, canPrepare(),
               let options = directory.filters.first?.options, !visible.isEmpty else { return }
         catalogInteraction()
         windowTask?.cancel()
-        let selected = options.filter { visible.contains($0.id) }.prefix(2)
+        let selected = options.filter { visible.contains($0.id) }
         windowTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             for option in selected {
-                guard let self, let client = self.client, self.canPrepare(light: false) else { return }
+                guard let self, let client = self.client, self.canPrepare() else { return }
                 let filter = Self.bookFilter(option.value, gender: gender)
                 if let result = try? await client.warmBookCategory(directory: directory.positionKey, filter: filter) {
-                    await self.prepareImages(result.items ?? [], mode: .fanqie, light: false, list: true, interactive: true)
+                    await self.prepareImages(result.items ?? [], mode: .fanqie, list: true, interactive: true)
                 }
             }
         }
@@ -473,6 +564,8 @@ public final class AppStore {
 
     func stopLaunchWarmup() {
         windowTask?.cancel()
+        windowCovers.removeAll()
+        lookahead = FeedLookahead()
         launchWarmup?.cancel()
         launchWarmup = nil
         launchCategoryReady = false
@@ -785,8 +878,8 @@ public final class AppStore {
         if !forceRefresh {
             if hasFeedRequest(key) { return }
             if feedByModeChannel[key] != nil {
-                guard mode.supportsPreview(channel), let loaded = feedLoadedAt[key],
-                      Date().timeIntervalSince(loaded) >= 86_400 else { return }
+                guard mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel), let loaded = feedLoadedAt[key],
+                      feedNow().timeIntervalSince(loaded) >= mode.catalogLifetime(channel, filter: activeFiltersByFeed[key] ?? [:]) else { return }
             }
         }
         await waitForFeed(startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh))
@@ -809,19 +902,28 @@ public final class AppStore {
         return startFeedRequest(mode: .hongguo, channel: channel, appendingTo: page, prefetch: true)
     }
 
-    public func prepareContinuation(mode: AppleMode, channel: String, cursor: String, visible: Set<String>) {
+    public func prepareContinuation(mode: AppleMode, channel: String, cursor: String, visible: Set<String>, fillingWindow: Bool = false) {
         let key = feedKey(mode: mode, channel: channel)
+        // A scroll-end signal must not override the measured window.
+        guard !mode.usesScreenWindow || fillingWindow else { return }
+        let eligible = mode == .youtube ? (mode.supportsPreview(channel) || channel.hasPrefix("author:") || channel == "subs")
+            : (mode.supportsPreview(channel) && channel != "live")
         guard !cursor.isEmpty, allowsDramaPrefetch, !hasFeedRequest(key), loadMoreErrors[key] == nil,
               let page = feedByModeChannel[key], page.hasMore, page.nextCursor == cursor,
+              fillingWindow ? (eligible && canPrepare()) :
               page.items.suffix(((lastPageSizes[key] ?? page.items.count) + 1) / 2).contains(where: { visible.contains($0.stableKey) }) else { return }
         _ = startFeedRequest(mode: mode, channel: channel, appendingTo: page, prefetch: true)
     }
 
-    public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false) async {
+    public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false, automatic: Bool = false) async {
         let key = feedKey(mode: mode, channel: channel)
         guard !Task.isCancelled, !hasFeedRequest(key),
               let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty,
               retry || loadMoreErrors[key] == nil else { return }
+        if automatic, mode == .hongguo, mode.supportsPreview(channel), canPrepare() {
+            _ = startFeedRequest(mode: mode, channel: channel, appendingTo: current, prefetch: true)
+            return
+        }
         await waitForFeed(startFeedRequest(mode: mode, channel: channel, appendingTo: current))
     }
 
@@ -840,7 +942,7 @@ public final class AppStore {
         guard let client else { return nil }
         let key = feedKey(mode: mode, channel: channel)
         let filters = activeFiltersByFeed[key] ?? [:]
-        let recommendations = current == nil && mode.supportsPreview(channel)
+        let recommendations = current == nil && (mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel))
         let needsPreview = recommendations && feedByModeChannel[key] == nil && feedPreviews[key] == nil
         let id = UUID()
         if feedLRUOrder.contains(key) { touchFeedLRU(key) }
@@ -860,8 +962,12 @@ public final class AppStore {
                 self?.feedPreviews[key] = preview
                 if !preview.filters.isEmpty { self?.filterGroupsByFeed[key] = preview.filters }
                 self?.touchFeedLRU(key)
-                // A fresh snapshot is sufficient until a foreground tap needs a live cursor.
-                if preview.warmFresh, self?.launchRequests[key] == id { return }
+                // A short disk snapshot has no continuation. Keep it visible
+                // while acquiring a live cursor for the missing screens.
+                if preview.warmFresh, let self, self.launchRequests[key] == id {
+                    let home = (mode == .hongguo && channel == "recommend") || (mode == .fanqie && channel == "discover")
+                    if !home || preview.items.count >= CatalogWindow.launchTarget(mode: mode, size: self.catalogSize, screens: 3) { return }
+                }
             }
             guard !Task.isCancelled else { return }
             let cold = needsPreview && self?.feedPreviews[key] == nil && filters.isEmpty
@@ -878,7 +984,9 @@ public final class AppStore {
             if prefetch { await bookPreview?.value }
             guard !Task.isCancelled else { bookPreview?.cancel(); return }
             defer { bookPreview?.cancel() }
-            let result: Result<CoreFeedPage, Error>
+            let protectFirstPage = recommendations && mode.usesScreenWindow && mode.supportsPreview(channel)
+                && (mode != .youtube || channel == "home")
+            var result: Result<CoreFeedPage, Error>
             do {
                 if recommendations {
                     let scope = self?.feedPreviews[key]?.positionKey ?? ""
@@ -889,11 +997,32 @@ public final class AppStore {
                 } else {
                     result = .success(try await Self.fetchFeed(
                         client: client, mode: mode, channel: channel, filters: filters, appendingTo: current,
-                        prefetch: prefetch && mode.supportsPreview(channel) && channel != "live"
+                        prefetch: prefetch && (mode == .youtube || (mode.supportsPreview(channel) && channel != "live"))
                     ))
                 }
             } catch {
                 result = .failure(error)
+            }
+
+            if protectFirstPage, !Task.isCancelled, self?.feedRequests[key]?.id == id,
+               self?.launchRequests[key] != id {
+                // A foreground tap can adopt an in-flight warmup. The core may
+                // skip speculative reads when the login has no stable identity.
+                let retry: Bool
+                switch result {
+                case .success(let page):
+                    retry = page.isEmptyCatalog(mode: mode, channel: channel, filter: filters) && (prefetch || (cold && !refresh))
+                case .failure:
+                    retry = prefetch
+                }
+                if retry {
+                    do {
+                        result = .success(try await client.recommendations(mode: mode, channel: channel,
+                            filter: filters, previewOnly: false))
+                    } catch {
+                        result = .failure(error)
+                    }
+                }
             }
 
             // Use the same commit check for data, errors and notices, even after A → B → A.
@@ -901,14 +1030,22 @@ public final class AppStore {
                   (self.activeFiltersByFeed[key] ?? [:]) == filters,
                   current == nil || self.feedByModeChannel[key]?.nextCursor == current?.nextCursor else { return }
             switch result {
+            case .success(let page) where protectFirstPage && page.isEmptyCatalog(mode: mode, channel: channel, filter: filters):
+                // Do not replace a usable snapshot or start the 24-hour reuse
+                // period for a skipped warmup or an empty upstream response.
+                if self.launchRequests[key] != id {
+                    self.browseErrors[key] = mode == .youtube ? "YouTube 首页暂时没有返回视频，请稍后重试。" : "\(mode.displayName) 暂时没有返回内容，请稍后重试。"
+                }
             case .success(let result):
-                let preview = self.feedPreviews[key]
+                let previous = !refresh && protectFirstPage && (mode == .hongguo || mode == .fanqie)
+                    ? self.feedByModeChannel[key] : nil
+                let preview = self.feedPreviews[key] ?? previous
                 let recommendation = (mode == .fanqie && channel == "discover") ||
                     (mode == .hongguo && ["discover", "recommend"].contains(channel))
                 let keepRows = recommendation && preview != nil &&
                     FeedPositionStore(defaults: .standard).hasScrolled(result.positionKey)
                 let page = refresh ? result : result.preservingOrder(of: preview, keepRows: keepRows)
-                if current == nil { self.feedLoadedAt[key] = Date() }
+                if current == nil { self.feedLoadedAt[key] = self.feedNow() }
                 self.feedPreviews[key] = nil
                 if let current {
                     let previous = Set(current.items.map(\.stableKey))
@@ -922,11 +1059,14 @@ public final class AppStore {
                     self.filterGroupsByFeed[key] = page.filters
                 }
                 self.touchFeedLRU(key)
+            case .failure where current != nil && self.launchRequests[key] == id:
+                // A failed idle top-up must not block a later visible refill.
+                break
             case .failure(let error) where current != nil:
                 self.loadMoreErrors[key] = error.localizedDescription
                 if !prefetch { self.showToast(error.localizedDescription) }
             case .failure where self.launchRequests[key] == id:
-                self.feedPreviews[key] = nil
+                if !protectFirstPage { self.feedPreviews[key] = nil }
             case .failure(let error):
                 self.browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
                     ? "无法连接本机服务，请重新连接。" : error.localizedDescription

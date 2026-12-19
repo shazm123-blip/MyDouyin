@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
@@ -276,11 +277,20 @@ func (c *Client) topicWall(ctx context.Context) (FeedPage, error) {
 	errs := make([]error, len(homeTopics))
 	var wg sync.WaitGroup
 	for i, t := range homeTopics {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		if err := ctx.Err(); err != nil {
+			wg.Wait()
+			return FeedPage{}, err
+		}
+		load := func() {
 			lists[i], _, errs[i] = c.browseTopic(ctx, t.ID, "")
-		}()
+		}
+		// The core grants one background slot for the entire home request.
+		// Its component topics must also use that slot sequentially.
+		if assetcache.IsSpeculative(ctx) {
+			load()
+		} else {
+			wg.Go(load)
+		}
 	}
 	wg.Wait()
 	var items []Video

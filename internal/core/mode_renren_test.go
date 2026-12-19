@@ -132,3 +132,42 @@ func TestYouTubeDetailMetaAndCommentReplies(t *testing.T) {
 		t.Fatalf("youtube replies = %+v", rp)
 	}
 }
+
+type rrFlowFixture struct {
+	fakeRRService
+	positions []int
+}
+
+func (f *rrFlowFixture) HomePage(_ context.Context, channel string, _ int) (rr.HomePage, error) {
+	p := rr.HomePage{Flow: &rr.InfoFlow{ComponentID: "6972", Playlet: true}}
+	if channel == "CHANNEL_MOVIE" {
+		p.Sections = []rr.Section{{ID: "1", Items: []rr.Drama{{ID: "42", Title: "电影"}}}}
+	}
+	return p, nil
+}
+
+func (f *rrFlowFixture) RecommendFlow(_ context.Context, flow rr.InfoFlow, pos int) (rr.FlowPage, error) {
+	f.positions = append(f.positions, pos)
+	if flow.ComponentID != "6972" || !flow.Playlet {
+		return rr.FlowPage{}, context.Canceled
+	}
+	return rr.FlowPage{Items: []rr.Drama{{ID: "61481", Title: "短剧"}}, Next: pos + 20, HasMore: pos == 0}, nil
+}
+
+func TestRenrenFlowOnlyChannel(t *testing.T) {
+	svc := &rrFlowFixture{}
+	r := &renrenMode{e: &env{}, svc: svc}
+	ctx := t.Context()
+	p, err := r.home(ctx, "CHANNEL_MOVIE", "")
+	if err != nil || len(p.Shelves) != 1 || len(svc.positions) != 0 || p.NextCursor != "f:0:6972:1" {
+		t.Fatalf("shelves: %+v %v", p, err)
+	}
+	p, err = r.home(ctx, "CHANNEL_PLAYLET", "")
+	if err != nil || len(p.Items) != 1 || p.NextCursor != "f:20:6972:1" || !p.HasMore {
+		t.Fatalf("first page: %+v %v", p, err)
+	}
+	next, err := r.home(ctx, "CHANNEL_PLAYLET", p.NextCursor)
+	if err != nil || next.HasMore || len(next.Items) != 1 || len(svc.positions) != 2 || svc.positions[0] != 0 || svc.positions[1] != 20 {
+		t.Fatalf("continuation: %+v %v %v", next, err, svc.positions)
+	}
+}

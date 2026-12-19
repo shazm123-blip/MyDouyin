@@ -37,6 +37,9 @@ func TestCatalogEntityVersionsAndRestart(t *testing.T) {
 	if pack != write("hot", "A", "title", "2") {
 		t.Fatal("duplicate after restart")
 	}
+	if e.catalog.disk.Stats().Writes != 1 {
+		t.Fatal("identical card pack rewritten after restart")
+	}
 	if pack == write("home", "B", "title", "1") || pack == write("rank", "A", "changed", "1") {
 		t.Fatal("account or version collision")
 	}
@@ -176,4 +179,38 @@ func TestCatalogDiskEntityCharge(t *testing.T) {
 		}
 	}
 	t.Logf("10x200 overlapping cards: previous=%d charged=%d saved=%.1f%%", previous, stats.Used, 100*(1-float64(stats.Used)/float64(previous)))
+}
+
+func TestCatalogRepeatWriteBudget(t *testing.T) {
+	dir := t.TempDir()
+	s := catalogEnv(t, dir).catalog
+	key := catalogKey("repeat")
+	h := feedPreview{Scope: "A", Saved: time.Now()}
+	for i := range 100 {
+		h.Items = append(h.Items, MediaCard{ID: strconv.Itoa(i), Title: "Video " + strconv.Itoa(i), Source: ModeYouTube})
+	}
+	if !s.writeSnapshot(ModeYouTube, key, h) {
+		t.Fatal("initial publication")
+	}
+	initial := s.disk.Stats()
+	if initial.Writes != 2 {
+		t.Fatal("expected one pack and one manifest", initial)
+	}
+	s.disk.Close()
+	s = catalogEnv(t, dir).catalog
+	for range 10 {
+		h.Saved = h.Saved.Add(time.Second)
+		if !s.writeSnapshot(ModeYouTube, key, h) {
+			t.Fatal("repeat")
+		}
+	}
+	if stats := s.disk.Stats(); stats.Writes != 0 || stats.WrittenBytes != 0 {
+		t.Fatal("unchanged snapshot rewritten", stats)
+	}
+	h.Items[0].Badge = "changed"
+	if !s.writeSnapshot(ModeYouTube, key, h) || s.disk.Stats().Writes != 1 {
+		t.Fatal("local field rewrote card pack")
+	}
+	changed := s.disk.Stats()
+	t.Logf("100 cards: first %d bytes, 10 identical publications after restart 0, badge update %d", initial.WrittenBytes, changed.WrittenBytes)
 }

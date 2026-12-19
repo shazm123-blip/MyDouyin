@@ -179,11 +179,12 @@ class CoreClient(
 
     // --- search ---
 
-    suspend fun search(query: String, mode: Mode?, cursor: String = ""): SearchResponse =
+    suspend fun search(query: String, mode: Mode?, cursor: String = "", prefetch: Boolean = false): SearchResponse =
         get(
             v1("search").addQueryParameter("q", query)
                 .addQueryParameter("mode", mode?.id ?: "all")
-                .addQueryParameter("cursor", cursor),
+                .addQueryParameter("cursor", cursor)
+                .apply { if (prefetch) addQueryParameter("prefetch", "1") },
         )
 
     suspend fun globalSearchPart(query: String, mode: Mode, first: Boolean): SearchResponse =

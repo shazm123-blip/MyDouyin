@@ -159,8 +159,9 @@ public final class CoreClient: Sendable {
         try await send("DELETE", ["fanqie", "bookmarks"], query: ["book": book, "id": id])
     }
 
-    public func comments(mode: AppleMode, id: String, cursor: String = "", replyId: String = "", item: String = "", paragraph: Int? = nil, sort: Int = 1) async throws -> CoreCommentPage {
+    public func comments(mode: AppleMode, id: String, cursor: String = "", replyId: String = "", item: String = "", paragraph: Int? = nil, sort: Int = 1, prefetch: Bool = false) async throws -> CoreCommentPage {
         var query = ["id": id, "cursor": cursor]
+        if prefetch { query["prefetch"] = "1" }
         if !replyId.isEmpty {
             query["replyId"] = replyId
         }
@@ -191,8 +192,10 @@ public final class CoreClient: Sendable {
 
     // MARK: - Search
 
-    public func search(query: String, mode: AppleMode?, cursor: String = "") async throws -> CoreSearchResponse {
-        try await get(["search"], query: ["q": query, "mode": mode?.rawValue ?? "all", "cursor": cursor])
+    public func search(query: String, mode: AppleMode?, cursor: String = "", prefetch: Bool = false) async throws -> CoreSearchResponse {
+        var params = ["q": query, "mode": mode?.rawValue ?? "all", "cursor": cursor]
+        if prefetch { params["prefetch"] = "1" }
+        return try await get(["search"], query: params)
     }
 
     public func globalSearchPart(query: String, mode: AppleMode) async throws -> CoreSearchResponse {
@@ -356,10 +359,19 @@ public final class CoreClient: Sendable {
 
     // MARK: - Settings, Proxy & WebDAV
 
+    public struct CacheUsage: Decodable, Sendable {
+        public let usedBytes: Int64
+        public let pageBytes: Int64
+        public let thumbnailBytes: Int64
+        public let unusedPrefetchBytes: Int64
+    }
+
+    public func cacheUsage() async throws -> CacheUsage {
+        try await get(["cache", "usage"])
+    }
+
     public func cacheUsageBytes() async throws -> Int64 {
-        struct Usage: Decodable { let usedBytes: Int64 }
-        let usage: Usage = try await get(["cache", "usage"])
-        return usage.usedBytes
+        try await cacheUsage().usedBytes
     }
 
     public func settings() async throws -> CoreSettings {

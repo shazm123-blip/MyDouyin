@@ -17,9 +17,12 @@ public struct NativeSettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     #if os(macOS)
+    @Environment(\.appearsActive) private var windowActive
     @AppStorage(VideoPlaybackEngine.spatializeStereoKey) private var spatializeStereo = false
     #endif
     @State private var cacheUsageText = "计算中…"
+    @State private var cacheDetails: CoreClient.CacheUsage?
+    @State private var nativeImageBytes: Int64 = 0
     @State private var editingCache = false
     @State private var cacheSizeText = ""
     @State private var qrLoginMode: AppleMode?
@@ -30,6 +33,18 @@ public struct NativeSettingsView: View {
     public init() {}
 
     public var body: some View {
+        settingsContent
+            .task(id: store.client.map(ObjectIdentifier.init)) { await refreshCacheUsage() }
+            .onChange(of: store.coreSettings.cacheMiB) { _, _ in
+                Task { await refreshCacheUsage() }
+            }
+            .onChange(of: store.finishedCatalogBatch) { _, done in
+                if done { Task { await refreshCacheUsage() } }
+            }
+    }
+
+    @ViewBuilder
+    private var settingsContent: some View {
         #if os(macOS)
         TabView {
             generalAndSyncForm
@@ -41,7 +56,11 @@ public struct NativeSettingsView: View {
             accountsAndNetworkForm
                 .tabItem { Label("账号与网络", systemImage: "person.crop.circle") }
             storageAndAboutForm
+                .task { await refreshCacheUsage() }
                 .tabItem { Label("存储与关于", systemImage: "internaldrive") }
+        }
+        .onChange(of: windowActive) { _, active in
+            if active { Task { await refreshCacheUsage() } }
         }
         .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 500)
         .sheet(item: $qrLoginMode) { mode in
@@ -320,18 +339,24 @@ public struct NativeSettingsView: View {
 
     private func refreshCacheUsage() async {
         guard let client = store.client else {
+            cacheDetails = nil
             cacheUsageText = "暂不可用"
             return
         }
-        let coreBytes = try? await client.cacheUsageBytes()
+        let usage = try? await client.cacheUsage()
         let imageBytes = await ImagePipeline.shared.diskUsageBytes
         guard !Task.isCancelled, store.client === client else { return }
-        guard let coreBytes else {
+        cacheDetails = usage
+        guard let usage else {
             cacheUsageText = "暂不可用"
             return
         }
-        let bytes = coreBytes + imageBytes
-        cacheUsageText = bytes < 1_048_576
+        nativeImageBytes = imageBytes
+        cacheUsageText = cacheSize(usage.usedBytes + imageBytes)
+    }
+
+    private func cacheSize(_ bytes: Int64) -> String {
+        bytes < 1_048_576
             ? MediaFormatting.byteCount(bytes)
             : String(format: "%.1f MiB", Double(bytes) / 1_048_576)
     }
@@ -343,7 +368,7 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.warmCatalogsOnLaunch },
                 set: { store.preferences.warmCatalogsOnLaunch = $0 }
             ))
-            Text("优先准备常用页面，再加载各平台首页、两屏封面和番茄分类书目。计费网络仅准备轻量内容，低电量或低数据模式下暂停。")
+            Text("优先准备常用页面，再加载各平台首页、两屏封面和番茄分类书目。蜂窝网络也会预加载，低电量或低数据模式下暂停。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("自动分配封面与页面缓存", isOn: Binding(
                 get: { store.coreSettings.adaptiveCache },
@@ -375,11 +400,18 @@ public struct NativeSettingsView: View {
             } message: {
                 Text("请输入 256 至 8192 之间的整数，单位为 MiB。")
             }
-            LabeledContent("通用缓存占用", value: cacheUsageText)
-                .monospacedDigit()
-                .id(store.client?.endpoint)
-                .task(id: store.coreSettings) { await refreshCacheUsage() }
-            Text("包含图片、页面与目录。调低上限会回收旧缓存，保留视频缓存和主动下载。")
+            DisclosureGroup {
+                if let usage = cacheDetails {
+                    LabeledContent("页面与目录", value: cacheSize(usage.pageBytes))
+                    LabeledContent("图片", value: cacheSize(usage.thumbnailBytes + nativeImageBytes))
+                    LabeledContent("其中未使用的预热缓存", value: cacheSize(usage.unusedPrefetchBytes))
+                }
+                Button("刷新占用") { Task { await refreshCacheUsage() } }
+            } label: {
+                LabeledContent("通用缓存占用", value: cacheUsageText)
+            }
+            .monospacedDigit()
+            Text("包含已写入磁盘的预热数据。仅在内存中的内容、播放缓存和主动下载另计。")
                 .font(.footnote).foregroundStyle(.secondary)
             Button("释放图片与内存缓存") {
                 Task {

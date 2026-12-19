@@ -21,7 +21,7 @@ func publicHTML(rows ...string) string {
 func TestHomePreviewParser(t *testing.T) {
 	row := func(id string) string { return strings.Replace(publicRow, "7717982127119141950", id, 1) }
 	items, err := parseHomePreview([]byte(publicHTML(publicRow, publicRow, row("1002"), row("1003"), row("1004"))))
-	if err != nil || len(items) != 3 || items[0].ID != "7717982127119141950" || items[0].EpisodeCount != 12 || items[0].CoverURL != "https://p6-novel.byteimg.com/cover" || items[1].ID != "1002" || items[2].ID != "1003" {
+	if err != nil || len(items) != 4 || items[3].ID != "1004" || items[0].ID != "7717982127119141950" || items[0].EpisodeCount != 12 || items[0].CoverURL != "https://p6-novel.byteimg.com/cover" || items[1].ID != "1002" || items[2].ID != "1003" {
 		t.Fatal(items, err)
 	}
 	for _, bad := range []string{

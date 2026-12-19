@@ -886,11 +886,16 @@ func (c *Client) RankAlbums(ctx context.Context, typeID, clusterID int) ([]Album
 		rawAlbum
 	}
 	var payload struct {
-		RankList []rawRankEntry `json:"rankList"`
-		Albums   []rawAlbum     `json:"albums"`
+		TypeID    *flexInt64     `json:"typeId"`
+		ClusterID *flexInt64     `json:"clusterId"`
+		RankList  []rawRankEntry `json:"rankList"`
+		Albums    []rawAlbum     `json:"albums"`
 	}
 	if err := unmarshalDataOrRoot(env, &payload); err != nil {
 		return nil, err
+	}
+	if (payload.TypeID != nil && int(*payload.TypeID) != typeID) || (payload.ClusterID != nil && int(*payload.ClusterID) != clusterID) {
+		return nil, errors.New("喜马拉雅返回的榜单与请求不符")
 	}
 	var items []Album
 	for _, e := range payload.RankList {

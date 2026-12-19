@@ -42,13 +42,17 @@ public struct ModeBrowseView: View {
         #endif
     }
 
+    @State private var authorWindow = YouTubeWindow()
+    @State private var visibleAuthors: Set<String> = []
+    @State private var visibleSheetAuthors: Set<String> = []
+
     private var isYouTubeSubscriptions: Bool {
         mode == .youtube && activeChannelID == "subs"
     }
 
     private var subscribedYouTubeChannels: [CoreMediaCard] {
         guard isYouTubeSubscriptions else { return [] }
-        return store.feedByModeChannel[store.feedKey(mode: .youtube, channel: "subs")]?
+        return currentFeed?
             .shelves.first(where: { $0.id == "yt_channels" })?.items ?? []
     }
 
@@ -64,7 +68,7 @@ public struct ModeBrowseView: View {
     }
 
     private var effectiveFeed: CoreFeedPage? {
-        store.feedByModeChannel[effectiveFeedKey]
+        store.feedByModeChannel[effectiveFeedKey] ?? store.feedPreviews[effectiveFeedKey]
     }
 
     private var effectiveIsLoading: Bool {
@@ -183,6 +187,15 @@ public struct ModeBrowseView: View {
                 selectedYouTubeChannelID = ""
             }
         }
+        .onChange(of: visibleAuthors) { _, ids in
+            guard isYouTubeSubscriptions, !showAllYouTubeChannelsSheet else { return }
+            let authors = isCompactLayout ? Array(subscribedYouTubeChannels.prefix(24)) : filteredYouTubeChannels
+            authorWindow.update(store, key: "rail", items: authors, visible: ids, authors: true)
+        }
+        .onDisappear {
+            authorWindow.reset()
+            if mode.usesScreenWindow { store.leaveCatalogWindow() }
+        }
         .sheet(isPresented: $showAllYouTubeChannelsSheet) {
             youtubeChannelsSheet
         }
@@ -215,7 +228,10 @@ public struct ModeBrowseView: View {
 
                     if !visibleShelves.isEmpty {
                         ForEach(visibleShelves) { shelf in
-                            if visibleShelves.count == 1 && page.items.isEmpty {
+                            if mode == .youtube && channelID == "library" {
+                                YouTubeLibraryGrid(shelf: shelf, onOpen: onOpenDetail, onWindow: onOpenNewWindow)
+                                    .id(shelf).id(shelf.id)
+                            } else if visibleShelves.count == 1 && page.items.isEmpty {
                                 Text(shelf.title).font(.title3.weight(.semibold))
                                 cardGrid(shelf.items).scrollTargetLayout()
                             } else {
@@ -236,7 +252,7 @@ public struct ModeBrowseView: View {
                                 if page.hasMore, !page.nextCursor.isEmpty, store.loadMoreErrors[fKey] == nil {
                                     PageBoundary {
                                         guard store.feedByModeChannel[fKey]?.nextCursor == page.nextCursor else { return }
-                                        await store.loadMoreFeed(mode: mode, channel: channelID)
+                                        await store.loadMoreFeed(mode: mode, channel: channelID, automatic: true)
                                     }
                                     .frame(height: 160)
                                     // Keep the same marker once the sliding feed reaches its item cap.
@@ -320,18 +336,23 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 20)
         }
-        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page), onWindow: { visible in
-            guard let page else { return }
+        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page), cursor: page?.nextCursor ?? "", onWindow: { visible in
+            guard let page, !(mode == .youtube && channelID == "library") else { return }
             if mode == .fanqie, channelID == "category", page.items.isEmpty {
                 store.prepareBookDirectory(page, gender: "-1", visible: visible)
             } else if page.shelves.count > 1 {
                 let rows = page.shelves.filter { visible.contains($0.id) }.flatMap { $0.items.prefix(6) }
                 store.prepareVisibleCards(rows, visible: Set(rows.map(\.stableKey)), mode: mode)
             } else {
-                store.prepareVisibleCards(page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items, visible: visible, mode: mode)
+                let fill = store.prepareVisibleCards(page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items,
+                                                     visible: visible, mode: mode, pageKey: fKey)
+                if fill && page.hasMore {
+                    store.prepareContinuation(mode: mode, channel: channelID, cursor: page.nextCursor,
+                                              visible: visible, fillingWindow: true)
+                }
             }
         }) { visible in
-            guard let page, page.hasMore else { return }
+            guard !mode.usesScreenWindow, let page, page.hasMore else { return }
             store.prepareContinuation(mode: mode, channel: channelID, cursor: page.nextCursor, visible: visible)
         }
         .safeAreaInset(edge: .top) {
@@ -483,6 +504,7 @@ public struct ModeBrowseView: View {
                         ) {
                             selectedYouTubeChannelID = ch.authorId
                         }
+                        .trackYouTube(ch.stableKey, in: $visibleAuthors)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -575,6 +597,7 @@ public struct ModeBrowseView: View {
                         ) {
                             selectedYouTubeChannelID = ch.authorId
                         }
+                        .trackYouTube(ch.stableKey, in: $visibleAuthors)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -702,7 +725,11 @@ public struct ModeBrowseView: View {
                             }
                         }
                     }
+                    .trackYouTube(ch.stableKey, in: $visibleSheetAuthors)
                 }
+            }
+            .onChange(of: visibleSheetAuthors) { _, ids in
+                authorWindow.update(store, key: "allAuthors", items: filteredYouTubeChannels, visible: ids, authors: true)
             }
             .searchable(text: $youtubeChannelFilterText, prompt: "搜索订阅频道")
             .navigationTitle("订阅频道")

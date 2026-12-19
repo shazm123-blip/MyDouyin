@@ -1,10 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -16,6 +18,49 @@ type entityBatch struct {
 	Key string
 	IDs []string
 }
+
+// Rebuild from packs already read for display. A growing reverse index
+// must not be serialized and synced on every catalog update.
+type batchIndex struct {
+	mu      sync.Mutex
+	scope   string
+	batches []entityBatch
+}
+
+func (s *catalogCache) batchesFor(m Mode, scope string) *batchIndex {
+	v, _ := s.cardIndex.LoadOrStore(m, &batchIndex{scope: scope})
+	b := v.(*batchIndex)
+	if b.scope != scope {
+		b = &batchIndex{scope: scope}
+		s.cardIndex.Store(m, b)
+	}
+	return b
+}
+
+func (b *batchIndex) remember(key string, cards []MediaCard, ids []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, pack := range b.batches {
+		if pack.Key == key {
+			return
+		}
+	}
+	if ids == nil {
+		for _, c := range cards {
+			raw, _ := json.Marshal(c)
+			ids = append(ids, catalogKey(string(raw)))
+		}
+	}
+	b.batches = append(b.batches, entityBatch{key, ids})
+	for total, i := 0, len(b.batches)-1; i >= 0; i-- {
+		total += len(b.batches[i].IDs)
+		if total > 4096 || len(b.batches)-i > 24 {
+			b.batches = slices.Delete(b.batches, 0, i+1)
+			break
+		}
+	}
+}
+
 type diskCard struct {
 	Batch    int
 	Slot     int
@@ -73,6 +118,7 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 		if err != nil || catalogKey("cards-v1", string(m), scope, string(b)) != id || json.Unmarshal(b, &batches[i]) != nil {
 			return feedPreview{}, errIncompleteSnapshot
 		}
+		s.batchesFor(m, scope).remember(id, batches[i], nil)
 	}
 	restore := func(refs []diskCard) ([]MediaCard, error) {
 		if len(refs) == 0 {
@@ -116,24 +162,27 @@ func (s *catalogCache) writeSnapshotContext(ctx context.Context, m Mode, key str
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
 		return false
 	}
-	directory := catalogKey("card-index-v1", string(m), h.Scope)
-	var index []entityBatch
-
-	if b, err := s.disk.Get(ctx, directory, nil); err == nil {
-		if json.Unmarshal(b, &index) != nil || len(index) > 24 {
-			index = nil
+	// Reuse the prior page even after restart. Don't renew the persisted
+	// lifetime of an unchanged projection at each launch.
+	if old, err := s.readSnapshot(ctx, m, key, h.Scope); err == nil && !h.Saved.Before(old.Saved) && h.Saved.Sub(old.Saved) < 24*time.Hour {
+		old.Saved = h.Saved
+		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
+			return true
 		}
 	}
+	index := s.batchesFor(m, h.Scope)
 	type address struct {
 		key  string
 		slot int
 	}
 	existing := map[string]address{}
-	for _, entry := range index {
+	index.mu.Lock()
+	for _, entry := range index.batches {
 		for slot, id := range entry.IDs {
 			existing[id] = address{entry.Key, slot}
 		}
 	}
+	index.mu.Unlock()
 	page := diskPage{Version: 3, Header: h, Shelves: make([][]diskCard, len(h.Shelves))}
 	page.Header.Items = nil
 	page.Header.Shelves = slices.Clone(h.Shelves)
@@ -187,21 +236,15 @@ func (s *catalogCache) writeSnapshotContext(ctx context.Context, m Mode, key str
 			return false
 		}
 		id := catalogKey("cards-v1", string(m), h.Scope, string(b))
-		if !s.disk.PutContext(ctx, id, b) {
-			return false
-		}
-		page.Batches[batches[""]] = id
-		index = append(index, entityBatch{id, ids})
-		for total, i := 0, len(index)-1; i >= 0; i-- {
-			total += len(index[i].IDs)
-			if total > 4096 || len(index)-i > 24 {
-				index = index[i+1:]
-				break
+		// A different page may already own the exact pack after a restart,
+		// even before it has populated this process's reverse index.
+		if prior, err := s.disk.Get(ctx, id, nil); err != nil || !bytes.Equal(prior, b) || !s.disk.Fresh(id) {
+			if !s.disk.PutContext(ctx, id, b) {
+				return false
 			}
 		}
-		if data, err := json.Marshal(index); err == nil {
-			s.disk.PutContext(ctx, directory, data)
-		}
+		page.Batches[batches[""]] = id
+		index.remember(id, nil, ids)
 	}
 	data, err := json.Marshal(page)
 	return err == nil && s.disk.PutManifestContext(ctx, key, data, page.Batches)

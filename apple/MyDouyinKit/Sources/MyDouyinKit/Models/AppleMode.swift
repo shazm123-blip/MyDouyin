@@ -106,6 +106,12 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
 }
 
 extension AppleMode {
+    // Private snapshots are only populated by explicit visits. Never advertise
+    // them as public network warmup targets.
+    func usesAccountSnapshot(_ channel: String) -> Bool {
+        self == .youtube && (channel == "subs" || channel == "library" || channel.hasPrefix("author:"))
+    }
+
     /// Public catalogs only. The core independently checks the account and channel.
     func supportsPreview(_ channel: String) -> Bool {
         switch self {

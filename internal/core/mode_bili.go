@@ -187,6 +187,11 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 		out.Filters = []FilterGroup{rank}
 		if rid := q.Filter.Get("rid"); rid != "" {
+			index := slices.IndexFunc(bili.RankCategories, func(board bili.Partition) bool { return strconv.Itoa(board.ID) == rid })
+			if index < 0 {
+				return FeedPage{}, errBadRequest("无效的 B 站排行分区")
+			}
+			id := bili.RankCategories[index].ID
 			// Stop the background sweep on a provider challenge. Foreground
 			// requests and the normal popular feed remain independent.
 			if assetcache.IsSpeculative(ctx) {
@@ -197,7 +202,7 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 					return FeedPage{}, errBadRequest("B站分区榜单预热已暂停")
 				}
 			}
-			vs, err = svc.Ranking(ctx, adaptAtoi(rid))
+			vs, err = svc.Ranking(ctx, id)
 			if bili.IsRateLimited(err) {
 				b.mu.Lock()
 				b.rankWarmAfter = time.Now().Add(15 * time.Minute)

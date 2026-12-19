@@ -3,10 +3,14 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -319,4 +323,69 @@ func TestWarmCatalogPartsInline(t *testing.T) {
 	cancel()
 	catalogPart(ctx, &wg, func() { t.Error("cancelled request still ran") })
 	wg.Wait()
+}
+
+func TestWarmAllBiliRankingSnapshots(t *testing.T) {
+	dir := t.TempDir()
+	e := catalogEnv(t, dir)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x/frontend/finger/spi":
+			fmt.Fprint(w, `{"code":0,"data":{"b_3":"test"}}`)
+		case "/x/web-interface/nav":
+			fmt.Fprint(w, `{"code":-101,"data":{"wbi_img":{"img_url":"https://example.org/0123456789abcdef0123456789abcdef.png","sub_url":"https://example.org/abcdef0123456789abcdef0123456789.png"}}}`)
+		case "/x/web-interface/ranking/v2":
+			if calls.Add(1) == 1 {
+				fmt.Fprint(w, `{"code":-352}`)
+				return
+			}
+			fmt.Fprintf(w, `{"code":0,"data":{"list":[{"bvid":"BV%s","title":"board"}]}}`, r.URL.Query().Get("rid"))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	svc := bili.New(bili.Config{BaseURL: srv.URL, HTTPClient: srv.Client(), ProfileDir: t.TempDir()})
+	b := &biliMode{e: e, svc: svc}
+	ctx := assetcache.Speculative(t.Context())
+	for _, rid := range []string{"-1", "00", "bogus", "999999"} {
+		if _, err := b.Feed(ctx, FeedQuery{Channel: biliChHot, Filter: url.Values{"rid": {rid}}}); err == nil {
+			t.Fatalf("accepted %s", rid)
+		}
+	}
+	for _, board := range bili.RankCategories {
+		q := FeedQuery{Channel: biliChHot, Filter: url.Values{"rid": {strconv.Itoa(board.ID)}}}
+		if _, err := e.cachedFeed(ctx, ModeBili, b, q, "save", "prefer"); err == nil {
+			t.Fatal("challenge or pause treated as a hit")
+		}
+	}
+	if calls.Load() != 1 || e.catalog.disk.Stats().Writes != 0 || time.Until(b.rankWarmAfter) < 14*time.Minute {
+		t.Fatal("challenge did not stop after a single request", calls.Load())
+	}
+	// Model a new sweep after expiry, with fresh results for every board.
+	b.rankWarmAfter = time.Time{}
+	for _, board := range bili.RankCategories {
+		id := strconv.Itoa(board.ID)
+		q := FeedQuery{Channel: biliChHot, Filter: url.Values{"rid": {id}}}
+		if _, err := e.cachedFeed(ctx, ModeBili, b, q, "save", "prefer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.catalog.disk.Close()
+	e = catalogEnv(t, dir)
+	b.e = e
+	b.rankWarmAfter = time.Now().Add(15 * time.Minute)
+	for _, board := range bili.RankCategories {
+		id := strconv.Itoa(board.ID)
+		q := FeedQuery{Channel: biliChHot, Filter: url.Values{"rid": {id}}}
+		page, err := e.cachedFeed(ctx, ModeBili, b, q, "read", "")
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != "BV"+id || !page.WarmFresh {
+			t.Fatalf("rid %s: %+v %v", id, page, err)
+		}
+	}
+	if int(calls.Load()) != 1+len(bili.RankCategories) || e.catalog.disk.Stats().Writes != 0 {
+		t.Fatal("readback network or disk write", calls.Load())
+	}
 }

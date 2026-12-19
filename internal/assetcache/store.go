@@ -31,6 +31,7 @@ func Speculative(ctx context.Context) context.Context {
 func IsSpeculative(ctx context.Context) bool { return ctx.Value(preloadKey{}) == true }
 
 type Stats struct {
+	WrittenBytes                                                         int64 // successful file payloads including the checksum, excluding filesystem metadata
 	Unused, Promoted, Skipped                                            int64
 	Preloaded, WarmHits                                                  int64
 	Hits, Stale, Misses, Joined, Fetches, Writes, Evictions, WriteErrors int64
@@ -317,6 +318,7 @@ func (s *Store) writeLocked(key string, data []byte, speculative bool) {
 	s.index[key] = entry{unused, size, now, now}
 	delete(s.warm, key)
 	s.stats.Writes++
+	s.stats.WrittenBytes += int64(len(buf))
 }
 
 var ErrMiss = errors.New("asset cache miss")

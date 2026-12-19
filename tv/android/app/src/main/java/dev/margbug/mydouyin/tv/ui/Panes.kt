@@ -303,9 +303,16 @@ fun SearchPane(vm: AppViewModel) {
                     is Load.Failed -> ErrorPane(vm, r.error, retry = vm::retrySearch)
                     is Load.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         val listWidth = maxWidth
+                        val resultList = rememberLazyListState()
+                        if (submission.mode == Mode.YOUTUBE) {
+                            r.value.sections.firstOrNull { it.source == Mode.YOUTUBE }?.let {
+                                YouTubeSearchGrid(vm, resultList, it, submission.query, listWidth, true)
+                            }
+                        }
                         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
                             LazyColumn(
                                 Modifier.fillMaxSize().focusRequester(resultsFocus).focusRestorer(),
+                                state = resultList,
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
                             ) {
@@ -426,7 +433,7 @@ private fun LazyListScope.searchResultItems(
                             onLongClick = { vm.openCardMenu(card, focusKey, section.items, qKey) },
                             onFocused = {
                                 vm.onCardFocused(card, focusKey, section.items, qKey)
-                                if (isTv && section.nextCursor.isNotEmpty() && nearGridEnd(flatIndex, section.items.size, columns)) {
+                                if (section.source != Mode.YOUTUBE && isTv && section.nextCursor.isNotEmpty() && nearGridEnd(flatIndex, section.items.size, columns)) {
                                     vm.loadMoreSearch(section)
                                 }
                             },
@@ -504,7 +511,12 @@ private fun SearchHorizontalRow(
             if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
         }
     }
-    if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
+    if (section.source == Mode.YOUTUBE) {
+        CatalogWindowEffect(vm, qKey, section.items, section.nextCursor,
+            { rowState.layoutInfo.visibleItemsInfo.map { it.index } }) {
+            vm.loadMoreSearch(section, prefetch = it)
+        }
+    } else if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
         LaunchedEffect(rowState, section.sectionKey, section.nextCursor, section.items.size) {
             snapshotFlow {
                 nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, section.items.size)
@@ -538,7 +550,7 @@ private fun SearchHorizontalRow(
                     width = if (aspect == Aspect.LANDSCAPE) 160.dp else 104.dp,
                     onFocused = {
                         vm.onCardFocused(card, focusKey, section.items, qKey)
-                        if (isTv && section.nextCursor.isNotEmpty() && nearRowEnd(index, section.items.size)) {
+                        if (section.source != Mode.YOUTUBE && isTv && section.nextCursor.isNotEmpty() && nearRowEnd(index, section.items.size)) {
                             vm.loadMoreSearch(section)
                         }
                     },
@@ -849,7 +861,11 @@ private fun TouchSearchPane(vm: AppViewModel) {
                 if (submission?.mode == null) null
                 else ready?.sections?.lastOrNull { it.renderAsGrid(singleMode = true) && it.nextCursor.isNotEmpty() }
             }
-            if (primaryGridSection != null) {
+            if (submission?.mode == Mode.YOUTUBE) {
+                ready?.sections?.firstOrNull { it.source == Mode.YOUTUBE }?.let {
+                    YouTubeSearchGrid(vm, listState, it, submission.query, listWidth, false)
+                }
+            } else if (primaryGridSection != null) {
                 LaunchedEffect(listState, primaryGridSection.sectionKey, primaryGridSection.nextCursor, primaryGridSection.items.size) {
                     snapshotFlow {
                         val layout = listState.layoutInfo
@@ -2055,4 +2071,20 @@ private fun CacheBudgetDialog(current: Int, dismiss: () -> Unit, save: (Int) -> 
             }
         }
     }
+}
+
+@Composable
+private fun YouTubeSearchGrid(
+    vm: AppViewModel, list: androidx.compose.foundation.lazy.LazyListState,
+    section: SearchSection, query: String, width: Dp, television: Boolean,
+) {
+    val columns = searchGridColumns(width, television, sectionGridAspect(section))
+    val prefix = "sec-grid:${section.sectionKey}:"
+    CatalogWindowEffect(vm, searchQueueFeedKey(query, section.sectionKey), section.items, section.nextCursor, {
+        list.layoutInfo.visibleItemsInfo.flatMap { item ->
+            val key = item.key.toString()
+            val row = if (key.startsWith(prefix)) key.removePrefix(prefix).substringBefore(':').toIntOrNull() else null
+            if (row == null) emptyList() else (row * columns until (row + 1) * columns).toList()
+        }
+    }) { vm.loadMoreSearch(section, prefetch = it) }
 }

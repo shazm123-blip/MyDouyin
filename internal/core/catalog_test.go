@@ -379,6 +379,8 @@ func TestCatalogBudgetAndSettings(t *testing.T) {
 		want := 512
 		if os == "darwin" {
 			want = 2048
+		} else if os == "ios" {
+			want = 1024
 		}
 		if defaultCacheMiB(os) != want {
 			t.Fatal(os)

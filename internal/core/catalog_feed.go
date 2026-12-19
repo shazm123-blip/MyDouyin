@@ -42,7 +42,31 @@ func feedIdentity(m Mode, q FeedQuery, scope string) string {
 }
 
 func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
+	windowRequest := policy != "" || preview == "save" || assetcache.IsSpeculative(ctx)
+	if y, ok := a.(*ytMode); ok && m == ModeYouTube && windowRequest && preview != "read" && (ytPersonalPage(q.Channel) || q.Channel == "live") {
+		return y.windowPage(ctx, q, func() (FeedPage, error) {
+			return e.cachedCatalogPage(ctx, m, a, q, preview, policy)
+		})
+	}
+	return e.cachedCatalogPage(ctx, m, a, q, preview, policy)
+}
+
+func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
 	s := e.catalog
+	personal := m == ModeYouTube && ytPersonalPage(q.Channel)
+	if personal {
+		// Only a foreground visit may populate the first page. The window
+		// check above validates each speculative continuation.
+		if assetcache.IsSpeculative(ctx) && preview != "read" && q.Cursor == "" {
+			return FeedPage{}, nil
+		}
+		if s == nil {
+			if preview == "read" {
+				return FeedPage{}, nil
+			}
+			return a.Feed(ctx, q)
+		}
+	}
 	if s == nil || preview == "public" || (preview != "read" && policy != "prefer" && policy != "resume" && policy != "refresh" && preview != "save") {
 		return e.recommendationFeed(ctx, m, a, q, preview)
 	}
@@ -52,7 +76,7 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 		return FeedPage{}, context.Canceled
 	}
 	if scope == "" || q.Channel == "live" {
-		if assetcache.IsSpeculative(ctx) {
+		if assetcache.IsSpeculative(ctx) && !(m == ModeYouTube && q.Cursor != "" && (personal || q.Channel == "live")) {
 			return FeedPage{}, nil
 		}
 		if preview == "read" {
@@ -79,6 +103,9 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 					return e.bindPreview(FeedPage{WarmFresh: assetcache.IsSpeculative(ctx) && age < pageTTL(m, q), PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
 				}
 			}
+			return FeedPage{}, nil
+		}
+		if personal {
 			return FeedPage{}, nil
 		}
 		// Old releases wrote a single account-checked file per channel.
@@ -205,6 +232,7 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 		}
 		if queue {
 			s.hgNext = ""
+			s.hgStaged = nil
 			rows := s.pendingDramas(ctx, scope, snapshot.Items)
 			snapshot.Items = rows[:min(hgPendingLimit, len(rows))]
 		}
@@ -212,8 +240,11 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 			if queue {
 				s.hgNext = catalogKey(key, p.NextCursor)
 			}
-			if !assetcache.IsSpeculative(ctx) {
-				s.disk.Put(catalogKey("last-page", string(m)), []byte(key))
+			if !personal && !assetcache.IsSpeculative(ctx) {
+				pointer := catalogKey("last-page", string(m))
+				if old, err := s.disk.Get(ctx, pointer, nil); err != nil || string(old) != key || !s.disk.Fresh(pointer) {
+					s.disk.Put(pointer, []byte(key))
+				}
 			}
 			if m == ModeTVBox {
 				s.tvPublished, s.tvPublishedAt = fingerprint, now

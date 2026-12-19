@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/hg"
 )
 
@@ -116,5 +117,107 @@ func TestHongguoQueueRestartAndConsumption(t *testing.T) {
 	catalogPage(t, e, a, FeedQuery{Channel: hgChDiscover, Cursor: live.NextCursor}, "prefer")
 	if len(catalogPage(t, e, a, q, "read").Items) != 18 {
 		t.Fatal("late continuation replaced fresh queue")
+	}
+}
+
+func TestDiscoveryPreloadStaysInMemory(t *testing.T) {
+	for _, mode := range []Mode{ModeHongguo, ModeFanqie} {
+		t.Run(string(mode), func(t *testing.T) {
+			dir := t.TempDir()
+			e := catalogEnv(t, dir)
+			a := &catalogFixture{mode: mode}
+			a.load = func(n int, q FeedQuery) (FeedPage, error) {
+				p := FeedPage{NextCursor: fmt.Sprint(n), HasMore: true}
+				for i := 0; i < 18; i++ {
+					id := fmt.Sprint((n-1)*18 + i)
+					p.Items = append(p.Items, MediaCard{ID: id, Title: id, Source: mode})
+				}
+				return p, nil
+			}
+			q := FeedQuery{Channel: "discover"}
+			first := catalogPage(t, e, a, q, "prefer")
+			before := e.catalog.disk.Stats()
+			next, err := e.cachedFeed(assetcache.Speculative(t.Context()), mode, a, FeedQuery{Channel: q.Channel, Cursor: first.NextCursor}, "", "prefer")
+			if err != nil || len(next.Items) != 18 {
+				t.Fatal("missing continuation", err)
+			}
+			after := e.catalog.disk.Stats()
+			read := catalogPage(t, e, a, q, "read")
+			t.Logf("preload wrote %d B, %d files, snapshot %d first id %s", after.WrittenBytes-before.WrittenBytes, after.Writes-before.Writes, len(read.Items), read.Items[0].ID)
+			if after.WrittenBytes != before.WrittenBytes || after.Writes != before.Writes || len(read.Items) != 18 || read.Items[0].ID != "0" {
+				t.Fatal("unseen page displaced first page")
+			}
+			if mode == ModeHongguo {
+				h := &hongguoMode{e: e}
+				scope := previewScope(h, hgChRecommend)
+				h.markPlayed(t.Context(), scope, "18")
+				played := e.catalog.disk.Stats().WrittenBytes
+				h.markPlayed(t.Context(), scope, "18")
+				if e.catalog.disk.Stats().WrittenBytes != played {
+					t.Fatal("repeated playback rewrote the queue")
+				}
+				e.catalog.disk.Close()
+				e = catalogEnv(t, dir)
+				p := catalogPage(t, e, a, q, "read")
+				if len(p.Items) != hgPendingLimit || p.Items[len(p.Items)-1].ID != "35" {
+					t.Fatal("played page not available after restart")
+				}
+				for _, card := range p.Items {
+					if card.ID == "18" {
+						t.Fatal("played episode still pending")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestHongguoStagedBoundaries(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	a := &catalogFixture{mode: ModeHongguo}
+	a.load = func(n int, q FeedQuery) (FeedPage, error) {
+		p := FeedPage{NextCursor: fmt.Sprint(n), HasMore: true}
+		for i := 0; i < 10; i++ {
+			id := fmt.Sprint((n-1)*10 + i)
+			p.Items = append(p.Items, MediaCard{ID: id, Title: id, Source: ModeHongguo})
+		}
+		return p, nil
+	}
+	h := &hongguoMode{e: e}
+	scope := previewScope(h, hgChRecommend)
+	q := FeedQuery{Channel: hgChRecommend}
+	warm := assetcache.Speculative(t.Context())
+	cursor := catalogPage(t, e, a, q, "prefer").NextCursor
+	advance := func() {
+		t.Helper()
+		p, err := e.cachedFeed(warm, ModeHongguo, a, FeedQuery{Channel: hgChDiscover, Cursor: cursor}, "", "prefer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cursor = p.NextCursor
+	}
+	before := e.catalog.disk.Stats().WrittenBytes
+	advance()
+	advance()
+	h.markPlayed(warm, scope, "10")
+	if before != e.catalog.disk.Stats().WrittenBytes {
+		t.Fatal("speculative progress persisted")
+	}
+	h.markPlayed(t.Context(), scope, "10")
+	p := catalogPage(t, e, a, q, "read")
+	if len(p.Items) != 19 || p.Items[18].ID != "19" {
+		t.Fatal("playing one page promoted a later page")
+	}
+	before = e.catalog.disk.Stats().WrittenBytes
+	for i := 0; i < hgStagedLimit/10+2; i++ {
+		advance()
+	}
+	if before != e.catalog.disk.Stats().WrittenBytes || len(e.catalog.hgStaged) != hgStagedLimit/10 {
+		t.Fatal("unbounded or persisted prefetch")
+	}
+	catalogPage(t, e, a, q, "refresh")
+	advance()
+	if len(e.catalog.hgStaged) != 0 {
+		t.Fatal("old continuation restored after refresh")
 	}
 }

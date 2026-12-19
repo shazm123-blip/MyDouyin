@@ -14,11 +14,15 @@ struct WarmBooks: Decodable, Sendable {
 }
 
 struct CatalogWindow {
+    static func launchTarget(mode: AppleMode, size: CGSize, screens: Int) -> Int {
+        min(300, screens * count(mode: mode, size: size, light: true))
+    }
+
     static func count(mode: AppleMode, size: CGSize, list: Bool = false, light: Bool = false) -> Int {
         let minimum: CGFloat = switch mode {
         case .bili, .youtube: 244
         case .hongguo: 128
-        case .fanqie: 98
+        case .fanqie: AppStore.mobileBookDirectory ? 98 : 128
         case .ximalaya: 148
         }
         let width = max(minimum, size.width - 36)
@@ -26,7 +30,8 @@ struct CatalogWindow {
         let cardWidth = (width + 16) / CGFloat(columns) - 16
         let height = list ? 112 : cardWidth / mode.defaultAspectRatio + 84
         let rows = max(1, Int(ceil(max(1, size.height) / height)))
-        return min(60, columns * rows * (light ? 1 : 2))
+        let limit = (mode == .hongguo || mode == .fanqie) ? 300 : 60
+        return min(limit, columns * rows * (light ? 1 : 2))
     }
 
     static func cards(_ page: CoreFeedPage, count: Int, anchor: Int = 0) -> [CoreMediaCard] {
@@ -79,5 +84,83 @@ enum CatalogBatch {
                 }
             }
         }
+    }
+}
+
+// Drive replenishment from actual visible rows, independent of provider page sizes.
+struct FeedLookahead {
+    private var identity = ""
+    private var sample: (index: Int, time: ContinuousClock.Instant)?
+    private var fastUntil: ContinuousClock.Instant?
+    private var filling = false
+    private var fastTarget: Int?
+    private var previousViewport: (first: Int, screen: Int)?
+
+    mutating func update(key: String, end: Int, total: Int, screen: Int,
+                         now: ContinuousClock.Instant = .now) -> (count: Int, needsPage: Bool) {
+        // New rows can expand a short first screen without a scroll.
+        let first = end - screen
+        let entering = identity != key || sample == nil
+        if let last = previousViewport, first == last.first, screen > last.screen { filling = true }
+        previousViewport = (first, screen)
+        if entering {
+            identity = key
+            fastUntil = nil
+            fastTarget = nil
+            filling = true
+            sample = (first, now)
+        }
+        if let old = sample {
+            let elapsed = old.time.duration(to: now)
+            if first < old.index || elapsed > .milliseconds(450) {
+                sample = (first, now)
+            } else if first - old.index >= screen {
+                fastUntil = now.advanced(by: .milliseconds(600))
+                sample = (first, now)
+            }
+        }
+        let fast = fastUntil.map { now < $0 } ?? false
+        // A slow cursor must not shrink an outstanding three-screen refill.
+        if fast { fastTarget = first }
+        else if first != fastTarget { fastTarget = nil }
+        let ahead = min(max(0, 300 - screen), screen * (fast || fastTarget != nil ? 3 : 2))
+        let remaining = total - end
+        if remaining <= screen || fast { filling = true }
+        if remaining >= ahead {
+            filling = false
+            fastTarget = nil
+        }
+        return (ahead, filling)
+    }
+}
+
+extension AppleMode {
+    public var usesScreenWindow: Bool { self == .youtube || self == .hongguo || self == .fanqie }
+
+    // Match pageTTL in the core. The display snapshot may live for 24 hours
+    // even when the online list must be checked much sooner.
+    public func catalogLifetime(_ channel: String, filter: [String: String]) -> TimeInterval {
+        guard self == .hongguo || self == .fanqie else { return 86_400 }
+        if self == .fanqie && channel == "category" {
+            return (filter["category"] ?? "").isEmpty ? 86_400 : 1_800
+        }
+        switch channel {
+        case "recommend", "discover", "rank", "charts", "hot": return 900
+        default: return 300
+        }
+    }
+}
+
+extension CoreFeedPage {
+    public func isEmptyCatalog(mode: AppleMode, channel: String, filter: [String: String]) -> Bool {
+        if !items.isEmpty || shelves.contains(where: { !$0.items.isEmpty }) { return false }
+        // Directories can consist entirely of navigation controls.
+        if mode == .fanqie && channel == "category" && (filter["category"] ?? "").isEmpty {
+            return !filters.contains { $0.key == "category" && !$0.options.isEmpty }
+        }
+        if mode == .fanqie && channel == "charts" && (filter["board"] ?? "").isEmpty {
+            return !filters.contains { !$0.options.isEmpty }
+        }
+        return true
     }
 }

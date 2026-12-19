@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/xm"
 )
 
@@ -601,5 +603,76 @@ func TestModeXimalayaRankBoardsRecoveryAndCaching(t *testing.T) {
 	fake.mu.Unlock()
 	if finalHits != 3 {
 		t.Fatalf("RankBoards calls after cached switch = %d, want 3", finalHits)
+	}
+}
+
+func TestXimalayaMissingBoardDoesNotAliasFirst(t *testing.T) {
+	fake := &fakeCoreXMService{}
+	mode := &ximalayaMode{svc: fake, rankBoards: []xm.RankBoard{{ID: "14:70", TypeID: 14, ClusterID: 70}}}
+	_, err := mode.rankFeed(t.Context(), FeedQuery{Channel: "rank", Filter: url.Values{"board": {"14:346"}}})
+	if err == nil || len(fake.rankAlbumReq) != 0 {
+		t.Fatal("unknown board resolved to default", err, fake.rankAlbumReq)
+	}
+}
+
+type xmEmptyBoardFixture struct {
+	fakeCoreXMService
+	uid       string
+	calls     int
+	available bool
+}
+
+func (f *xmEmptyBoardFixture) CurrentSession() xm.Session { return xm.Session{UID: f.uid} }
+func (f *xmEmptyBoardFixture) RankAlbums(_ context.Context, typ, id int) ([]xm.Album, error) {
+	f.calls++
+	if !f.available {
+		return nil, nil
+	}
+	return []xm.Album{{ID: fmt.Sprintf("%d-%d", typ, id), Title: "播客"}}, nil
+}
+
+func TestWarmXimalayaEmptyBoardRecovery(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	svc := &xmEmptyBoardFixture{uid: "a"}
+	x := &ximalayaMode{e: e, svc: svc, rankBoards: []xm.RankBoard{{ID: "14:346", TypeID: 14, ClusterID: 346}}}
+	q := FeedQuery{Channel: xmChRank, Filter: url.Values{"board": {"14:346"}}}
+	warm := assetcache.Speculative(t.Context())
+	get := func(ctx context.Context, preview string) FeedPage {
+		t.Helper()
+		p, err := e.cachedFeed(ctx, ModeXimalaya, x, q, preview, "refresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for range 2 {
+		if len(get(warm, "save").Items) > 0 {
+			t.Fatal("false positive")
+		}
+	}
+	if svc.calls != 1 || e.catalog.disk.Stats().Writes != 0 {
+		t.Fatal("empty result was retried or persisted")
+	}
+	svc.uid = "b"
+	get(warm, "save")
+	if svc.calls != 2 {
+		t.Fatal("different account was paused")
+	}
+	miss := x.emptyRanks["14:346"]
+	miss.until = time.Now().Add(-time.Second)
+	x.emptyRanks["14:346"] = miss
+	get(warm, "save")
+	if svc.calls != 3 {
+		t.Fatal("expired pause still active")
+	}
+	svc.available = true
+	if p := get(t.Context(), "save"); len(p.Items) != 1 || p.Items[0].ID != "14-346" || len(x.emptyRanks) != 0 {
+		t.Fatal("manual refresh did not recover")
+	}
+	written := e.catalog.disk.Stats().WrittenBytes
+	svc.available = false
+	get(warm, "save")
+	if p := get(warm, "read"); len(p.Items) != 1 || p.Items[0].ID != "14-346" || written == 0 || e.catalog.disk.Stats().WrittenBytes != written {
+		t.Fatal("lost or rewrote the valid snapshot")
 	}
 }
