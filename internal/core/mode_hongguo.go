@@ -1303,6 +1303,15 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 	}
 	ep.Duration = adaptFirstDur(pb.Duration, ep.Duration)
 	out.ResumePositionSec = int(hist.ResumePosition(ep).Seconds())
+	// An episode picked from a list (the request names it) before the one
+	// history resumes is the user going back: the one way the series'
+	// synced progress goes back (#1026). Cards and the feed name none.
+	if ep.Index <= 0 {
+		ep.Index = idx + 1
+	}
+	if req.EpisodeID != "" && ep.Index < hist.EpisodeIndex {
+		_ = h.hist.Rewind(s, ep, hist.ResumePosition(ep))
+	}
 	if idx+1 < len(eps) {
 		next := h.card(s)
 		next.Episode, next.Subtitle = idx+2, out.Episodes[idx+1].Title
@@ -1989,7 +1998,7 @@ func (h *hongguoMode) Recent(ctx context.Context) ([]hub.Item, error) {
 	for _, e := range entries {
 		out = append(out, hub.Item{
 			Source: hub.Hongguo, ID: e.SeriesID, Episode: e.EpisodeIndex, TotalEpisodes: e.EpisodeCount, Title: e.Title,
-			Cover: e.CoverURL, Duration: e.Duration, Progress: e.Position, WatchedAt: e.UpdatedAt,
+			Cover: e.CoverURL, Duration: e.Duration, Progress: e.Position, WatchedAt: e.UpdatedAt, RewoundAt: e.RewoundAt,
 		})
 	}
 	return out, nil

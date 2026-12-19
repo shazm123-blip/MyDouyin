@@ -222,6 +222,14 @@ type WatchSession struct {
 	Frames          *media.Frames      // the seek preview's frames (storyboards), if the player gave them
 }
 
+// PlaysHLS tells whether s plays over its HLS manifest: a broadcast without
+// a SABR stream. The web client's live HLS manifest lists segments that
+// answer 403 with or without a pot and a solved n, even in the signed-in
+// browser, whose player plays the broadcast over SABR (2026-12-18).
+func (s *WatchSession) PlaysHLS() bool {
+	return s.IsLive && s.HLSManifestURL != "" && (s.ServerABRURL == "" || len(s.UstreamerConfig) == 0)
+}
+
 // VideoDetail holds rich metadata displayed on the 16:9 watch page.
 type VideoDetail struct {
 	Video

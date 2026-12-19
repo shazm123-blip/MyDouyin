@@ -41,9 +41,10 @@ const ytTimeout = 25 * time.Second
 // ytMode is MyYouTube: yt's InnerTube client, signing through ytSigner.
 type ytMode struct {
 	base
-	e    *env
-	svc  yt.Service
-	sign *ytSigner
+	e      *env
+	svc    yt.Service
+	sign   *ytSigner
+	stream func(*PlayScope, context.Context, string, media.StreamOptions, bool) (string, error)
 
 	allowAV1, preferH264 bool
 
@@ -82,7 +83,7 @@ func newYTMode(e *env) (adapter, error) {
 	}
 	svc := newYTService(cfg)
 	return &ytMode{
-		e: e, svc: svc, sign: newYTSigner(e, svc),
+		e: e, svc: svc, sign: newYTSigner(e, svc), stream: (*PlayScope).Stream,
 		allowAV1: av1, preferH264: !av1,
 		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
 	}, nil
@@ -733,8 +734,8 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	s.setVolumeGain(ws.Loudness)
 	opts := media.StreamOptions{Headers: m.svc.MediaHeaders(), Client: m.svc.MediaClient(), Loudness: ws.Loudness}
-	if ws.IsLive && ws.HLSManifestURL != "" {
-		u, err := scope.Stream(ctx, ws.HLSManifestURL, opts, false)
+	if ws.PlaysHLS() {
+		u, err := m.stream(scope, ctx, ws.HLSManifestURL, opts, false)
 		if err != nil {
 			return PlaySession{}, m.err(err)
 		}
@@ -754,7 +755,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		return PlaySession{}, m.err(err)
 	}
 	opts.SABR = m.sabrSource(ws, vf, af, solved, po)
-	u, err := scope.Stream(ctx, "", opts, !ws.IsLive)
+	u, err := m.stream(scope, ctx, "", opts, !ws.IsLive)
 	if err != nil {
 		return PlaySession{}, m.err(err)
 	}
