@@ -18,6 +18,7 @@ import (
 
 	"douyin/internal/hub"
 	"douyin/internal/media"
+	"douyin/internal/netproxy"
 	"douyin/internal/rr"
 )
 
@@ -630,7 +631,7 @@ func (r *renrenMode) reachable(ctx context.Context, pb rr.Playback) bool {
 	req.Header.Set("Range", "bytes=0-1")
 	client := r.svc.MediaClient()
 	if client == nil {
-		client = http.DefaultClient
+		client = netproxy.DefaultClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {

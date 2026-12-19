@@ -130,10 +130,51 @@ func NewTransport(proxyFn func(*http.Request) (*url.URL, error)) *http.Transport
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
 		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 		MaxIdleConns:          32,
 		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       60 * time.Second,
+	}
+}
+
+var (
+	sharedClientsOnce sync.Once
+	streamClient      *http.Client
+	defaultClient     *http.Client
+)
+
+func initSharedClients() {
+	sharedClientsOnce.Do(func() {
+		tr := NewTransport(http.ProxyFromEnvironment)
+		streamClient = &http.Client{Transport: tr}
+		defaultClient = &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: tr,
+		}
+	})
+}
+
+// StreamClient returns a shared HTTP client with bounded dial, TLS, header, and
+// idle timeouts and no total request timeout, safe for streaming and downloads.
+func StreamClient() *http.Client {
+	initSharedClients()
+	return streamClient
+}
+
+// DefaultClient returns a shared HTTP client with a 30s total timeout backed by
+// StreamClient's transport.
+func DefaultClient() *http.Client {
+	initSharedClients()
+	return defaultClient
+}
+
+// ClientWithTimeout returns an HTTP client with total timeout d sharing
+// StreamClient's transport.
+func ClientWithTimeout(d time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   d,
+		Transport: StreamClient().Transport,
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/live"
 	"douyin/internal/live/livehub"
+	"douyin/internal/netproxy"
 )
 
 var roomPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
@@ -400,7 +401,7 @@ func directory(ctx context.Context, p live.Platform, endpoint string) []live.Cha
 		return nil
 	}
 	req.Header.Set("User-Agent", live.DesktopUA)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := netproxy.DefaultClient().Do(req)
 	if err != nil {
 		return nil
 	}

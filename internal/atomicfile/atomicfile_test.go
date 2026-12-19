@@ -167,3 +167,50 @@ func TestWriterSaveDoesNotWaitOnTheDisk(t *testing.T) {
 		t.Fatalf("write failed: %v", err)
 	}
 }
+
+func TestWriteSyncsBeforeRenameAndCleansUpOnSyncError(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevSync := syncFile
+	t.Cleanup(func() { syncFile = prevSync })
+
+	var order []string
+	syncFile = func(f *os.File) error {
+		order = append(order, "sync")
+		return f.Sync()
+	}
+	swapRename(t, func(src, dst string) error {
+		order = append(order, "rename")
+		return os.Rename(src, dst)
+	})
+	if err := Write(path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if len(order) != 2 || order[0] != "sync" || order[1] != "rename" {
+		t.Fatalf("call order = %v, want [sync rename]", order)
+	}
+
+	syncErr := errors.New("sync failed")
+	renamed := false
+	syncFile = func(*os.File) error { return syncErr }
+	swapRename(t, func(string, string) error {
+		renamed = true
+		return nil
+	})
+	if err := Write(path, []byte("broken"), 0o600); !errors.Is(err, syncErr) {
+		t.Fatalf("Write err = %v, want %v", err, syncErr)
+	}
+	if renamed {
+		t.Fatal("rename ran despite sync error")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "new" {
+		t.Fatalf("file = %q, want old content untouched", got)
+	}
+	if rest := leftovers(t, dir, "state.json"); len(rest) > 0 {
+		t.Fatalf("temp files left behind: %q", rest)
+	}
+}

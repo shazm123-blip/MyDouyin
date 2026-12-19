@@ -20,6 +20,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/media"
+	"douyin/internal/netproxy"
 )
 
 const platformBili = "哔哩哔哩"
@@ -1047,7 +1048,7 @@ func biliExecuteDownload(ctx context.Context, svc bili.Service, jobID string, wa
 		cid = pb.CID
 	}
 
-	client := cmp.Or(svc.MediaClient(), http.DefaultClient)
+	client := cmp.Or(svc.MediaClient(), netproxy.StreamClient())
 	if pb.DASH != nil {
 		cands := make([]*bili.DASHStream, 0, 1+len(pb.FallbackDASH))
 		cands = append(cands, pb.DASH)
@@ -1215,7 +1216,7 @@ func biliSaveDirectStream(ctx context.Context, client *http.Client, headers map[
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := cmp.Or(client, http.DefaultClient).Do(req)
+	resp, err := cmp.Or(client, netproxy.StreamClient()).Do(req)
 	if err != nil {
 		return err
 	}

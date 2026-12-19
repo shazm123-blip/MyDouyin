@@ -5,13 +5,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/netproxy"
 )
 
 type biliCDNSettings struct {
@@ -51,7 +52,7 @@ func (a *app) startBiliCDNTest(hosts []string) {
 	svc := a.ensureBili().svc
 	go func() {
 		targets, headers := biliCDNTargets(ctx, svc, hosts)
-		client := cmp.Or(svc.MediaClient(), http.DefaultClient)
+		client := cmp.Or(svc.MediaClient(), netproxy.StreamClient())
 		cache := biliCDNTest(ctx, client, targets, headers, func(i int, host string, n biliCDNSample) {
 			a.post(func() {
 				x.status = fmt.Sprintf("正在测速 %d/%d…", i, len(targets))

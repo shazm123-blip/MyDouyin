@@ -12,6 +12,8 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -108,7 +110,7 @@ func openUpstreamRange(ctx context.Context, client *http.Client, url string, spa
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", span.start, span.end-1))
 	req.Header.Set("Accept-Encoding", "identity")
 	if client == nil {
-		client = http.DefaultClient
+		client = netproxy.StreamClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {

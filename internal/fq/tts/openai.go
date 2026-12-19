@@ -13,7 +13,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
+
+var defaultOpenAIHTTPClient = netproxy.ClientWithTimeout(60 * time.Second)
 
 const (
 	DefaultOpenAIMaxBytes = 32 << 20 // 32 MiB
@@ -139,7 +143,7 @@ func (p *OpenAIProvider) Synthesize(ctx context.Context, text string, voice stri
 
 	client := p.cfg.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultOpenAIHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

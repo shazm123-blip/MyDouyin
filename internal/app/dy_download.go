@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/netproxy"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -715,7 +716,7 @@ func saveDySidecars(ctx context.Context, client dyClient, v dy.Video, dst string
 				cancel()
 				continue
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := netproxy.DefaultClient().Do(req)
 			if err != nil {
 				cancel()
 				log.Printf("douyin: subtitle fetch %s: %v", tr.URL, err)

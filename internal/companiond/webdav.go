@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -462,7 +464,7 @@ func (d davClient) do(ctx context.Context, method string, u *url.URL, body []byt
 	}
 	client := d.http
 	if client == nil {
-		client = http.DefaultClient
+		client = netproxy.DefaultClient()
 	}
 	if method != http.MethodGet {
 		dav := *client

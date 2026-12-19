@@ -270,7 +270,7 @@ func (c *Core) listen() error {
 	c.mu.Lock()
 	c.apiLn = ln
 	c.api = apiSrv
-	c.env.apiBase = apiBase
+	c.env.setAPIBase(apiBase)
 	c.mu.Unlock()
 	go apiSrv.Serve(ln)
 
@@ -467,7 +467,7 @@ func (c *Core) Resume() Info {
 		c.mu.Unlock()
 		return info
 	}
-	apiBase := c.env.apiBase
+	apiBase := c.env.getAPIBase()
 	token := c.env.token
 	c.mu.Unlock()
 
@@ -539,7 +539,7 @@ func (c *Core) rebindAPI(prevAPIBase string) {
 	}
 	c.apiLn = ln
 	c.api = srv
-	c.env.apiBase = newBase
+	c.env.setAPIBase(newBase)
 	c.info.APIBaseURL = newBase
 	c.mu.Unlock()
 

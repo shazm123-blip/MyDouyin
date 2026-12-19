@@ -24,6 +24,9 @@ func Write(path string, data []byte, perm os.FileMode) error {
 	}
 	tmp := f.Name()
 	_, err = f.Write(data)
+	if err == nil {
+		err = syncFile(f)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -44,6 +47,9 @@ func Write(path string, data []byte, perm os.FileMode) error {
 const renameAttempts = 6
 
 var renameBackoff = 25 * time.Millisecond
+
+// syncFile is (*os.File).Sync; tests swap it.
+var syncFile = func(f *os.File) error { return f.Sync() }
 
 // rename is os.Rename; tests swap it.
 var rename = os.Rename

@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"douyin/internal/netproxy"
 )
 
 // ProbeName is the file 测试连接 puts and takes away.
@@ -30,7 +32,7 @@ type Config struct {
 	Password string
 }
 
-// Client talks to the folder of a Config; HTTP nil is http.DefaultClient.
+// Client talks to the folder of a Config; HTTP nil is netproxy.DefaultClient().
 type Client struct {
 	Config
 	HTTP *http.Client
@@ -96,7 +98,7 @@ func (d Client) Do(ctx context.Context, method string, u *url.URL, body []byte, 
 	}
 	client := d.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = netproxy.DefaultClient()
 	}
 	if method != http.MethodGet {
 		dav := *client

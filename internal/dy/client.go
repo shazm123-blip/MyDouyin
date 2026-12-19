@@ -29,6 +29,7 @@ import (
 
 	"douyin/internal/httpbody"
 	"douyin/internal/media"
+	"douyin/internal/netproxy"
 	"douyin/internal/sign"
 )
 
@@ -3774,12 +3775,12 @@ var (
 // offline rooms that redirect through /reflow/{room_id} to live.douyin.com/)
 // into a canonical web_rid and streamer nickname.
 func ResolveLiveShare(ctx context.Context, rawURL string) (webRID, nickname string, err error) {
-	return resolveLiveShareWithClient(ctx, http.DefaultClient, rawURL)
+	return resolveLiveShareWithClient(ctx, netproxy.DefaultClient(), rawURL)
 }
 
 // ResolveLiveShare resolves a Douyin live share link or short URL using c's HTTP transport.
 func (c *Client) ResolveLiveShare(ctx context.Context, rawURL string) (webRID, nickname string, err error) {
-	hc := http.DefaultClient
+	hc := netproxy.DefaultClient()
 	if c != nil && c.http != nil {
 		hc = c.http
 	}
@@ -3811,7 +3812,7 @@ func resolveLiveShareWithClient(ctx context.Context, baseHC *http.Client, rawInp
 	}
 
 	if baseHC == nil {
-		baseHC = http.DefaultClient
+		baseHC = netproxy.DefaultClient()
 	}
 	noRedirectHC := *baseHC
 	noRedirectHC.CheckRedirect = func(*http.Request, []*http.Request) error {

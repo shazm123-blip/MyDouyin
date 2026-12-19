@@ -387,12 +387,25 @@ func TestModeXimalayaListenQuotaMetering(t *testing.T) {
 		return xmMode.listenTrack, xmMode.listenLastPos, xmMode.listenAcc
 	}
 
+	waitMetering := func(wantTrack string, wantLastPos, wantAcc int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			track, lastPos, acc := meteringState()
+			if track == wantTrack && lastPos == wantLastPos && acc == wantAcc {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("metering = (%q, pos %d, acc %d), want (%q, pos %d, acc %d)", track, lastPos, acc, wantTrack, wantLastPos, wantAcc)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
 	playAndFetch(t, c, PlayRequest{Source: ModeXimalaya, ID: "12580785", EpisodeIndex: 0})
 	report("12580785", 0, 10, false)
 	report("12580785", 0, 40, false)
-	if track, lastPos, acc := meteringState(); track != "9001" || lastPos != 40 || acc != 30 {
-		t.Fatalf("metering after +30s step = (%q, pos %d, acc %d), want (9001, 40, 30)", track, lastPos, acc)
-	}
+	waitMetering("9001", 40, 30)
 	if got := fake.listenCalls(); len(got) != 0 {
 		t.Fatalf("30 accrued seconds must wait for the flush threshold, got %v", got)
 	}
@@ -402,17 +415,13 @@ func TestModeXimalayaListenQuotaMetering(t *testing.T) {
 	if got := waitReports(1); len(got) != 1 || got[0] != 60 {
 		t.Fatalf("listen reports = %v, want one debit of 60s", got)
 	}
-	if _, _, acc := meteringState(); acc != 0 {
-		t.Fatalf("listenAcc = %d after flush, want 0", acc)
-	}
+	waitMetering("9001", 70, 0)
 
 	// A jump of 60s or more is a seek, not listening time: +100s counts
 	// nothing, the earlier +30s step does.
 	report("12580785", 0, 100, false)
 	report("12580785", 0, 200, false)
-	if _, lastPos, acc := meteringState(); lastPos != 200 || acc != 30 {
-		t.Fatalf("metering after seek jump = (pos %d, acc %d), want (200, 30)", lastPos, acc)
-	}
+	waitMetering("9001", 200, 30)
 	report("12580785", 0, 230, false)
 	if got := waitReports(2); len(got) != 2 || got[1] != 60 {
 		t.Fatalf("second flush = %v, want [60 60] (30 leftover + 30 new)", got)

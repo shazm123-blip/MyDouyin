@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"douyin/internal/netproxy"
 	"douyin/internal/sign"
 )
 
@@ -35,7 +36,7 @@ func main() {
 		req, _ := http.NewRequest("POST", "https://ttwid.bytedance.com/ttwid/union/register/",
 			strings.NewReader(`{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := netproxy.DefaultClient().Do(req)
 		if err != nil {
 			panic(err)
 		}
@@ -44,6 +45,7 @@ func main() {
 				cookie = "ttwid=" + ck.Value
 			}
 		}
+		resp.Body.Close()
 		csrf := rnd(32, "0123456789abcdef")
 		cookie += "; passport_csrf_token=" + csrf + "; passport_csrf_token_default=" + csrf
 		os.WriteFile("/tmp/dy_cookie.txt", []byte(cookie), 0o600)
@@ -75,7 +77,7 @@ func main() {
 		h.Header.Set("Referer", "https://www.douyin.com/")
 		h.Header.Set("x-secsdk-csrf-request", "1")
 		h.Header.Set("x-secsdk-csrf-version", "1.2.22")
-		hr, err := http.DefaultClient.Do(h)
+		hr, err := netproxy.DefaultClient().Do(h)
 		if err != nil {
 			panic(err)
 		}
@@ -83,6 +85,7 @@ func main() {
 		for _, c := range hr.Cookies() {
 			cookie += "; " + c.Name + "=" + c.Value
 		}
+		hr.Body.Close()
 		if len(parts) > 1 {
 			r.Header.Set("x-secsdk-csrf-token", parts[1])
 		}
@@ -96,10 +99,11 @@ func main() {
 	if body != "" {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 	}
-	resp, err := http.DefaultClient.Do(r)
+	resp, err := netproxy.DefaultClient().Do(r)
 	if err != nil {
 		panic(err)
 	}
+	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	fmt.Println(resp.Status, len(b))
 	for _, c := range resp.Cookies() {

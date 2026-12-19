@@ -120,9 +120,9 @@ func (d *downloads) viewLocked(j *dlJob) DownloadItem {
 		it.FilePath = filepath.Join(d.dir, filepath.FromSlash(j.File))
 		q := "?token=" + url.QueryEscape(d.c.env.token)
 		if it.StreamType == "hls" {
-			it.FileURL = d.c.env.apiBase + "/api/v1/downloads/" + it.JobID + "/hls/" + path.Base(j.File) + q
+			it.FileURL = d.c.env.getAPIBase() + "/api/v1/downloads/" + it.JobID + "/hls/" + path.Base(j.File) + q
 		} else {
-			it.FileURL = d.c.env.apiBase + "/api/v1/downloads/" + it.JobID + "/file" + q
+			it.FileURL = d.c.env.getAPIBase() + "/api/v1/downloads/" + it.JobID + "/file" + q
 		}
 	}
 	return it

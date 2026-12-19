@@ -3,6 +3,7 @@ package netproxy
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestProxySystemAndResolver(t *testing.T) {
@@ -78,5 +79,33 @@ func TestRuntimeSystemProxy(t *testing.T) {
 	SetRuntimeSystemProxy("")
 	if u := System("https"); u != nil && u.Host == "192.168.1.2:7890" {
 		t.Fatal("clearing left the runtime proxy")
+	}
+}
+
+func TestSharedClientsHaveBoundedTransports(t *testing.T) {
+	sc := StreamClient()
+	dc := DefaultClient()
+	cc := ClientWithTimeout(60 * time.Second)
+	if sc == http.DefaultClient || dc == http.DefaultClient || cc == http.DefaultClient {
+		t.Fatal("shared clients must not alias http.DefaultClient")
+	}
+	if sc.Timeout != 0 {
+		t.Fatalf("StreamClient.Timeout = %v, want 0", sc.Timeout)
+	}
+	if dc.Timeout != 30*time.Second {
+		t.Fatalf("DefaultClient.Timeout = %v, want 30s", dc.Timeout)
+	}
+	if cc.Timeout != 60*time.Second {
+		t.Fatalf("ClientWithTimeout(60s).Timeout = %v, want 60s", cc.Timeout)
+	}
+	if sc.Transport != dc.Transport || sc.Transport != cc.Transport {
+		t.Fatal("shared clients should share the same Transport")
+	}
+	tr, ok := sc.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport type = %T, want *http.Transport", sc.Transport)
+	}
+	if tr.TLSHandshakeTimeout <= 0 || tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("missing transport timeouts: TLS=%v Header=%v", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
 	}
 }

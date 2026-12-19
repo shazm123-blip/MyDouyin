@@ -89,6 +89,19 @@ func (e *env) setOffload(o offloader) {
 	e.mu.Unlock()
 }
 
+func (e *env) getAPIBase() string {
+	e.mu.Lock()
+	base := e.apiBase
+	e.mu.Unlock()
+	return base
+}
+
+func (e *env) setAPIBase(base string) {
+	e.mu.Lock()
+	e.apiBase = base
+	e.mu.Unlock()
+}
+
 // ImageURL is the core's proxy of a cover: the TV's image loader fetches it
 // without the site's Referer, proxy or HEIC signing to know of.
 func (e *env) ImageURL(m Mode, raw string) string {
@@ -96,7 +109,7 @@ func (e *env) ImageURL(m Mode, raw string) string {
 		return ""
 	}
 	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}}
-	return e.apiBase + "/api/v1/image?" + q.Encode()
+	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
 }
 
 // subtitleEntry is a registered subtitle track: fetch gives its text.
@@ -236,7 +249,7 @@ func (s *PlayScope) Subtitle(format string, fetch func(ctx context.Context) (str
 		s.e.mu.Unlock()
 	})
 	q := url.Values{"id": {id}, "token": {s.e.token}}
-	return s.e.apiBase + "/api/v1/subtitle?" + q.Encode()
+	return s.e.getAPIBase() + "/api/v1/subtitle?" + q.Encode()
 }
 
 // onRelease runs f when the session ends (a live room's poller, a

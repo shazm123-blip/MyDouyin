@@ -106,10 +106,10 @@ func (c *Core) routes() http.Handler {
 	mode("DELETE /api/v1/fanqie/bookmarks", c.fqBookmarks)
 	// Legacy pre-plugin weread routes: forward to the generic chapter endpoints
 	// so older TV clients keep working once the weread plugin is installed.
-	mux.HandleFunc("GET /api/v1/weread/chapter", c.handle(c.legacyWeReadChapter))
-	mux.HandleFunc("POST /api/v1/weread/progress", c.handle(c.legacyWeReadProgress))
-	mux.HandleFunc("GET /api/v1/modes/{mode}/chapter", c.handle(c.modeChapter))
-	mux.HandleFunc("POST /api/v1/modes/{mode}/progress", c.handle(c.modeProgress))
+	mode("GET /api/v1/weread/chapter", c.legacyWeReadChapter)
+	mode("POST /api/v1/weread/progress", c.legacyWeReadProgress)
+	mode("GET /api/v1/modes/{mode}/chapter", c.modeChapter)
+	mode("POST /api/v1/modes/{mode}/progress", c.modeProgress)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
@@ -525,15 +525,12 @@ func (c *Core) searchSource(mode string) hub.Source {
 
 func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []SearchSection {
 	label := c.modeMetaOf(m).Label
-	c.profileMu.RLock()
-	a, err := c.modeLocked(m)
+	a, err := c.mode(m)
 	if err != nil {
-		c.profileMu.RUnlock()
 		return []SearchSection{{Source: m, Label: label, Items: []MediaCard{}, Error: err.Error()}}
 	}
 	ms, ok := a.(multiSearcher)
 	if !ok {
-		c.profileMu.RUnlock()
 		return []SearchSection{c.searchMode(ctx, m, q, cursor)}
 	}
 	type answer struct {
@@ -542,7 +539,6 @@ func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []
 	}
 	got := make(chan answer, 1)
 	go func() {
-		defer c.profileMu.RUnlock() // Search can outlive the request timeout.
 		secs, err := ms.SearchMulti(ctx, q, cursor)
 		got <- answer{secs, err}
 	}()
@@ -571,10 +567,8 @@ func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []
 
 func (c *Core) searchMode(ctx context.Context, m Mode, q, cursor string) SearchSection {
 	sec := SearchSection{Source: m, Label: c.modeMetaOf(m).Label}
-	c.profileMu.RLock()
-	a, err := c.modeLocked(m)
+	a, err := c.mode(m)
 	if err != nil {
-		c.profileMu.RUnlock()
 		sec.Error = err.Error()
 		return sec
 	}
@@ -584,7 +578,6 @@ func (c *Core) searchMode(ctx context.Context, m Mode, q, cursor string) SearchS
 	}
 	got := make(chan answer, 1)
 	go func() {
-		defer c.profileMu.RUnlock() // Search can outlive the request timeout.
 		s, err := a.Search(ctx, q, cursor)
 		got <- answer{s, err}
 	}()

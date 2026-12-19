@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 // DASH acceleration (#453), after Bilibili-thread-ripper: a byte range of a
@@ -185,7 +187,7 @@ func (a *DASHAccel) noteHost(host string) {
 // around.
 func (a *DASHAccel) client(base *http.Client) *http.Client {
 	if base == nil {
-		base = http.DefaultClient
+		base = netproxy.StreamClient()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

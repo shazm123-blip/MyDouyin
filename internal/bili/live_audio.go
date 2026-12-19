@@ -5,13 +5,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+
+	"douyin/internal/netproxy"
 )
 
 // LiveAudioClient presents Bilibili's audio-only FLV as streaming AAC to the
 // media proxy. Its regular FLV remuxer requires a video keyframe to start.
 func LiveAudioClient(client *http.Client) *http.Client {
 	if client == nil {
-		client = http.DefaultClient
+		client = netproxy.StreamClient()
 	}
 	c := *client
 	transport := c.Transport
