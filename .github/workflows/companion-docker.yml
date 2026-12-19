@@ -9,6 +9,8 @@ on:
     paths:
       - "Dockerfile"
       - "docker-compose.yml"
+      - ".dockerignore"
+      - ".github/workflows/companion-docker.yml"
       - "mygo.json"
       - "go.mod"
       - "go.sum"
@@ -46,6 +48,24 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Build a local image for smoke testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: mydouyin-companion:smoke
+          load: true
+          build-args: |
+            COMPANION_VERSION=${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+
+      - name: Verify Compose and start the image before publishing
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          container=$(docker run --rm -d -e MYDOUYIN_ADMIN_ADDR=127.0.0.1:43221 mydouyin-companion:smoke)
+          trap 'docker stop "$container"' EXIT
+          docker exec "$container" curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:43221/healthz | grep -q '"ok"'
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3

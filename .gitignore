@@ -6,6 +6,7 @@ build.noindex/
 .DS_Store
 /douyin
 .gocache/
+.cindy-worktrees/
 dist/
 testdata/weread/dex/
 testdata/weread/jadx-out/

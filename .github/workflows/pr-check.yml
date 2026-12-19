@@ -256,7 +256,7 @@ jobs:
             fi
           fi
 
-      - name: Cross-platform go vet (windows, darwin, coreheadless)
+      - name: Cross-platform go vet (windows, darwin, linux headless, coreheadless)
         run: |
           GOOS=windows GOARCH=amd64 go vet . ./cmd/hevcdiag ./internal/... &
           pid_win=$!
@@ -264,9 +264,15 @@ jobs:
           pid_mac=$!
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet -tags coreheadless ./internal/core &
           pid_apple_core=$!
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags coreheadless ./cmd/mydouyin-companion ./internal/companiond/... &
+          pid_linux_comp=$!
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags mydouyin_web ./cmd/mydouyin-web ./internal/webclient/... &
+          pid_linux_web=$!
           wait "$pid_win"
           wait "$pid_mac"
           wait "$pid_apple_core"
+          wait "$pid_linux_comp"
+          wait "$pid_linux_web"
 
   test:
     name: Fast tests & release script check
@@ -310,13 +316,20 @@ jobs:
             ./internal/tvbox \
             ./internal/core \
             ./internal/companion \
+            ./internal/companiond \
+            ./internal/plugin \
+            ./internal/webclient \
+            ./internal/atomicfile \
+            ./internal/davsync \
             ./internal/dy \
             ./internal/fq/... \
             ./internal/hg/... \
             ./internal/bili \
             ./internal/yt \
             ./internal/rr \
+            ./internal/xm \
             ./internal/tiktok \
+            ./internal/live/... \
             ./internal/hub \
             ./internal/netproxy \
             ./internal/sign/...

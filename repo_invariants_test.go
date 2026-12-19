@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -821,5 +822,84 @@ func TestDesignIconsExcludedFromAppResources(t *testing.T) {
 			continue
 		}
 		t.Errorf("resources/%s would ship next to MyDouyin.exe: exclude it in mygo.json, or change this test if the app reads it at run time", e.Name())
+	}
+}
+
+func TestDockerignoreExcludesHeavyNonServerPaths(t *testing.T) {
+	raw, err := os.ReadFile(".dockerignore")
+	if err != nil {
+		t.Fatalf("read .dockerignore: %v", err)
+	}
+	entries := map[string]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		entries[strings.TrimSuffix(line, "/")] = true
+	}
+	for _, want := range []string{"apple", "ios", "tv", "build.noindex", ".gocache", "dist", "testdata"} {
+		if !entries[want] {
+			t.Errorf(".dockerignore missing heavy non-server exclusion %q", want)
+		}
+	}
+}
+
+func TestApplePrivacyManifestValid(t *testing.T) {
+	path := filepath.Join("apple", "MyDouyinApp", "Resources", "PrivacyInfo.xcprivacy")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc any
+	if err := xml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("invalid XML in %s: %v", path, err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"NSPrivacyTracking",
+		"<false/>",
+		"NSPrivacyAccessedAPITypes",
+		"CA92.1",
+		"C617.1",
+		"E174.1",
+		"35F9.1",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s missing required privacy manifest entry %q", path, want)
+		}
+	}
+}
+
+func TestNoUntimeoutDefaultHTTPClient(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir("internal", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, p, nil, 0)
+		if err != nil {
+			t.Errorf("parse %s: %v", p, err)
+			return nil
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "DefaultClient" {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if ok && id.Name == "http" {
+				pos := fset.Position(sel.Pos())
+				t.Errorf("%s:%d: use netproxy.DefaultClient() or netproxy.StreamClient() instead of http.DefaultClient", pos.Filename, pos.Line)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/: %v", err)
 	}
 }
