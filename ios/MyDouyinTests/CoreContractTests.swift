@@ -31,6 +31,38 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(bytes, png.count)
     }
 
+    @MainActor
+    func testPrefetchTierHitsMatchingAndSmallerDisplaySizes() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let pipeline = ImagePipeline(diskDirectory: dir, configuration: config)
+        let cardURL = try XCTUnwrap(URL(string: "https://example.invalid/card.png"))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1000)).pngData { _ in }
+        MockURLProtocol.respond(200, png)
+
+        let cardPrefetch = ImagePipeline.cardPrefetchPixelSize(scale: 3.0) // 960
+        _ = try await pipeline.image(for: cardURL, targetPixelSize: cardPrefetch)
+
+        // Real 2-column cell bounds (176.5x235.33 @ 3x -> longest 706px) bucket to 960 and hit memory immediately.
+        let cellBucket = ImagePipeline.bucketedPixelSize(for: CGSize(width: 176.5 * 3, height: 235.33 * 3))
+        XCTAssertNotNil(pipeline.cachedImage(for: cardURL, targetPixelSize: cellBucket))
+        // Smaller card tier (640) also reuses the already-decoded 960 tier without re-decoding.
+        let smallerBucket = ImagePipeline.bucketedPixelSize(for: CGSize(width: 150 * 3, height: 200 * 3))
+        XCTAssertNotNil(pipeline.cachedImage(for: cardURL, targetPixelSize: smallerBucket))
+        // Full-resolution (1600) still does not settle for the 960 card tier.
+        XCTAssertNil(pipeline.cachedImage(for: cardURL))
+
+        // Avatar prefetch (160) hits AvatarBadgeView but never satisfies a card or hero request.
+        let avatarURL = try XCTUnwrap(URL(string: "https://example.invalid/avatar.png"))
+        let avatarPrefetch = ImagePipeline.avatarPrefetchPixelSize(scale: 3.0)
+        _ = try await pipeline.image(for: avatarURL, targetPixelSize: avatarPrefetch)
+        let avatarViewSize = ImagePipeline.bucketedPixelSize(for: CGSize(width: 48 * 3, height: 48 * 3))
+        XCTAssertNotNil(pipeline.cachedImage(for: avatarURL, targetPixelSize: avatarViewSize))
+        XCTAssertNil(pipeline.cachedImage(for: avatarURL, targetPixelSize: cardPrefetch))
+    }
+
     // MARK: - Fixtures decode
 
     func testModesAndChannelsDecode() throws {

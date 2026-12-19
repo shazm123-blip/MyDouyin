@@ -1110,32 +1110,43 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
 // MARK: - UICollectionViewDataSourcePrefetching
 
 extension SearchViewController: UICollectionViewDataSourcePrefetching {
-    private func prefetchURLs(for indexPaths: [IndexPath]) -> [URL] {
-        var urls: [URL] = []
-        urls.reserveCapacity(indexPaths.count * 2)
+    private func prefetchURLGroups(for indexPaths: [IndexPath]) -> (covers: [URL], avatars: [URL]) {
+        var covers: [URL] = []
+        var avatars: [URL] = []
+        covers.reserveCapacity(indexPaths.count)
+        avatars.reserveCapacity(indexPaths.count)
         for indexPath in indexPaths {
             guard sections.indices.contains(indexPath.section),
                   case .results(let data, _) = sections[indexPath.section],
                   data.items.indices.contains(indexPath.item) else { continue }
             let card = data.items[indexPath.item]
-            if let cover = card.coverURL { urls.append(cover) }
-            if let avatar = card.authorAvatarURL { urls.append(avatar) }
+            if let cover = card.coverURL { covers.append(cover) }
+            if let avatar = card.authorAvatarURL { avatars.append(avatar) }
         }
-        return urls
+        return (covers, avatars)
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        let urls = prefetchURLs(for: indexPaths)
-        guard !urls.isEmpty else { return }
-        let scale = max(traitCollection.displayScale, 2.0)
-        let targetPixelSize = CGSize(width: 240 * scale, height: 320 * scale)
-        Task {
-            await ImagePipeline.shared.prefetch(urls: urls, targetPixelSize: targetPixelSize)
+        let groups = prefetchURLGroups(for: indexPaths)
+        let cardPixelSize = ImagePipeline.cardPrefetchPixelSize(scale: traitCollection.displayScale)
+        let avatarPixelSize = ImagePipeline.avatarPrefetchPixelSize(scale: traitCollection.displayScale)
+        if !groups.covers.isEmpty {
+            let covers = groups.covers
+            Task {
+                await ImagePipeline.shared.prefetch(urls: covers, targetPixelSize: cardPixelSize)
+            }
+        }
+        if !groups.avatars.isEmpty {
+            let avatars = groups.avatars
+            Task {
+                await ImagePipeline.shared.prefetch(urls: avatars, targetPixelSize: avatarPixelSize)
+            }
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
-        let urls = prefetchURLs(for: indexPaths)
+        let groups = prefetchURLGroups(for: indexPaths)
+        let urls = groups.covers + groups.avatars
         guard !urls.isEmpty else { return }
         Task {
             await ImagePipeline.shared.cancelPrefetch(urls: urls)

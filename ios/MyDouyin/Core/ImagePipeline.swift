@@ -43,6 +43,31 @@ actor ImagePipeline {
     /// Caps default decode dimensions so giant 4K covers never trigger iOS Jetsam kills.
     static let defaultMaxPixelDimension = 1600
 
+    /// Standard decoded pixel tiers shared by views and collection prefetchers so
+    /// prefetched bitmaps hit memory without duplicating nearly identical sizes.
+    static let standardPixelTiers = [160, 320, 640, 960, defaultMaxPixelDimension]
+
+    static func bucketedPixelSize(for targetPixelSize: CGSize?) -> CGSize? {
+        guard let targetPixelSize else { return nil }
+        let longest = max(targetPixelSize.width, targetPixelSize.height)
+        guard longest.isFinite, longest > 0 else { return nil }
+        let needed = Int(min(ceil(longest), CGFloat(defaultMaxPixelDimension)))
+        let bucket = standardPixelTiers.first { $0 >= needed } ?? defaultMaxPixelDimension
+        return CGSize(width: bucket, height: bucket)
+    }
+
+    static func cardPrefetchPixelSize(scale: CGFloat) -> CGSize {
+        let longest = 300 * max(scale, 2.0)
+        return bucketedPixelSize(for: CGSize(width: longest, height: longest))
+            ?? CGSize(width: defaultMaxPixelDimension, height: defaultMaxPixelDimension)
+    }
+
+    static func avatarPrefetchPixelSize(scale: CGFloat) -> CGSize {
+        let side = 48 * max(scale, 2.0)
+        return bucketedPixelSize(for: CGSize(width: side, height: side))
+            ?? CGSize(width: 160, height: 160)
+    }
+
     private var endpoint: CoreEndpoint?
     private var loopbackSession: URLSession
     private let remoteSession: URLSession
@@ -83,24 +108,38 @@ actor ImagePipeline {
 
     /// The image if it is already in memory, for a cell to show at once without a fade.
     nonisolated func cachedImage(for url: URL, targetPixelSize: CGSize? = nil) -> UIImage? {
-        memory[Self.memoryKey(url, targetPixelSize)]
+        let base = Self.cacheKey(url)
+        let want = Self.maxPixelDimension(for: targetPixelSize)
+        if let exact = memory["\(base):\(want)"] {
+            return exact
+        }
+        for tier in Self.standardPixelTiers where tier > want {
+            if let larger = memory["\(base):\(tier)"] {
+                return larger
+            }
+        }
+        return nil
     }
 
     func image(for url: URL, targetPixelSize: CGSize? = nil) async throws -> UIImage {
-        let key = Self.memoryKey(url, targetPixelSize)
-        if let image = memory[key] { return image }
+        if let image = cachedImage(for: url, targetPixelSize: targetPixelSize) { return image }
 
-        activeCallers[key, default: 0] += 1
+        let base = Self.cacheKey(url)
+        let want = Self.maxPixelDimension(for: targetPixelSize)
+        let key = "\(base):\(want)"
+        let activeKey = Self.matchingInFlightKey(in: inFlight, base: base, want: want) ?? key
+
+        activeCallers[activeKey, default: 0] += 1
         defer {
-            let remaining = (activeCallers[key] ?? 1) - 1
+            let remaining = (activeCallers[activeKey] ?? 1) - 1
             if remaining <= 0 {
-                activeCallers.removeValue(forKey: key)
+                activeCallers.removeValue(forKey: activeKey)
             } else {
-                activeCallers[key] = remaining
+                activeCallers[activeKey] = remaining
             }
         }
 
-        if let running = inFlight[key] {
+        if let running = inFlight[activeKey] {
             return try await running.value
         }
 
@@ -117,14 +156,17 @@ actor ImagePipeline {
 
     /// Warms memory and disk caches ahead of scrolling or swiping.
     func prefetch(urls: [URL], targetPixelSize: CGSize? = nil) {
+        let want = Self.maxPixelDimension(for: targetPixelSize)
         for url in urls {
-            let key = Self.memoryKey(url, targetPixelSize)
-            guard memory[key] == nil, inFlight[key] == nil else { continue }
+            let base = Self.cacheKey(url)
+            let key = "\(base):\(want)"
+            guard cachedImage(for: url, targetPixelSize: targetPixelSize) == nil,
+                  Self.matchingInFlightKey(in: inFlight, base: base, want: want) == nil else { continue }
             let task = Task<UIImage, any Error>(priority: .utility) {
                 try await self.load(url, key: key, targetPixelSize: targetPixelSize)
             }
             inFlight[key] = task
-            prefetchKeys[key] = Self.cacheKey(url)
+            prefetchKeys[key] = base
             Task(priority: .utility) {
                 _ = try? await task.value
                 self.finishPrefetch(key: key, task: task)
@@ -214,8 +256,18 @@ actor ImagePipeline {
         return frames.reduce(0) { $0 + cost($1) }
     }
 
-    private static func memoryKey(_ url: URL, _ size: CGSize?) -> String {
-        cacheKey(url) + ":" + String(maxPixelDimension(for: size))
+    private static func matchingInFlightKey(
+        in flights: [String: Task<UIImage, any Error>],
+        base: String,
+        want: Int
+    ) -> String? {
+        let exact = "\(base):\(want)"
+        if flights[exact] != nil { return exact }
+        for tier in standardPixelTiers where tier > want {
+            let candidate = "\(base):\(tier)"
+            if flights[candidate] != nil { return candidate }
+        }
+        return nil
     }
 
     private static func maxPixelDimension(for targetPixelSize: CGSize?) -> Int {

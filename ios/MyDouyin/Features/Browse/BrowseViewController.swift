@@ -2514,8 +2514,7 @@ extension BrowseViewController: UICollectionViewDataSourcePrefetching {
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         guard collectionView === self.collectionView else { return }
         let groups = prefetchURLGroups(for: indexPaths)
-        let scale = max(traitCollection.displayScale, 2.0)
-        let cardPixelSize = CGSize(width: 220 * scale, height: 300 * scale)
+        let cardPixelSize = ImagePipeline.cardPrefetchPixelSize(scale: traitCollection.displayScale)
         if !groups.hero.isEmpty {
             let hero = groups.hero
             Task {

@@ -34,7 +34,7 @@ final class RemoteImageLoader {
         apply(nil, false)
         task = Task { [weak self] in
             let image = try? await ImagePipeline.shared.image(for: url, targetPixelSize: targetPixelSize)
-            guard let self, !Task.isCancelled, self.url == url else { return }
+            guard let self, !Task.isCancelled, self.url == url, self.requestedSize == targetPixelSize else { return }
             self.task = nil
             self.loaded = image != nil
             if let image { apply(image, true) }
@@ -302,7 +302,7 @@ final class MediaArtworkView: UIView {
     private var coverPixelSize: CGSize? {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let scale = max(window?.windowScene?.screen.scale ?? traitCollection.displayScale, 2.0)
-        return CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        return ImagePipeline.bucketedPixelSize(for: CGSize(width: bounds.width * scale, height: bounds.height * scale))
     }
 
     func setImageURL(_ url: URL?) {
@@ -466,7 +466,7 @@ final class AvatarBadgeView: UIView {
     func setImageURL(_ url: URL?) {
         let scale = max(window?.windowScene?.screen.scale ?? traitCollection.displayScale, 2.0)
         let side = max(bounds.width, bounds.height, 48) * scale
-        let targetSize = CGSize(width: side, height: side)
+        let targetSize = ImagePipeline.bucketedPixelSize(for: CGSize(width: side, height: side))
         remoteLoader.load(url, targetPixelSize: targetSize) { [weak self] image, animated in
             guard let self else { return }
             self.imageView.image = image

@@ -349,30 +349,38 @@ final class FeedPlayerPool {
     }
 
     private func prefetchUpcomingArtwork(after activeIndex: Int, pages: [FeedPoolEntry]) {
-        var nextURLs: [URL] = []
+        var nextCovers: [URL] = []
+        var nextAvatars: [URL] = []
         var nextSet: Set<URL> = []
         for offset in 1...3 {
             let idx = activeIndex + offset
             guard pages.indices.contains(idx) else { break }
             let entry = pages[idx]
             if let cover = entry.coverURL, nextSet.insert(cover).inserted {
-                nextURLs.append(cover)
+                nextCovers.append(cover)
             }
             if let avatar = entry.avatarURL, nextSet.insert(avatar).inserted {
-                nextURLs.append(avatar)
+                nextAvatars.append(avatar)
             }
         }
         let stale = Array(prefetchedURLs.subtracting(nextSet))
-        let fresh = nextURLs.filter { !prefetchedURLs.contains($0) }
+        let freshCovers = nextCovers.filter { !prefetchedURLs.contains($0) }
+        let freshAvatars = nextAvatars.filter { !prefetchedURLs.contains($0) }
         prefetchedURLs = nextSet
         if !stale.isEmpty {
             Task {
                 await ImagePipeline.shared.cancelPrefetch(urls: stale)
             }
         }
-        if !fresh.isEmpty {
+        if !freshCovers.isEmpty {
             Task {
-                await ImagePipeline.shared.prefetch(urls: fresh)
+                await ImagePipeline.shared.prefetch(urls: freshCovers)
+            }
+        }
+        if !freshAvatars.isEmpty {
+            let avatarPixelSize = ImagePipeline.avatarPrefetchPixelSize(scale: 3.0)
+            Task {
+                await ImagePipeline.shared.prefetch(urls: freshAvatars, targetPixelSize: avatarPixelSize)
             }
         }
     }

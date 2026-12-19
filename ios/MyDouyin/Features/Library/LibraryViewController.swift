@@ -1197,8 +1197,7 @@ extension LibraryViewController: UICollectionViewDataSourcePrefetching {
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         let urls = prefetchURLs(for: indexPaths)
         guard !urls.isEmpty else { return }
-        let scale = max(traitCollection.displayScale, 2.0)
-        let targetPixelSize = CGSize(width: 240 * scale, height: 320 * scale)
+        let targetPixelSize = ImagePipeline.cardPrefetchPixelSize(scale: traitCollection.displayScale)
         Task {
             await ImagePipeline.shared.prefetch(urls: urls, targetPixelSize: targetPixelSize)
         }
