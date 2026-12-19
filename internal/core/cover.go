@@ -1,0 +1,153 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"douyin/internal/bili"
+	"douyin/internal/fq"
+	"douyin/internal/yt"
+)
+
+// Only media covers, never avatars, comments or arbitrary image URLs, may
+// refresh their metadata. The proxy remains responsible for every fetch.
+type coverRefresher interface {
+	freshCover(context.Context, string, string) string
+}
+
+func (e *env) coverURL(m Mode, id, raw string) string {
+	if e == nil {
+		return raw
+	}
+	switch m {
+	case ModeBili, ModeYouTube, ModeHongguo, ModeFanqie, ModeXimalaya:
+	default:
+		return e.ImageURL(m, raw)
+	}
+	if id == "" {
+		return e.ImageURL(m, raw)
+	}
+	if strings.HasPrefix(raw, "//") {
+		raw = "https:" + raw
+	}
+	if raw == "" && m == ModeYouTube {
+		raw = ytFallback(id, "")
+	}
+	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}, "cover": {id}}
+	if key := coverCacheKey(m, id, raw); key != "" {
+		q.Set("ck", key)
+	}
+	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
+}
+
+// A short-lived local port/token is transport state, not artwork identity.
+// Share only public CDN thumbnails. Keep transforms, content paths and IDs.
+func coverCacheKey(m Mode, id, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Path == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch m {
+	case ModeFanqie, ModeHongguo:
+		if !strings.HasSuffix(host, ".byteimg.com") && !strings.HasSuffix(host, ".fqnovelpic.com") {
+			return ""
+		}
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return ""
+		}
+		q.Del("x-signature")
+		q.Del("x-expires")
+		u.RawQuery = q.Encode()
+	case ModeBili:
+		if !strings.HasSuffix(host, ".hdslb.com") && !strings.HasSuffix(host, ".biliimg.com") {
+			return ""
+		}
+	case ModeYouTube:
+		if !strings.HasSuffix(host, ".ytimg.com") {
+			return ""
+		}
+	case ModeXimalaya:
+		if !strings.HasSuffix(host, ".xmcdn.com") {
+			return ""
+		}
+	default:
+		return ""
+	}
+	sum := sha256.Sum256([]byte(string(m) + "\x00" + id + "\x00" + u.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func expiredCover(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	q := u.Query()
+	expires, err := strconv.ParseInt(q.Get("x-expires"), 10, 64)
+	return err == nil && q.Has("x-signature") && expires <= time.Now().Unix()
+}
+
+func (f *fanqieMode) freshCover(ctx context.Context, id, old string) string {
+	if fq.ValidateStrictID(id) != nil {
+		return ""
+	}
+	if it, ok := f.svc.GetShelfItem(fq.BuiltinSourceID, id); ok && it.CoverURL != "" && it.CoverURL != old && !expiredCover(it.CoverURL) {
+		return it.CoverURL
+	}
+	return f.svc.BatchBookCover(ctx, id)
+}
+
+func (h *hongguoMode) freshCover(ctx context.Context, id, old string) string {
+	if !decimalCoverID(id) {
+		return ""
+	}
+	s, err := h.svc.GetSeries(ctx, id)
+	if err != nil || (s.ID != "" && s.ID != id) {
+		return ""
+	}
+	return s.CoverURL
+}
+
+func decimalCoverID(id string) bool {
+	_, err := strconv.ParseUint(id, 10, 64)
+	return err == nil
+}
+
+func (b *biliMode) freshCover(ctx context.Context, id, old string) string {
+	t, err := parseBiliID(id)
+	if err != nil {
+		return ""
+	}
+	if t.bvid != "" {
+		d, err := b.service().VideoDetail(ctx, t.bvid)
+		if err == nil && (d.BVID == "" || d.BVID == t.bvid) {
+			return bili.NormalizeImageURL(d.Cover)
+		}
+	} else if t.season != 0 || t.ep != 0 {
+		s, err := b.service().PGCSeasonDetail(ctx, t.season, t.ep)
+		if err == nil {
+			return bili.NormalizeImageURL(s.Cover)
+		}
+	}
+	return ""
+}
+
+func ytFallback(id, old string) string {
+	if id == "" || yt.ExtractVideoID(id) != id {
+		return ""
+	}
+	base := "https://i.ytimg.com/vi/" + id + "/"
+	if old == base+"hqdefault.jpg" {
+		return base + "mqdefault.jpg"
+	}
+	return base + "hqdefault.jpg"
+}
+
+func (*ytMode) freshCover(_ context.Context, id, old string) string { return ytFallback(id, old) }

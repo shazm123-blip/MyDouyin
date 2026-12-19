@@ -44,7 +44,7 @@ if [[ -n $RELEASE_DIR && ! -s "$APP/keystore.properties" ]]; then
 	echo "Release signing requires tv/android/keystore.properties. Local debug keys are not accepted." >&2
 	exit 1
 fi
-[[ -n $VERSION ]] || VERSION=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$ROOT/mygo.json")
+[[ -n $VERSION ]] || VERSION="$(<"$ROOT/mobile-version.txt")"
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version: $VERSION" >&2; exit 2; }
 if [[ -n $RELEASE_DIR && $RELEASE_DIR != /* ]]; then
 	RELEASE_DIR="$PWD/$RELEASE_DIR"
@@ -108,13 +108,15 @@ targets = {'arm64-v8a': (2, 183), 'armeabi-v7a': (1, 40)}
 expected = {'universal'}
 if variant == 'release':
     expected.update(targets)
+major, minor, patch = map(int, version.split('.'))
+version_code = major * 10000 + minor * 100 + patch
 apks = {}
 for item in meta['elements']:
     filters = item['filters']
     abi = filters[0]['value'] if filters else 'universal'
     if filters and (len(filters) != 1 or filters[0]['filterType'] != 'ABI' or abi not in targets):
         sys.exit(f'Unexpected filters: {filters}')
-    if abi in apks or item['versionName'] != version + '-tv':
+    if abi in apks or item['versionName'] != version + '-tv' or item['versionCode'] != version_code:
         sys.exit(f'Duplicate ABI or incorrect version: {abi}')
     apk = out / item['outputFile']
     required = set(targets) if not filters else {abi}
@@ -129,7 +131,7 @@ for item in meta['elements']:
             if hdr[:6] != b'\x7fELF' + bytes([bits, 1]) or int.from_bytes(hdr[18:20], 'little') != machine:
                 sys.exit(f'Invalid native library for {arch}')
     apks[abi] = apk
-    print(f'==> {apk} ({abi})')
+    print(f'==> {apk} ({abi}, {apk.stat().st_size / (1 << 20):.2f} MiB)')
 if set(apks) != expected:
     sys.exit(f'Expected {expected}, got {set(apks)}')
 if variant == 'release' and local != '1' and not pathlib.Path('keystore.properties').is_file():
@@ -144,6 +146,10 @@ elif variant == 'release':
     signer = max(signers, key=lambda p: tuple(map(int, p.parent.name.split('.'))))
     expected_cert = os.environ.get('TV_SIGNER_SHA256', '').replace(':', '').strip().lower() if local != '1' else ''
     for apk in apks.values():
+        manifest = subprocess.check_output([signer.with_name('aapt'), 'dump', 'badging', apk], text=True)
+        package = manifest.splitlines()[0]
+        if f"versionCode='{version_code}'" not in package or f"versionName='{version}-tv'" not in package:
+            sys.exit(f'APK manifest version mismatch: {package}')
         report = subprocess.check_output([signer, 'verify', '--print-certs', apk], text=True)
         certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$', report, re.M)
         if len(certs) != 1 or (expected_cert and certs[0].lower() != expected_cert):

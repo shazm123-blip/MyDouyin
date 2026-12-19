@@ -468,6 +468,8 @@ data class PlaySession(
     val actions: PlayActions = PlayActions(),
     val nextCard: MediaCard? = null,
     val videoCodec: String = "",
+    val diskCacheKey: String = "",
+    val audioDiskCacheKey: String = "",
 ) {
     val streamKind: StreamType
         get() {

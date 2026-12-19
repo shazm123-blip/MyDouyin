@@ -58,14 +58,17 @@ class CoreClient(
     http: OkHttpClient = defaultHttp(),
     private val reconnectDelayMs: (attempt: Int) -> Long = { attempt -> (1000L shl attempt.coerceAtMost(4)).coerceAtMost(15_000L) },
 ) {
-    private val api: HttpUrl = endpoint.apiBaseUrl.trimEnd('/').toHttpUrl()
+    private val api = requireNotNull(coreAddress(endpoint.apiBaseUrl)) { "内核地址必须是本机回环地址" }
+
+    // Playback may follow custom-source redirects. Never put the Core token on this client.
+    private val localHttp = http.newBuilder().proxy(Proxy.NO_PROXY).build()
 
     /**
      * OkHttp client that signs every request to the core's own host:port. It only talks to the core on
      * loopback, so it skips the system proxy (a Wi-Fi or VPN proxy cannot reach this device's 127.0.0.1).
      */
-    val http: OkHttpClient = http.newBuilder()
-        .proxy(Proxy.NO_PROXY)
+    val http: OkHttpClient = localHttp.newBuilder()
+        .followRedirects(false)
         .addInterceptor { chain ->
             val req = chain.request()
             if (isCoreUrl(req.url) && req.header("Authorization") == null) {
@@ -76,13 +79,9 @@ class CoreClient(
         }
         .build()
 
-    private val authImportHttp by lazy {
-        this.http.newBuilder().followRedirects(false).build()
-    }
-
     /** Dedicated HTTP client for ExoPlayer media streaming so streams never contend with API or Coil. */
     val mediaHttp: OkHttpClient by lazy {
-        this.http.newBuilder()
+        localHttp.newBuilder()
             .dispatcher(Dispatcher().apply {
                 maxRequests = 32
                 maxRequestsPerHost = 16
@@ -92,7 +91,8 @@ class CoreClient(
             .build()
     }
 
-    fun isCoreUrl(url: HttpUrl): Boolean = url.host == api.host && url.port == api.port
+    fun isCoreUrl(url: HttpUrl): Boolean = url.scheme == api.scheme && url.host == api.host &&
+        url.port == api.port && url.username.isEmpty() && url.password.isEmpty()
 
     /** URL of the core's image proxy for a remote cover (handles Referer, overseas proxy and HEIC). */
     fun imageUrl(url: String, source: Mode): String {
@@ -256,7 +256,7 @@ class CoreClient(
 
     internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
         val url = v1("auth", mode.id, "import").build()
-        return executeAndDecode("POST", url, AuthModeStatus.serializer(), authImportHttp) { json(cookies) }
+        return executeAndDecode("POST", url, AuthModeStatus.serializer(), http) { json(cookies) }
     }
 
     suspend fun logout(mode: Mode) { post<Map<String, String>, Unit>(v1("auth", mode.id, "logout"), emptyMap()) }
@@ -341,7 +341,7 @@ class CoreClient(
         api.newBuilder().addPathSegments("api/v1").apply { segments.forEach { addPathSegment(it) } }
 
     private fun resolve(pathOrUrl: String): HttpUrl =
-        api.resolve(pathOrUrl) ?: throw IOException("bad core url: $pathOrUrl")
+        api.resolve(pathOrUrl) ?: throw IOException("bad core url")
 
     private suspend inline fun <reified T> get(url: HttpUrl.Builder): T = send("GET", url)
 
@@ -398,7 +398,7 @@ class CoreClient(
         }
     }
 
-    private suspend fun text(url: HttpUrl): String = execute("GET", url, null)
+    private suspend fun text(url: HttpUrl): String = execute("GET", url, null, if (isCoreUrl(url)) http else localHttp)
 
     private suspend fun execute(method: String, url: HttpUrl, body: RequestBody?, transport: OkHttpClient = http): String {
         val request = Request.Builder().url(url).method(method, body ?: if (method == "GET") null else EMPTY).build()
@@ -436,6 +436,11 @@ class CoreClient(
                 "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
             }
     }
+}
+
+internal fun coreAddress(raw: String): HttpUrl? = raw.trimEnd('/').toHttpUrlOrNullSafe()?.takeIf {
+    it.host in setOf("localhost", "127.0.0.1", "::1") && it.username.isEmpty() && it.password.isEmpty() &&
+        it.query == null && it.fragment == null
 }
 
 private fun String.toHttpUrlOrNullSafe(): HttpUrl? = runCatching { toHttpUrl() }.getOrNull()

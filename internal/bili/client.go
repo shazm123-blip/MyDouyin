@@ -22,6 +22,7 @@ import (
 
 	"douyin/internal/httpbody"
 	"douyin/internal/media"
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -305,7 +306,7 @@ func (c *Client) doRawJSON(ctx context.Context, endpoint string, query map[strin
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return err
 	}
@@ -447,7 +448,7 @@ func (c *Client) postAPI(ctx context.Context, path string, form url.Values, refe
 		if cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
-		resp, err := c.http.Do(req)
+		resp, err := netproxy.AccountClient(c.http).Do(req)
 		if err != nil {
 			return nil, -1, err
 		}
@@ -1813,7 +1814,7 @@ func (c *Client) requestDanmakuSegment(ctx context.Context, cid int64, index int
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	return c.http.Do(req)
+	return netproxy.AccountClient(c.http).Do(req)
 }
 
 func decodeDanmakuSegment(resp *http.Response) ([]Danmaku, error) {

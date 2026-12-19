@@ -148,7 +148,7 @@ internal class LocalSpider(
         try {
             Log.d("LocalSpider", label)
             return call(state, request, api, jar).also { result ->
-                if (result["stage"] != null) Log.w("LocalSpider", "$label ${result["stage"]} ${result["error"]}")
+                if (result["stage"] != null) Log.w("LocalSpider", "$label ${result["stage"]}")
             }
         } catch (t: Throwable) {
             Log.w("LocalSpider", "$label ${t.javaClass.name}")

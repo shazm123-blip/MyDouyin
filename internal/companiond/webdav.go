@@ -1,7 +1,6 @@
 package companiond
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -16,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"douyin/internal/netproxy"
+	"douyin/internal/davsync"
 )
 
 const (
@@ -452,47 +451,8 @@ func (d davClient) folder() (*url.URL, []string, error) {
 }
 
 func (d davClient) do(ctx context.Context, method string, u *url.URL, body []byte, header http.Header) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
-	if d.cfg.User != "" || d.cfg.Password != "" {
-		req.SetBasicAuth(d.cfg.User, d.cfg.Password)
-	}
-	client := d.http
-	if client == nil {
-		client = netproxy.DefaultClient()
-	}
-	if method != http.MethodGet {
-		dav := *client
-		dav.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			from := via[0].URL
-			if !strings.EqualFold(from.Host, next.URL.Host) || (from.Scheme != next.URL.Scheme && next.URL.Scheme != "https") {
-				return errors.New("WebDAV 重定向到其他站点，请直接填写目标文件夹地址")
-			}
-			if len(via) >= 10 {
-				return errors.New("WebDAV 重定向次数过多")
-			}
-			if next.Response.StatusCode == http.StatusSeeOther {
-				return http.ErrUseLastResponse
-			}
-			next.Method = req.Method
-			if next.Body == nil || next.Body == http.NoBody {
-				next.Body, _ = req.GetBody()
-				next.GetBody, next.ContentLength = req.GetBody, req.ContentLength
-			}
-			return nil
-		}
-		client = &dav
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("连接 WebDAV 失败：%w", err)
-	}
-	return resp, nil
+	client := davsync.Client{Config: davsync.Config{User: d.cfg.User, Password: d.cfg.Password}, HTTP: d.http}
+	return client.Do(ctx, method, u, body, header)
 }
 
 func davStatusError(op string, code int) error {

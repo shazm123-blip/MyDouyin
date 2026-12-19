@@ -81,7 +81,7 @@ func (a *app) prepareAlbum(ctx context.Context, s *slot) {
 			if fv, err := a.tt.Video(v.ID); err == nil && fv.IsAlbum() && fv.Album.MusicURL != "" {
 				v, fresh = fv, &fv
 			} else if err != nil {
-				log.Printf("tiktok: detail of photo post %s: %v", v.ID, err)
+				log.Printf("tiktok: detail of photo post: %v", err)
 			}
 		}
 		var music musicPlayer
@@ -109,7 +109,7 @@ func (a *app) prepareAlbum(ctx context.Context, s *slot) {
 			cancel()
 			s.players, s.err = players{album: true, music: music}, nil
 			if err != nil && ctx.Err() == nil {
-				log.Printf("douyin: music of %s: %v", v.ID, err)
+				log.Printf("douyin: music: %v", err)
 				a.toast = "这条图文的配乐没加载出来"
 			}
 			a.fill()
@@ -601,7 +601,7 @@ func (a *app) openClip(s *slot, i int, url string) {
 // clipFailed leaves c's picture still, and reads its post again in case the
 // clip's signed address expired: a fresh one opens anew.
 func (a *app) clipFailed(c *liveClip, err error) {
-	log.Printf("douyin: 实况 clip %d of %s: %v", c.idx+1, c.s.v.ID, err)
+	log.Printf("douyin: 实况 clip %d: %v", c.idx+1, err)
 	c.pl.close()
 	c.pl, c.failed = players{}, true
 	a.refreshAlbum(c.s)
@@ -926,7 +926,7 @@ func (a *app) saveShownPhoto(s *slot) {
 		saved, err := savePhotoFiles(context.Background(), fetch, dir, ps, n, from, nil)
 		a.post(func() {
 			if err != nil {
-				log.Printf("douyin: saved %d of %d pictures of %s: %v", saved, len(ps), s.v.ID, err)
+				log.Printf("douyin: saved %d of %d pictures: %v", saved, len(ps), err)
 				s.saved = "下载失败：" + err.Error()
 			} else {
 				s.saved = fmt.Sprintf("已存到 下载/%s（%d 张）", filepath.Base(dir), saved)
@@ -993,7 +993,7 @@ func (a *app) saveLiveClip(s *slot) {
 		err := download(ph.LiveVideoURL, dst, nil) // a few hundred KB
 		a.post(func() {
 			if err != nil {
-				log.Printf("douyin: 实况 clip %d of %s: %v", i+1, s.v.ID, err)
+				log.Printf("douyin: 实况 clip %d: %v", i+1, err)
 				s.saved = "下载失败：" + err.Error()
 			} else {
 				s.saved = "已存到 下载/" + filepath.Base(dir) + "/" + filepath.Base(dst)

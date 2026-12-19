@@ -254,7 +254,7 @@ func (a *app) keepAISubs(src aisub.StreamSource, at time.Duration) {
 	}
 	go func() {
 		if err := writeSidecarAtomic(path, data); err != nil {
-			log.Printf("aisub: cache %s: %v", path, err)
+			log.Printf("aisub: cache: %v", err)
 		}
 	}()
 }

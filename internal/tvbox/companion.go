@@ -1259,7 +1259,8 @@ func (c *Client) spiderResult(ctx context.Context, site Site, method string, fie
 
 // officialEngine reads the manifest entry for this platform.
 func (c *Client) officialEngine(ctx context.Context) (enginePackage, error) {
-	data, _, err := c.do(ctx, http.MethodGet, engineManifestURL, nil, nil, DefaultUserAgent, 1<<20)
+	api := &http.Client{Transport: netproxy.WithReleaseMirror(c.tr), Timeout: apiTimeout}
+	data, _, err := roundTrip(ctx, api, http.MethodGet, engineManifestURL, nil, "", nil, DefaultUserAgent, 1<<20)
 	if err != nil {
 		return enginePackage{}, fmt.Errorf("tvbox: 读取安卓源引擎下载信息失败：%w", err)
 	}

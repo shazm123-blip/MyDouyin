@@ -2,7 +2,8 @@ import { api, back, button, el, image, toast } from './ui.js'
 import { danmakuButton, mountMedia } from './media.js'
 import { openBook } from './reader.js'
 
-export async function openItem(root, item, signal) {
+export async function openItem(root, item, pageSignal) {
+  if (pageSignal.aborted) return
   const { source, id, extra } = item
   const title = el('h1', {}, item.title || '正在打开…')
   const heading = el('div', { class: 'row play-heading' }, button('返回', back), title)
@@ -10,15 +11,15 @@ export async function openItem(root, item, signal) {
   const query = new URLSearchParams({ id, siteKey: extra?.siteKey || '', extra: JSON.stringify(extra || {}) })
   let detail
   try {
-    detail = await api(`/modes/${encodeURIComponent(source)}/detail?${query}`, { signal })
+    detail = await api(`/modes/${encodeURIComponent(source)}/detail?${query}`, { signal: pageSignal })
   } catch (err) {
-    if (signal.aborted) return
+    if (pageSignal.aborted) return
     if (source === 'fanqie') throw err
     // Some live rooms and short videos can play even when metadata is unavailable.
     detail = { card: item, routes: [] }
     toast(err.message)
   }
-  if (signal.aborted) return
+  if (pageSignal.aborted) return
   const card = { ...item, ...detail.card, extra: { ...extra, ...detail.card.extra } }
   title.textContent = card.title || item.title || '详情'
   root.replaceChildren(heading)
@@ -35,8 +36,8 @@ export async function openItem(root, item, signal) {
     el('p', { class: 'muted' }, [card.author, detail.year, detail.area, ...(detail.tags || [])].filter(Boolean).join(' · ')),
     el('p', {}, detail.description || card.subtitle || '暂无简介'))
   if (source === 'fanqie') {
-    root.append(el('div', { class: 'row' }, interactionButtons(card, detail, signal), summary))
-    return openBook(root, detail, signal)
+    root.append(el('div', { class: 'row' }, interactionButtons(card, detail, pageSignal), summary))
+    return openBook(root, detail, pageSignal)
   }
 
   const stage = el('div', { class: 'play-stage' })
@@ -48,54 +49,94 @@ export async function openItem(root, item, signal) {
   const route = detail.routes?.find(r => r.id === detail.resumeRouteId) || detail.routes?.[0]
   const index = detail.resumeRouteId ? detail.resumeEpisodeIndex : Math.max(0, (item.episode || 1) - 1)
   const episode = route?.episodes?.find(ep => ep.index === index)
-  const settingsPromise = api('/settings', { signal }).catch(() => ({}))
+  const settingsPromise = api('/settings', { signal: pageSignal }).catch(() => ({}))
   let request = { source, id: card.id, extra: card.extra, routeId: route?.id, episodeIndex: index, episodeId: episode?.id }
-  let current
-  signal.addEventListener('abort', () => current?.abort(), { once: true })
-
-  async function play(patch, resumeAt) {
+  let current, pending
+  pageSignal.addEventListener('abort', () => {
+    pending?.abort()
     current?.abort()
-    current = new AbortController()
-    const { signal } = current
-    request = { ...request, ...patch }
-    options.replaceChildren()
-    actions.replaceChildren()
-    comments.replaceChildren()
-    stage.replaceChildren(el('p', {}, '正在获取播放地址…'))
+  }, { once: true })
+
+  async function play(patch, resumeAt, replacing) {
+    if (pageSignal.aborted) return
+    pending?.abort()
+    const controller = new AbortController()
+    pending = controller
+    const { signal } = controller
+    const isPending = () => pending === controller && !signal.aborted
+    const candidate = { ...request, ...patch }
+    if (!replacing) {
+      current?.abort()
+      options.replaceChildren()
+      actions.replaceChildren()
+      comments.replaceChildren()
+      stage.replaceChildren(el('p', {}, '正在获取播放地址…'))
+    }
     let session
     try {
-      session = await api('/play', { method: 'POST', body: request, signal })
+      session = await api('/play', { method: 'POST', body: candidate, signal })
     } catch (err) {
-      if (signal.aborted) return
-      stage.replaceChildren(el('p', { role: 'alert' }, err.message), button('重试', () => play({}, resumeAt)))
+      if (!isPending()) return
+      pending = null
+      if (replacing) {
+        // Restore the active source selectors without resetting the user's speed.
+        for (const menu of root.querySelectorAll('select[data-source]')) {
+          menu.selectedIndex = Math.max(0, Array.from(menu.options).findIndex(o => o.defaultSelected))
+        }
+        toast(err.message)
+      } else {
+        stage.replaceChildren(el('p', { role: 'alert' }, err.message), button('重试', () => play(patch, resumeAt)))
+      }
       return
     }
-    const release = () => api('/play/' + encodeURIComponent(session.sessionId), { method: 'DELETE', keepalive: true }).catch(() => {})
-    if (signal.aborted) return release()
+    // The session already exists even if settings are still loading.
+    let finishProgress
+    const release = () => {
+      finishProgress?.()
+      return api('/play/' + encodeURIComponent(session.sessionId), { method: 'DELETE', keepalive: true }).catch(() => {})
+    }
+    if (!isPending()) return release()
+    signal.addEventListener('abort', release, { once: true })
+    const settings = await settingsPromise
+    if (!isPending()) return
+
+    // Keep the old video usable through resolution. Capture intent before abort resets it.
+    const rate = replacing?.playbackRate || 1
+    const autoplay = !replacing || !replacing.paused || replacing.ended || !!replacing.error
+    if (replacing) {
+      resumeAt = replacing.currentTime
+      current.abort()
+      options.replaceChildren()
+      actions.replaceChildren()
+      comments.replaceChildren()
+    }
+    current = controller
+    pending = null
+    request = candidate
     const active = session.routes?.find(r => r.active)
     const episodes = session.episodes || []
     const episodeIndex = episodes.length ? session.currentEpisodeIndex : request.episodeIndex
     const ep = episodes.find(e => e.index === episodeIndex)
     request = { ...request, routeId: active?.id || request.routeId, episodeIndex, episodeId: ep?.id || request.episodeId }
     title.textContent = session.title || card.title
-    // Read the final position before tearing down the player resets currentTime.
     const video = el('video', { controls: true, playsinline: true, 'aria-label': session.title || '播放器' })
     stage.classList.toggle('vertical', session.isVertical || card.isVertical)
-    if (!session.isLive) trackProgress(video, session, card, episodeIndex, ep, signal)
-    signal.addEventListener('abort', release, { once: true })
-    const settings = await settingsPromise
+    if (!session.isLive) finishProgress = trackProgress(video, session, card, episodeIndex, ep, signal)
     const media = mountMedia(stage, video, session, resumeAt ?? session.resumePositionSec, signal, {
+      rate, autoplay,
       autoSubtitles: source !== 'bili' || Boolean(settings?.biliSubtitles),
     })
-    const sameTime = patch => play(patch, video.currentTime)
+    if (!media || signal.aborted) return
+    const sameTime = patch => patch.episodeIndex != null && patch.episodeIndex !== episodeIndex
+      ? play(patch) : play(patch, undefined, video)
     for (const [key, name, values] of [
       ['quality', '画质', session.qualities], ['audioQuality', '音质', session.audioQualities], ['audioTrack', '音轨', session.audioTracks],
     ]) {
       if (!values?.length) continue
       options.append(selector(name, values, values.find(v => v.active)?.id || request[key], id => sameTime({ [key]: id })))
     }
-    if (!session.isLive) options.append(selector('倍速', [0.5, 0.75, 1, 1.25, 1.5, 2].map(id => ({ id, label: id + '×' })), 1,
-      rate => { video.playbackRate = Number(rate) }))
+    if (!session.isLive) options.append(selector('倍速', [0.5, 0.75, 1, 1.25, 1.5, 2].map(id => ({ id, label: id + '×' })), rate,
+      rate => { video.playbackRate = Number(rate) }, false))
     const toggle = danmakuButton(media, session.danmaku, signal)
     if (toggle) options.append(toggle)
     options.append(button('重新加载', () => sameTime({})))
@@ -139,8 +180,8 @@ export async function openItem(root, item, signal) {
   return play({}, detail.resumePositionSec || item.progressSec || undefined)
 }
 
-function selector(label, values, active, onChange) {
-  const select = el('select', { onchange: () => onChange(select.value) },
+function selector(label, values, active, onChange, source = true) {
+  const select = el('select', { 'data-source': source, onchange: () => onChange(select.value) },
     values.map(v => el('option', { value: v.id, selected: v.id === active }, v.label || v.name || v.id)))
   return el('label', {}, label, select)
 }
@@ -175,10 +216,11 @@ function trackProgress(video, session, card, episodeIndex, episode, signal) {
   video.addEventListener('pause', () => report(true), { signal })
   if (source === 'hongguo') video.addEventListener('seeked', () => report(true), { signal })
   document.addEventListener('visibilitychange', () => { if (document.hidden) report(true) }, { signal })
-  signal.addEventListener('abort', () => {
+  // Flush before releasing the session and resetting the media's currentTime.
+  return () => {
     clearInterval(timer)
     report(true)
-  }, { once: true })
+  }
 }
 
 function interactionButtons({ source, id, authorId }, actions, signal) {

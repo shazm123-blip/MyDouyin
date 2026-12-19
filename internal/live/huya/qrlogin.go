@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 // 虎牙's 扫码登录 is its web page's: a QR id from getQrId, its picture from
@@ -118,7 +120,7 @@ func (q *QRLogin) call(ctx context.Context, path, uri string, data map[string]st
 func (q *QRLogin) do(req *http.Request) ([]byte, error) {
 	req.Header.Set("User-Agent", udbUA)
 	req.Header.Set("Referer", huyaReferer)
-	resp, err := q.client.Do(req)
+	resp, err := netproxy.AccountClient(q.client).Do(req)
 	if err != nil {
 		return nil, err
 	}

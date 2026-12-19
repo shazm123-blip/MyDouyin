@@ -75,6 +75,9 @@ type Service struct {
 	sourceClient   *SourceClient
 	now            func() time.Time
 
+	coverMu    sync.Mutex
+	coverBatch *coverBatch
+
 	externalMu sync.RWMutex
 	external   map[string]ExternalSource
 

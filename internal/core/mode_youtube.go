@@ -422,7 +422,7 @@ func (m *ytMode) card(v yt.Video) MediaCard {
 	c := MediaCard{
 		Source: ModeYouTube, ID: v.ID, Title: v.Title, Author: v.Author, AuthorID: v.ChannelID,
 		Subtitle: joinNonEmpty(" · ", v.ViewText, v.PublishText),
-		Cover:    m.imageURL(v.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover:    m.e.coverURL(ModeYouTube, v.ID, v.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
 		Badge: v.DurationText, DurationSec: v.DurationSec, IsLive: v.IsLive, IsVertical: v.IsShort,
 		Extra: extra,
 	}
@@ -713,7 +713,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	signed := m.svc.HasSession()
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
-		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.imageURL(d.Cover),
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.coverURL(ModeYouTube, d.ID, d.Cover),
 		IsLive: ws.IsLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{
@@ -807,7 +807,7 @@ func (m *ytMode) playDirectSession(
 	isLive := meta.IsLive || dws.IsLive
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
-		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.imageURL(d.Cover),
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.coverURL(ModeYouTube, d.ID, d.Cover),
 		IsLive: isLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{

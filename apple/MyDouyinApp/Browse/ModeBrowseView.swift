@@ -27,6 +27,12 @@ public struct ModeBrowseView: View {
         self.onOpenNewWindow = onOpenNewWindow
     }
 
+    private struct BrowseTaskID: Equatable {
+        let mode: AppleMode
+        let client: ObjectIdentifier?
+        var channel = ""
+    }
+
     private var isCompactLayout: Bool {
         #if os(iOS)
         return horizontalSizeClass == .compact
@@ -124,7 +130,7 @@ public struct ModeBrowseView: View {
                 channelBar
                 Divider()
             }
-            if !isYouTubeSubscriptions, let filters = currentFeed?.filters, !filters.isEmpty {
+            if !isYouTubeSubscriptions, let filters = store.filterGroupsByFeed[feedKey], !filters.isEmpty {
                 filterBar(filters)
                 Divider()
             }
@@ -164,10 +170,10 @@ public struct ModeBrowseView: View {
                 }
             }
         }
-        .task(id: "\(mode.rawValue)-\(store.client != nil)") {
+        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init))) {
             await store.ensureChannelsLoaded(for: mode)
         }
-        .task(id: "\(mode.rawValue)|\(activeChannelID)|\(selectedYouTubeChannelID)") {
+        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init), channel: effectiveChannelID)) {
             if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
                 await store.ensureFeedLoaded(mode: .youtube, channel: "author:\(selectedYouTubeChannelID)")
             }
@@ -750,6 +756,7 @@ public struct ModeBrowseView: View {
     }
 
     private func filterBar(_ groups: [CoreFilterGroup]) -> some View {
+        let channel = activeChannelID
         let activeFilters = store.activeFiltersByFeed[feedKey] ?? [:]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -763,14 +770,12 @@ public struct ModeBrowseView: View {
                     ForEach(group.options) { opt in
                         let selected = opt.value == currentValue
                         Button {
-                            Task {
-                                await store.setFeedFilter(
-                                    mode: mode,
-                                    channel: activeChannelID,
-                                    key: group.key,
-                                    value: opt.value
-                                )
-                            }
+                            store.requestFeedFilter(
+                                mode: mode,
+                                channel: channel,
+                                key: group.key,
+                                value: opt.value
+                            )
                         } label: {
                             Text(opt.label)
                                 .font(.caption.weight(selected ? .semibold : .regular))

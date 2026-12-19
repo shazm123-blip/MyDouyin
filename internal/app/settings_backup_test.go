@@ -140,13 +140,14 @@ func jianguoyunRoot(dav *fakeDAV) http.Handler {
 func TestWebDAVJianguoyunRootBacksUpIntoAFolder(t *testing.T) {
 	t.Parallel()
 	dav := &fakeDAV{dirs: map[string]bool{"/dav/": true}, files: map[string][]byte{}}
-	srv := httptest.NewServer(jianguoyunRoot(dav))
+	srv := httptest.NewTLSServer(jianguoyunRoot(dav))
 	defer srv.Close()
 	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.ServerName = srv.Listener.Addr().(*net.TCPAddr).IP.String()
 	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	d := davClient{cfg: webdavConfig{URL: "http://dav.jianguoyun.com/dav/", User: "me", Password: "dav-pass"}, http: &http.Client{Transport: tr}}
+	d := davClient{cfg: webdavConfig{URL: "https://dav.jianguoyun.com/dav/", User: "me", Password: "dav-pass"}, http: &http.Client{Transport: tr}}
 	if err := d.dav().Check(t.Context()); err != nil {
 		t.Fatalf("测试连接: %v", err)
 	}
@@ -170,14 +171,15 @@ func TestWebDAVJianguoyunRootBacksUpIntoAFolder(t *testing.T) {
 func TestWebDAVBackupIntoACustomFolder(t *testing.T) {
 	t.Parallel()
 	dav := &fakeDAV{dirs: map[string]bool{"/dav/": true}, files: map[string][]byte{}}
-	srv := httptest.NewServer(jianguoyunRoot(dav))
+	srv := httptest.NewTLSServer(jianguoyunRoot(dav))
 	defer srv.Close()
 	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.ServerName = srv.Listener.Addr().(*net.TCPAddr).IP.String()
 	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
 	client := &http.Client{Transport: tr}
-	cfg := webdavConfig{URL: "http://dav.jianguoyun.com/dav/", User: "me", Password: "dav-pass"}
+	cfg := webdavConfig{URL: "https://dav.jianguoyun.com/dav/", User: "me", Password: "dav-pass"}
 	for dir, want := range map[string]string{
 		` /mydouyin//home/ `: "/dav/mydouyin/home/",
 		`mydouyin\win64`:     "/dav/mydouyin/win64/",

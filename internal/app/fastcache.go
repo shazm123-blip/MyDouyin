@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	fastCacheTTL        = 24 * time.Hour
-	coverCacheMaxFiles  = 96
-	coverCachePruneStep = 24
-	orbitCacheMaxItems  = orbitRing
-	hgCacheMaxItems     = 16
+	fastCacheTTL       = 24 * time.Hour
+	coverCacheMaxFiles = 96
+	coverCacheMaxBytes = 16 << 20
+	coverIndexMaxDirs  = 16
+	orbitCacheMaxItems = orbitRing
+	hgCacheMaxItems    = 16
 )
 
 type orbitSnapshot struct {
@@ -187,18 +188,29 @@ func writeJSONAtomic(path string, v any) {
 	}
 }
 
-var coverCacheWrites atomic.Int64
+var coverCacheReads, coverCacheWrites atomic.Int64
 
 const (
 	coverWriteQueueSize = 8
 	maxQueuedCoverBytes = 2 << 20
 )
 
-var coverWrites = sync.OnceValue(func() chan func() {
-	q := make(chan func(), coverWriteQueueSize)
+type coverFile struct {
+	name string
+	size int64
+	mod  time.Time
+}
+
+// Only the serial disk worker owns these newest-first lists. Keep a bounded
+// set of active directories so writes need no directory scan on the hot path.
+type coverIndex map[string][]coverFile
+
+var coverWrites = sync.OnceValue(func() chan func(coverIndex) {
+	q := make(chan func(coverIndex), coverWriteQueueSize)
 	go func() {
-		for write := range q {
-			write()
+		index := make(coverIndex)
+		for work := range q {
+			work(index)
 		}
 	}()
 	return q
@@ -210,7 +222,7 @@ func queueCoverWrite(dir, url string, maxEdge int, data []byte) {
 	}
 	// This cache is optional. Under load the next visit can refill skipped entries.
 	select {
-	case coverWrites() <- func() { writeCoverCache(dir, url, maxEdge, data) }:
+	case coverWrites() <- func(index coverIndex) { index.write(dir, url, maxEdge, data) }:
 	default:
 	}
 }
@@ -224,6 +236,7 @@ func readCoverCache(dir, url string, maxEdge int) []byte {
 	if dir == "" || url == "" {
 		return nil
 	}
+	coverCacheReads.Add(1)
 	b, err := os.ReadFile(coverCacheFile(dir, url, maxEdge))
 	if err != nil || len(b) == 0 {
 		return nil
@@ -231,7 +244,7 @@ func readCoverCache(dir, url string, maxEdge int) []byte {
 	return b
 }
 
-func writeCoverCache(dir, url string, maxEdge int, data []byte) {
+func (index coverIndex) write(dir, url string, maxEdge int, data []byte) {
 	if dir == "" || url == "" || len(data) == 0 {
 		return
 	}
@@ -241,44 +254,108 @@ func writeCoverCache(dir, url string, maxEdge int, data []byte) {
 	dst := coverCacheFile(dir, url, maxEdge)
 	tmp := fmt.Sprintf("%s.%d.tmp", dst, time.Now().UnixNano())
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		_ = os.Remove(tmp)
 		return
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
 		return
 	}
-	if coverCacheWrites.Add(1)%coverCachePruneStep == 0 {
-		pruneCoverCache(dir, coverCacheMaxFiles)
+	coverCacheWrites.Add(1)
+	files := index[dir]
+	if files == nil {
+		if len(index) >= coverIndexMaxDirs {
+			clear(index)
+		}
+		index[dir] = pruneCoverCache(dir, coverCacheMaxFiles)
+		return
+	}
+	name := filepath.Base(dst)
+	files = slices.DeleteFunc(files, func(f coverFile) bool { return f.name == name })
+	files = slices.Insert(files, 0, coverFile{name: name, size: int64(len(data))})
+	index[dir] = trimCoverCache(dir, files, coverCacheMaxFiles)
+}
+
+// queueCoverCacheCleanup runs off the UI thread. Submit just one directory at
+// a time so ordinary cover writes can run between maintenance jobs.
+func queueCoverCacheCleanup(root string) {
+	if root == "" {
+		return
+	}
+	clean := func(dir string) {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return
+		}
+		done := make(chan struct{})
+		coverWrites() <- func(index coverIndex) {
+			files := pruneCoverCache(dir, coverCacheMaxFiles)
+			if _, active := index[dir]; active {
+				index[dir] = files
+			}
+			close(done)
+		}
+		<-done
+	}
+	for _, name := range []string{"covers", "bili-covers", "fq-covers", "live-covers", "rr-covers", "tv-covers", "xm-covers", "yt-covers"} {
+		clean(filepath.Join(root, name))
+	}
+	plugins := filepath.Join(root, "plugin-covers")
+	if info, err := os.Lstat(plugins); err == nil && info.IsDir() {
+		entries, _ := os.ReadDir(plugins)
+		for _, e := range entries {
+			if e.IsDir() {
+				clean(filepath.Join(plugins, e.Name()))
+			}
+		}
 	}
 }
 
-func pruneCoverCache(dir string, keep int) {
+func pruneCoverCache(dir string, keep int) []coverFile {
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) <= keep {
-		return
+	if err != nil {
+		return nil
 	}
-	type item struct {
-		name string
-		mod  time.Time
-	}
-	files := make([]item, 0, len(entries))
+	var files []coverFile
 	for _, e := range entries {
-		if e.IsDir() {
+		name := e.Name()
+		// Only coverCacheFile's 16-hex-digit names, never temporary files or links.
+		if len(name) != 20 || filepath.Ext(name) != ".img" || !e.Type().IsRegular() {
+			continue
+		}
+		if _, err := hex.DecodeString(name[:16]); err != nil {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		files = append(files, item{name: e.Name(), mod: info.ModTime()})
+		files = append(files, coverFile{name: name, mod: info.ModTime(), size: info.Size()})
 	}
-	if len(files) <= keep {
-		return
+	slices.SortStableFunc(files, func(a, b coverFile) int { return b.mod.Compare(a.mod) })
+	return slices.Clone(trimCoverCache(dir, files, keep))
+}
+
+func trimCoverCache(dir string, files []coverFile, keep int) []coverFile {
+	remaining := int64(coverCacheMaxBytes)
+	kept := files[:0]
+	rescan := false
+	for _, f := range files {
+		if len(kept) >= keep || f.size > remaining {
+			// A cached path may have changed since the last scan. Never remove
+			// a replacement directory or link, and retry failed evictions later.
+			path := filepath.Join(dir, f.name)
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() != f.size || os.Remove(path) != nil {
+				rescan = true
+			}
+			continue
+		}
+		remaining -= f.size
+		kept = append(kept, f)
 	}
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].mod.After(files[j].mod)
-	})
-	for _, f := range files[keep:] {
-		_ = os.Remove(filepath.Join(dir, f.name))
+	if rescan {
+		return nil
 	}
+	return kept
 }

@@ -1223,7 +1223,7 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 							cur.URL = cand.Video.URLs[0]
 							// With the "dash: video … transfer=" line before it, app.log
 							// tells whether a dark picture was an HDR (PQ) tier.
-							log.Printf("bilibili: %s plays qn=%d %s", bvid, cand.Video.ID, cand.Video.Codecs)
+							log.Printf("bilibili: plays qn=%d %s", cand.Video.ID, cand.Video.Codecs)
 							return p, nil, minTriedQN
 						}
 						lastErr = perr
@@ -1407,7 +1407,7 @@ func (a *app) biliStreamOpener(bvid string) func(context.Context, string, media.
 			if u, perr := url.Parse(rawURL); perr == nil {
 				host = u.Host
 			}
-			log.Printf("bilibili: open %s at %s failed after %.1fs: %v", bvid, host, time.Since(start).Seconds(), err)
+			log.Printf("bilibili: open at %s failed after %.1fs: %v", host, time.Since(start).Seconds(), err)
 		}
 		return pl, err
 	}
@@ -2568,7 +2568,7 @@ func (a *app) biliStageStatusOverlay(c *ui.Context, bp *biliPlayer) {
 	if errMsg == "" && bp.detailErr != "" && bp.pl.vp == nil && !bp.loading {
 		errMsg = bp.detailErr
 	}
-	bp.pl.logShown("bilibili", bp.video.BVID, errMsg)
+	bp.pl.logShown("bilibili", errMsg)
 	if errMsg != "" {
 		ui.Column(c.Key("bili-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Children(func() {
 			a.biliErrorBanner(c, "player", errMsg, func() {

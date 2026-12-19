@@ -300,8 +300,8 @@ func (c *Client) runPlaybackPass(ctx context.Context, dev deviceIdentity, episod
 			continue
 		}
 		if len(bytes.TrimSpace(raw)) == 0 {
-			log.Printf("hg: playback empty 200 ep=%s route=%s path=%s logid=%q timing=%q",
-				episodeID, attempt.Route, attempt.Path, attempt.LogID, attempt.ServerTiming)
+			log.Printf("hg: playback empty 200 route=%s timing=%q",
+				attempt.Route, attempt.ServerTiming)
 			c.routeHealth.recordFailure(route, time.Now(), true)
 			attempts = append(attempts, attempt)
 			continue
@@ -333,8 +333,8 @@ func (c *Client) runPlaybackPass(ctx context.Context, dev deviceIdentity, episod
 				continue
 			}
 			if len(bytes.TrimSpace(raw)) == 0 {
-				log.Printf("hg: playback single-retry empty 200 ep=%s route=%s path=%s logid=%q timing=%q",
-					episodeID, attempt.Route, attempt.Path, attempt.LogID, attempt.ServerTiming)
+				log.Printf("hg: playback single-retry empty 200 route=%s timing=%q",
+					attempt.Route, attempt.ServerTiming)
 				c.routeHealth.recordFailure(route, time.Now(), true)
 				attempts = append(attempts, attempt)
 				continue
@@ -350,7 +350,7 @@ func (c *Client) runPlaybackPass(ctx context.Context, dev deviceIdentity, episod
 				c.routeHealth.recordSuccess(route, time.Now())
 				return playbackPassResult{pb: pb}
 			}
-			log.Printf("hg: playback ep=%s route=%s has no decodable stream, trying the next route", episodeID, attempt.Route)
+			log.Printf("hg: playback route=%s has no decodable stream, trying the next route", attempt.Route)
 			c.routeHealth.recordFailure(route, time.Now(), false)
 			if undecodable == nil {
 				pbCopy := pb
@@ -425,7 +425,7 @@ func (c *Client) runPlaybackPass(ctx context.Context, dev deviceIdentity, episod
 		}
 		for _, fbURL := range fallbackAPIURLs {
 			if pb, err := c.resolveFallbackAPI(ctx, fbURL, episodeID); err == nil && HasDecodableStream(pb) {
-				log.Printf("hg: playback ep=%s fallback_api negotiated decodable stream", episodeID)
+				log.Printf("hg: playback fallback_api negotiated decodable stream")
 				return playbackPassResult{pb: pb}
 			}
 			if err := ctx.Err(); err != nil {

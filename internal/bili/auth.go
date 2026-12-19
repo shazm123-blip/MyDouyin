@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -265,7 +267,7 @@ func (c *Client) QRPoll(ctx context.Context, key string) (QRPollResult, error) {
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return QRPollResult{}, err
 	}
@@ -350,7 +352,7 @@ func (c *Client) AppQRGenerate(ctx context.Context) (QRCode, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return QRCode{}, err
 	}
@@ -413,7 +415,7 @@ func (c *Client) appQRPoll(ctx context.Context, authCode string, adoptWebCookies
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return QRPollResult{}, err
 	}
@@ -657,7 +659,7 @@ func (c *Client) appAuthWithWeb(ctx context.Context, sess Session) error {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Referer", c.passportURL+"/")
 	req.Header.Set("Cookie", c.cookieHeaderForSession(ctx, sess))
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return err
 	}
@@ -1071,7 +1073,7 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 	cReq.Header.Set("User-Agent", DefaultUA)
 	cReq.Header.Set("Referer", defaultReferer)
 	cReq.Header.Set("Cookie", cookie)
-	cResp, err := c.http.Do(cReq)
+	cResp, err := netproxy.AccountClient(c.http).Do(cReq)
 	if err != nil {
 		return false, err
 	}
@@ -1105,7 +1107,7 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 	rReq.Header.Set("Referer", defaultReferer)
 	rReq.Header.Set("Origin", defaultWebURL)
 	rReq.Header.Set("Cookie", cookie)
-	rResp, err := c.http.Do(rReq)
+	rResp, err := netproxy.AccountClient(c.http).Do(rReq)
 	if err != nil {
 		return false, err
 	}
@@ -1176,7 +1178,7 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 		confReq.Header.Set("Referer", defaultReferer)
 		confReq.Header.Set("Origin", defaultWebURL)
 		confReq.Header.Set("Cookie", newCookie)
-		if confResp, cerr := c.http.Do(confReq); cerr == nil {
+		if confResp, cerr := netproxy.AccountClient(c.http).Do(confReq); cerr == nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(confResp.Body, 64<<10))
 			confResp.Body.Close()
 		}
@@ -1196,7 +1198,7 @@ func (c *Client) Logout(ctx context.Context) error {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Referer", defaultReferer)
 			req.Header.Set("Cookie", cookie)
-			if resp, err := c.http.Do(req); err == nil {
+			if resp, err := netproxy.AccountClient(c.http).Do(req); err == nil {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 				resp.Body.Close()
 			}

@@ -80,7 +80,6 @@ func exportAdaptiveForeground(_ path: String, size: Int, inset: CGFloat) throws 
     try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
 }
 
-try master.write(to: URL(fileURLWithPath: "ios/MyDouyin/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
 for size in [16, 32, 64, 128, 256, 512, 1024] {
     try export("\(apple)/AppIcon-mac-\(size).png", size: size, inset: 0.09)
 }

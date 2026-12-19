@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build MyDouyinCore.xcframework, the iOS app's Go core (cmd/ioscore), from
+# Legacy UIKit (ios/) only. Current SwiftUI releases use scripts/build-apple-core.sh.
+# Build MyDouyinCore.xcframework from cmd/ioscore using
 # one libmydouyin_core.a per slice (-buildmode=c-archive) with the header
 # mydouyin_core.h and its module map. Check that the iOS dependency graph has
 # no macOS desktop packages (mygo, purego) and that each archive exports the
@@ -28,7 +29,7 @@ while [[ $# -gt 0 ]]; do
 	--slice) SLICES+=("$2"); shift 2 ;;
 	--out) OUT="$2"; shift 2 ;;
 	--copy-to) COPY_TO="$2"; shift 2 ;;
-	-h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+	-h|--help) sed -n '2,17p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done

@@ -358,7 +358,7 @@ func (f *fanqieMode) bookCards(bs []fq.BookSummary) []MediaCard {
 		out = append(out, MediaCard{
 			Source: ModeFanqie, ID: b.BookID, Title: b.Title, Author: b.Author,
 			Subtitle: joinNonEmpty(" · ", b.Category, fqStatus(b.CreationStatus, "")), Score: fq.NormalizeBookScore(b.Score),
-			Cover: f.e.ImageURL(ModeFanqie, b.CoverURL), Aspect: Aspect3x4, TotalEpisodes: b.ChapterCount,
+			Cover: f.e.coverURL(ModeFanqie, b.BookID, b.CoverURL), Aspect: Aspect3x4, TotalEpisodes: b.ChapterCount,
 		})
 	}
 	return out
@@ -374,7 +374,7 @@ func (f *fanqieMode) shelfCards(items []fq.ShelfItem) []MediaCard {
 		c := MediaCard{
 			Source: ModeFanqie, ID: it.BookID, Title: it.Title, Author: it.Author,
 			Score: fq.NormalizeBookScore(it.Score),
-			Cover: f.e.ImageURL(ModeFanqie, it.CoverURL), Aspect: Aspect3x4,
+			Cover: f.e.coverURL(ModeFanqie, it.BookID, it.CoverURL), Aspect: Aspect3x4,
 			Episode: it.LastOrder, TotalEpisodes: it.ChapterTotal, Subtitle: "未开始",
 		}
 		if it.LastTitle != "" {
@@ -447,7 +447,7 @@ func (f *fanqieMode) comicShelfCards(ctx context.Context) []MediaCard {
 			ID:            vf.SeriesID,
 			Title:         firstNonEmptyString(vf.Title, "剧集 "+vf.SeriesID),
 			Subtitle:      subtitle,
-			Cover:         f.e.ImageURL(ModeHongguo, vf.CoverURL),
+			Cover:         f.e.coverURL(ModeHongguo, vf.SeriesID, vf.CoverURL),
 			CoverFormat:   hgCoverFormat(vf.CoverURL),
 			Aspect:        Aspect3x4,
 			Badge:         badge,
@@ -475,6 +475,11 @@ func (f *fanqieMode) book(ctx context.Context, id string) (fq.BookDetail, error)
 	b, err := f.svc.BookDetail(ctx, fq.BuiltinSourceID, id)
 	if err != nil {
 		return fq.BookDetail{}, err
+	}
+	if b.BookID == id && b.CoverURL != "" && !expiredCover(b.CoverURL) {
+		if it, ok := f.svc.GetShelfItem(fq.BuiltinSourceID, id); ok && (it.CoverURL == "" || expiredCover(it.CoverURL)) {
+			f.svc.RememberBookCover(id, it.CoverURL, b.CoverURL)
+		}
 	}
 	f.books.put(id, *b)
 	return *b, nil

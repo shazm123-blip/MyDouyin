@@ -105,6 +105,12 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                 tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 14.dp).coerceAtLeast(3)
             }
             val grid = rememberLazyGridState()
+            LaunchedEffect(vm.restoreFocusKey, items) {
+                items.restoredIndex("$key/creator", vm.restoreFocusKey)?.let { index ->
+                    val target = index + 1 // creator header
+                    if (grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.scrollToItem(target)
+                }
+            }
             if (page != null && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
             }
@@ -168,8 +174,8 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                     StatusMessage("该用户暂无可播放的视频作品")
                                 }
                             } else {
-                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                                    val focusKey = "$key/creator/${card.id}/$i"
+                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                                    val focusKey = "$key/creator/${card.id}/${items.stableSlot(i)}"
                                     MediaCardView(
                                         card = card,
                                         aspect = aspect,

@@ -174,13 +174,15 @@ type proxyRoute struct {
 
 	// Optional cached head bytes from VOD preflight so HEAD and initial Range
 	// reads respond immediately from RAM instead of paying another network RTT.
-	headData    []byte
-	headTotal   int64
-	headType    string
-	headETag    string
-	headMod     string
-	headRanges  bool
-	rangeProbed bool // relay returned 200 at offset zero, 206 at a nonzero offset
+	headData         []byte
+	headTotal        int64
+	headType         string
+	headETag         string
+	verifiedResource string // verified preflight URI for an unmodified progressive stream
+	versioned        atomic.Bool
+	headMod          string
+	headRanges       bool
+	rangeProbed      bool // relay returned 200 at offset zero, 206 at a nonzero offset
 	// headRest is the preflight's body past headData, which the first read
 	// past the head continues instead of waiting on the upstream again (#28).
 	// It waits as long as the route lives: a preloaded video's turn may come
@@ -2495,6 +2497,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				}
 			}
 			if route.mkvPlan == nil && !noHeadCache && route.headRanges && route.headTotal > 0 && len(route.headData) > 0 {
+				if route.passthrough {
+					route.verifiedResource = verifiedVODResource(resp, route.headTotal)
+				}
 				route.vodCache = defaultVODCache.newRoute(route.headTotal)
 				route.vodCache.onBytes = route.noteBytes
 				route.vodCache.put(0, route.headData)
@@ -3472,7 +3477,7 @@ func (p *streamProxy) serveVODCached(
 
 	pos := start
 	for pos <= end {
-		if cached := route.vodCache.readPrefix(pos, end-pos+1); len(cached) > 0 {
+		if cached := route.vodCache.readPrefix(pos, buf[:min(int64(len(buf)), end-pos+1)]); len(cached) > 0 {
 			first := !headersSent
 			ensureHeaders()
 			if _, err := out.Write(cached); err != nil {
@@ -3545,9 +3550,12 @@ func (p *streamProxy) serveVODCached(
 			}
 			reqCtx, cancel := context.WithCancel(route.ctx)
 			stop := context.AfterFunc(r.Context(), cancel)
-			resp, err := route.fetchRoot(reqCtx, http.MethodGet, http.Header{
-				"Range": {span},
-			})
+			headers := http.Header{"Range": {span}}
+			versioned := route.versioned.Load()
+			if versioned {
+				headers.Set("If-Match", route.headETag)
+			}
+			resp, err := route.fetchRoot(reqCtx, http.MethodGet, headers)
 			if err != nil {
 				stop()
 				cancel()
@@ -3568,10 +3576,12 @@ func (p *streamProxy) serveVODCached(
 			}
 			*tailFirst = time.Since(t0)
 			curHoleEnd := holeEnd
-			if route.rangeProbed || resume || route.rangeChunk > 0 {
+			if versioned || route.rangeProbed || resume || route.rangeChunk > 0 {
 				rStart, rEnd, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
 				VideoDiagf("proxy relay HTTP %d requested=%d-%d returned=%d-%d total=%d", resp.StatusCode, pos, curHoleEnd, rStart, rEnd, total)
-				if resp.StatusCode != http.StatusPartialContent || !ok || rStart != pos || total != route.headTotal || rEnd >= total || resp.Header.Get("Content-Encoding") != "" {
+				changed := versioned && (resp.Request == nil || resp.Request.URL == nil || resp.Request.URL.String() != route.verifiedResource ||
+					resp.Uncompressed || len(resp.Header.Values("ETag")) != 1 || resp.Header.Get("ETag") != route.headETag)
+				if changed || resp.StatusCode != http.StatusPartialContent || !ok || rStart != pos || total != route.headTotal || rEnd >= total || resp.Header.Get("Content-Encoding") != "" {
 					code := resp.StatusCode
 					resp.Body.Close()
 					stop()

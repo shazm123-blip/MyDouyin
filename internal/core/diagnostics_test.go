@@ -49,12 +49,12 @@ func TestRemoteDiagnosticsSnapshotAndHTML(t *testing.T) {
 	}
 
 	// Upload snapshot over authenticated loopback /api/v1/diagnostics/snapshot.
-	bigReport := "MyDouyin 0.3.12-tv\n设备 当贝 B3\n" + strings.Repeat("诊断行\n", 10000)
+	bigReport := "MyDouyin 0.3.12-tv\n设备 当贝 B3\nmode=tv id=private-watch\nAuthorization: Bearer private-key\nCookie: x=1; abc=private-cookie\nhttps://cdn.invalid/private-title?signature=private-sig\nX-Amz-Signature=private-sign\n" + strings.Repeat("诊断行\n", 10000)
 	st := call(t, c, "POST", "/api/v1/diagnostics/snapshot", DiagnosticsSnapshot{
 		Report:   bigReport,
 		Version:  "0.3.12",
 		Platform: "Android TV",
-		OSDetail: "当贝 B3，Android 9",
+		OSDetail: "当贝 B3，Android 9 token=private-key",
 		Mode:     "红果短剧（MyHongguo）",
 	}, nil)
 	if st != http.StatusOK {
@@ -78,6 +78,9 @@ func TestRemoteDiagnosticsSnapshotAndHTML(t *testing.T) {
 	}
 	if got.Version != "0.3.12" || got.Platform != "Android TV" || got.Mode != "红果短剧（MyHongguo）" || got.UpdatedAt == 0 {
 		t.Fatalf("unexpected snapshot metadata: %+v", got)
+	}
+	if strings.Contains(got.Report+got.OSDetail, "private-") || !strings.Contains(got.Report, "mode=tv") {
+		t.Error("LAN diagnostics did not remove secrets while retaining mode")
 	}
 	if !strings.HasPrefix(got.Report, "MyDouyin 0.3.12-tv") || len(got.Report) > maxDiagnosticsBytes {
 		t.Fatalf("snapshot report invalid (len=%d, max=%d)", len(got.Report), maxDiagnosticsBytes)

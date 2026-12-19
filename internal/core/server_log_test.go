@@ -37,3 +37,18 @@ func TestRefusedWriteIsLoggedWithoutItsBody(t *testing.T) {
 		t.Fatalf("a refused GET was logged: %q", buf.String())
 	}
 }
+
+func TestLogUsesRouteInsteadOfWatchingID(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /api/v1/play/{id}", (&Core{}).handle(func(*http.Request) (any, error) {
+		return nil, ErrNeedLogin("HTTP 403 https://host/private-episode?X-Amz-Signature=private-sig token=private-key")
+	}))
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/api/v1/play/private-session", nil))
+	if strings.Contains(buf.String(), "private-") || !strings.Contains(buf.String(), "HTTP 403") {
+		t.Fatal("expected safe route and status in log")
+	}
+}

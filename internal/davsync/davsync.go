@@ -100,31 +100,33 @@ func (d Client) Do(ctx context.Context, method string, u *url.URL, body []byte, 
 	if client == nil {
 		client = netproxy.DefaultClient()
 	}
-	if method != http.MethodGet {
-		dav := *client
-		dav.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			from := via[0].URL
-			if !strings.EqualFold(from.Host, next.URL.Host) || (from.Scheme != next.URL.Scheme && next.URL.Scheme != "https") {
-				return errors.New("WebDAV 重定向到其他站点，请直接填写目标文件夹地址")
+	dav := *client
+	dav.Transport = netproxy.SyncTransport(client.Transport)
+	dav.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := netproxy.SensitiveRedirect(next, via); err != nil {
+			return err
+		}
+		if client.CheckRedirect != nil {
+			if err := client.CheckRedirect(next, via); err != nil {
+				return err
 			}
-			if len(via) >= 10 {
-				return errors.New("WebDAV 重定向次数过多")
-			}
-			if next.Response.StatusCode == http.StatusSeeOther {
-				return http.ErrUseLastResponse
-			}
-			// net/http changes DAV methods to GET on 301/302 and drops
-			// the body for the rest of the redirect chain.
-			next.Method = req.Method
-			if next.Body == nil || next.Body == http.NoBody {
-				next.Body, _ = req.GetBody()
-				next.GetBody, next.ContentLength = req.GetBody, req.ContentLength
-			}
+		}
+		if method == http.MethodGet {
 			return nil
 		}
-		client = &dav
+		if next.Response.StatusCode == http.StatusSeeOther {
+			return http.ErrUseLastResponse
+		}
+		// net/http changes DAV methods to GET on 301/302 and drops
+		// the body for the rest of the redirect chain.
+		next.Method = req.Method
+		if next.Body == nil || next.Body == http.NoBody {
+			next.Body, _ = req.GetBody()
+			next.GetBody, next.ContentLength = req.GetBody, req.ContentLength
+		}
+		return nil
 	}
-	resp, err := client.Do(req)
+	resp, err := dav.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("连不上 WebDAV 服务器：%w", err)
 	}

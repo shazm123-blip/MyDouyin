@@ -533,6 +533,11 @@ private fun GridFeed(
             val spacing = if (isTv) 20.dp else 12.dp
             val columns = feedGridColumns(mode, maxWidth, inset, aspect, isTv, vm.hongguoList, vm.youtubeList, spacing)
             val grid = rememberLazyGridState()
+            LaunchedEffect(vm.restoreFocusKey, items) {
+                items.restoredIndex("$key/grid", vm.restoreFocusKey)?.let { index ->
+                    if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+                }
+            }
             // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
             if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
@@ -564,8 +569,8 @@ private fun GridFeed(
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),
                 ) {
-                    itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                        val focusKey = "$key/grid/${card.id}/$i"
+                    itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                        val focusKey = "$key/grid/${card.id}/${items.stableSlot(i)}"
                         val cardLongClick: (() -> Unit)? = when {
                             card.cover.isNotBlank() || card.isHongguoReservation -> ({ vm.openCardMenu(card, focusKey, items, key) })
                             mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "recent" -> ({
@@ -819,6 +824,11 @@ private fun YouTubeSubscriptionsPane(
                         val spacing = if (isTv) 18.dp else 12.dp
                         val inset = if (youtubeList) 12.dp else 8.dp
                         val grid = rememberLazyGridState()
+                        LaunchedEffect(vm.restoreFocusKey, items) {
+                            items.restoredIndex("$activeFeedKey/subs", vm.restoreFocusKey)?.let { index ->
+                                if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+                            }
+                        }
                         if (activePage.hasMore && st.loadMoreError == null && items.size < columns * 3) {
                             LaunchedEffect(activeFeedKey, activePage.nextCursor, columns) {
                                 vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
@@ -845,8 +855,8 @@ private fun YouTubeSubscriptionsPane(
                                 horizontalArrangement = Arrangement.spacedBy(spacing),
                                 verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp),
                             ) {
-                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                                    val focusKey = "$activeFeedKey/subs/${card.id}/$i"
+                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                                    val focusKey = "$activeFeedKey/subs/${card.id}/${items.stableSlot(i)}"
                                     MediaCardView(
                                         card = card,
                                         aspect = Aspect.LANDSCAPE,
@@ -1001,6 +1011,11 @@ private fun HongguoSwipeStagePane(
         items.firstOrNull { it.id == spotlightId } ?: items.first()
     }
     val rowState = rememberLazyListState()
+    LaunchedEffect(vm.restoreFocusKey, items) {
+        items.restoredIndex("$key/swipe", vm.restoreFocusKey)?.let { index ->
+            if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
+        }
+    }
     if (page.hasMore && state.loadMoreError == null) {
         LaunchedEffect(rowState, key, page.nextCursor, items.size) {
             snapshotFlow {
@@ -1105,8 +1120,8 @@ private fun HongguoSwipeStagePane(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                 ) {
-                    itemsIndexed(items, key = { i, c -> "hg-swipe:${c.id}:$i" }) { i, card ->
-                        val focusKey = "$key/swipe/${card.id}/$i"
+                    itemsIndexed(items, key = { i, c -> "hg-swipe:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                        val focusKey = "$key/swipe/${card.id}/${items.stableSlot(i)}"
                         MediaCardView(
                             card = card,
                             aspect = Aspect.PORTRAIT,

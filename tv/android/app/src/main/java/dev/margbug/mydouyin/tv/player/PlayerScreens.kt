@@ -115,6 +115,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -180,12 +181,14 @@ import dev.margbug.mydouyin.tv.ui.LocalEnterPip
 import dev.margbug.mydouyin.tv.ui.VideoDownload
 import dev.margbug.mydouyin.tv.ui.WATCHED_LABEL
 import dev.margbug.mydouyin.tv.ui.replyThreadKey
+import dev.margbug.mydouyin.tv.ui.stableSlot
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.TvPlayerClockMode
 import dev.margbug.mydouyin.tv.ui.TvSurface
+import dev.margbug.mydouyin.tv.ui.TvTimeout
 import dev.margbug.mydouyin.tv.ui.commentSessionKey
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
@@ -537,39 +540,32 @@ internal fun shouldPinPlayerChrome(
     return !isPlaying && (!playWhenReady || ended)
 }
 
-/** Chrome is shown on key/pointer input or manual session changes, stays silent across auto-advance, and hides 4 s later while playing. */
+// The player root receives remote keys even when the controls are hidden.
 @Composable
-private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
+private fun Modifier.trackControlsFocus(focused: MutableState<Boolean>): Modifier {
+    DisposableEffect(focused) { onDispose { focused.value = false } }
+    return onFocusChanged { focused.value = it.hasFocus }.focusGroup()
+}
+
+@Composable
+private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean, controlsFocused: Boolean): Boolean {
     val sessionKey = playbackSessionKey(vm.playback.session)
-    var visible by remember {
+    var visible by remember(sessionKey) {
         mutableStateOf(shouldRevealChromeForSession(sessionKey, vm.lastAutoAdvancedSessionKey))
     }
-    var lastInputTick by remember { mutableIntStateOf(vm.playerInputTick) }
-    var lastSessionKey by remember { mutableStateOf(sessionKey) }
-    LaunchedEffect(vm.playerInputTick) {
-        if (vm.playerInputTick != lastInputTick) {
-            lastInputTick = vm.playerInputTick
-            visible = true
-        }
-    }
-    LaunchedEffect(sessionKey) {
-        if (sessionKey != lastSessionKey) {
-            lastSessionKey = sessionKey
-            if (shouldRevealChromeForSession(sessionKey, vm.lastAutoAdvancedSessionKey)) {
-                visible = true
-            }
-        }
-    }
-    LaunchedEffect(pinned) {
-        if (pinned) visible = true
-    }
-    LaunchedEffect(visible, pinned, vm.playback.isPlaying, vm.playerInputTick, sessionKey) {
-        if (visible && !pinned && vm.playback.isPlaying) {
-            delay(4_000)
+    val inputTick = vm.playerInputTick
+    var lastInputTick by remember { mutableIntStateOf(inputTick) }
+    val playing = vm.playback.isPlaying
+    val manager = LocalAccessibilityManager.current
+    LaunchedEffect(sessionKey, inputTick, playing, pinned, controlsFocused, manager) {
+        if (inputTick != lastInputTick || pinned) visible = true
+        lastInputTick = inputTick
+        if (visible && playing && !pinned && !controlsFocused) {
+            TvTimeout.PlaybackControls.awaitDismissal(manager)
             visible = false
         }
     }
-    return visible
+    return visible || pinned
 }
 
 @Composable
@@ -705,8 +701,10 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     Text(it, color = TvColors.danger, modifier = errMod)
                 }
             }
+            val controlsFocused = remember { mutableStateOf(false) }
             val chrome = rememberChromeVisible(
                 vm,
+                controlsFocused = controlsFocused.value,
                 pinned = shouldPinPlayerChrome(
                     overlayPinned = (phase != LongPhase.Playing && phase != LongPhase.Boost2x) || pointerSeekMs != null,
                     isPlaying = pb.isPlaying,
@@ -723,7 +721,10 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             AnimatedVisibility(chrome && !panelOpen && phase != LongPhase.Boost2x, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 // Keep subtitles above the controls until their fade-out finishes.
                 DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }
-                PlayerChrome(vm, session, state, pointerSeekMs, Modifier.onSizeChanged { controlsHeight = it.height }) {
+                PlayerChrome(
+                    vm, session, state, pointerSeekMs,
+                    Modifier.trackControlsFocus(controlsFocused).onSizeChanged { controlsHeight = it.height },
+                ) {
                     pointerSeekMs = it
                 }
             }
@@ -1156,6 +1157,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                             contentDescription = "播放进度"
                             progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                             setProgress {
+                                vm.showPlayerChrome()
                                 pb.seekTo((it.coerceIn(0f, 1f) * dur).toLong())
                                 true
                             }
@@ -2199,12 +2201,27 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 derivedStateOf { canShowProgress && (progressState?.value?.durationMs ?: 0L) > 0L }
             }
             fun seekToPosition(targetMs: Long) {
+                vm.showPlayerChrome()
                 pb.seekTo(targetMs)
                 seekRevision++
             }
-            // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
-            // Hongguo's frame carries its own captions and cast cards, so in centered mode it waits for ← / 菜单 (#886).
-            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || isPointerSeeking)
+            val shortUserPaused = shouldPinPlayerChrome(
+                overlayPinned = false,
+                isPlaying = pb.isPlaying,
+                buffering = pb.buffering,
+                switching = pb.switching,
+                isAutoAdvancing = vm.isAutoAdvancing,
+                playWhenReady = pb.playWhenReady,
+                ended = pb.ended,
+                hasError = pb.error != null,
+            )
+            val controlsFocused = remember { mutableStateOf(false) }
+            val autoChrome = rememberChromeVisible(
+                vm,
+                pinned = docked || drawer || options || isPointerSeeking || shortUserPaused,
+                controlsFocused = controlsFocused.value,
+            )
+            // Centered Hongguo waits for ← / Menu to avoid covering the video's own captions (#886).
             val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
             val infoShown = !drawer && !options && !splitHongguo && chrome && !cleanScreen
 
@@ -2218,16 +2235,6 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds()
             }
 
-            val shortUserPaused = shouldPinPlayerChrome(
-                overlayPinned = false,
-                isPlaying = pb.isPlaying,
-                buffering = pb.buffering,
-                switching = pb.switching,
-                isAutoAdvancing = vm.isAutoAdvancing,
-                playWhenReady = pb.playWhenReady,
-                ended = pb.ended,
-                hasError = pb.error != null,
-            )
             ShortVideoStage(
                 vm = vm,
                 coverUrl = coverUrl,
@@ -2316,7 +2323,11 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
 
             FadingPanel(infoShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
-                ShortRightPanelBox(layout, scrim = layout.rightPanelOverlapsStage) {
+                ShortRightPanelBox(
+                    layout,
+                    scrim = layout.rightPanelOverlapsStage,
+                    modifier = Modifier.trackControlsFocus(controlsFocused),
+                ) {
                     InfoPanel(vm, session, buttons, progressState = if (hasProgress) progressState else null, pointerSeekState = pointerSeekState)
                 }
             }
@@ -3133,12 +3144,13 @@ private fun CommentsListContent(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(page.items, key = { i, it -> "${it.id}:$i" }) { i, comment ->
+                        itemsIndexed(page.items, key = { i, it -> replyThreadKey(page.items.stableSlot(i), it) }) { i, comment ->
+                            val slot = page.items.stableSlot(i)
                             if (!isTv) {
                                 TouchCommentRow(
-                                    comment, threads[replyThreadKey(i, comment)],
-                                    toggleReplies = { vm.toggleCommentReplies(i, comment) },
-                                    loadMoreReplies = { vm.loadCommentReplies(i, comment) },
+                                    comment, threads[replyThreadKey(slot, comment)],
+                                    toggleReplies = { vm.toggleCommentReplies(slot, comment) },
+                                    loadMoreReplies = { vm.loadCommentReplies(slot, comment) },
                                     saveImages = vm::downloadImages,
                                 )
                                 return@itemsIndexed
@@ -3202,7 +3214,7 @@ private fun formatLoadedComments(items: List<Comment>, threads: Map<String, Repl
     items.forEachIndexed { index, comment ->
         if (index > 0) append("\n\n")
         line(comment.author, comment.text)
-        val thread = threads[replyThreadKey(index, comment)]
+        val thread = threads[replyThreadKey(items.stableSlot(index), comment)]
         if (thread?.expanded == true) {
             for (reply in shownReplies(comment, thread)) {
                 append("\n  ↳ ")

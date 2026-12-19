@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -153,7 +155,7 @@ func sanitizeCloudCoverURL(raw string) string {
 }
 
 func (w *webClient) doCloudJSON(ctx context.Context, method, endpoint, cookieHeader string, payload []byte) (*http.Response, []byte, error) {
-	return DoWithRetry(ctx, w.httpClient, w.limiter, func() (*http.Request, error) {
+	return DoWithRetry(ctx, netproxy.AccountClient(w.httpClient), w.limiter, func() (*http.Request, error) {
 		var req *http.Request
 		var err error
 		if method == http.MethodPost {

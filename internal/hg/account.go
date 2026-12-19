@@ -462,7 +462,7 @@ func (s *AccountService) UploadCloudProgress(ctx context.Context, p CloudProgres
 	if errors.As(err, &apiErr) && apiErr.Code == 100 {
 		s.startCooldown(obj, apiErr.Message)
 	} else if err != nil {
-		log.Printf("hongguo: read_progress/upload failed for series %s ep %d: %v", p.Series.ID, p.EpisodeIndex, err)
+		log.Printf("hongguo: read_progress/upload failed: %T", err)
 	}
 	return nil
 }

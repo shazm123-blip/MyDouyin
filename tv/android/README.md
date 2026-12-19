@@ -1,6 +1,6 @@
 # Android TV 分架构安装包
 
-Android TV 9 及以上每次 Release 生成三个独立安装包，只需安装其中一个。Debug 默认生成通用包。
+Android TV 9 及以上使用构建脚本打 Release 包时会生成三个独立安装包，只需安装其中一个。Debug 和直接运行 Gradle 的 `assembleRelease` 默认生成通用包。
 
 | 系统支持的 ABI | APK 文件后缀 |
 |---|---|
@@ -8,7 +8,9 @@ Android TV 9 及以上每次 Release 生成三个独立安装包，只需安装�
 | 64 位 ARM | `-arm64-v8a.apk` |
 | 不确定 ARM 系统位数 | `-universal.apk` |
 
-可用 `adb shell getprop ro.product.cpu.abilist` 查看系统支持的 ABI。通用包只含两套 ARM 库。本分支关闭了上游自动更新。
+下载页能确认当前 Android 浏览器的 ARM 架构和位数时，会优先展示对应分包，并同步更新 ADB 安装命令。无法确定、用电脑代下或同版本缺少对应分包时，默认提供通用包。通用包只含两套 ARM 库。
+
+已安装的电视可在「设置 → 关于与诊断」点击「当前版本」查看本机建议。也可用 `adb shell getprop ro.product.cpu.abilist` 查看系统支持的 ABI。本分支关闭了上游自动更新。
 
 在仓库根目录执行以下命令。需要 Go、JDK 17 或 21、Android SDK 和 NDK、Python 3。
 
@@ -24,7 +26,11 @@ mkdir -p build.noindex/release
 scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/release"
 ```
 
-本机侧载包位于 `build.noindex/android-tv/mydouyin-tv-<版本>-<架构>.apk`。默认版本来自 mygo.json，移动发布流程通过 `--version` 指定版本。只有发布密钥签名的产物才能进入发布目录。本机侧载密钥不能与发布密钥互换。覆盖安装前确认应用 ID、签名一致，且版本号不低于已安装版本。签名不匹配时请保留原应用。
+构建脚本和直接运行 Gradle 都默认读取仓库根目录的 `mobile-version.txt`。临时指定版本可给脚本传 `--version X.Y.Z` 或给 Gradle 传 `-PtvVersion=X.Y.Z`。例如 `0.4.1` 对应 `versionName=0.4.1-tv` 和 `versionCode=401`。
+
+本机侧载包位于 `build.noindex/android-tv/mydouyin-tv-<版本>-<架构>.apk`。只有发布密钥签名的产物才能进入发布目录。本机侧载密钥不能与发布密钥互换。覆盖安装前确认应用 ID、签名一致，且版本号不低于已安装版本。签名不匹配时请保留原应用。
+
+PR 检查使用 `--local-sign release` 核对版本、架构和签名。运行 `python3 scripts/check-tv-apk-sizes.py` 可比较三包与各自的本机签名 Release 基线。任一包增长超过 5% 时提示人工复核。更新基线前请用相同构建配置确认增长原因。
 
 Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标，保留 32 位旧系统的时间系统调用兼容处理，并逐包检查 ABI 集合、Go 库 ELF 架构和 ZIP 完整性。只修改 Kotlin 时可加 `--skip-core` 复用已有的两套库。Go、JNI 或 NDK 变更后应完整重建。单独排查原生库问题可用 `scripts/build-android-tv-core.sh --abi armeabi-v7a`，出包前再运行完整构建。
 

@@ -18,7 +18,7 @@ public struct FanqieReaderView: View {
     @State private var loadError: String?
     @AppStorage("reader.showTurnTip") private var showTip = true
     @AppStorage("reader.dayPaper") private var dayPaper: ReaderPaperTheme = .sepia
-    @State private var requestedID = ""
+    @State private var requestedChapter = (id: "", landAtEnd: false, paragraph: Int?.none)
     @State private var loadID = UUID()
     @State private var chapter: CoreReadChapter?
     @State private var toc: [CoreEpisode] = []
@@ -26,7 +26,10 @@ public struct FanqieReaderView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var resizeTask: Task<Void, Never>?
     @State private var pages: [ReaderPageSlice] = []
-    @State private var currentPageIndex: Int = 0
+    // Keep the layout and its navigation stride together during debounced resizes.
+    @State private var paginatedAsDual = false
+    @State private var pagePosition = ReaderPagePosition()
+    @State private var paginationRevision = 0
     @State private var showHUD = false
     @State private var showTypographySheet = false
     @State private var showTOCSheet = false
@@ -39,7 +42,6 @@ public struct FanqieReaderView: View {
     @State private var markError: String?
     @State private var savingMark = false
     @State private var isAutoReading = false
-    @State private var autoReadTask: Task<Void, Never>?
     @State private var isLoading = true
     @State private var containerSize: CGSize = .zero
 
@@ -72,17 +74,17 @@ public struct FanqieReaderView: View {
         showHUD = false
     }
 
-    private func isDualColumn(for width: CGFloat) -> Bool {
-        switch settings.columnMode {
-        case .single: false
-        case .dual: width >= 620
-        case .automatic: width >= 820
-        }
+    private var spread: ReaderSpread {
+        ReaderSpread(pageIndex: pagePosition.index, pageCount: pages.count, dualColumn: paginatedAsDual)
+    }
+
+    private func pageActions(from paragraph: Int? = nil) -> ReaderPageActions {
+        ReaderPageActions(turn: { turnPage(forward: $0) }, menu: { showHUD.toggle() },
+                          speaking: store.ttsEngine.isSpeaking, toggleSpeech: { toggleTTS(from: paragraph) })
     }
 
     public var body: some View {
         GeometryReader { geo in
-            let dual = isDualColumn(for: geo.size.width)
             ZStack {
                 theme.backgroundColor.ignoresSafeArea()
 
@@ -102,21 +104,19 @@ public struct FanqieReaderView: View {
                         verticalScrollReader(chapter: chapter)
                     } else {
                         #if os(iOS)
-                        if let layout, !dual, layout.pages.indices.contains(currentPageIndex) {
+                        if let layout, !paginatedAsDual, layout.pages.indices.contains(pagePosition.index) {
                             let mode: ReaderPageTurnMode = reduceMotion ? .instant : settings.pageTurnMode
-                            BookPager(layout: layout, mode: mode, index: $currentPageIndex,
+                            BookPager(layout: layout, mode: mode, index: $pagePosition.index,
                                       highlightedParagraph: activeTTSParagraph,
                                       toggle: { showHUD.toggle() }, boundary: { turnPage(forward: $0) })
                                 .id(ObjectIdentifier(layout))
                                 .id(mode)
-                                .accessibilityAction(named: "阅读菜单") { showHUD.toggle() }
-                                .accessibilityAction(named: "上一页") { turnPage(forward: false) }
-                                .accessibilityAction(named: "下一页") { turnPage(forward: true) }
+                                .modifier(pageActions())
                         } else {
-                            pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
+                            pagedReader(chapter: chapter)
                         }
                         #else
-                        pagedReader(chapter: chapter, size: geo.size, dualColumn: dual)
+                        pagedReader(chapter: chapter)
                         #endif
                     }
                 } else {
@@ -142,7 +142,7 @@ public struct FanqieReaderView: View {
                                 .foregroundStyle(.orange)
                         }
                         if settings.pageTurnMode != .verticalScroll && !pages.isEmpty {
-                            Text("\(currentPageIndex + 1) / \(pages.count) 页")
+                            Text("\(spread.pageNumbers) / \(pages.count) 页")
                                 .font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryColor)
                         } else if let ch = chapter, ch.total > 0 {
                             Text("第 \(ch.index + 1)/\(ch.total) 章")
@@ -202,13 +202,13 @@ public struct FanqieReaderView: View {
                       old.lineSpacingMultiplier != new.lineSpacingMultiplier || old.paperTheme != new.paperTheme ||
                       old.autoNightDarkTheme != new.autoNightDarkTheme else { return }
                 let position = old.pageTurnMode == .verticalScroll ? scrollParagraph :
-                    (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : nil)
+                    (pages.indices.contains(pagePosition.index) ? pages[pagePosition.index].firstParagraphIndex : nil)
                 repaginate(for: containerSize)
                 if new.pageTurnMode == .verticalScroll {
                     scrollParagraph = position
                     if isAutoReading { toggleAutoRead() }
                 } else if old.pageTurnMode == .verticalScroll {
-                    currentPageIndex = pageIndex(forParagraph: position ?? 0)
+                    pagePosition.index = pageIndex(forParagraph: position ?? 0)
                 }
             }
         }
@@ -241,10 +241,17 @@ public struct FanqieReaderView: View {
         .alert("书签操作失败", isPresented: Binding(get: { markError != nil }, set: { if !$0 { markError = nil } })) {
             Button("知道了") { markError = nil }
         } message: { Text(markError ?? "") }
-        .task(id: "\(chapter?.itemId ?? "")-\(currentPageIndex)-\(scrollParagraph ?? 0)") {
+        .task(id: "\(chapter?.itemId ?? "")-\(pagePosition.index)-\(scrollParagraph ?? 0)") {
             guard chapter != nil else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
             await persistProgress()
+        }
+        .task(id: autoReadID) {
+            guard let id = autoReadID else { return }
+            let delay = spread.autoReadSeconds(pages: pages, charactersPerMinute: settings.autoReadCPM)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, autoReadID == id else { return }
+            turnPage(forward: true)
         }
         .task(id: book.id) {
             let initial = store.activeReaderInitialItemID
@@ -261,9 +268,10 @@ public struct FanqieReaderView: View {
             isLoading = false
             chapter = synced
             cachedChapterIDs.insert(synced.itemId)
-            repaginate(for: containerSize)
-            currentPageIndex = 0
             scrollParagraph = 0
+            repaginate(for: containerSize)
+            pagePosition.index = 0
+            followTTSPosition(animated: false)
             schedulePrefetch()
         }
         .onChange(of: store.ttsEngine.currentParagraphIndex) { _, _ in
@@ -285,7 +293,6 @@ public struct FanqieReaderView: View {
         }
         .onDisappear {
             resizeTask?.cancel()
-            autoReadTask?.cancel()
             if !isTTSActiveForCurrentChapter {
                 store.cancelFanqiePrefetch()
             }
@@ -309,19 +316,20 @@ public struct FanqieReaderView: View {
         }
     }
 
-    private func pagedReader(chapter: CoreReadChapter, size: CGSize, dualColumn: Bool) -> some View {
-        let step = dualColumn ? 2 : 1
-        let leftIndex = min(currentPageIndex, max(0, pages.count - 1))
+    private static let columnSpacing: CGFloat = 36
+
+    private func pagedReader(chapter: CoreReadChapter) -> some View {
+        let leftIndex = spread.indices.lowerBound
         let rightIndex = leftIndex + 1
 
         return ZStack {
-            HStack(spacing: 36) {
+            HStack(spacing: Self.columnSpacing) {
                 if leftIndex < pages.count {
                     pageTextView(pages[leftIndex])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                if dualColumn {
-                    Divider().background(theme.secondaryColor.opacity(0.25))
+                if paginatedAsDual {
+                    Divider().frame(width: 1).background(theme.secondaryColor.opacity(0.25))
                     if rightIndex < pages.count {
                         pageTextView(pages[rightIndex])
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -333,14 +341,14 @@ public struct FanqieReaderView: View {
             .padding(.horizontal, settings.horizontalMargin)
             .padding(.top, 28)
             .padding(.bottom, 38)
-            .id("\(chapter.itemId)-\(leftIndex)-\(dualColumn)")
+            .id("\(chapter.itemId)-\(leftIndex)-\(paginatedAsDual)")
             .transition(pageTransition)
 
             // Three-zone tap targets: left (prev), center (HUD), right (next)
             HStack(spacing: 0) {
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { turnPage(forward: false, step: step) }
+                    .onTapGesture { turnPage(forward: false) }
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -348,9 +356,17 @@ public struct FanqieReaderView: View {
                     }
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { turnPage(forward: true, step: step) }
+                    .onTapGesture { turnPage(forward: true) }
+            }
+            .accessibilityHidden(true)
+        }
+        #if os(iOS)
+        .background {
+            if !showHUD && !showTypographySheet && !showTOCSheet && !showCommentsSheet {
+                ReaderPageKeys { turnPage(forward: $0) }
             }
         }
+        #endif
     }
 
     private func verticalScrollReader(chapter: CoreReadChapter) -> some View {
@@ -418,6 +434,7 @@ public struct FanqieReaderView: View {
             .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
             .foregroundStyle(theme.textColor)
             .multilineTextAlignment(.leading)
+            .modifier(pageActions(from: slice.firstParagraphIndex))
     }
 
     private func pageAttributedText(_ slice: ReaderPageSlice) -> AttributedString {
@@ -756,7 +773,8 @@ public struct FanqieReaderView: View {
 
     private var position: Int {
         if settings.pageTurnMode == .verticalScroll { return scrollParagraph ?? 0 }
-        return pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0
+        if let anchor = pagePosition.anchor { return anchor.paragraph }
+        return pages.indices.contains(pagePosition.index) ? pages[pagePosition.index].firstParagraphIndex : 0
     }
 
     private var currentMark: ReaderBookmark? {
@@ -857,23 +875,25 @@ public struct FanqieReaderView: View {
 
     private func repaginate(for size: CGSize) {
         guard let chapter, size.width >= 100, size.height >= 160 else { return }
-        let anchoredParagraph = position
+        let anchor = readingAnchor
+        paginationRevision &+= 1
         guard settings.pageTurnMode != .verticalScroll else {
             pages = []
+            paginatedAsDual = false
+            pagePosition.index = 0
             #if os(iOS)
             layout = nil
             #endif
             return
         }
-        let dual = isDualColumn(for: size.width)
+        let dual = settings.columnMode.isDual(width: size.width)
+        paginatedAsDual = dual
         #if os(iOS)
-        if !dual && settings.pageTurnMode != .verticalScroll {
-            let anchor = layout.flatMap { $0.starts.indices.contains(currentPageIndex) ? $0.starts[currentPageIndex] : nil }
+        if !dual {
             let next = BookLayout(chapter: chapter, size: size, settings: settings, theme: theme, scale: min(2, scale))
             layout = next
             pages = next.pages
-            currentPageIndex = anchor.flatMap { offset in next.starts.lastIndex { $0 <= offset } }
-                ?? pageIndex(forParagraph: anchoredParagraph)
+            pagePosition.reflow(from: anchor) { next.pageIndex(forParagraph: $0, progress: $1) }
             if isTTSActiveForCurrentChapter {
                 followTTSPosition(animated: false)
             }
@@ -881,7 +901,7 @@ public struct FanqieReaderView: View {
         }
         layout = nil
         #endif
-        let horizontalPad = settings.horizontalMargin * 2 + (dual ? 37 : 0)
+        let horizontalPad = settings.horizontalMargin * 2 + (dual ? 2 * Self.columnSpacing + 1 : 0)
         let colWidth = dual ? (size.width - horizontalPad) / 2.0 : (size.width - horizontalPad)
         let colHeight = max(120, size.height - 80)
 
@@ -893,53 +913,42 @@ public struct FanqieReaderView: View {
             lineSpacingMultiplier: settings.lineSpacingMultiplier,
             paragraphSpacing: settings.paragraphSpacing
         )
-        currentPageIndex = pageIndex(forParagraph: anchoredParagraph)
+        pagePosition.reflow(from: anchor) { CoreTextPaginator.pageIndex(in: pages, forParagraph: $0, progress: $1) }
         if isTTSActiveForCurrentChapter {
             followTTSPosition(animated: false)
         }
     }
 
-    private func turnPage(forward: Bool, step: Int = 1) {
+    private func turnPage(forward: Bool) {
         guard let chapter, !isLoading else { return }
-        let anim: Animation? = reduceMotion || settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
-        withAnimation(anim) {
-            if forward {
-                if currentPageIndex + step < pages.count {
-                    currentPageIndex += step
-                } else if !chapter.nextId.isEmpty {
-                    Task { await loadChapter(itemID: chapter.nextId) }
-                }
-            } else {
-                if currentPageIndex - step >= 0 {
-                    currentPageIndex -= step
-                } else if !chapter.prevId.isEmpty {
-                    Task { await loadChapter(itemID: chapter.prevId, landAtEnd: true) }
-                }
+        switch spread.turn(forward: forward) {
+        case .page(let index):
+            let anim: Animation? = reduceMotion || settings.pageTurnMode == .instant ? nil : .easeOut(duration: 0.2)
+            withAnimation(anim) { pagePosition.index = index }
+        case .nextChapter:
+            guard !chapter.nextId.isEmpty else {
+                isAutoReading = false
+                return
             }
+            Task { await loadChapter(itemID: chapter.nextId, targetParagraph: 0) }
+        case .previousChapter:
+            guard !chapter.prevId.isEmpty else { return }
+            Task { await loadChapter(itemID: chapter.prevId, landAtEnd: true) }
         }
+    }
+
+    // A manual turn, chapter change or reflow gives the new spread its full reading time.
+    private var autoReadID: String? {
+        guard isAutoReading, !isLoading, loadError == nil, !pages.isEmpty else { return nil }
+        return "\(paginationRevision)-\(spread.indices.lowerBound)-\(settings.autoReadCPM)"
     }
 
     private func toggleAutoRead() {
         isAutoReading.toggle()
-        autoReadTask?.cancel()
-        autoReadTask = nil
-        guard isAutoReading else { return }
-        if store.ttsEngine.isSpeaking {
-            store.ttsEngine.stop()
-        }
-        autoReadTask = Task { @MainActor in
-            while isAutoReading && !Task.isCancelled {
-                let chars = pages.indices.contains(currentPageIndex) ? max(80, pages[currentPageIndex].text.count) : 200
-                let cpm = max(150, Double(settings.autoReadCPM))
-                let seconds = max(3.0, (Double(chars) / cpm) * 60.0)
-                try? await Task.sleep(for: .seconds(seconds))
-                guard isAutoReading && !Task.isCancelled else { break }
-                turnPage(forward: true, step: isDualColumn(for: containerSize.width) ? 2 : 1)
-            }
-        }
+        if isAutoReading && store.ttsEngine.isSpeaking { store.ttsEngine.stop() }
     }
 
-    private func toggleTTS() {
+    private func toggleTTS(from paragraph: Int? = nil) {
         if store.ttsEngine.isSpeaking {
             store.ttsEngine.stop()
             return
@@ -948,7 +957,7 @@ public struct FanqieReaderView: View {
             toggleAutoRead()
         }
         guard let chapter else { return }
-        let startPara = position
+        let startPara = paragraph ?? position
         let activeBookId = chapter.bookId.isEmpty ? book.id : chapter.bookId
         store.startFanqieTTS(bookID: activeBookId, chapter: chapter, fromParagraph: startPara)
     }
@@ -1018,13 +1027,14 @@ public struct FanqieReaderView: View {
 
     private func retryChapter() async {
         await store.checkConnection()
-        await loadChapter(itemID: requestedID)
+        await loadChapter(itemID: requestedChapter.id, landAtEnd: requestedChapter.landAtEnd,
+                          targetParagraph: requestedChapter.paragraph)
     }
 
     private func loadChapter(itemID: String, landAtEnd: Bool = false, targetParagraph: Int? = nil) async {
         let ticket = UUID()
         loadID = ticket
-        requestedID = itemID
+        requestedChapter = (itemID, landAtEnd, targetParagraph)
         isLoading = true
         loadError = nil
         defer { if ticket == loadID { isLoading = false } }
@@ -1057,11 +1067,16 @@ public struct FanqieReaderView: View {
                 ?? (sameChapter ? saved?["paragraph"] as? Int : nil)
                 ?? loaded.paragraph
             let progress = isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphProgress : 0
-            currentPageIndex = landAtEnd ? max(0, pages.count - 1) : pageIndex(forParagraph: paragraph, progress: progress)
+            if landAtEnd {
+                pagePosition.index = ReaderSpread(pageIndex: pages.count - 1, pageCount: pages.count,
+                                               dualColumn: paginatedAsDual).indices.lowerBound
+            } else {
+                pagePosition.index = pageIndex(forParagraph: paragraph, progress: progress)
+            }
             #if os(iOS)
             if targetParagraph == nil, !isTTSActiveForCurrentChapter, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int,
                let index = layout.starts.lastIndex(where: { $0 <= offset }) {
-                currentPageIndex = index
+                pagePosition.index = index
             }
             #endif
             scrollParagraph = landAtEnd ? max(0, loaded.paragraphs.count - 1) : (paragraph > 0 || targetParagraph != nil ? paragraph : nil)
@@ -1087,29 +1102,32 @@ public struct FanqieReaderView: View {
         }
         guard !pages.isEmpty else { return }
         let targetPage = pageIndex(forParagraph: para, progress: progress)
-        let dual = isDualColumn(for: containerSize.width)
-        if dual {
-            if targetPage == currentPageIndex || targetPage == currentPageIndex + 1 {
-                return
-            }
-            let spreadStart = max(0, min(pages.count - 1, targetPage - (targetPage % 2)))
-            if spreadStart != currentPageIndex {
-                let anim: Animation? = (animated && !reduceMotion && settings.pageTurnMode != .instant) ? .easeOut(duration: 0.2) : nil
-                withAnimation(anim) {
-                    currentPageIndex = spreadStart
-                }
-            }
-        } else if targetPage != currentPageIndex {
-            let anim: Animation? = (animated && !reduceMotion && settings.pageTurnMode != .instant) ? .easeOut(duration: 0.2) : nil
-            withAnimation(anim) {
-                currentPageIndex = targetPage
+        guard targetPage != pagePosition.index else { return }
+        let changingSpread = !spread.indices.contains(targetPage)
+        let anim: Animation? = animated && changingSpread && !reduceMotion && settings.pageTurnMode != .instant
+            ? .easeOut(duration: 0.2) : nil
+        withAnimation(anim) { pagePosition.index = targetPage }
+    }
+
+    private var readingAnchor: (paragraph: Int, progress: Double) {
+        guard pages.indices.contains(pagePosition.index) else { return (position, 0) }
+        #if os(iOS)
+        if let layout {
+            let paragraph = pages[pagePosition.index].firstParagraphIndex
+            if layout.starts.indices.contains(pagePosition.index), layout.paragraphRanges.indices.contains(paragraph) {
+                let range = layout.paragraphRanges[paragraph]
+                let offset = max(0, layout.starts[pagePosition.index] - range.location)
+                let progress = offset > 0 ? (Double(offset) + 0.5) / Double(max(1, range.length - 1)) : 0
+                return (paragraph, min(1, progress))
             }
         }
+        #endif
+        return pages[pagePosition.index].readingAnchor
     }
 
     private func pageIndex(forParagraph targetParagraph: Int, progress: Double = 0) -> Int {
         #if os(iOS)
-        if let layout, !isDualColumn(for: containerSize.width) {
+        if let layout, !paginatedAsDual {
             return layout.pageIndex(forParagraph: targetParagraph, progress: progress)
         }
         #endif
@@ -1118,13 +1136,11 @@ public struct FanqieReaderView: View {
 
     private func persistProgress() async {
         guard let chapter, !chapter.paragraphs.isEmpty else { return }
-        let para = isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphIndex :
-            (settings.pageTurnMode == .verticalScroll ? (scrollParagraph ?? 0) :
-                (pages.indices.contains(currentPageIndex) ? pages[currentPageIndex].firstParagraphIndex : 0))
+        let para = isTTSActiveForCurrentChapter ? store.ttsEngine.currentParagraphIndex : position
         var position: [String: Any] = ["item": chapter.itemId, "paragraph": para]
         #if os(iOS)
-        if settings.pageTurnMode != .verticalScroll, let layout, layout.starts.indices.contains(currentPageIndex) {
-            position["offset"] = layout.starts[currentPageIndex]
+        if settings.pageTurnMode != .verticalScroll, let layout, layout.starts.indices.contains(pagePosition.index) {
+            position["offset"] = layout.starts[pagePosition.index]
         }
         #endif
         UserDefaults.standard.set(position, forKey: "reader.position." + book.id)
@@ -1132,3 +1148,51 @@ public struct FanqieReaderView: View {
         try? await client.saveFanqieProgress(CoreReadProgress(bookId: chapter.bookId, itemId: chapter.itemId, paragraph: para))
     }
 }
+
+/// Keep each column's text independently readable and expose the same controls on both.
+private struct ReaderPageActions: ViewModifier {
+    let turn: (Bool) -> Void
+    let menu: () -> Void
+    let speaking: Bool
+    let toggleSpeech: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "阅读菜单", menu)
+            .accessibilityAction(named: "上一页") { turn(false) }
+            .accessibilityAction(named: "下一页") { turn(true) }
+            .accessibilityAction(named: Text(speaking ? "停止朗读" : "开始朗读"), toggleSpeech)
+    }
+}
+
+#if os(iOS)
+/// On iPad the focus system otherwise consumes the first arrow to enter the reader.
+private struct ReaderPageKeys: UIViewRepresentable {
+    let turn: (Bool) -> Void
+
+    final class Responder: UIView {
+        var turn: ((Bool) -> Void)?
+        override var canBecomeFirstResponder: Bool { true }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+
+        override var keyCommands: [UIKeyCommand]? {
+            [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow].map {
+                let key = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(arrow(_:)))
+                key.wantsPriorityOverSystemBehavior = true
+                return key
+            }
+        }
+
+        @objc private func arrow(_ key: UIKeyCommand) {
+            turn?(key.input == UIKeyCommand.inputRightArrow)
+        }
+    }
+
+    func makeUIView(context: Context) -> Responder { Responder() }
+    func updateUIView(_ view: Responder, context: Context) { view.turn = turn }
+}
+#endif

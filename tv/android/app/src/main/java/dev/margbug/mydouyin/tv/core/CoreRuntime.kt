@@ -97,7 +97,7 @@ object CoreRuntime {
             },
             "把这一屏拍照发到 GitHub issue，可以帮助定位问题。",
         )
-        return sections.joinToString("\n\n")
+        return redactDiagnostics(sections.joinToString("\n\n"))
     }
 
     /** The device line of [previousCrash]: what an issue about a crash on start needs to name. */
@@ -113,6 +113,7 @@ object CoreRuntime {
         return when {
             endpoint.error.isNotEmpty() -> CoreStart.Failed(endpoint.error)
             endpoint.apiBaseUrl.isEmpty() || endpoint.token.isEmpty() -> CoreStart.Failed("startCore 没有返回 apiBaseUrl/token")
+            coreAddress(endpoint.apiBaseUrl) == null -> CoreStart.Failed("内核地址必须是本机回环地址")
             else -> CoreStart.Ready(endpoint)
         }
     }

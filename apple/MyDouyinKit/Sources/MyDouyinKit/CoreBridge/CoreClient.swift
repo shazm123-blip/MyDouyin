@@ -12,8 +12,8 @@ public enum CoreClientError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .server(let status, let detail):
             return detail.message.isEmpty ? "HTTP \(status)" : detail.message
-        case .invalidURL(let url):
-            return "无效的内核地址：\(url)"
+        case .invalidURL:
+            return "无效的内核地址"
         case .invalidResponse:
             return "内核未返回有效 HTTP 响应"
         }
@@ -32,12 +32,12 @@ public final class CoreClient: Sendable {
     public init(endpoint: CoreEndpoint, configuration: URLSessionConfiguration = .ephemeral, embedded: Bool = false) throws {
         self.embedded = embedded
         let trimmed = endpoint.apiBaseUrl.hasSuffix("/") ? String(endpoint.apiBaseUrl.dropLast()) : endpoint.apiBaseUrl
-        guard let base = URL(string: trimmed), base.host != nil else {
+        guard let base = URL(string: trimmed), NetworkPrivacy.isCoreAddress(base), base.query == nil, base.fragment == nil else {
             throw CoreClientError.invalidURL(endpoint.apiBaseUrl)
         }
         self.endpoint = endpoint
         self.apiBaseURL = base
-        self.session = URLSession(configuration: Self.loopbackConfiguration(configuration))
+        self.session = URLSession(configuration: Self.loopbackConfiguration(configuration), delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
     }
 
     public static func loopbackConfiguration(_ base: URLSessionConfiguration = .ephemeral) -> URLSessionConfiguration {
@@ -51,7 +51,7 @@ public final class CoreClient: Sendable {
     }
 
     public func isCoreURL(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == apiBaseURL.scheme?.lowercased()
+        url.user == nil && url.password == nil && url.scheme?.lowercased() == apiBaseURL.scheme?.lowercased()
             && url.host?.lowercased() == apiBaseURL.host?.lowercased()
             && url.port == apiBaseURL.port
     }
@@ -453,8 +453,8 @@ public final class CoreClient: Sendable {
     // A slow artwork host must not monopolize the workers needed for navigation.
     private static let artworkWorkers: OperationQueue = {
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
-        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 6
+        queue.qualityOfService = .userInitiated
         return queue
     }()
 

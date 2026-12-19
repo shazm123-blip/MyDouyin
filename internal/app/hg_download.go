@@ -400,7 +400,7 @@ func (a *app) hgDownloadWholeSeries(p *hgPage) {
 					if firstErr == nil {
 						firstErr = err
 					}
-					log.Printf("hongguo: whole-series list episodes %s: %v", sn.SeriesID, err)
+					log.Printf("hongguo: whole-series list episodes: %v", err)
 					continue
 				}
 				if coverURL == "" {
@@ -681,7 +681,7 @@ func (a *app) hgRunDownload(j *dyDownloadJob) {
 		}
 		cancelled := err != nil && ctx.Err() != nil
 		if err != nil && !cancelled {
-			log.Printf("hongguo: download %s: %v", id, err)
+			log.Printf("hongguo: download: %v", err)
 		}
 		a.post(func() {
 			j.cancel, j.status = nil, ""

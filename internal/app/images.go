@@ -246,10 +246,14 @@ func (im *images) load(key, url string, p *picture, maxEdge int, motion, across 
 	var encoded []byte
 	var err error
 	playing := 0 // the bytes the player holds
+	// A still preview cannot supply the original frames needed by motionDecoder.
 	cacheDir := im.cacheDir
-	if cached := readCoverCache(cacheDir, key, maxEdge); len(cached) > 0 && !motion {
-		if b, derr := ui.DecodeBitmap(cached); derr == nil {
-			bmp = b
+	cacheCover := !motion && cacheDir != "" && maxEdge <= coverEdge
+	if cacheCover {
+		if cached := readCoverCache(cacheDir, key, maxEdge); len(cached) > 0 {
+			if b, derr := ui.DecodeBitmap(cached); derr == nil {
+				bmp = b
+			}
 		}
 	}
 	if bmp == nil {
@@ -294,7 +298,7 @@ func (im *images) load(key, url string, p *picture, maxEdge int, motion, across 
 			im.bytes += p.bytes
 		}
 	})
-	if err == nil {
+	if cacheCover && err == nil && len(encoded) > 0 {
 		queueCoverWrite(cacheDir, key, maxEdge, encoded)
 	}
 }

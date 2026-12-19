@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"douyin/internal/httpbody"
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -350,7 +351,7 @@ func (c *Client) doSignedHTTP(ctx context.Context, base, method, path string, qu
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

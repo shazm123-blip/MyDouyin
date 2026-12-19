@@ -64,7 +64,7 @@ object CoverImages {
 
     internal fun disableHeif(reason: Throwable? = null) {
         if (heifSupported.getAndSet(false)) {
-            Log.w("CoverImages", "HEIF cover decode failed, requesting JPEG from core", reason)
+            Log.w("CoverImages", "HEIF cover decode failed, requesting JPEG from core (${reason?.javaClass?.simpleName})")
         }
     }
 

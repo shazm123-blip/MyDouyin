@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"douyin/internal/hub"
+	"douyin/internal/netproxy"
 )
 
 func startPair(t *testing.T, h Handlers) (*Server, *Client) {
@@ -385,5 +386,41 @@ func TestServerBindsDefaultPortWhenFree(t *testing.T) {
 	defer s2.Close()
 	if s2.Port() != DefaultPort {
 		t.Fatalf("restarted Port() = %d, want DefaultPort %d", s2.Port(), DefaultPort)
+	}
+}
+
+func TestPairNeverForwardsCode(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("pairing forwarded") }))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) }))
+	defer srv.Close()
+	c := NewClient(filepath.Join(t.TempDir(), "pair.json"), "tv", "tv")
+	if _, err := c.Pair(t.Context(), "127.0.0.1", srv.Listener.Addr().(*net.TCPAddr).Port, "dummy"); err == nil {
+		t.Error("accepted redirect")
+	}
+}
+
+// This test substitutes both transports. It never contacts a real peer.
+type peerTransport func(*http.Request) (*http.Response, error)
+
+func (f peerTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPairingIsLocalAndPairedSyncKeepsItsTransport(t *testing.T) {
+	hits := 0
+	direct := peerTransport(func(r *http.Request) (*http.Response, error) {
+		hits++
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+	})
+	tr := companionTransport{netproxy.SyncTransport(direct), direct}
+	for _, path := range []string{"pair", "export"} {
+		req, _ := http.NewRequest("POST", "http://remote.invalid/companion/v1/"+path, nil)
+		req.Header.Set("Authorization", "dummy")
+		_, err := tr.RoundTrip(req)
+		if path == "pair" && (err == nil || hits != 0) {
+			t.Fatal("forwarded a cleartext code to a remote peer")
+		}
+		if path == "export" && (err != nil || hits != 1) {
+			t.Fatal("blocked previously paired peer")
+		}
 	}
 }

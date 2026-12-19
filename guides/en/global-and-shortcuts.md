@@ -44,7 +44,7 @@ MyDouyin organizes its ten built-in modes into six content groups (installed plu
 
 - **Loudness normalization and global playback speed**: Normalize volume across streams globally, and set a persistent default speed (for example `2x`) under **Settings > Playback > Global speed** (live streams stay at `1x`).
 - **Global AI subtitles**: Connect a local `whisper-server` or OpenAI-compatible transcription API (such as `whisper-large-v3-turbo` or `FunAudioLLM/SenseVoiceSmall`) to generate live captions and optional bilingual subtitles for videos without native captions.
-- **Custom download folder and WebDAV backup**: Change the download folder under **Settings > General > Download location** or the download panel; back up settings, Fanqie shelf/bookmarks, and custom sources via **Settings > WebDAV Backup** (machine-specific download paths stay excluded).
+- **Custom download folder and WebDAV backup**: Change the download folder under **Settings > General > Download location** or the download panel; back up settings, Fanqie shelf/bookmarks, and custom sources via **Settings > WebDAV Backup** (machine-specific download paths stay excluded). Use HTTPS for public WebDAV backups and enter credentials separately. HTTP is available on a trusted LAN. If the server redirects to another host or port, enter the final folder URL directly.
 
 #### Local AI subtitles on Windows x64
 

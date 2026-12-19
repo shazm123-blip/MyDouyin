@@ -1,7 +1,16 @@
 package dev.margbug.mydouyin.tv.player
 
 import dev.margbug.mydouyin.tv.core.DanmakuItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 
@@ -21,12 +30,20 @@ class DanmakuScheduler(
     val fixedMs: Long = 4_000,
     /** Width of one character as a fraction of the screen width, for lane spacing. */
     private val charFraction: Float = 0.022f,
+    private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
-    internal data class Entry(val timeMs: Long, val item: DanmakuItem)
+    internal data class Entry(val timeMs: Long, val item: DanmakuItem) {
+        val kind = kindOf(item.mode)
+        val color = colorOf(item.color)
+    }
 
-    private val entries = ArrayList<Entry>()
-    private val seen = HashSet<Pair<Long, String>>()
-    private var cursor = 0
+    private class Page(val index: Int, val entries: List<Entry>, var cursor: Int = 0)
+
+    // The page itself marks a successful load, including an empty response.
+    private val pages = ArrayList<Page>(3)
+    private val pendingPages = mutableMapOf<Int, Job>()
+    private var sessionId: String? = null
+    internal val retainedItemCount: Int get() = pages.sumOf { it.entries.size }
     private var lastPosMs = Long.MIN_VALUE
     private val active = ArrayList<Bullet>()
     private var snapshot: List<Bullet>? = emptyList()
@@ -55,14 +72,80 @@ class DanmakuScheduler(
 
     private val maxOnScreen: Int get() = (laneCount * 4 * density).toInt().coerceAtLeast(1)
 
-    /** Adds a segment of VOD danmaku; repeats of the same (time, text) are dropped. */
-    fun add(items: List<DanmakuItem>) {
-        val fresh = items.map { Entry((it.timeSec * 1000).toLong(), it) }.filter { seen.add(it.timeMs to it.item.text) }
-        if (fresh.isEmpty()) return
-        entries.addAll(fresh)
+    /** Main-thread ownership of pages and requests. Only the new batch leaves this thread. */
+    internal fun loadWindow(
+        scope: CoroutineScope,
+        session: String,
+        positionMs: Long,
+        durationMs: Long,
+        fetch: suspend (Int) -> List<DanmakuItem>,
+    ) {
+        if (sessionId != session) {
+            clear()
+            sessionId = session
+        }
+        val current = (positionMs.coerceAtLeast(0) / SEGMENT_MS).toInt()
+        retainAround(current)
+        val last = if (durationMs > 0 && (current + 1) * SEGMENT_MS >= durationMs) current else current + 1
+        for (index in current..last) {
+            if (pages.any { it.index == index } || index in pendingPages) continue
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                val owner = coroutineContext[Job]
+                try {
+                    val batch = fetch(index)
+                    val page = withContext(preparationDispatcher) { prepare(index, batch) }
+                    if (isActive && pendingPages[index] === owner) install(page)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A failed segment can retry on the next progress tick.
+                } finally {
+                    if (pendingPages[index] === owner) pendingPages.remove(index)
+                }
+            }
+            pendingPages[index] = job
+            job.start()
+        }
+    }
+
+    private fun retainAround(current: Int) {
+        val window = (current - 1)..(current + 1)
+        pages.removeAll { it.index !in window }
+        for (index in pendingPages.keys.filter { it !in window }) pendingPages.remove(index)?.cancel()
+    }
+
+    private fun prepare(index: Int, items: List<DanmakuItem>): Page {
+        val seen = HashSet<Pair<Long, String>>()
+        val entries = ArrayList<Entry>(items.size)
+        for (item in items) {
+            val ms = (item.timeSec * 1000).toLong()
+            if (seen.add(ms to item.text)) entries.add(Entry(ms, item))
+        }
         entries.sortBy { it.timeMs }
-        if (lastPosMs != Long.MIN_VALUE) cursor = firstAtOrAfter(lastPosMs + 1)
+        return Page(index, entries)
+    }
+
+    private fun install(page: Page) {
+        val replacing = pages.removeAll { it.index == page.index }
+        if (lastPosMs != Long.MIN_VALUE) {
+            val start = if (replacing) lastPosMs + 1 else lastPosMs - CATCH_UP_MS + 1
+            page.cursor = firstAtOrAfter(page.entries, start)
+        }
+        pages.add(page)
+        pages.sortBy { it.index }
         changed.trySend(Unit)
+    }
+
+    /** Merge incremental batches without replaying already consumed entries. */
+    fun add(items: List<DanmakuItem>) {
+        val batches = items.groupBy { ((it.timeSec * 1000).toLong() / SEGMENT_MS).toInt() }
+        val latest = batches.keys.maxOrNull() ?: return
+        retainAround(latest)
+        for ((index, batch) in batches) {
+            if (index < latest - 1) continue
+            val existing = pages.firstOrNull { it.index == index }
+            install(prepare(index, existing?.entries?.map { it.item }?.plus(batch) ?: batch))
+        }
     }
 
     // OkHttp writes directly to a bounded per-subscription inbox. No unbounded
@@ -111,8 +194,11 @@ class DanmakuScheduler(
     fun clear() {
         live?.close()
         live = null
-        entries.clear()
-        seen.clear()
+        sessionId = null
+        pages.clear()
+        val jobs = pendingPages.values.toList()
+        pendingPages.clear()
+        jobs.forEach { it.cancel() }
         reset(Long.MIN_VALUE)
         changed.trySend(Unit)
     }
@@ -126,7 +212,10 @@ class DanmakuScheduler(
             if (b.kind == BulletKind.SCROLL) return 0L
             next = minOf(next, b.startMs + fixedMs + 1)
         }
-        if (cursor < entries.size) next = minOf(next, entries[cursor].timeMs)
+        for (i in pages.indices) {
+            val page = pages[i]
+            if (page.cursor < page.entries.size) next = minOf(next, page.entries[page.cursor].timeMs)
+        }
         if (next == Long.MAX_VALUE) return null
         return ceil((next - posMs) / rate.coerceAtLeast(0.1f).toDouble()).toLong().coerceAtLeast(1L)
     }
@@ -145,10 +234,15 @@ class DanmakuScheduler(
         if (active.removeAll { posMs - it.startMs > if (it.kind == BulletKind.SCROLL) scrollMs else fixedMs }) {
             snapshot = null
         }
-        while (cursor < entries.size && entries[cursor].timeMs <= posMs) {
-            val e = entries[cursor++]
-            if (posMs - e.timeMs >= CATCH_UP_MS) continue
-            place(e)
+        for (i in pages.indices) {
+            val page = pages[i]
+            val entries = page.entries
+            if (page.cursor < entries.size && posMs - entries[page.cursor].timeMs >= CATCH_UP_MS) {
+                page.cursor = firstAtOrAfter(entries, posMs - CATCH_UP_MS + 1)
+            }
+            while (page.cursor < entries.size && entries[page.cursor].timeMs <= posMs) {
+                place(entries[page.cursor++])
+            }
         }
         live?.let { inbox ->
             for (i in 0 until MAX_LIVE_PENDING) place(inbox.poll(posMs) ?: break)
@@ -159,7 +253,7 @@ class DanmakuScheduler(
 
     private fun place(e: Entry) {
         if (active.size >= maxOnScreen) return
-        val kind = kindOf(e.item.mode)
+        val kind = e.kind
         val chars = e.item.text.length
         val lane = if (kind == BulletKind.SCROLL) {
             laneStart.indices.firstOrNull { scrollLaneFree(it, e.timeMs, chars) }?.also {
@@ -171,7 +265,7 @@ class DanmakuScheduler(
             order.firstOrNull { fixedFreeAt[it] <= e.timeMs }?.also { fixedFreeAt[it] = e.timeMs + fixedMs }
         } ?: return
         snapshot = null
-        active += Bullet(e.item.text, colorOf(e.item.color), kind, lane, e.timeMs, e.item.size)
+        active += Bullet(e.item.text, e.color, kind, lane, e.timeMs, e.item.size)
     }
 
     /**
@@ -196,11 +290,13 @@ class DanmakuScheduler(
         snapshot = emptyList()
         laneStart.fill(Long.MIN_VALUE)
         fixedFreeAt.fill(Long.MIN_VALUE)
-        cursor = if (posMs == Long.MIN_VALUE) 0 else firstAtOrAfter(posMs - CATCH_UP_MS + 1)
+        for (page in pages) {
+            page.cursor = firstAtOrAfter(page.entries, posMs - CATCH_UP_MS + 1)
+        }
         lastPosMs = posMs
     }
 
-    private fun firstAtOrAfter(ms: Long): Int {
+    private fun firstAtOrAfter(entries: List<Entry>, ms: Long): Int {
         var lo = 0
         var hi = entries.size
         while (lo < hi) {
@@ -211,6 +307,7 @@ class DanmakuScheduler(
     }
 
     companion object {
+        private const val SEGMENT_MS = 360_000L
         const val CATCH_UP_MS = 1_000L
         internal const val MAX_LIVE_PENDING = 256
 

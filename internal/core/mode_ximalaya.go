@@ -428,7 +428,7 @@ func (x *ximalayaMode) albumCard(a xm.Album) MediaCard {
 		Subtitle:      strings.Join(subParts, " · "),
 		Author:        a.Author,
 		AuthorID:      a.AuthorUID,
-		Cover:         x.e.ImageURL(ModeXimalaya, xm.NormalizeImageURL(a.CoverURL)),
+		Cover:         x.e.coverURL(ModeXimalaya, a.ID, xm.NormalizeImageURL(a.CoverURL)),
 		CoverFormat:   "auto",
 		Aspect:        Aspect3x4,
 		Badge:         badge,
@@ -782,7 +782,7 @@ func (x *ximalayaMode) Play(ctx context.Context, scope *PlayScope, req PlayReque
 		Title:               adaptFirst(bundle.Album.Title, track.Title, bundle.Album.ID),
 		Subtitle:            epTitle,
 		Author:              adaptFirst(bundle.Album.Author, track.Author),
-		Cover:               x.e.ImageURL(ModeXimalaya, coverRaw),
+		Cover:               x.e.coverURL(ModeXimalaya, bundle.Album.ID, coverRaw),
 		AspectRatio:         16.0 / 9,
 		StreamURL:           streamURL,
 		StreamType:          adaptStreamType(playSrc.URL),
@@ -1149,4 +1149,21 @@ func (x *ximalayaMode) Recent(ctx context.Context) ([]hub.Item, error) {
 		})
 	}
 	return out, nil
+}
+
+func (x *ximalayaMode) freshCover(ctx context.Context, id, old string) string {
+	album, track := splitXMTargetID(id)
+	if decimalCoverID(album) {
+		a, err := x.svc.AlbumDetail(ctx, album)
+		if err == nil && (a.ID == "" || a.ID == album) {
+			return xm.NormalizeImageURL(a.CoverURL)
+		}
+	}
+	if decimalCoverID(track) {
+		t, err := x.svc.TrackInfo(ctx, track)
+		if err == nil && (t.ID == "" || t.ID == track) {
+			return xm.NormalizeImageURL(t.CoverURL)
+		}
+	}
+	return ""
 }

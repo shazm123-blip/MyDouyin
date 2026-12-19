@@ -279,7 +279,7 @@ func (a *app) ytRunDownload(job *ytDownloadJob, ws *yt.WatchSession) {
 			show("正在保存下载文件…")
 			return task.saveExtras(ctx, svc, ws)
 		}()
-		log.Printf("youtube download: %s itag %d %v: %v", task.VideoID, task.Video.Itag, time.Since(start).Round(time.Millisecond), err)
+		log.Printf("youtube download: itag %d %v: %v", task.Video.Itag, time.Since(start).Round(time.Millisecond), err)
 		a.post(func() {
 			job.cancel, job.status = nil, ""
 			job.Completed = err == nil

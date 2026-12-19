@@ -2,6 +2,7 @@ package netproxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -53,6 +54,14 @@ type releaseMirror struct {
 }
 
 func (m *releaseMirror) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Release artifacts may move to a different HTTPS CDN. Only local
+	// endpoints may start on HTTP, never a redirect from HTTPS.
+	if !sensitiveURL(req.URL, false) || (req.Response != nil && req.URL.Scheme != "https") {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errors.New("更新服务需要 HTTPS")
+	}
 	if req.Method != http.MethodGet || req.Context().Err() != nil {
 		return m.rt.RoundTrip(req)
 	}

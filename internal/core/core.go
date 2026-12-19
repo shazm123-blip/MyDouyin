@@ -419,7 +419,7 @@ func probeCoreAPIHealth(apiBase, token string, timeout time.Duration) bool {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Transport: tr, Timeout: timeout}).Do(req)
+	resp, err := netproxy.LANClient(&http.Client{Transport: tr, Timeout: timeout}).Do(req)
 	if err != nil {
 		return false
 	}
@@ -756,10 +756,9 @@ func (c *Core) snapshotLazyModes() []*lazyMode {
 	return out
 }
 
-// Trim answers Android's onTrimMemory and Apple's memory warnings: modes drop
-// their caches, inactive play sessions and VOD proxy chunks are released, and
-// the heap goes back to the OS.
-func (c *Core) Trim(level int) {
+// Trim drops rebuildable caches only. The newest session can be a prefetch,
+// so session ownership stays with closeSession and the bounded addSession list.
+func (c *Core) Trim(_ int) {
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
 		if a := l.loaded(); a != nil {
@@ -767,19 +766,6 @@ func (c *Core) Trim(level int) {
 		}
 	}
 	c.profileMu.RUnlock()
-
-	if level >= 10 {
-		var drop []*PlayScope
-		c.mu.Lock()
-		if len(c.sessions) > 1 {
-			drop = append(drop, c.sessions[:len(c.sessions)-1]...)
-			c.sessions = c.sessions[len(c.sessions)-1:]
-		}
-		c.mu.Unlock()
-		for _, s := range drop {
-			s.release()
-		}
-	}
 
 	c.marketMu.Lock()
 	c.market = nil

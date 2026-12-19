@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 // One draft belongs to one recipient. A retry of an unacknowledged send
@@ -277,7 +279,7 @@ func (c *Client) uploadDM(session login, uid string, a *DMAttachment, progress f
 
 // Keep upload credentials and server diagnostics out of UI errors.
 func vodRequest(client *http.Client, req *http.Request, out any) error {
-	resp, err := client.Do(req)
+	resp, err := netproxy.AccountClient(client).Do(req)
 	if err != nil {
 		return errors.New("附件上传请求失败")
 	}

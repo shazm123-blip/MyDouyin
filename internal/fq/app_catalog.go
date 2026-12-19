@@ -359,6 +359,10 @@ func (c *appClient) Search(ctx context.Context, query string, offset, count int)
 // books with no valid rating are mapped to "" so callers can negative-cache
 // them without repeated roundtrips.
 func (c *appClient) FetchBookScores(ctx context.Context, bookIDs []string) (map[string]string, error) {
+	return c.fetchBookMetadata(ctx, bookIDs, nil)
+}
+
+func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, covers map[string]string) (map[string]string, error) {
 	if c == nil || len(bookIDs) == 0 {
 		return nil, nil
 	}
@@ -399,17 +403,17 @@ func (c *appClient) FetchBookScores(ctx context.Context, bookIDs []string) (map[
 			}
 			continue
 		}
-		var rows []struct {
-			BookID flexString `json:"book_id"`
-			Score  flexString `json:"score"`
+		type bookRow struct {
+			BookID         flexString `json:"book_id"`
+			Score          flexString `json:"score"`
+			ThumbURL       string     `json:"thumb_url"`
+			ExpandThumbURL string     `json:"expand_thumb_url"`
 		}
+		var rows []bookRow
 		if err := json.Unmarshal(data, &rows); err != nil {
 			// Some responses wrap the array inside an object.
 			var wrapped struct {
-				Data []struct {
-					BookID flexString `json:"book_id"`
-					Score  flexString `json:"score"`
-				} `json:"data"`
+				Data []bookRow `json:"data"`
 			}
 			if werr := json.Unmarshal(data, &wrapped); werr != nil {
 				if firstErr == nil {
@@ -425,6 +429,9 @@ func (c *appClient) FetchBookScores(ctx context.Context, bookIDs []string) (map[
 				continue
 			}
 			out[id] = NormalizeBookScore(r.Score.String())
+			if covers != nil {
+				covers[id] = sanitizeCloudCoverURL(firstNonEmpty(r.ThumbURL, r.ExpandThumbURL))
+			}
 		}
 	}
 	if len(out) == 0 && firstErr != nil {

@@ -17,6 +17,9 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.encodeToString
@@ -176,6 +179,12 @@ class HongguoNextSeasonTest {
         assertTrue("timed out waiting for expected ViewModel state", predicate())
     }
 
+    private fun stablePlayback(vm: AppViewModel, episode: Int) {
+        waitUntil { !vm.playback.switching && vm.playback.session?.currentEpisodeIndex == episode }
+        vm.playback.onFirstFrameRendered()
+        vm.playback.samplePrefetch(true, 8_000, 20_000, 1f, android.os.SystemClock.uptimeMillis() + 3_000)
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun prefetchedMap(vm: AppViewModel): Map<String, PlaySession> {
         val field = AppViewModel::class.java.getDeclaredField("prefetched")
@@ -281,7 +290,7 @@ class HongguoNextSeasonTest {
 
         waitUntil { playRequests.isNotEmpty() && vm.playback.session?.id == "1002" }
         waitUntil { vm.detail?.card?.id == "1002" && vm.detail?.load is Load.Ready }
-        // Opening Season 2 Ep 1 also prefetches Season 2 Ep 2 in the background.
+        stablePlayback(vm, 0)
         waitUntil { playRequests.any { it.id == "1002" && it.episodeIndex == 1 && it.episodeId == "s2-ep-2" } }
 
         val req = playRequests.first()
@@ -358,6 +367,24 @@ class HongguoNextSeasonTest {
     }
 
     @Test
+    fun openingEpisodeDoesNotResolveAnotherBeforeFirstFrame() {
+        val vm = createReadyVm()
+        playResponder = { req -> season2Session.copy(currentEpisodeIndex = req.episodeIndex) }
+        vm.openCard(season2Card, listOf(season2Card), "hongguo/recommend")
+        waitUntil { vm.playback.session?.id == "1002" }
+        ShadowLooper.idleMainLooper()
+        assertFalse(vm.playback.renderedFirstFrame)
+        server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS) // foreground play
+        server.takeRequest(200, java.util.concurrent.TimeUnit.MILLISECONDS) // allow a speculative call to reach the server
+        assertEquals(listOf(0), playRequests.map { it.episodeIndex })
+        vm.playback.onFirstFrameRendered()
+        vm.playback.samplePrefetch(true, 500, 30_000, 1f, android.os.SystemClock.uptimeMillis() + 3_000)
+        assertTrue(prefetchedMap(vm).isEmpty())
+        stablePlayback(vm, 0)
+        waitUntil { playRequests.any { it.episodeIndex == 1 } }
+    }
+
+    @Test
     fun multiEpisodeHongguoPrefetchesNextEpisodeAndAdvancesWithZeroExtraPlayCall() {
         val vm = createReadyVm()
         val episodes = listOf(
@@ -389,15 +416,13 @@ class HongguoNextSeasonTest {
 
         vm.openCard(season1Card, listOf(season1Card, unrelatedNextCard), "hongguo/recommend")
 
-        // Ep 1 opens and automatically prefetches Ep 2 (NOT unrelatedNextCard from the browse queue).
+        stablePlayback(vm, 0)
         waitUntil {
             vm.playback.session?.currentEpisodeIndex == 0 &&
                 prefetchedMap(vm).values.any { it.id == "1001" && it.currentEpisodeIndex == 1 }
         }
         assertFalse("must not prefetch unrelated feed card while drama has more episodes", playRequests.any { it.id == "9999" })
 
-        // Mark Ep 1's first frame rendered, then advance to Ep 2.
-        vm.playback.onFirstFrameRendered()
         val ep2CountBeforeAdvance = playRequests.count { it.id == "1001" && it.episodeIndex == 1 }
         assertEquals(1, ep2CountBeforeAdvance)
 
@@ -413,7 +438,7 @@ class HongguoNextSeasonTest {
             playRequests.count { it.id == "1001" && it.episodeIndex == 1 },
         )
 
-        // Opening Ep 2 immediately triggers prefetch for Ep 3.
+        stablePlayback(vm, 1)
         waitUntil { playRequests.any { it.id == "1001" && it.episodeIndex == 2 && it.episodeId == "s1-ep-3" } }
         assertEquals(1, playRequests.count { it.id == "1001" && it.episodeIndex == 1 })
     }
@@ -448,6 +473,7 @@ class HongguoNextSeasonTest {
         // Open Season 1 directly at its final episode (episode=2 -> 0-based index 1).
         vm.openCard(season1Card.copy(episode = 2), listOf(season1Card.copy(episode = 2)), "hongguo/recommend")
 
+        stablePlayback(vm, 1)
         waitUntil {
             vm.playback.session?.id == "1001" &&
                 vm.playback.session?.currentEpisodeIndex == 1 &&
@@ -513,26 +539,89 @@ class HongguoNextSeasonTest {
             )
         }
 
-        // Open Ep 0 -> prefetches Ep 1 (cache size = 1).
         vm.openCard(season1Card, listOf(season1Card), "hongguo/recommend")
+        stablePlayback(vm, 0)
         waitUntil {
             vm.playback.session?.currentEpisodeIndex == 0 &&
                 prefetchedMap(vm).values.any { it.sessionId == "hg-jump-ep-1" }
         }
 
-        // Jump to Ep 4 -> prefetches Ep 5 (cache size = 2: {ep1, ep5}).
         vm.playEpisode(4)
+        assertTrue(prefetchedMap(vm).isEmpty())
+        waitUntil { deletedSessions.contains("hg-jump-ep-1") }
+        stablePlayback(vm, 4)
         waitUntil {
             vm.playback.session?.currentEpisodeIndex == 4 &&
                 prefetchedMap(vm).values.any { it.sessionId == "hg-jump-ep-5" }
         }
 
-        // Jump to Ep 7 -> prefetches Ep 8 -> exceeds MAX_PREFETCHED (2) and evicts/closes ep1.
+        assertEquals(1, prefetchedMap(vm).size)
         vm.playEpisode(7)
+        stablePlayback(vm, 7)
         waitUntil {
             vm.playback.session?.currentEpisodeIndex == 7 &&
-                deletedSessions.contains("hg-jump-ep-1")
+                deletedSessions.contains("hg-jump-ep-5") && prefetchedMap(vm).values.singleOrNull()?.sessionId == "hg-jump-ep-8"
         }
         assertTrue("evicted stale prefetched session must be closed via DELETE /api/v1/play/{id}", deletedSessions.contains("hg-jump-ep-1"))
+    }
+
+    @Test
+    fun foregroundTakesOverOnePendingEpisodeWithoutDuplicatePlayOrDeletion() {
+        val vm = createReadyVm()
+        val release = java.util.concurrent.CountDownLatch(1)
+        playResponder = { req ->
+            if (req.episodeIndex == 1) release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            season2Session.copy(sessionId = "pending-${req.episodeIndex}", currentEpisodeIndex = req.episodeIndex)
+        }
+        vm.openCard(season2Card)
+        stablePlayback(vm, 0)
+        waitUntil { playRequests.any { it.episodeIndex == 1 } }
+        vm.playEpisode(1)
+        release.countDown()
+        waitUntil { vm.playback.session?.sessionId == "pending-1" }
+        assertEquals(1, playRequests.count { it.episodeIndex == 1 })
+        assertFalse("pending-1" in deletedSessions)
+        assertTrue(prefetchedMap(vm).isEmpty())
+    }
+
+    @Test
+    fun cancellationAfterCoreCreatedSessionClosesLateResultExactlyOnce() = runTest {
+        val closed = mutableListOf<String>()
+        lateinit var owner: Job
+        owner = launch {
+            receivePrefetch({ closed.add(it) }) {
+                owner.cancel()
+                season2Session
+            }
+        }
+        owner.join()
+        assertEquals(listOf(season2Session.sessionId), closed)
+    }
+
+    @Test
+    fun stallCancelsSpeculativeEpisodeAndSwitchStartsWithNoStaleCandidate() {
+        val vm = createReadyVm()
+        val release = java.util.concurrent.CountDownLatch(1)
+        playResponder = { req ->
+            if (req.episodeIndex == 1) release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            season2Session.copy(
+                sessionId = "stall-${req.episodeIndex}", currentEpisodeIndex = req.episodeIndex,
+                episodes = List(4) { Episode(it, "episode-$it") },
+            )
+        }
+        vm.openCard(season2Card)
+        stablePlayback(vm, 0)
+        waitUntil { playRequests.any { it.episodeIndex == 1 } }
+        vm.playback.samplePrefetch(false, 0, 30_000, 1f)
+        vm.playEpisode(2)
+        stablePlayback(vm, 2)
+        assertFalse(playRequests.any { it.episodeIndex == 3 })
+        release.countDown()
+        waitUntil { "stall-1" in deletedSessions }
+        stablePlayback(vm, 2)
+        waitUntil { prefetchedMap(vm).values.singleOrNull()?.sessionId == "stall-3" }
+        assertEquals("stall-2", vm.playback.session?.sessionId)
+        assertEquals(1, playRequests.count { it.episodeIndex == 3 })
+        assertFalse("stall-2" in deletedSessions)
     }
 }

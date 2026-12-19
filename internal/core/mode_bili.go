@@ -71,7 +71,7 @@ func newBiliMode(e *env) (adapter, error) {
 		details:     newAdaptCache[bili.VideoDetail](32),
 		seasons:     newAdaptCache[bili.PGCSeason](16),
 		collections: newAdaptCache[Detail](8),
-		danmaku:     newAdaptCache[[]bili.Danmaku](20),
+		danmaku:     newAdaptCache[[]bili.Danmaku](3), // Keep at most three raw six-minute pages.
 		shots:       newAdaptCache[*SeekPreview](8),
 		lastReport:  map[int64]time.Time{},
 	}, nil
@@ -557,7 +557,7 @@ func (b *biliMode) dynamicPostCard(v bili.Video) (MediaCard, bool) {
 
 	cover := ""
 	if v.Cover != "" {
-		cover = b.e.ImageURL(ModeBili, bili.ResizeImageURL(bili.NormalizeImageURL(v.Cover), 640, 360))
+		cover = b.e.coverURL(ModeBili, v.BVID, bili.ResizeImageURL(bili.NormalizeImageURL(v.Cover), 640, 360))
 	}
 
 	text := strings.TrimSpace(v.Desc)
@@ -715,7 +715,7 @@ func (b *biliMode) videoCard(v bili.Video) MediaCard {
 	return MediaCard{
 		Source: ModeBili, ID: v.BVID, Title: v.Title, Subtitle: sub,
 		Author: v.Owner.Name, AuthorID: adaptID(v.Owner.MID),
-		Cover:       b.e.ImageURL(ModeBili, bili.ResizeImageURL(bili.NormalizeImageURL(v.Cover), 640, 360)),
+		Cover:       b.e.coverURL(ModeBili, v.BVID, bili.ResizeImageURL(bili.NormalizeImageURL(v.Cover), 640, 360)),
 		CoverFormat: "auto", Aspect: Aspect16x9, Badge: v.RcmdReason,
 		DurationSec: int(v.Duration.Seconds()), Extra: extra,
 	}
@@ -728,7 +728,7 @@ func biliSeasonKey(id int64) string { return "ss" + strconv.FormatInt(id, 10) }
 func (b *biliMode) seasonCard(s bili.PGCSeason) MediaCard {
 	return MediaCard{
 		Source: ModeBili, ID: biliSeasonKey(s.SeasonID), Title: s.Title, Subtitle: s.IndexShow,
-		Cover:       b.e.ImageURL(ModeBili, bili.NormalizeImageURL(s.Cover)),
+		Cover:       b.e.coverURL(ModeBili, biliSeasonKey(s.SeasonID), bili.NormalizeImageURL(s.Cover)),
 		CoverFormat: "auto", Aspect: Aspect3x4, Badge: s.Badge, Score: s.Score,
 		TotalEpisodes: len(s.Episodes), Extra: map[string]any{"seasonType": s.SeasonType},
 	}
@@ -1547,7 +1547,7 @@ func (b *biliMode) playPGC(ctx context.Context, scope *PlayScope, t biliTarget, 
 	}
 	eps := b.pgcEpisodes(s)
 	out.ID, out.Title, out.Subtitle = biliSeasonKey(s.SeasonID), s.Title, eps[idx].Title
-	out.Cover = b.e.ImageURL(ModeBili, bili.NormalizeImageURL(s.Cover))
+	out.Cover = b.e.coverURL(ModeBili, biliSeasonKey(s.SeasonID), bili.NormalizeImageURL(s.Cover))
 	if out.DurationSec == 0 {
 		out.DurationSec = int(ep.Duration.Seconds())
 	}

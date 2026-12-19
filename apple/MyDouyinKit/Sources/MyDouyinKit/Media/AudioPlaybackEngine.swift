@@ -16,7 +16,8 @@ public final class AudioPlaybackEngine {
     public private(set) var currentTimeSec: Double = 0
     public private(set) var durationSec: Double = 0
     public private(set) var playbackRate: Double = 1.0
-    public private(set) var sleepTimerRemainingSec: Int? = nil
+    let countdown = PlaybackCountdown()
+    public var sleepTimerRemainingSec: Int? { countdown.remaining }
     public private(set) var transcriptCues: [SubtitleCue] = []
     public private(set) var activeCueIndex: Int? = nil
     public private(set) var errorMessage: String?
@@ -60,9 +61,8 @@ public final class AudioPlaybackEngine {
     }
 
     private let cleanupBox: CleanupBox
-    private var sleepTimerTask: Task<Void, Never>?
     private var skipOutroSec: Int = 0
-    private var didTriggerOutroSkip = false
+    private var finishHandled = false
     private var progressReportCounter = 0
 
     public init() {
@@ -83,6 +83,7 @@ public final class AudioPlaybackEngine {
     func cancelPendingLoad() { loadID = UUID() }
 
     public func load(session: CorePlaySession, client: CoreClient, albumRule: AlbumAudioRule) async {
+        if countdown.selection == -1 { countdown.cancel() }
         stop(clearSession: false)
         let ticket = loadID
         self.session = session
@@ -90,7 +91,7 @@ public final class AudioPlaybackEngine {
         self.currentTimeSec = Double(max(session.resumePositionSec, 0))
         self.playbackRate = max(0.75, min(3.0, albumRule.playbackRate))
         self.skipOutroSec = max(0, albumRule.skipOutroSec)
-        self.didTriggerOutroSkip = false
+        self.finishHandled = false
         self.errorMessage = nil
         self.transcriptCues = []
         self.activeCueIndex = nil
@@ -131,12 +132,7 @@ public final class AudioPlaybackEngine {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
-                self.isPlaying = false
-                if self.sleepTimerRemainingSec == -1 {
-                    self.sleepTimerRemainingSec = nil
-                    return
-                }
-                self.onNextTrackRequested?()
+                self.finishPlayback()
             }
         }
 
@@ -161,18 +157,27 @@ public final class AudioPlaybackEngine {
         if startAt > 0 {
             await player.seek(to: CMTime(seconds: Double(startAt), preferredTimescale: 600))
         }
-        guard ticket == loadID, !Task.isCancelled else { return }
+        guard ticket == loadID, !Task.isCancelled, !countdown.expireIfDue() else { return }
         play()
         updateNowPlaying()
 
         // Load transcript/subtitle if available on this track.
         if let firstSub = session.subtitles.first,
-           let raw = try? await client.subtitleText(url: firstSub.url), ticket == loadID, !Task.isCancelled {
-            transcriptCues = SubtitleEngine.parse(raw).cues
+           let transcript = try? await SubtitleEngine.load(fetch: { try await client.subtitleText(url: firstSub.url) }),
+           ticket == loadID, !Task.isCancelled {
+            transcriptCues = transcript.cues
         }
     }
 
+    func finishPlayback() {
+        guard !finishHandled else { return }
+        finishHandled = true
+        pause()
+        if !countdown.stopAtEnd() { onNextTrackRequested?() }
+    }
+
     public func play() {
+        finishHandled = false
         AudioSessionCoordinator.shared.activate(.spokenAudio)
         player.playImmediately(atRate: Float(playbackRate))
         isPlaying = true
@@ -194,6 +199,7 @@ public final class AudioPlaybackEngine {
     }
 
     public func seek(to seconds: Double) {
+        finishHandled = false
         let clamped = max(0, min(seconds, durationSec > 0 ? durationSec : seconds))
         currentTimeSec = clamped
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
@@ -213,28 +219,16 @@ public final class AudioPlaybackEngine {
     }
 
     public func setSleepTimer(minutes: Int) {
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        if minutes == 0 {
-            sleepTimerRemainingSec = nil
-            return
-        }
-        if minutes < 0 {
-            sleepTimerRemainingSec = -1
-            return
-        }
-        sleepTimerRemainingSec = minutes * 60
-        sleepTimerTask = PlaybackCountdown.start(seconds: minutes * 60) { [weak self] remaining in
-            self?.sleepTimerRemainingSec = remaining > 0 ? remaining : nil
-            if remaining == 0 { self?.pause() }
+        countdown.set(minutes: minutes) { [weak self] in
+            self?.cancelPendingLoad()
+            self?.finishHandled = true
+            self?.pause()
         }
     }
 
     public func stop(clearSession: Bool = true) {
         cancelPendingLoad()
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        sleepTimerRemainingSec = nil
+        if clearSession { countdown.cancel() }
         cleanupBox.removeItemObservers()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -273,9 +267,8 @@ public final class AudioPlaybackEngine {
                     if durationChanged && self.isPlaying {
                         self.updateNowPlaying()
                     }
-                    if self.skipOutroSec > 0 && !self.didTriggerOutroSkip && self.isPlaying && sec > 10 && (dur - sec) <= Double(self.skipOutroSec) {
-                        self.didTriggerOutroSkip = true
-                        self.onNextTrackRequested?()
+                    if self.skipOutroSec > 0 && !self.finishHandled && self.isPlaying && sec > 10 && (dur - sec) <= Double(self.skipOutroSec) {
+                        self.finishPlayback()
                     }
                 }
                 if self.isPlaying && self.session != nil {

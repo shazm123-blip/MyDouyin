@@ -37,6 +37,16 @@ class NativeCrashTest {
         assertEquals("DEBUG: #00 pc 0005c4a0  /data/app/…/lib/arm/libmydouyin_core.so (token=***)", frame)
     }
 
+    @Test fun crashExportHidesCredentialsSignedUrlsAndViewingIds() {
+        val file = java.io.File.createTempFile("crash", ".txt")
+        try {
+            file.writeText("decoder Authorization: Bearer private-auth\nCookie: a=x; b=private-cookie\n" +
+                "https://host/private-video?sig=private-sign\nvideo_id=private-item\nsignature=private-sign")
+            val report = NativeCrash.tail(file, 8).joinToString()
+            assertTrue("decoder" in report && "private-" !in report)
+        } finally { file.delete() }
+    }
+
     @Test fun aJavaCrashKeepsItsHead() {
         val lines = NativeCrash.crashLines(buffer.take(3))
         assertEquals(listOf("AndroidRuntime: FATAL EXCEPTION: main", "AndroidRuntime: Process: dev.margbug.mydouyin.tv, PID: 4000"), lines)

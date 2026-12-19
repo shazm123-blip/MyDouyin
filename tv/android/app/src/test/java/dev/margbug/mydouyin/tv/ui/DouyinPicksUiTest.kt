@@ -259,4 +259,40 @@ class DouyinPicksUiTest {
             serverSettings.get().hideDouyinHot
         }
     }
+
+    @Test
+    fun evictionPreservesFocusAndAdvancesPastThreeDuplicatePages() {
+        val vm = createReadyVm()
+        val key = vm.feedKey(Mode.DOUYIN, "picks")
+        val items = List(CARD_LIMIT) { MediaCard(Mode.DOUYIN, "v$it") }
+        vm.feeds[key] = FeedState(Load.Ready(FeedPage(items = items, nextCursor = "1", hasMore = true)))
+        vm.onCardFocused(items[3], "$key/grid/v3/3", items, key)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val cursor = request.requestUrl?.queryParameter("cursor") ?: return MockResponse().setResponseCode(404)
+                feedRequests += cursor
+                val page = if (cursor.toInt() <= 3) {
+                    FeedPage(items = items.take(3), nextCursor = (cursor.toInt() + 1).toString(), hasMore = true)
+                } else {
+                    FeedPage(items = List(20) { MediaCard(Mode.DOUYIN, "extra$it") },
+                        nextCursor = cursor, hasMore = true)
+                }
+                return MockResponse().setBody(CoreJson.encodeToString(FeedPage.serializer(), page))
+            }
+        }
+        repeat(2) {
+            vm.loadMore(Mode.DOUYIN, "picks")
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                ShadowLooper.idleMainLooper()
+                vm.feeds[key]?.loadingMore == false
+            }
+        }
+        assertEquals(listOf("1", "2", "3", "4"), feedRequests.toList())
+        val page = checkNotNull(vm.feeds[key]?.load?.valueOrNull)
+        assertFalse(page.hasMore)
+        assertEquals(CARD_LIMIT, page.items.size)
+        assertEquals("extra19", page.items.last().id)
+        assertEquals(0, page.items.restoredIndex("$key/grid", "$key/grid/v3/3"))
+        assertTrue((vm.focusedTarget as FocusedTarget.Card).list === page.items)
+    }
 }

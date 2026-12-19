@@ -444,7 +444,7 @@ func (a *app) runDownload(j *dyDownloadJob) {
 		}()
 		cancelled := err != nil && ctx.Err() != nil
 		if err != nil {
-			log.Printf("douyin: download %s %s: %v", j.Platform, id, err)
+			log.Printf("douyin: download %s: %v", j.Platform, err)
 		}
 		a.post(func() {
 			j.cancel, j.status, j.v, j.s = nil, "", nil, nil
@@ -719,7 +719,7 @@ func saveDySidecars(ctx context.Context, client dyClient, v dy.Video, dst string
 			resp, err := netproxy.DefaultClient().Do(req)
 			if err != nil {
 				cancel()
-				log.Printf("douyin: subtitle fetch %s: %v", tr.URL, err)
+				log.Printf("douyin: subtitle fetch: %v", err)
 				continue
 			}
 			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -743,7 +743,7 @@ func saveDySidecars(ctx context.Context, client dyClient, v dy.Video, dst string
 	if opts.SaveDanmakuSub && client.danmaku != nil && v.ID != "" && v.Duration > 0 && ctx.Err() == nil {
 		dms, err := client.danmaku(v.ID, v.Duration, 0, v.Duration)
 		if err != nil {
-			log.Printf("douyin: danmaku fetch %s: %v", v.ID, err)
+			log.Printf("douyin: danmaku fetch: %v", err)
 			return
 		}
 		if len(dms) > 0 {

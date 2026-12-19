@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"douyin/internal/hg/hgsign"
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -376,7 +377,7 @@ func (s *AccountService) doSMSPassportRequest(ctx context.Context, apiPath strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := s.httpClient().Do(req)
+	resp, err := netproxy.AccountClient(s.httpClient()).Do(req)
 	if err != nil {
 		return smsPassportReply{}, nil, "", err
 	}

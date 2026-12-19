@@ -943,7 +943,7 @@ func (a *app) biliRunDownload(j *dyDownloadJob) {
 		err := biliExecuteDownload(ctx, svc, id, wantQN, dst, coverURL, coverDst, bvidHint, sidecarOpts, show)
 		cancelled := err != nil && ctx.Err() != nil
 		if err != nil && !cancelled {
-			log.Printf("bilibili: download %s: %v", id, err)
+			log.Printf("bilibili: download: %v", err)
 		}
 		baseDir, _ := downloadsDir()
 		a.post(func() {
@@ -1149,7 +1149,7 @@ func biliSaveDownloadSidecars(ctx context.Context, svc bili.Service, bvid string
 		dms, err := svc.Danmaku(dctx, cid, dur)
 		dcancel()
 		if err != nil {
-			log.Printf("bilibili: danmaku sidecar cid=%d: %v", cid, err)
+			log.Printf("bilibili: danmaku sidecar: %v", err)
 		} else if len(dms) > 0 {
 			entries := make([]danmakuXMLEntry, 0, len(dms))
 			for _, d := range dms {
@@ -1173,7 +1173,7 @@ func biliSaveDownloadSidecars(ctx context.Context, svc bili.Service, bvid string
 		info, err := svc.PlayerInfo(pctx, bvid, cid)
 		pcancel()
 		if err != nil {
-			log.Printf("bilibili: subtitle list %s/%d: %v", bvid, cid, err)
+			log.Printf("bilibili: subtitle list: %v", err)
 			return
 		}
 		usedLang := map[string]int{}
@@ -1185,7 +1185,7 @@ func biliSaveDownloadSidecars(ctx context.Context, svc bili.Service, bvid string
 			cues, serr := svc.FetchSubtitle(sctx, tr.URL)
 			scancel()
 			if serr != nil {
-				log.Printf("bilibili: subtitle fetch %s: %v", tr.URL, serr)
+				log.Printf("bilibili: subtitle fetch: %v", serr)
 				continue
 			}
 			if len(cues) == 0 {

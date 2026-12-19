@@ -197,3 +197,27 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 		}
 	})
 }
+
+func TestReleaseRejectsCleartextBeforeTransport(t *testing.T) {
+	for _, initial := range []string{"http://dl.imclawd.tech/mydouyin/mobile-latest.json", "https://dl.imclawd.tech/mydouyin/mobile-latest.json"} {
+		hits := 0
+		c := &http.Client{Transport: WithReleaseMirror(funcRT(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Scheme != "https" {
+				hits++
+			}
+			resp := &http.Response{Request: r, StatusCode: 200, Body: http.NoBody}
+			if r.URL.Scheme == "https" {
+				resp.StatusCode = 302
+				resp.Header = http.Header{"Location": {"http://cdn.invalid/file"}}
+			}
+			return resp, nil
+		}))}
+		resp, err := c.Get(initial)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if hits != 0 || err == nil {
+			t.Errorf("release accepted cleartext for %s", initial)
+		}
+	}
+}

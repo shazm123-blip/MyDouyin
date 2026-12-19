@@ -355,7 +355,7 @@ func (a *app) pluginUploadReadProgress(sourceID, bookID, itemID string, paragrap
 		defer cancel()
 		err := cr.SaveChapterProgress(ctx, plugin.ChapterProgress{BookID: bookID, ItemID: itemID, Paragraph: max(0, paragraph)})
 		if err != nil && !errors.Is(err, context.Canceled) {
-			log.Printf("%s: reading progress upload: %v", id, err)
+			log.Printf("reading progress upload: %v", err)
 		}
 	}()
 }

@@ -12,12 +12,14 @@ internal fun runningAbi(context: Context): String? = resolveRunningAbi(
 
 internal fun resolveRunningAbi(nativeLibraryDir: String?, is64Bit: Boolean?, supportedAbis: List<String>): String? {
     // Android extracts a split's libraries into an instruction-set directory, including on API 22.
-    return when (nativeLibraryDir?.trimEnd('/')?.substringAfterLast('/')) {
+    val extracted = when (nativeLibraryDir?.trimEnd('/')?.substringAfterLast('/')) {
         "arm", "armeabi-v7a" -> "armeabi-v7a"
         "arm64", "arm64-v8a" -> "arm64-v8a"
         "x86" -> "x86"
         "x86_64" -> "x86_64"
-        else -> supportedAbis.firstOrNull { is64Bit == null || it.contains("64") == is64Bit }
-            ?: supportedAbis.firstOrNull()
+        else -> null
     }
+    // A 64-bit SoC may run a 32-bit system or app. Never guess the opposite bitness.
+    fun matchesProcess(abi: String) = is64Bit == null || abi.contains("64") == is64Bit
+    return extracted?.takeIf(::matchesProcess) ?: supportedAbis.firstOrNull(::matchesProcess)
 }

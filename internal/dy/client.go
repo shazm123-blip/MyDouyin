@@ -983,7 +983,7 @@ func (c *Client) registerAnonymous(parent context.Context, previous *login) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return
 	}
@@ -1091,7 +1091,7 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 			req.Header[k] = v
 		}
 	}
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-mode="douyin" data-mobile-version="0.4.0">
+<html lang="zh-CN" data-mode="douyin" data-mobile-version="0.4.1">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -44,7 +44,7 @@
         "name": "MyMedia",
         "alternateName": ["MyMedia", "MyHongguo", "MyTikTok", "MyBili", "MyYouTube", "MyRenren", "MyTV", "TVBox 电脑版", "红果短剧电脑版", "抖音桌面客户端", "B站桌面客户端", "YouTube 桌面客户端", "人人视频电脑版"],
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "macOS 13+ (Apple Silicon, Intel), Windows 10, Windows 11 (x64, ARM64), Android 5.1+, Android TV, iOS 17+",
+        "operatingSystem": "macOS 13+ (Apple Silicon, Intel), Windows 10, Windows 11 (x64, ARM64), Android TV 9+ (ARM), iOS 18+",
         "softwareVersion": "0.3.20",
         "isAccessibleForFree": true,
         "offers": {
@@ -1264,7 +1264,9 @@
     }
     /* Keep padding/margins off hidden=until-found panels directly; place them on .os-pane-inner */
     .os-panels { display: grid; }
-    .os-pane { grid-area: 1 / 1; }
+    .os-pane { grid-area: 1 / 1; min-width: 0; }
+    .os-pane-inner > * { min-width: 0; overflow-wrap: anywhere; }
+    #adbCode { white-space: pre-wrap; }
     .os-pane-inner {
       display: grid;
       grid-template-columns: 1.12fr 1fr;
@@ -1283,6 +1285,7 @@
       border: 1px solid var(--border);
       transition: border-color 0.2s, transform 0.2s var(--ease);
     }
+    .dl-card[hidden] { display: none; }
     .dl-card:hover { border-color: var(--accent); transform: translateY(-1px); }
     .dl-card strong { display: block; font-size: 14px; }
     .dl-card div span { display: block; font-size: 12px; color: var(--ink-3); font-family: var(--font-mono); }
@@ -1577,7 +1580,7 @@
           </a>
           <a class="release-pill release-pill-mobile" id="mobileReleasePill" href="https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest" target="_blank" rel="noopener">
             <span class="pulse-dot"></span>
-            <span class="release-tag" id="mobileReleaseTag">mobile-v0.4.0</span>
+            <span class="release-tag" id="mobileReleaseTag">mobile-v0.4.1</span>
             <span data-i18n="mobileReleaseDesc">移动端 · Android APK / TV &amp; iOS IPA</span>
             <span aria-hidden="true">↗</span>
           </a>
@@ -1632,8 +1635,8 @@
           <a class="btn btn-secondary" id="secondaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.3.20-amd64.exe">
             <span id="secondaryDlText" data-i18n="dlWin">免费下载 Windows 版（x64）</span>
           </a>
-          <a class="btn btn-secondary" id="mobileDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.0-universal.apk">
-            <span id="mobileDlText" data-i18n="dlAndroid">下载 Android / TV 版（APK）</span>
+          <a class="btn btn-secondary" id="mobileDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.1-universal.apk">
+            <span id="mobileDlText" data-i18n="dlAndroid">下载 Android TV 通用包</span>
           </a>
           <a class="btn btn-ghost" href="#install" data-i18n="allInstall">iOS 与全平台 ↓</a>
         </div>
@@ -2274,7 +2277,7 @@
         <div class="section-head reveal">
           <span class="eyebrow">DOWNLOAD &amp; INSTALL</span>
           <h2 data-i18n="instTitle">下载与安装：macOS / Windows / Android / iOS</h2>
-          <p data-i18n="instSub">桌面端与移动端各自独立发版，安装包均通过 Cloudflare R2 全球节点高速直连分发，同步镜像至 GitHub Releases 并附带 SHA256SUMS 校验和，支持应用内一键自更新。</p>
+          <p data-i18n="instSub">桌面端与移动端各自独立发版，安装包均通过 Cloudflare R2 全球节点高速直连分发，同步镜像至 GitHub Releases 并附带 SHA256SUMS 校验和。</p>
         </div>
 
         <div class="install-box reveal">
@@ -2390,31 +2393,24 @@
           <div class="os-pane" data-os-pane="android" role="tabpanel" aria-labelledby="ostab-android" hidden="until-found">
             <div class="os-pane-inner">
               <div class="dl-list">
-                <a class="dl-card" id="dlAndroidUniversal" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.0-universal.apk">
+                <a class="dl-card" id="dlAndroidUniversal" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.1-universal.apk">
                   <div>
-                    <strong data-i18n="andUniName">Android 通用标准版（推荐 · 手机 / 平板 / TV）</strong>
-                    <span id="andUniFile">mydouyin-tv-0.4.0-universal.apk</span>
+                    <strong data-i18n="andUniName">Android TV 通用包（ARM 32 位和 64 位）</strong>
+                    <span id="andUniFile">mydouyin-tv-0.4.1-universal.apk</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
-                <a class="dl-card" id="dlAndroidArm64" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.0-arm64-v8a.apk">
+                <a class="dl-card" id="dlAndroidArm64" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.1-arm64-v8a.apk">
                   <div>
                     <strong data-i18n="andArm64Name">Android 64 位精简版（arm64-v8a）</strong>
-                    <span id="andArm64File">mydouyin-tv-0.4.0-arm64-v8a.apk</span>
+                    <span id="andArm64File">mydouyin-tv-0.4.1-arm64-v8a.apk</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
-                <a class="dl-card" id="dlAndroidArmv7" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.0-armeabi-v7a.apk">
+                <a class="dl-card" id="dlAndroidArmv7" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-0.4.1-armeabi-v7a.apk">
                   <div>
                     <strong data-i18n="andArmv7Name">Android 32 位精简版（armeabi-v7a）</strong>
-                    <span id="andArmv7File">mydouyin-tv-0.4.0-armeabi-v7a.apk</span>
-                  </div>
-                  <span class="dl-arrow" aria-hidden="true">↓</span>
-                </a>
-                <a class="dl-card" id="dlAndroidApi22" href="https://dl.imclawd.tech/mydouyin/mydouyin-tv-api22-0.4.0-universal.apk">
-                  <div>
-                    <strong data-i18n="andApi22Name">Android 5.1 老电视专用版（API 22）</strong>
-                    <span id="andApi22File">mydouyin-tv-api22-0.4.0-universal.apk</span>
+                    <span id="andArmv7File">mydouyin-tv-0.4.1-armeabi-v7a.apk</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
@@ -2428,13 +2424,13 @@
               </div>
               <div class="cmd-box">
                 <div class="cmd-head">
-                  <span data-i18n="andAdbLabel">ADB 安装命令（电脑传手机或电视）</span>
-                  <button type="button" class="copy-btn" id="copyAdbBtn" data-copy="adb install mydouyin-tv-0.4.0-universal.apk" data-i18n="copyBtn">复制命令</button>
+                  <span data-i18n="andAdbLabel">ADB 安装命令（电脑传电视）</span>
+                  <button type="button" class="copy-btn" id="copyAdbBtn" data-copy="adb install mydouyin-tv-0.4.1-universal.apk" data-i18n="copyBtn">复制命令</button>
                 </div>
-                <pre class="code" id="adbCode">adb install mydouyin-tv-0.4.0-universal.apk</pre>
+                <pre class="code" id="adbCode">adb install mydouyin-tv-0.4.1-universal.apk</pre>
                 <ol class="install-steps">
-                  <li data-i18n="andS1">Android 6.0+ 手机、平板与电视直接下载 universal.apk 即可通用安装（确认 64/32 位可选更小的 arm64-v8a / armeabi-v7a）；仅 Android 5.1 老电视需要装 API 22 独立版。</li>
-                  <li data-i18n="andS2">单个 APK 同时包含手机/平板触屏界面与 Android TV 遥控器界面，安装后按设备形态自动适配，并支持应用内直连 R2 一键升级。</li>
+                  <li data-i18n="andS1">Android TV 9 及以上，64 位 ARM 系统选 arm64-v8a，32 位系统即使配备 64 位芯片也选 armeabi-v7a。位数不确定时选 universal。</li>
+                  <li data-i18n="andS2">网页只识别当前浏览器。代电视下载时，请在电视的「设置 → 关于与诊断 → 当前版本」查看建议，或用 adb shell getprop ro.product.cpu.abilist 确认。</li>
                   <li data-i18n="andS3">TCL / 雷鸟国行电视若拦截 adb 安装，请将 APK 拷贝至 U 盘通过电视「电视卫士 › 应用安装」完成安装。</li>
                 </ol>
               </div>
@@ -2444,10 +2440,10 @@
           <div class="os-pane" data-os-pane="ios" role="tabpanel" aria-labelledby="ostab-ios" hidden="until-found">
             <div class="os-pane-inner">
               <div class="dl-list">
-                <a class="dl-card" id="dlIosIpa" href="https://dl.imclawd.tech/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa">
+                <a class="dl-card" id="dlIosIpa" href="https://dl.imclawd.tech/mydouyin/mydouyin-ios-0.4.1-unsigned.ipa">
                   <div>
-                    <strong data-i18n="iosIpaName">iOS 未签名安装包（侧载 · iOS 17+）</strong>
-                    <span id="iosIpaFile">mydouyin-ios-0.4.0-unsigned.ipa</span>
+                    <strong data-i18n="iosIpaName">iOS 未签名安装包（侧载 · iOS 18+）</strong>
+                    <span id="iosIpaFile">mydouyin-ios-0.4.1-unsigned.ipa</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
@@ -2618,7 +2614,7 @@
           mobileReleaseDesc: "移动端 · Android APK / TV & iOS IPA",
           heroTitle: '<span class="accent-word">抖音 · 红果 · TikTok · B站 · YouTube · 人人视频 · TVBox</span><br>一个原生桌面客户端搞定。',
           heroSub: "MyMedia 是基于 Go 与 MyGo 构建的开源原生七合一视频桌面端，支持 macOS 13 Ventura 及以上（Apple Silicon / Intel）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看六大平台，以及你自己添加的 TVBox 订阅、网盘与直播源；国内平台直连，海外平台走代理。",
-          dlMac: "免费下载 macOS 版（Apple Silicon）", dlWin: "免费下载 Windows 版（x64）", dlWinArm: "免费下载 Windows 版（ARM64）", dlAndroid: "下载 Android / TV 版（APK）", dlAndroidArm64: "下载 Android 64 位（arm64-v8a）", dlIos: "下载 iOS 侧载版（IPA）", allInstall: "iOS 与全平台 ↓", allInstallMobile: "全部版本与电脑版 ↓",
+          dlMac: "免费下载 macOS 版（Apple Silicon）", dlWin: "免费下载 Windows 版（x64）", dlWinArm: "免费下载 Windows 版（ARM64）", dlAndroid: "下载 Android TV 通用包", dlAndroidArm64: "下载 Android 64 位（arm64-v8a）", dlAndroidArmv7: "下载 Android 32 位（armeabi-v7a）", chooseAbi: "按架构选包", dlIos: "下载 iOS 侧载版（IPA）", allInstall: "iOS 与全平台 ↓", allInstallMobile: "全部版本与电脑版 ↓",
           badge1: "⌘1–⌘7 七模式秒切 · 未进入零后台请求", badge2: "无需安卓模拟器、FFmpeg、yt-dlp 或商店扩展", badge3: "国内四端直连 · TikTok / YouTube / MyTV 共用海外代理",
           tabSplit: "抖音 / 红果切幕对比", tabPlayer: "抖音原生播放与弹幕", tabHgDetail: "红果短剧选集与剧评", tabHgPlayer: "红果短剧连播与弹幕",
           splitHint: "↔ 左右拖动切幕，体验同一窗口里的原生双主题与模式切换", orbitLabel: "抖音引力场", dualOrbitLabel: "红果双星引力场",
@@ -2709,14 +2705,14 @@
           r3k: "免登录与隐私", r3a: "红果与 MyTV 无需账号；抖音/B站/YouTube/人人视频公开免登录，各模式会话独立存本机零遥测", r3b: "频繁弹出登录拦截，扩展与追踪脚本常驻", r3c: "通常需先在虚拟机内登录手机账号环境",
           r4k: "解码、内存与依赖", r4a: "macOS ~65 MB 原生硬解零写盘，Windows 原生硬解；免 FFmpeg / yt-dlp / Node", r4b: "多开视频标签后内存持续暴涨、硬盘持续写缓存", r4c: "常驻 500 MB–2 GB+ 内存，风扇噪音与发烫明显",
           r5k: "字幕、弹幕与伴随", r5a: "TikTok / YouTube 双语字幕、B站分段弹幕、人人精选弹幕、全局历史与置顶 ⌘⇧T", r5b: "各平台交互割裂，需要安装多个油猴脚本拼凑", r5c: "体积庞大，每次升级需重新下载完整安装包",
-          instTitle: "下载与安装：macOS / Windows / Android / iOS", instSub: "桌面端与移动端各自独立发版，安装包均通过 Cloudflare R2 全球节点高速直连分发，同步镜像至 GitHub Releases 并附带 SHA256SUMS 校验和，支持应用内一键自更新。",
+          instTitle: "下载与安装：macOS / Windows / Android / iOS", instSub: "桌面端与移动端各自独立发版，安装包均通过 Cloudflare R2 全球节点高速直连分发，同步镜像至 GitHub Releases 并附带 SHA256SUMS 校验和。",
           osTabAndroid: "Android 手机 / 平板 / TV（APK）", osTabIos: "iOS 侧载（IPA）",
           macDmgName: "macOS 安装镜像（Apple Silicon，推荐）", macIntelName: "macOS 安装镜像（Intel）", macTarName: "macOS 便携压缩包", winExeName: "Windows 安装程序（x64，推荐）", winArmExeName: "Windows 安装程序（ARM64 / 骁龙）", winTarName: "Windows 免安装绿色版（x64）", winArmTarName: "Windows 免安装绿色版（ARM64）",
-          andUniName: "Android 通用标准版（推荐 · 手机 / 平板 / TV）", andArm64Name: "Android 64 位精简版（arm64-v8a）", andArmv7Name: "Android 32 位精简版（armeabi-v7a）", andApi22Name: "Android 5.1 老电视专用版（API 22）", iosIpaName: "iOS 未签名安装包（侧载 · iOS 17+）", mobileGhName: "GitHub 移动端镜像（mobile-latest）",
+          andUniName: "Android TV 通用包（ARM 32 位和 64 位）", andArm64Name: "Android 64 位精简版（arm64-v8a）", andArmv7Name: "Android 32 位精简版（armeabi-v7a）", iosIpaName: "iOS 未签名安装包（侧载 · iOS 18+）", mobileGhName: "GitHub 移动端镜像（mobile-latest）",
           shaName: "文件完整性校验 SHA256SUMS", copyBtn: "复制命令", copied: "已复制",
-          andAdbLabel: "ADB 安装命令（电脑传手机或电视）",
-          andS1: "Android 6.0+ 手机、平板与电视直接下载 universal.apk 即可通用安装（确认 64/32 位可选更小的 arm64-v8a / armeabi-v7a）；仅 Android 5.1 老电视需要装 API 22 独立版。",
-          andS2: "单个 APK 同时包含手机/平板触屏界面与 Android TV 遥控器界面，安装后按设备形态自动适配，并支持应用内直连 R2 一键升级。",
+          andAdbLabel: "ADB 安装命令（电脑传电视）",
+          andS1: "Android TV 9 及以上，64 位 ARM 系统选 arm64-v8a，32 位系统即使配备 64 位芯片也选 armeabi-v7a。位数不确定时选 universal。",
+          andS2: "网页只识别当前浏览器。代电视下载时，请在电视的「设置 → 关于与诊断 → 当前版本」查看建议，或用 adb shell getprop ro.product.cpu.abilist 确认。",
           andS3: "TCL / 雷鸟国行电视若拦截 adb 安装，请将 APK 拷贝至 U 盘通过电视「电视卫士 › 应用安装」完成安装。",
           iosSideLabel: "iOS 侧载安装说明（TrollStore / SideStore / AltStore / Sideloadly）",
           iosS1: "下载上方未签名 .ipa 文件（要求 iOS 17.0 及以上，原生 UIKit + AVFoundation 硬件解码与共享 Go 内核）。",
@@ -2762,7 +2758,7 @@
           mobileReleaseDesc: "Mobile · Android APK / TV & iOS IPA",
           heroTitle: '<span class="accent-word">Douyin · Hongguo · TikTok · bilibili · YouTube · Renren · TVBox</span><br>in One Native Desktop App.',
           heroSub: "MyMedia is an open-source 7-in-1 native video client built with Go and MyGo for macOS 13 Ventura+ (Apple Silicon / Intel) and Windows 10/11. No Electron, Android emulators, FFmpeg, Node, or yt-dlp. Play all six platforms, plus the TVBox subscriptions, drives, and live sources you add yourself, with OS hardware decode. Domestic platforms connect directly and overseas platforms go through a proxy.",
-          dlMac: "Free Download for macOS (Apple Silicon)", dlWin: "Free Download for Windows (x64)", dlWinArm: "Free Download for Windows (ARM64)", dlAndroid: "Download Android / TV (APK)", dlAndroidArm64: "Download Android 64-bit (arm64-v8a)", dlIos: "Download iOS Sideload (IPA)", allInstall: "iOS & All Platforms ↓", allInstallMobile: "All Builds & Desktop ↓",
+          dlMac: "Free Download for macOS (Apple Silicon)", dlWin: "Free Download for Windows (x64)", dlWinArm: "Free Download for Windows (ARM64)", dlAndroid: "Download Android TV (Universal)", dlAndroidArm64: "Download Android 64-bit (arm64-v8a)", dlAndroidArmv7: "Download Android 32-bit (armeabi-v7a)", chooseAbi: "Choose an Android APK", dlIos: "Download iOS Sideload (IPA)", allInstall: "iOS & All Platforms ↓", allInstallMobile: "All Builds & Desktop ↓",
           badge1: "Cmd+1–Cmd+7 instant mode switch · Lazy zero-traffic startup", badge2: "No Android emulators, FFmpeg, yt-dlp, or Store codecs", badge3: "Four domestic modes direct · Shared overseas proxy for TikTok, YouTube & MyTV",
           tabSplit: "Douyin / Hongguo Curtain", tabPlayer: "Douyin Player & Danmaku", tabHgDetail: "Hongguo Episodes & Reviews", tabHgPlayer: "Hongguo Series Player",
           splitHint: "↔ Drag the curtain to preview themes and modes inside one native window", orbitLabel: "Douyin Orbit", dualOrbitLabel: "Hongguo Dual-Wing Orbit",
@@ -2853,14 +2849,14 @@
           r3k: "No-login & privacy", r3a: "Hongguo and MyTV need no account; public browsing on Douyin/bilibili/YouTube/Renren; isolated local sessions, zero telemetry", r3b: "Frequent login popups and tracking scripts", r3c: "Typically requires mobile sign-in inside a VM",
           r4k: "Decode & dependencies", r4a: "~65 MB macOS zero-disk-cache decode, native Windows decode; no FFmpeg / yt-dlp / Node", r4b: "Memory climbs and disk caches grow across video tabs", r4c: "500 MB–2 GB+ resident memory and loud fans",
           r5k: "Subtitles, danmaku & PiP", r5a: "Bilingual subs, bilibili segmented danmaku, Renren curated danmaku, unified history & Always on Top", r5b: "Fragmented UX patched together with userscripts", r5c: "Huge installers and full manual re-downloads",
-          instTitle: "Download & Install MyMedia on Desktop, Android & iOS", instSub: "Desktop and mobile ship on independent release tracks. All installers are served from Cloudflare R2 edge nodes and mirrored on GitHub Releases with SHA256SUMS verification and in-app updates.",
+          instTitle: "Download & Install MyMedia on Desktop, Android & iOS", instSub: "Desktop and mobile ship on independent release tracks. All installers are served from Cloudflare R2 edge nodes and mirrored on GitHub Releases with SHA256SUMS verification.",
           osTabAndroid: "Android Phone / Tablet / TV (APK)", osTabIos: "iOS Sideload (IPA)",
           macDmgName: "macOS Disk Image (Apple Silicon, Recommended)", macIntelName: "macOS Disk Image (Intel)", macTarName: "macOS Portable Archive", winExeName: "Windows Installer (x64, Recommended)", winArmExeName: "Windows Installer (ARM64 / Snapdragon)", winTarName: "Windows Portable Archive (x64)", winArmTarName: "Windows Portable Archive (ARM64)",
-          andUniName: "Android Universal APK (Recommended · Phone / Tablet / TV)", andArm64Name: "Android 64-bit APK (arm64-v8a)", andArmv7Name: "Android 32-bit APK (armeabi-v7a)", andApi22Name: "Android 5.1 Legacy TV APK (API 22)", iosIpaName: "iOS Unsigned IPA (Sideload · iOS 17+)", mobileGhName: "GitHub Mobile Mirror (mobile-latest)",
+          andUniName: "Android TV universal APK (32-bit and 64-bit ARM)", andArm64Name: "Android 64-bit APK (arm64-v8a)", andArmv7Name: "Android 32-bit APK (armeabi-v7a)", iosIpaName: "iOS Unsigned IPA (Sideload · iOS 18+)", mobileGhName: "GitHub Mobile Mirror (mobile-latest)",
           shaName: "Checksums (SHA256SUMS)", copyBtn: "Copy", copied: "Copied",
-          andAdbLabel: "Install via ADB (PC to Phone or TV)",
-          andS1: "For Android 6.0+ phones, tablets, and TVs, install universal.apk (or the smaller arm64-v8a / armeabi-v7a build if you know your ABI). Use the separate API 22 build only for Android 5.1 legacy TVs.",
-          andS2: "One APK ships both the touch UI for phones/tablets and the D-pad remote UI for Android TV, adapting automatically with built-in R2 self-updates.",
+          andAdbLabel: "Install via ADB (PC to TV)",
+          andS1: "For Android TV 9+, choose arm64-v8a on 64-bit ARM systems or armeabi-v7a on 32-bit systems, even on a 64-bit chip. Choose universal when unsure.",
+          andS2: "The recommendation applies to this browser. For another TV, check Settings → About & diagnostics → Current version on that TV or run adb shell getprop ro.product.cpu.abilist.",
           andS3: "On TCL / Thunderbird China Android 11+ TVs that block adb install, copy the APK to a USB drive and install from the TV file manager or TV Guard.",
           iosSideLabel: "iOS Sideload Instructions (TrollStore / SideStore / AltStore / Sideloadly)",
           iosS1: "Download the unsigned .ipa above (requires iOS 17.0+, native UIKit + AVFoundation hardware decode with the shared Go core).",
@@ -3145,6 +3141,10 @@
       const isIOS = !isAndroid && (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
       const isWin = !isAndroid && !isIOS && /Windows/i.test(ua);
       let isWinArm64 = isWin && /\b(?:ARM64|AArch64)\b/i.test(ua);
+      // A CPU model or a 64-bit kernel alone cannot identify a 32-bit Android runtime.
+      const arm32 = isAndroid && /\barmeabi-v7a\b/i.test(ua);
+      const arm64 = isAndroid && /\barm64-v8a\b/i.test(ua);
+      let androidAbi = arm32 === arm64 ? null : arm32 ? "Armv7" : "Arm64";
       const cfBase = "https://dl.imclawd.tech/mydouyin/";
       let latestUrls = {
         macDmg: cfBase + "mydouyin-0.3.20-arm64.dmg",
@@ -3154,11 +3154,10 @@
         winArmExe: cfBase + "mydouyin-setup-0.3.20-arm64.exe",
         winTar: cfBase + "mydouyin-0.3.20-windows-amd64.tar.gz",
         winArmTar: cfBase + "mydouyin-0.3.20-windows-arm64.tar.gz",
-        androidUniversal: cfBase + "mydouyin-tv-0.4.0-universal.apk",
-        androidArm64: cfBase + "mydouyin-tv-0.4.0-arm64-v8a.apk",
-        androidArmv7: cfBase + "mydouyin-tv-0.4.0-armeabi-v7a.apk",
-        androidApi22: cfBase + "mydouyin-tv-api22-0.4.0-universal.apk",
-        iosIpa: cfBase + "mydouyin-ios-0.4.0-unsigned.ipa",
+        androidUniversal: cfBase + "mydouyin-tv-0.4.1-universal.apk",
+        androidArm64: cfBase + "mydouyin-tv-0.4.1-arm64-v8a.apk",
+        androidArmv7: cfBase + "mydouyin-tv-0.4.1-armeabi-v7a.apk",
+        iosIpa: cfBase + "mydouyin-ios-0.4.1-unsigned.ipa",
         sha: cfBase + "SHA256SUMS"
       };
 
@@ -3203,6 +3202,21 @@
         });
       });
 
+      let downloadedApk;
+      function showAdbCommand(url) {
+        const command = "adb install " + url.split("/").pop();
+        document.getElementById("adbCode").textContent = command;
+        document.getElementById("copyAdbBtn").dataset.copy = command;
+      }
+      for (const id of ["primaryDl", "secondaryDl", "mobileDl", "dlAndroidUniversal", "dlAndroidArm64", "dlAndroidArmv7"]) {
+        const link = document.getElementById(id);
+        link.addEventListener("click", () => {
+          if (!link.href.endsWith(".apk")) return;
+          downloadedApk = link.href;
+          showAdbCommand(downloadedApk);
+        });
+      }
+
       function applyOSPrimaryCTA() {
         const d = i18n[currentLang];
         const pBtn = document.getElementById("primaryDl");
@@ -3212,9 +3226,15 @@
         const sTxt = document.getElementById("secondaryDlText");
         const mTxt = document.getElementById("mobileDlText");
         const ghost = document.querySelector(".hero-ctas .btn-ghost");
+        const split = androidAbi && latestUrls["android" + androidAbi];
+        const apk = split || latestUrls.androidUniversal;
+        const card = document.getElementById("dlAndroid" + (split ? androidAbi : "Universal"));
+        if (card.parentElement.firstElementChild !== card) card.parentElement.prepend(card);
+        showAdbCommand(downloadedApk || apk);
         if (isAndroid) {
-          pBtn.href = latestUrls.androidUniversal; pTxt.textContent = d.dlAndroid;
-          sBtn.href = latestUrls.androidArm64; sTxt.textContent = d.dlAndroidArm64;
+          pBtn.href = apk; pTxt.textContent = split ? d["dlAndroid" + androidAbi] : d.dlAndroid;
+          sBtn.href = split ? latestUrls.androidUniversal : "#android";
+          sTxt.textContent = split ? d.dlAndroid : d.chooseAbi;
           mBtn.href = latestUrls.iosIpa; mTxt.textContent = d.dlIos;
           if (ghost) ghost.textContent = d.allInstallMobile;
         } else if (isIOS) {
@@ -3236,13 +3256,16 @@
         }
       }
 
-      if (isWin && navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === "function") {
-        navigator.userAgentData.getHighEntropyValues(["architecture"])
-          .then((ua) => {
-            if (ua && /^arm/i.test(String(ua.architecture || ""))) {
-              isWinArm64 = true;
-              applyOSPrimaryCTA();
+      if ((isWin || isAndroid) && navigator.userAgentData?.getHighEntropyValues) {
+        navigator.userAgentData.getHighEntropyValues(isAndroid ? ["architecture", "bitness"] : ["architecture"])
+          .then(({architecture, bitness}) => {
+            if (isWin && /^arm/i.test(architecture)) isWinArm64 = true;
+            if (isAndroid && architecture) {
+              if (!/^arm$/i.test(architecture)) androidAbi = null;
+              else if (bitness === "32") androidAbi = "Armv7";
+              else if (bitness === "64") androidAbi = "Arm64";
             }
+            applyOSPrimaryCTA();
           })
           .catch(() => {});
       }
@@ -3295,12 +3318,11 @@
         .then((rel) => {
           if (!rel) return;
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const find = (re) => assets.find((a) => re.test(a.name));
-          const uni = find(/^mydouyin-tv-[0-9.]+-universal\.apk$/i);
-          const arm64 = find(/^mydouyin-tv-[0-9.]+-arm64-v8a\.apk$/i);
-          const armv7 = find(/^mydouyin-tv-[0-9.]+-armeabi-v7a\.apk$/i);
-          const api22 = find(/^mydouyin-tv-api22-[0-9.]+-universal\.apk$/i);
-          const ipa = find(/^mydouyin-ios-[0-9.]+-unsigned\.ipa$/i);
+          // A rolling release may contain several versions in upload order.
+          const newest = (re) => assets.filter(a => re.test(a.name))
+            .sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }))[0];
+          const uni = newest(/^mydouyin-tv-\d+\.\d+\.\d+-universal\.apk$/i);
+          const ipa = newest(/^mydouyin-ios-\d+\.\d+\.\d+-unsigned\.ipa$/i);
           const cfUrl = (asset) => cfBase + encodeURIComponent(asset.name);
           const verMatch = (uni && uni.name.match(/mydouyin-tv-([0-9.]+)-/)) || (ipa && ipa.name.match(/mydouyin-ios-([0-9.]+)-/));
           if (verMatch) {
@@ -3310,13 +3332,19 @@
             latestUrls.androidUniversal = cfUrl(uni);
             document.getElementById("dlAndroidUniversal").href = cfUrl(uni);
             document.getElementById("andUniFile").textContent = uni.name;
-            const adbCmd = "adb install " + uni.name;
-            document.getElementById("adbCode").textContent = adbCmd;
-            document.getElementById("copyAdbBtn").dataset.copy = adbCmd;
+            // Split APKs must belong to the same release as the universal fallback.
+            for (const [suffix, abi] of [["Arm64", "arm64-v8a"], ["Armv7", "armeabi-v7a"]]) {
+              const name = uni.name.replace(/universal\.apk$/i, abi + ".apk");
+              const asset = assets.find(a => a.name === name);
+              const card = document.getElementById("dlAndroid" + suffix);
+              card.hidden = !asset;
+              latestUrls["android" + suffix] = asset ? cfUrl(asset) : null;
+              if (asset) {
+                card.href = cfUrl(asset);
+                document.getElementById("and" + suffix + "File").textContent = name;
+              }
+            }
           }
-          if (arm64) { latestUrls.androidArm64 = cfUrl(arm64); document.getElementById("dlAndroidArm64").href = cfUrl(arm64); document.getElementById("andArm64File").textContent = arm64.name; }
-          if (armv7) { latestUrls.androidArmv7 = cfUrl(armv7); document.getElementById("dlAndroidArmv7").href = cfUrl(armv7); document.getElementById("andArmv7File").textContent = armv7.name; }
-          if (api22) { latestUrls.androidApi22 = cfUrl(api22); document.getElementById("dlAndroidApi22").href = cfUrl(api22); document.getElementById("andApi22File").textContent = api22.name; }
           if (ipa) { latestUrls.iosIpa = cfUrl(ipa); document.getElementById("dlIosIpa").href = cfUrl(ipa); document.getElementById("iosIpaFile").textContent = ipa.name; }
           applyOSPrimaryCTA();
         })

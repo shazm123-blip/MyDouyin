@@ -169,10 +169,18 @@ class PlaybackStabilityAndDiagnosticsTest {
         server.shutdown()
     }
 
+    private fun openAndStartPrefetch(cards: List<MediaCard>) {
+        vm.openCard(cards.first(), cards)
+        waitFor { vm.playback.session?.id == "A" }
+        assertEquals(listOf("A"), plays.toList())
+        vm.playback.onFirstFrameRendered()
+        vm.playback.samplePrefetch(true, 8_000, 20_000, 1f, SystemClock.uptimeMillis() + 3_000)
+        waitFor { "B" in plays }
+    }
+
     @Test fun downDuringPrefetchUsesOnePlayAndKeepsTheSessionOpen() {
         val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
-        waitFor { "B" in plays }
+        openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         releaseB.countDown()
         waitFor { vm.playback.session?.id == "B" }
@@ -182,8 +190,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun skippingPrefetchWhileWaitingClosesOnlyTheSkippedSession() {
         val cards = listOf("A", "B", "C").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
-        waitFor { "B" in plays }
+        openAndStartPrefetch(cards)
         repeat(2) { vm.onKey(KeyInput(RemoteKey.DOWN)) }
         waitFor { vm.playback.session?.id == "C" }
         releaseB.countDown()
@@ -195,8 +202,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun leavingFeedReleasesUnclaimedPrefetchWhenItArrives() {
         val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
-        waitFor { "B" in plays }
+        openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.BACK))
         releaseB.countDown()
         waitFor { "sid-A" in closed && "sid-B" in closed }
@@ -232,8 +238,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun homeDuringClaimedPrefetchClosesLateSessionAndRestoresTarget() {
         val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
-        waitFor { "B" in plays }
+        openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         vm.onAppBackgrounded()
         releaseB.countDown()
@@ -326,8 +331,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun latePrefetchCannotReplaceNewTargetAfterRapidRestart() {
         val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
-        waitFor { "B" in plays }
+        openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         vm.onAppBackgrounded()
         vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
@@ -498,6 +502,42 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertTrue(vm.playback.preserveSeriesFrame)
     }
 
+    @Test fun hundredVodSwitchesKeepOnePlayerAndRetireEverySessionOnce() {
+        val pb = vm.playback
+        val episodes = listOf(Episode(0), Episode(1))
+        val ids = (0..100).map { "switch-$it" }
+        val first = PlaySession(
+            ids.first(), Mode.DOUYIN, "series-0", streamUrl = server.url("/clip/0.mp4").toString(),
+            streamType = "mp4", episodes = episodes,
+        )
+        pb.open(first, PlayRequest(first.source, first.id))
+        val player = checkNotNull(pb.player)
+        for (i in 1..100) {
+            pb.onFirstFrameRendered()
+            val sameSeries = i % 2 == 1
+            if (sameSeries) pb.prepareEpisodeSwitch() else pb.prepareSwitch()
+            assertEquals(if (sameSeries) 1 else 0, player.mediaItemCount)
+            assertFalse(player.playWhenReady)
+            val next = first.copy(
+                sessionId = ids[i], id = "series-${i / 2}", currentEpisodeIndex = i % 2,
+                streamUrl = server.url("/clip/$i.mp4").toString(),
+            )
+            pb.open(next, PlayRequest(next.source, next.id))
+            assertSame(player, pb.player)
+            assertEquals(1, player.mediaItemCount)
+            assertEquals(ids[i], pb.session?.sessionId)
+            assertFalse(pb.renderedFirstFrame)
+            assertEquals(sameSeries, pb.preserveSeriesFrame)
+        }
+        waitFor { closed.size >= 100 }
+        assertEquals(ids.dropLast(1).sorted(), closed.sorted())
+        pb.close()
+        assertNull(pb.player)
+        assertNull(pb.session)
+        waitFor { closed.size >= ids.size }
+        assertEquals(ids.sorted(), closed.sorted())
+    }
+
     @Test fun decoderFailureRebuildsOnceAtCurrentPositionAndRecordsRecovery() {
         openVod()
         val pb = vm.playback
@@ -656,7 +696,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         pb.open(next, PlayRequest(next.source, next.id))
         ShadowLooper.idleMainLooper()
         fun report() = pb.diagnostics.report(RuntimeEnvironment.getApplication())
-        assertTrue("item-43" in report() && "OMX.hisi.video.decoder.hevc" in report())
+        assertTrue("item-43" !in report() && "OMX.hisi.video.decoder.hevc" in report())
         pb.suspend()
         pb.resume()
         assertFalse("OMX.hisi.video.decoder.hevc" in report())
@@ -711,11 +751,11 @@ class PlaybackStabilityAndDiagnosticsTest {
         repeat(11) { diagnostics.record("error-$it") }
         vm.playback.close()
         val text = diagnostics.report(RuntimeEnvironment.getApplication())
-        listOf(BuildConfig.VERSION_NAME, Build.MODEL, "SDK=${Build.VERSION.SDK_INT}", "item-42", "1080P", "mp4",
+        listOf(BuildConfig.VERSION_NAME, Build.MODEL, "SDK=${Build.VERSION.SDK_INT}", "mode=douyin", "1080P", "mp4",
             "video-codec", "audio-codec", "1920×1080", "pixelWidthHeightRatio=1.25", "累计掉帧  7", " ms", "error-10",
         ).forEach { assertTrue(it, it in text) }
         assertEquals(10, text.lines().count { "error-" in it })
-        assertFalse("error-0" in text || "private-session" in text || "/video" in text)
+        assertFalse("item-42" in text || "error-0" in text || "private-session" in text || "/video" in text)
     }
 
     private fun openDiagnosticsRow() {
@@ -735,7 +775,8 @@ class PlaybackStabilityAndDiagnosticsTest {
         compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
         compose.runOnIdle { vm.showPage(Page.SETTINGS) }
         openDiagnosticsRow()
-        compose.onNodeWithText("item-42", substring = true).assertExists()
+        compose.onNodeWithText("item-42", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("1080P", substring = true).assertExists()
         compose.onNodeWithText("复制诊断信息").performClick()
         assertEquals("已复制诊断信息", ShadowToast.getTextOfLatestToast())
         compose.onNodeWithText("一键反馈").assertExists()
@@ -744,7 +785,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun tvDiagnosticsUploadsSnapshotAndShowsLanQrExport() {
         mockRemoteWebUrl = "http://192.168.1.42:43210/remote?k=secret-key"
-        vm.playback.diagnostics.record("codec_error_test")
+        vm.playback.diagnostics.record("codec_error_test signature=private-sign id=private-watch")
         compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
         compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK)) }
         compose.waitForIdle()
@@ -756,7 +797,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         val snap = uploadedDiagnostics.last()
         assertEquals("Android TV", snap.platform)
         assertEquals(androidBugVersion(BuildConfig.VERSION_NAME), snap.version)
-        assertTrue("codec_error_test" in snap.report)
+        assertTrue("codec_error_test" in snap.report && "private-" !in snap.report)
         compose.onNodeWithText("关闭").performClick()
     }
 

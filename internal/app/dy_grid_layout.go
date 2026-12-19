@@ -272,7 +272,7 @@ func (a *app) dislikeCard(p *page, s *slot) {
 				a.toast = "已标记不感兴趣"
 				return
 			}
-			log.Printf("dy: 不感兴趣 %s: %v", id, err)
+			log.Printf("dy: 不感兴趣: %v", err)
 			a.toast = "不感兴趣没成功：" + err.Error()
 			if errors.Is(err, dy.ErrNeedLogin) {
 				a.recheckLogin("不感兴趣")

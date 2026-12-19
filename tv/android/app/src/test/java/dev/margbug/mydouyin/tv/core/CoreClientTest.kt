@@ -38,6 +38,28 @@ class CoreClientTest {
         )
     }
 
+    @Test fun rejectsNonLoopbackAndConfusedCoreOrigins() {
+        for (base in listOf("http://public.invalid", "http://user@127.0.0.1", "http://127.0.0.1.evil.invalid")) {
+            assertTrue(runCatching { CoreClient(CoreEndpoint(apiBaseUrl = base, token = "dummy")) }.isFailure)
+        }
+        assertTrue(!client.isCoreUrl(server.url("/").newBuilder().scheme("https").build()))
+    }
+
+    @Test fun accountApiStopsRedirects() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/unexpected"))
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(runCatching { client.authStatus() }.isFailure)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun localMediaStillFollowsRedirects() {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/media"))
+        server.enqueue(MockResponse().setBody("video"))
+        val request = okhttp3.Request.Builder().url(server.url("/video")).build()
+        client.mediaHttp.newCall(request).execute().use { assertEquals("video", it.body?.string()) }
+        repeat(2) { assertEquals(null, server.takeRequest().getHeader("Authorization")) }
+    }
+
     @After
     fun tearDown() = server.shutdown()
 

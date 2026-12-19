@@ -153,7 +153,7 @@ func saveCoverSidecar(ctx context.Context, dst, coverURL string, fetch func(cont
 	defer cancel()
 	data, err := fetch(fctx, coverURL)
 	if err != nil {
-		log.Printf("download: cover fetch %s: %v", coverURL, err)
+		log.Printf("download: cover fetch: %v", err)
 		return
 	}
 	if len(data) == 0 {

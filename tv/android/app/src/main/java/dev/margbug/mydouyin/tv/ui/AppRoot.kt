@@ -66,9 +66,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -143,7 +147,8 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
                 }
                 ToastHost(
                     vm.toast,
-                    Modifier.align(Alignment.BottomCenter),
+                    onDismiss = vm::dismissToast,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
@@ -1053,7 +1058,14 @@ private fun SmsInputField(
 }
 
 @Composable
-private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.dp) {
+private fun ToastHost(toast: ToastUi?, onDismiss: (ToastUi) -> Unit, modifier: Modifier, bottomExtra: Dp = 0.dp) {
+    val manager = LocalAccessibilityManager.current
+    LaunchedEffect(toast, manager) {
+        if (toast != null) {
+            TvTimeout.Message.awaitDismissal(manager)
+            onDismiss(toast)
+        }
+    }
     val isTv = LocalIsTv.current
     AnimatedVisibility(
         toast != null,
@@ -1073,6 +1085,7 @@ private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.d
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .widthIn(max = 680.dp)
                 .background(
                     when (t.level) {

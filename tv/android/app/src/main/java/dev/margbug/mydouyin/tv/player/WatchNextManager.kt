@@ -160,7 +160,7 @@ object WatchNextManager {
             }
         }.onFailure {
             programIdCache.remove(contentId)
-            Log.d(TAG, "Watch Next sync skipped: ${it.message}")
+            Log.d(TAG, "Watch Next sync skipped: ${it.javaClass.simpleName}")
         }
     }
 

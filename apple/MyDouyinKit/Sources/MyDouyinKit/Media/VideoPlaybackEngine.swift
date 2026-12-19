@@ -24,10 +24,14 @@ public final class VideoPlaybackEngine {
     public private(set) var isMuted: Bool = false
     public private(set) var activeSubtitle: SubtitleCue?
     public private(set) var selectedSubtitleID: String = ""
+    public private(set) var pendingSubtitleID: String?
+    public private(set) var subtitleErrorMessage: String?
     public private(set) var danmakuEngine = DanmakuEngine()
     public private(set) var currentDanmakuSegment: Int = 0
     public private(set) var currentChapter: CoreChapter?
-    public private(set) var sleepTimerRemainingSec: Int? = nil
+    let countdown = PlaybackCountdown()
+    public var sleepTimerRemainingSec: Int? { countdown.remaining }
+    public var sleepTimerSelection: Int { countdown.selection }
     public private(set) var errorMessage: String?
 
     public var onEpisodeFinished: (() -> Void)?
@@ -71,12 +75,15 @@ public final class VideoPlaybackEngine {
 
     private let cleanupBox: CleanupBox
     private var subtitleEngine = SubtitleEngine()
-    private var loadedDanmakuSegments: Set<Int> = []
-    private var sleepTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var subtitleGeneration: UInt64 = 0
+    @ObservationIgnored private var subtitleRequest: Task<Void, Never>?
+    @ObservationIgnored private var danmakuRequest: UUID?
     private var progressReportCounter = 0
     // Initial HLS seek may report an earlier keyframe, even when no media
     // ever arrived. Do not move the saved resume point back on each retry.
     private var pendingResume: Double?
+    private var finishHandled = false
+    private var regularRate = 1.0
     private var seekingOnLoad = false
     private var isSeeking = false
     private var seekGeneration: UInt64 = 0
@@ -102,6 +109,7 @@ public final class VideoPlaybackEngine {
     }
 
     deinit {
+        subtitleRequest?.cancel()
         cleanupBox.cleanup()
     }
 
@@ -114,7 +122,14 @@ public final class VideoPlaybackEngine {
         offlineURL: URL? = nil,
         overrideStartAtSec: Int? = nil
     ) async {
-        teardown(keepSessionMetadata: false)
+        let sameEpisode = overrideStartAtSec != nil && self.session?.source == session.source
+            && self.session?.id == session.id && self.session?.currentEpisodeIndex == session.currentEpisodeIndex
+        let autoplay = !sameEpisode || isPlaying || errorMessage != nil
+        let rate = sameEpisode ? regularRate : defaultSpeed
+        if !sameEpisode && countdown.selection == -1 { countdown.cancel() }
+        resetItem(keepSessionMetadata: false)
+        let initialSubtitleGeneration = subtitleGeneration
+        finishHandled = false
         self.session = session
         waitingForVideo = session.streamType == "webm-vp9"
         self.durationSec = Double(max(session.durationSec, 0))
@@ -123,7 +138,8 @@ public final class VideoPlaybackEngine {
         pendingResume = session.source == "youtube" && effectiveStart > 0 ? currentTimeSec : nil
         self.naturalAspectRatio = session.aspectRatio > 0 ? session.aspectRatio : (session.isVertical ? 9.0 / 16.0 : 0)
         self.syncTimeDerivedState(at: self.currentTimeSec)
-        self.playbackRate = defaultSpeed
+        regularRate = rate
+        playbackRate = rate
         self.errorMessage = nil
 
         AudioSessionCoordinator.shared.activate(.video)
@@ -184,12 +200,7 @@ public final class VideoPlaybackEngine {
                 guard let self,
                       let current = self.player.currentItem,
                       ObjectIdentifier(current) == itemID else { return }
-                self.isPlaying = false
-                if self.sleepTimerRemainingSec == -1 {
-                    self.sleepTimerRemainingSec = nil
-                    return
-                }
-                self.onEpisodeFinished?()
+                self.finishPlayback()
             }
         }
 
@@ -238,18 +249,19 @@ public final class VideoPlaybackEngine {
         }
         if effectiveStart > 0 {
             let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
-            let tol = CMTime(seconds: 1.0, preferredTimescale: 600)
+            let tol = CMTime(seconds: sameEpisode ? 0.25 : 1.0, preferredTimescale: 600)
             seekingOnLoad = true
             await player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol)
             guard self.player.currentItem === item, seekingOnLoad else { return }
             seekingOnLoad = false
         }
         guard self.session?.sessionId == session.sessionId, !usingYouTubePlayer, errorMessage == nil else { return }
-        play()
+        if autoplay && !countdown.expireIfDue() { play() }
 
         // Default subtitle selection: Bilibili respects its own global toggle (default OFF).
         let autoLoadSubtitles = session.source != "bili" || enableBiliSubtitles
-        if autoLoadSubtitles && !session.subtitles.isEmpty {
+        // A manual choice (including Off) during the initial seek takes precedence.
+        if autoLoadSubtitles && subtitleGeneration == initialSubtitleGeneration && !session.subtitles.isEmpty {
             let pick = (preferBilingualSubtitles ? session.subtitles.first(where: \.bilingual) : nil)
                 ?? session.subtitles.first
             if let pick {
@@ -315,10 +327,21 @@ public final class VideoPlaybackEngine {
             progressReportCounter = 0
             onPeriodicProgress?()
         }
-        if state == 0 { onEpisodeFinished?() }
+        if state == 1 { finishHandled = false }
+        if state == 0 { finishPlayback() }
+    }
+
+    private func finishPlayback() {
+        guard !finishHandled else { return }
+        finishHandled = true
+        isPlaying = false
+        isBuffering = false
+        updateNowPlaying()
+        if !countdown.stopAtEnd() { onEpisodeFinished?() }
     }
 
     public func play() {
+        finishHandled = false
         if usingYouTubePlayer { youtubeCommand?("playVideo()"); updateNowPlaying(); return }
         if waitingForVideo { isPlaying = true; updateNowPlaying(); return }
         player.playImmediately(atRate: Float(playbackRate))
@@ -339,6 +362,7 @@ public final class VideoPlaybackEngine {
     }
 
     public func seek(to seconds: Double) {
+        finishHandled = false
         pendingResume = nil
         let clamped = max(0, min(seconds, durationSec > 0 ? durationSec : seconds))
         currentTimeSec = clamped
@@ -380,7 +404,12 @@ public final class VideoPlaybackEngine {
     }
 
     public func setRate(_ rate: Double) {
-        playbackRate = max(0.5, min(3.0, rate))
+        regularRate = max(0.5, min(3.0, rate))
+        setTemporaryRate(nil)
+    }
+
+    public func setTemporaryRate(_ rate: Double?) {
+        playbackRate = rate.map { max(0.5, min(3.0, $0)) } ?? regularRate
         if usingYouTubePlayer { youtubeCommand?("setPlaybackRate(\(playbackRate))"); updateNowPlaying(); return }
         if isPlaying && !waitingForVideo {
             player.rate = Float(playbackRate)
@@ -388,62 +417,107 @@ public final class VideoPlaybackEngine {
         updateNowPlaying()
     }
 
+    private func invalidateSubtitleRequest() {
+        subtitleGeneration &+= 1
+        subtitleRequest?.cancel()
+        subtitleRequest = nil
+        pendingSubtitleID = nil
+        subtitleErrorMessage = nil
+    }
+
+    public func disableSubtitles() {
+        invalidateSubtitleRequest()
+        subtitleEngine = SubtitleEngine()
+        selectedSubtitleID = ""
+        activeSubtitle = nil
+    }
+
+    /// Register the user's choice synchronously, before a later tap or item change.
+    @discardableResult
+    public func requestSubtitle(_ sub: CoreSubtitle, client: CoreClient) -> Task<Void, Never>? {
+        startSubtitleRequest(sub) { try await client.subtitleText(url: sub.url) }
+    }
+
     public func selectSubtitle(_ sub: CoreSubtitle?, client: CoreClient) async {
         guard let sub else {
-            selectedSubtitleID = ""
-            subtitleEngine = SubtitleEngine()
-            activeSubtitle = nil
+            disableSubtitles()
             return
         }
-        let expectedSessionID = session?.sessionId
-        let expectedSubID = sub.id
-        selectedSubtitleID = sub.id
-        if let raw = try? await client.subtitleText(url: sub.url) {
-            guard self.session?.sessionId == expectedSessionID,
-                  self.selectedSubtitleID == expectedSubID else { return }
-            subtitleEngine = SubtitleEngine.parse(raw)
-            activeSubtitle = subtitleEngine.activeCue(at: currentTimeSec)
+        guard !Task.isCancelled, let task = requestSubtitle(sub, client: client) else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
-    public func loadDanmakuIfNeeded(client: CoreClient, enabled: Bool) async {
-        guard enabled, let info = session?.danmaku, info.supported, !info.endpoint.isEmpty else { return }
-        let expectedSessionID = session?.sessionId
-        let segment = currentDanmakuSegment
-        guard !loadedDanmakuSegments.contains(segment) else { return }
-        loadedDanmakuSegments.insert(segment)
-        do {
-            let batch = try await client.danmaku(endpoint: info.endpoint, segment: segment)
-            guard self.session?.sessionId == expectedSessionID else { return }
-            danmakuEngine.append(batch)
-        } catch {
-            guard self.session?.sessionId == expectedSessionID else { return }
-            loadedDanmakuSegments.remove(segment)
+    func startSubtitleRequest(
+        _ sub: CoreSubtitle, fetch: @escaping @Sendable () async throws -> String
+    ) -> Task<Void, Never>? {
+        guard let session, session.subtitles.contains(sub) else { return nil }
+        invalidateSubtitleRequest()
+        let generation = subtitleGeneration
+        let sessionID = session.sessionId
+        pendingSubtitleID = sub.id
+        let task = Task { [weak self] in
+            let parsed = try? await SubtitleEngine.load(fetch: fetch)
+            guard let self, self.subtitleGeneration == generation,
+                  self.session?.sessionId == sessionID else { return }
+            self.subtitleRequest = nil
+            self.pendingSubtitleID = nil
+            guard !Task.isCancelled else { return }
+            guard let parsed, !parsed.cues.isEmpty else {
+                let name = sub.label.isEmpty ? "字幕" : "字幕「\(sub.label)」"
+                self.subtitleErrorMessage = "\(name)加载失败，请重试或选择其他轨道。"
+                return
+            }
+            self.subtitleEngine = parsed
+            self.selectedSubtitleID = sub.id
+            self.activeSubtitle = parsed.activeCue(at: self.currentTimeSec)
         }
+        subtitleRequest = task
+        return task
+    }
+
+    public func loadDanmakuIfNeeded(client: CoreClient, enabled: Bool) async {
+        guard !Task.isCancelled else { return }
+        guard enabled, let info = session?.danmaku, info.supported, !info.endpoint.isEmpty else {
+            danmakuRequest = nil
+            danmakuEngine = DanmakuEngine()
+            return
+        }
+        await loadDanmakuSegment { index in
+            try await client.danmaku(endpoint: info.endpoint, segment: index)
+        }
+    }
+
+    func loadDanmakuSegment(fetch: (Int) async throws -> [CoreDanmakuItem]) async {
+        let index = currentDanmakuSegment
+        guard danmakuRequest == nil, !danmakuEngine.contains(index) else { return }
+        let request = UUID()
+        danmakuRequest = request
+        defer {
+            if danmakuRequest == request { danmakuRequest = nil }
+        }
+        guard let batch = try? await fetch(index), !Task.isCancelled, danmakuRequest == request else { return }
+        let segment = await DanmakuEngine.Segment.prepare(batch)
+        guard !Task.isCancelled, danmakuRequest == request else { return }
+        danmakuEngine.install(segment, at: index)
     }
 
     /// Sets a sleep timer: positive minutes count down; `0` cancels; `-1` stops at end of current episode.
     public func setSleepTimer(minutes: Int) {
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        if minutes == 0 {
-            sleepTimerRemainingSec = nil
-            return
-        }
-        if minutes < 0 {
-            sleepTimerRemainingSec = -1
-            return
-        }
-        sleepTimerRemainingSec = minutes * 60
-        sleepTimerTask = PlaybackCountdown.start(seconds: minutes * 60) { [weak self] remaining in
-            self?.sleepTimerRemainingSec = remaining > 0 ? remaining : nil
-            if remaining == 0 { self?.pause() }
+        countdown.set(minutes: minutes) { [weak self] in
+            self?.finishHandled = true
+            self?.pause()
         }
     }
 
     private func syncTimeDerivedState(at sec: Double) {
-        let seg = max(0, Int(sec / 360.0))
+        let seg = DanmakuEngine.segmentIndex(at: sec)
         if seg != currentDanmakuSegment {
+            danmakuRequest = nil
+            danmakuEngine.retain(around: seg)
             currentDanmakuSegment = seg
         }
         let nextChapter: CoreChapter?
@@ -539,9 +613,11 @@ public final class VideoPlaybackEngine {
 
     /// Fully releases the hardware video decoder and buffers.
     public func teardown(keepSessionMetadata: Bool = false) {
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        sleepTimerRemainingSec = nil
+        countdown.cancel()
+        resetItem(keepSessionMetadata: keepSessionMetadata)
+    }
+
+    private func resetItem(keepSessionMetadata: Bool) {
         seekingOnLoad = false
         isSeeking = false
         seekGeneration &+= 1
@@ -555,12 +631,11 @@ public final class VideoPlaybackEngine {
         player.isMuted = isMuted
         isPlaying = false
         isBuffering = false
-        subtitleEngine = SubtitleEngine()
-        activeSubtitle = nil
+        disableSubtitles()
         danmakuEngine = DanmakuEngine()
         currentDanmakuSegment = 0
         currentChapter = nil
-        loadedDanmakuSegments.removeAll()
+        danmakuRequest = nil
         progressReportCounter = 0
         pendingResume = nil
         if !keepSessionMetadata {
@@ -653,7 +728,7 @@ public final class VideoPlaybackEngine {
                     if nextCue != self.activeSubtitle {
                         self.activeSubtitle = nextCue
                     }
-                    self.syncTimeDerivedState(at: sec)
+                    self.syncTimeDerivedState(at: self.currentTimeSec)
                 }
                 if let item = self.player.currentItem {
                     let dur = item.duration.seconds

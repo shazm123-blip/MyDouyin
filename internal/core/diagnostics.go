@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"douyin/internal/privacy"
 )
 
 //go:embed diagnostics.html
@@ -29,11 +31,12 @@ func (c *Core) putDiagnosticsSnapshot(r *http.Request) (any, error) {
 	if err := decodeBody(r, &snap); err != nil {
 		return nil, err
 	}
-	snap.Report = trimUTF8Bytes(strings.TrimSpace(snap.Report), maxDiagnosticsBytes)
-	snap.Version = strings.TrimSpace(snap.Version)
-	snap.Platform = strings.TrimSpace(snap.Platform)
-	snap.OSDetail = strings.TrimSpace(snap.OSDetail)
-	snap.Mode = strings.TrimSpace(snap.Mode)
+	snap.Report = privacy.Redact(trimUTF8Bytes(strings.TrimSpace(snap.Report), maxDiagnosticsBytes))
+	snap.Report = trimUTF8Bytes(snap.Report, maxDiagnosticsBytes)
+	snap.Version = privacy.Redact(strings.TrimSpace(snap.Version))
+	snap.Platform = privacy.Redact(strings.TrimSpace(snap.Platform))
+	snap.OSDetail = privacy.Redact(strings.TrimSpace(snap.OSDetail))
+	snap.Mode = privacy.Redact(strings.TrimSpace(snap.Mode))
 	snap.UpdatedAt = time.Now().UnixMilli()
 
 	c.diagMu.Lock()
@@ -70,6 +73,7 @@ func (c *Core) serveRemoteDiagnosticsHTML(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	_, _ = w.Write(diagnosticsHTML)
 	c.env.events.Emit(EvToast, map[string]string{"message": "手机已打开诊断导出页", "level": "info"})
 }

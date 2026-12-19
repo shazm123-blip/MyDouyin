@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 // QuarkAuthService provides native Quark web QR login + direct cookie push
@@ -57,7 +59,7 @@ func quarkReqID() string {
 // returns the token and scannable URL.
 func (c *Client) QuarkQRGenerate(ctx context.Context) (string, string, error) {
 	u := fmt.Sprintf("%s/getTokenForQrcodeLogin?client_id=%s&v=1.2&request_id=%s", quarkUOPBase, quarkClientID, quarkReqID())
-	data, _, err := c.do(ctx, http.MethodGet, u, nil, nil, DefaultUserAgent, 1<<20)
+	data, _, err := roundTrip(ctx, netproxy.AccountClient(c.api), http.MethodGet, u, nil, "", nil, DefaultUserAgent, 1<<20)
 	if err != nil {
 		return "", "", fmt.Errorf("夸克二维码获取失败：%w", err)
 	}
@@ -87,7 +89,7 @@ func (c *Client) QuarkQRGenerate(ctx context.Context) (string, string, error) {
 func (c *Client) QuarkQRPoll(ctx context.Context, token string) (string, string, error) {
 	u := fmt.Sprintf("%s/getServiceTicketByQrcodeToken?client_id=%s&v=1.2&token=%s&request_id=%s",
 		quarkUOPBase, quarkClientID, url.QueryEscape(token), quarkReqID())
-	data, _, err := c.do(ctx, http.MethodGet, u, nil, nil, DefaultUserAgent, 1<<20)
+	data, _, err := roundTrip(ctx, netproxy.AccountClient(c.api), http.MethodGet, u, nil, "", nil, DefaultUserAgent, 1<<20)
 	if err != nil {
 		return "waiting", "", err
 	}
@@ -137,7 +139,7 @@ func (c *Client) quarkExchangeTicket(ctx context.Context, st string) (string, er
 		}
 		req.Header.Set("User-Agent", DefaultUserAgent)
 		req.Header.Set("Referer", quarkPanBase+"/")
-		resp, err := hc.Do(req)
+		resp, err := netproxy.AccountClient(hc).Do(req)
 		if err != nil {
 			return err
 		}
@@ -229,9 +231,10 @@ func (c *Client) PushCompanionPanCookie(ctx context.Context, provider, cookie st
 			lastErr = err
 			continue
 		}
-		resp, err := c.companionHTTP().Do(req)
+		resp, err := netproxy.LANClient(c.companionHTTP()).Do(req)
 		if err != nil {
-			lastErr = fmt.Errorf("写入本地网盘配置失败（请确认 T3 引擎已运行）：%w", err)
+			// The request URL embeds the cookie. Do not return it to the UI.
+			lastErr = errors.New("写入本地网盘配置失败，请确认 T3 引擎已运行且地址可用")
 			continue
 		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
@@ -281,7 +284,7 @@ func (c *Client) ClearCompanionPanCookie(ctx context.Context, provider string) e
 			lastErr = err
 			continue
 		}
-		resp, err := c.companionHTTP().Do(req)
+		resp, err := netproxy.LANClient(c.companionHTTP()).Do(req)
 		if err != nil {
 			lastErr = err
 			continue

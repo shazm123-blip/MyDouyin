@@ -2587,10 +2587,10 @@ func (a *app) playbackStatus(c *ui.Context, s *slot) {
 		err = s.vp.Err()
 	}
 	if err == nil {
-		s.logShown("", "", "")
+		s.logShown("", "")
 		return
 	}
-	s.logShown(a.mode.String(), s.v.ID, err.Error())
+	s.logShown(a.mode.String(), err.Error())
 	msg := "视频暂时无法播放"
 	switch {
 	case errors.Is(err, dy.ErrLiveEnded):

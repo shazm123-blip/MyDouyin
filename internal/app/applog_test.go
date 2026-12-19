@@ -88,7 +88,7 @@ func TestLogRedactsAndRotates(t *testing.T) {
 	line := `Get "https://www.douyin.com/aweme/v1/web/feed/?msToken=SECRET&a_bogus=SIG": EOF in ` + filepath.Join(homeDir(), "Library", "x") + "\n"
 	l.Write([]byte(line))
 	b, _ := os.ReadFile(l.path)
-	if bytes.Contains(b, []byte("SECRET")) || bytes.Contains(b, []byte("SIG")) || !bytes.Contains(b, []byte("/web/feed/?…")) {
+	if bytes.Contains(b, []byte("SECRET")) || bytes.Contains(b, []byte("SIG")) || bytes.Contains(b, []byte("/web/feed/")) {
 		t.Fatalf("query kept: %s", b)
 	}
 	if bytes.Contains(b, []byte(homeDir())) || !bytes.Contains(b, []byte(filepath.Join("~", "Library", "x"))) {
@@ -115,11 +115,11 @@ func TestLogShownOnce(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 	var pl players
 	for range 3 {
-		pl.logShown("hongguo", "7", "0xc00d36b4")
+		pl.logShown("hongguo", "0xc00d36b4")
 	}
-	pl.logShown("", "", "")
-	pl.logShown("hongguo", "7", "0xc00d36b4")
-	if n := strings.Count(buf.String(), "hongguo: play 7: 0xc00d36b4"); n != 2 {
+	pl.logShown("", "")
+	pl.logShown("hongguo", "0xc00d36b4")
+	if n := strings.Count(buf.String(), "hongguo: play: 0xc00d36b4"); n != 2 {
 		t.Fatalf("logged %d times: %s", n, buf.String())
 	}
 }
@@ -323,5 +323,19 @@ func TestOpenFeedbackIssueButton(t *testing.T) {
 	}
 	if len(copied) != 2 {
 		t.Fatalf("expected clipboard write even when browser open fails, got %d writes", len(copied))
+	}
+}
+
+func TestDiagnosticLogPrivacy(t *testing.T) {
+	for _, line := range []string{
+		"decoder https://user:pass@host/private-episode?token=private-key",
+		"decoder Authorization: Bearer private-auth", "decoder Cookie: a=b; c=private-cookie",
+		"decoder x-amz-signature=private-sig", "decoder videoId=private-id",
+		"decoder \"access_token\":\"private-value\"", "decoder wss://relay/private-room",
+		"decoder hongguo: play private-title: HTTP 403",
+	} {
+		if got := redactLog(line); strings.Contains(got, "private-") || !strings.Contains(got, "decoder") {
+			t.Errorf("incorrect redaction for %s", line)
+		}
 	}
 }

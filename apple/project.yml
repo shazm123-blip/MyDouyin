@@ -66,8 +66,17 @@ targets:
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.entertainment
-        NSAppTransportSecurity:
+        # Custom HTTP media remains supported. Restore default ATS on known service domains.
+        NSAppTransportSecurity: &serviceTransport
           NSAllowsArbitraryLoads: true
+          NSExceptionDomains:
+            dl.imclawd.tech: { NSIncludesSubdomains: true }
+            github.com: { NSIncludesSubdomains: true }
+            githubusercontent.com: { NSIncludesSubdomains: true }
+            api.openai.com: { NSIncludesSubdomains: true }
+            dav.jianguoyun.com: { NSIncludesSubdomains: true }
+            oauth2.googleapis.com: { NSIncludesSubdomains: true }
+            passport.bilibili.com: { NSIncludesSubdomains: true }
         NSUserActivityTypes:
           - dev.margbug.mydouyin.watch
           - dev.margbug.mydouyin.read
@@ -121,8 +130,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - audio
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+        NSAppTransportSecurity: *serviceTransport
         NSUserActivityTypes:
           - dev.margbug.mydouyin.watch
           - dev.margbug.mydouyin.read

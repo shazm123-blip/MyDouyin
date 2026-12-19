@@ -145,7 +145,7 @@ func (p *OpenAIProvider) Synthesize(ctx context.Context, text string, voice stri
 	if client == nil {
 		client = defaultOpenAIHTTPClient
 	}
-	resp, err := client.Do(req)
+	resp, err := netproxy.LANClient(client).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return AudioClip{}, ctx.Err()

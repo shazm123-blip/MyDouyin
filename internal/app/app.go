@@ -2641,7 +2641,7 @@ func (a *app) loadDanmaku(s *slot, at time.Duration) {
 			}
 			s.dmLoading = false
 			if err != nil {
-				log.Printf("danmaku %s: %v", s.v.ID, err)
+				log.Printf("danmaku: %v", err)
 				s.dmTo = s.v.Duration // not again for this video
 				return
 			}
@@ -3993,7 +3993,7 @@ func (a *app) more(p *page) {
 			}
 			p.fetching = false
 			if err != nil {
-				log.Printf("%s: %s: %v", a.mode, p.title, err)
+				log.Printf("%s: %v", a.mode, err)
 				p.msg = err.Error()
 				switch {
 				case errors.Is(err, tiktok.ErrVerify) && p.authorID != "":
@@ -4982,7 +4982,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 			if ctx.Err() != nil {
 				return players{}, ctx.Err()
 			}
-			log.Printf("douyin live: room %s candidate %d/%d failed: %v", v.ID, i+1, len(candidates), err)
+			log.Printf("douyin live: candidate %d/%d failed: %v", i+1, len(candidates), err)
 		}
 		return players{}, lastErr
 	}
@@ -5079,7 +5079,7 @@ func (a *app) switchStream(s *slot) bool {
 				if cause == nil {
 					cause = errNoPicture
 				}
-				log.Printf("douyin live: room %s candidate %d playback error: %v", s.v.ID, s.stream+1, cause)
+				log.Printf("douyin live: candidate %d playback error: %v", s.stream+1, cause)
 				s.liveFrom = s.stream + 1
 			}
 			a.release(s)
@@ -5116,7 +5116,7 @@ func (a *app) reloadStalledVideo(s *slot) bool {
 			return
 		}
 		a.preload.close()
-		log.Printf("douyin: reopen video %s: no picture for %v", s.v.ID, wait.Round(100*time.Millisecond))
+		log.Printf("douyin: reopen video: no picture for %v", wait.Round(100*time.Millisecond))
 		media.DropIdleConnections()
 		a.release(s)
 		a.prepare(s)
@@ -5967,7 +5967,7 @@ func (a *app) selfCheck(dir string) {
 		}
 		for j, wait := range []time.Duration{0, webIdle + 2*time.Second} {
 			if j >= len(withReplies) {
-				log.Printf("self check: %s: %d comments with replies, wanted %d", id, len(withReplies), j+1)
+				log.Printf("self check: %d comments with replies, wanted %d", len(withReplies), j+1)
 				os.Exit(1)
 			}
 			time.Sleep(wait)
@@ -6605,6 +6605,9 @@ func Run() error {
 		a.resumeLaunch(os.Args[1:])
 		a.applyLaunchCLI(os.Args[1:])
 		cliQueue.attach(a)
+		// Defer disk maintenance until after the initial window and feed setup.
+		cacheRoot := a.cacheDir
+		time.AfterFunc(time.Second, func() { queueCoverCacheCleanup(cacheRoot) })
 		a.watchUpdates()
 		a.watchPluginUpdates()
 		mygo.Theme.OnUpdated(func() { a.post(func() {}) })

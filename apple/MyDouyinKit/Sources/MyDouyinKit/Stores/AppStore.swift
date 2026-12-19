@@ -41,7 +41,10 @@ public final class AppStore {
     public private(set) var activeChannelByMode: [AppleMode: String] = [:]
     public private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
     public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
-    public private(set) var loadingFeedKeys: Set<String> = []
+    // Keep the controls available while a new filter has no results yet.
+    public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
+    private var feedRequests: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    public var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
 
     // Fanqie TTS continuation state (survives dismissing FanqieReaderView)
     public private(set) var activeTTSBookID: String = ""
@@ -69,6 +72,7 @@ public final class AppStore {
     public private(set) var isAutoAdvancingVideo: Bool = false
     public private(set) var lastAutoAdvancedSessionID: String = ""
     private var playbackRequestID = UUID()
+    @ObservationIgnored private var progressWrites: [String: Task<Void, Never>] = [:]
 
     private func invalidatePlaybackRequests() {
         playbackRequestID = UUID()
@@ -96,7 +100,7 @@ public final class AppStore {
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
     private static let maxCachedFeeds = 8
-    private static let maxItemsPerFeed = 300
+    private nonisolated static let maxItemsPerFeed = 300
 
     public init() {
         if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
@@ -109,6 +113,13 @@ public final class AppStore {
     }
 
     // MARK: - Cold start (0 outbound network requests)
+
+    func replaceClient(_ newClient: CoreClient?) {
+        guard client !== newClient else { return }
+        for request in feedRequests.values { request.task.cancel() }
+        feedRequests.removeAll()
+        client = newClient
+    }
 
     public func bootstrap() async {
         guard client == nil, !starting else { return }
@@ -129,7 +140,7 @@ public final class AppStore {
             runtimeState = .failed("本机服务连接失败，请重试。")
             return
         }
-        self.client = coreClient
+        replaceClient(coreClient)
 
         // Local-only reads from Go Core loopback (0 external HTTP calls).
         async let h = try? coreClient.history(limit: 40)
@@ -179,7 +190,7 @@ public final class AppStore {
         audioEngine.stop()
         ttsEngine.stop()
         await silentWebDAVUploadIfConfigured(force: true)
-        client = nil
+        replaceClient(nil)
         await CoreRuntime.shared.stop()
     }
 
@@ -261,7 +272,7 @@ public final class AppStore {
                 eventTask?.cancel()
                 eventTask = nil
                 if let rebuilt = try? CoreClient(endpoint: endpoint, embedded: true) {
-                    client = rebuilt
+                    replaceClient(rebuilt)
                 }
             }
         }
@@ -281,7 +292,7 @@ public final class AppStore {
             guard !Task.isCancelled, self.client === client,
                   let failure = error as? URLError, failure.code == .cannotConnectToHost else { return }
             eventTask?.cancel()
-            self.client = nil
+            replaceClient(nil)
             runtimeState = .stopped
             await CoreRuntime.shared.stop()
             await bootstrap()
@@ -319,6 +330,7 @@ public final class AppStore {
         browseErrors[key] = nil
         do {
             let channels = try await client.channels(mode: mode)
+            guard !Task.isCancelled, self.client === client, channelsByMode[mode] == nil else { return }
             guard !channels.isEmpty else {
                 browseErrors[key] = "暂无可用频道，请稍后刷新。"
                 return
@@ -329,7 +341,7 @@ public final class AppStore {
                 await ensureFeedLoaded(mode: mode, channel: first.id)
             }
         } catch {
-            guard !Task.isCancelled, self.client === client else { return }
+            guard !Task.isCancelled, self.client === client, channelsByMode[mode] == nil else { return }
             browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
                 ? "无法连接本机服务，请重新连接。" : error.localizedDescription
         }
@@ -344,100 +356,153 @@ public final class AppStore {
         "\(mode.rawValue)::\(channel)"
     }
 
-    public func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
+    /// Apply taps in event order, before starting any asynchronous work.
+    @discardableResult
+    public func requestFeedFilter(mode: AppleMode, channel: String, key: String, value: String) -> Task<Void, Never>? {
         let fKey = feedKey(mode: mode, channel: channel)
-        var current = activeFiltersByFeed[fKey] ?? [:]
-        if value.isEmpty {
-            current.removeValue(forKey: key)
-        } else {
-            current[key] = value
+        var filters = activeFiltersByFeed[fKey] ?? [:]
+        filters[key] = value.isEmpty ? nil : value
+        if filters != (activeFiltersByFeed[fKey] ?? [:]) {
+            activeFiltersByFeed[fKey] = filters
+            // A failed refresh must never leave an old cursor usable with the new filters.
+            feedByModeChannel[fKey] = nil
         }
-        activeFiltersByFeed[fKey] = current
-        await ensureFeedLoaded(mode: mode, channel: channel, forceRefresh: true)
+        return startFeedRequest(mode: mode, channel: channel)
+    }
+
+    public func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
+        guard !Task.isCancelled else { return }
+        await waitForFeed(requestFeedFilter(mode: mode, channel: channel, key: key, value: value))
+    }
+
+    private func hasFeedRequest(_ key: String) -> Bool {
+        guard let request = feedRequests[key] else { return false }
+        return !request.task.isCancelled
     }
 
     public func ensureFeedLoaded(mode: AppleMode, channel: String, forceRefresh: Bool = false) async {
-        guard let client else { return }
         let key = feedKey(mode: mode, channel: channel)
-        if !forceRefresh, feedByModeChannel[key] != nil { return }
-        guard !loadingFeedKeys.contains(key) else { return }
-
-        browseErrors[key] = nil
-        loadMoreErrors[key] = nil
-        loadingFeedKeys.insert(key)
-        defer { loadingFeedKeys.remove(key) }
-
-        do {
-            let filters = activeFiltersByFeed[key] ?? [:]
-            let page = try await client.feed(mode: mode, channel: channel, filter: filters)
-            feedByModeChannel[key] = page
-            touchFeedLRU(key)
-        } catch {
-            guard !Task.isCancelled, self.client === client else { return }
-            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
-                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
-        }
+        guard !Task.isCancelled else { return }
+        if !forceRefresh, feedByModeChannel[key] != nil || hasFeedRequest(key) { return }
+        await waitForFeed(startFeedRequest(mode: mode, channel: channel))
     }
 
     public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false) async {
-        guard let client else { return }
         let key = feedKey(mode: mode, channel: channel)
-        guard let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty else { return }
-        guard !loadingFeedKeys.contains(key) else { return }
-        if !retry, loadMoreErrors[key] != nil { return }
+        guard !Task.isCancelled, !hasFeedRequest(key),
+              let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty,
+              retry || loadMoreErrors[key] == nil else { return }
+        await waitForFeed(startFeedRequest(mode: mode, channel: channel, appendingTo: current))
+    }
 
-        loadMoreErrors[key] = nil
-        loadingFeedKeys.insert(key)
-        defer { loadingFeedKeys.remove(key) }
-
-        do {
-            let filters = activeFiltersByFeed[key] ?? [:]
-            var merged = current
-            var seen = Set(current.items.map(\.stableKey))
-            var cursor = current.nextCursor
-            // Skip up to 2 empty-delta pages when heavy deduplication leaves zero new cards.
-            for _ in 0..<3 {
-                let next = try await client.feed(mode: mode, channel: channel, cursor: cursor, filter: filters)
-                var added = 0
-                for item in next.items where seen.insert(item.stableKey).inserted {
-                    merged.items.append(item)
-                    added += 1
-                }
-                merged.nextCursor = next.nextCursor
-                merged.hasMore = next.hasMore
-                if added > 0 || !next.hasMore || next.nextCursor.isEmpty || next.nextCursor == cursor {
-                    break
-                }
-                cursor = next.nextCursor
-            }
-            if merged.items.count > Self.maxItemsPerFeed {
-                merged.items.removeFirst(merged.items.count - Self.maxItemsPerFeed)
-            }
-            feedByModeChannel[key] = merged
-            touchFeedLRU(key)
-        } catch {
-            loadMoreErrors[key] = error.localizedDescription
-            showToast(error.localizedDescription)
+    private func waitForFeed(_ task: Task<Void, Never>?) async {
+        guard let task else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
+    }
+
+    private func startFeedRequest(
+        mode: AppleMode, channel: String, appendingTo current: CoreFeedPage? = nil
+    ) -> Task<Void, Never>? {
+        guard let client else { return nil }
+        let key = feedKey(mode: mode, channel: channel)
+        let filters = activeFiltersByFeed[key] ?? [:]
+        let id = UUID()
+        if feedLRUOrder.contains(key) { touchFeedLRU(key) }
+        feedRequests[key]?.task.cancel()
+        if current == nil { browseErrors[key] = nil }
+        loadMoreErrors[key] = nil
+
+        let task = Task { [weak self] in
+            defer {
+                // A cancelled request may finish while its replacement is still loading.
+                if self?.feedRequests[key]?.id == id { self?.feedRequests[key] = nil }
+            }
+            guard !Task.isCancelled else { return }
+            let result: Result<CoreFeedPage, Error>
+            do {
+                result = .success(try await Self.fetchFeed(
+                    client: client, mode: mode, channel: channel, filters: filters, appendingTo: current
+                ))
+            } catch {
+                result = .failure(error)
+            }
+
+            // Use the same commit check for data, errors and notices, even after A → B → A.
+            guard let self, !Task.isCancelled, self.client === client, self.feedRequests[key]?.id == id,
+                  (self.activeFiltersByFeed[key] ?? [:]) == filters,
+                  current == nil || self.feedByModeChannel[key]?.nextCursor == current?.nextCursor else { return }
+            switch result {
+            case .success(let page):
+                self.feedByModeChannel[key] = page
+                self.filterGroupsByFeed[key] = page.filters
+                self.touchFeedLRU(key)
+            case .failure(let error) where current != nil:
+                self.loadMoreErrors[key] = error.localizedDescription
+                self.showToast(error.localizedDescription)
+            case .failure(let error):
+                self.browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
+                    ? "无法连接本机服务，请重新连接。" : error.localizedDescription
+            }
+        }
+        feedRequests[key] = (id, task)
+        return task
+    }
+
+    private nonisolated static func fetchFeed(
+        client: CoreClient, mode: AppleMode, channel: String, filters: [String: String],
+        appendingTo current: CoreFeedPage?
+    ) async throws -> CoreFeedPage {
+        guard var merged = current else {
+            return try await client.feed(mode: mode, channel: channel, filter: filters)
+        }
+        var seen = Set(merged.items.map(\.stableKey))
+        // Skip up to two pages of duplicates without publishing intermediate cursors.
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            let cursor = merged.nextCursor
+            let next = try await client.feed(mode: mode, channel: channel, cursor: cursor, filter: filters)
+            try Task.checkCancellation()
+            let count = merged.items.count
+            for item in next.items where seen.insert(item.stableKey).inserted {
+                merged.items.append(item)
+            }
+            merged.nextCursor = next.nextCursor
+            merged.hasMore = next.hasMore
+            if merged.items.count > count || !next.hasMore || next.nextCursor.isEmpty || next.nextCursor == cursor {
+                break
+            }
+        }
+        if merged.items.count > maxItemsPerFeed {
+            merged.items.removeFirst(merged.items.count - maxItemsPerFeed)
+        }
+        return merged
+    }
+
+    private func evictFeed(_ key: String) {
+        feedRequests.removeValue(forKey: key)?.task.cancel()
+        feedByModeChannel[key] = nil
+        filterGroupsByFeed[key] = nil
+        browseErrors[key] = nil
+        loadMoreErrors[key] = nil
+        feedLRUOrder.removeAll { $0 == key }
     }
 
     private func touchFeedLRU(_ key: String) {
         feedLRUOrder.removeAll { $0 == key }
         feedLRUOrder.append(key)
-        while feedByModeChannel.count > Self.maxCachedFeeds, let oldest = feedLRUOrder.first {
-            feedLRUOrder.removeFirst()
-            if oldest != key {
-                feedByModeChannel.removeValue(forKey: oldest)
-            }
+        while feedLRUOrder.count > Self.maxCachedFeeds, let oldest = feedLRUOrder.first {
+            evictFeed(oldest)
         }
     }
 
     private func evictInactiveFeeds() {
         let activeKeys = Set(activeChannelByMode.map { feedKey(mode: $0.key, channel: $0.value) })
-        let removable = feedByModeChannel.keys.filter { !activeKeys.contains($0) }
-        for k in removable {
-            feedByModeChannel.removeValue(forKey: k)
-            feedLRUOrder.removeAll { $0 == k }
+        for key in Set(feedLRUOrder).union(feedRequests.keys).subtracting(activeKeys) {
+            evictFeed(key)
         }
     }
 
@@ -566,7 +631,7 @@ public final class AppStore {
         routeId: String = "",
         quality: String = "",
         audioTrack: String = "",
-        resumeAtSec: Int? = nil,
+        replacingSessionID: String? = nil,
         recovering: Bool = false,
         autoAdvancing: Bool = false
     ) async {
@@ -574,6 +639,8 @@ public final class AppStore {
             isAutoAdvancingVideo = false
             return
         }
+        if let replacingSessionID, videoEngine.session?.sessionId != replacingSessionID { return }
+        let expiration = videoEngine.countdown.expiration
         invalidatePlaybackRequests()
         let requestID = playbackRequestID
         isAutoAdvancingVideo = autoAdvancing
@@ -583,8 +650,21 @@ public final class AppStore {
         automaticVideoQuality = false
         if !recovering { recoveryAttempts.removeAll() }
         let previousSession = videoEngine.session
-        let previousPos = Int(videoEngine.currentTimeSec)
-        let previousDur = Int(videoEngine.durationSec)
+        // Snapshot at commit, after resolving the new source. Never wait for an
+        // old progress upload before handing the screen to its replacement.
+        func commitPosition(for session: CorePlaySession) -> Int? {
+            let position = Int(videoEngine.currentTimeSec.rounded())
+            let duration = Int(videoEngine.durationSec)
+            if let previousSession, previousSession.sessionId != session.sessionId {
+                Task {
+                    await flushAndCloseSession(previousSession, pos: position, dur: duration, closeSession: true)
+                }
+            }
+            guard replacingSessionID != nil, previousSession?.source == session.source,
+                  previousSession?.id == session.id, previousSession?.currentEpisodeIndex == session.currentEpisodeIndex
+            else { return nil }
+            return position
+        }
         audioEngine.pause()
         ttsEngine.stop()
 
@@ -593,8 +673,7 @@ public final class AppStore {
             $0.source == card.source && $0.mediaId == card.id && $0.episodeIndex == episodeIndex && $0.phase == .completed &&
             (episodeId.isEmpty || $0.episodeId.isEmpty || $0.episodeId == episodeId)
         }), let offlineURL = completed.offlinePlaybackURL(resolve: { client.tokenizedURL($0) }) {
-            await flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
-            guard requestID == playbackRequestID, !Task.isCancelled else {
+            guard requestID == playbackRequestID, !Task.isCancelled, !videoEngine.countdown.expireIfDue() else {
                 if requestID == playbackRequestID { isAutoAdvancingVideo = false }
                 return
             }
@@ -618,6 +697,7 @@ public final class AppStore {
             if autoAdvancing {
                 lastAutoAdvancedSessionID = offlineSession.sessionId
             }
+            let resumeAtSec = commitPosition(for: offlineSession)
             activeVideoSession = offlineSession
             await videoEngine.load(
                 session: offlineSession,
@@ -647,7 +727,9 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
-            guard requestID == playbackRequestID, !Task.isCancelled else {
+            guard requestID == playbackRequestID, !Task.isCancelled,
+                  expiration == videoEngine.countdown.expiration, !videoEngine.countdown.expireIfDue() else {
+                if requestID == playbackRequestID { isAutoAdvancingVideo = false }
                 try? await client.closePlay(sessionId: session.sessionId)
                 return
             }
@@ -656,11 +738,7 @@ public final class AppStore {
             } else if !quality.isEmpty, let actual = session.qualities.first(where: \.active), actual.id != quality {
                 showToast("所选画质不可用，当前播放 " + actual.label)
             }
-            if previousSession?.sessionId != session.sessionId {
-                Task { [weak self] in
-                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
-                }
-            }
+            let resumeAtSec = commitPosition(for: session)
             automaticVideoQuality = quality.isEmpty || recovering
             if autoAdvancing {
                 lastAutoAdvancedSessionID = session.sessionId
@@ -728,7 +806,7 @@ public final class AppStore {
         recoveryAttempts.insert(quality)
         await playVideo(card: session.asCard, episodeIndex: session.currentEpisodeIndex, quality: quality,
                         audioTrack: session.audioTracks.first(where: \.active)?.id ?? "",
-                        resumeAtSec: Int(videoEngine.currentTimeSec), recovering: true)
+                        replacingSessionID: session.sessionId, recovering: true)
     }
 
     private func detachVideo() {
@@ -764,8 +842,7 @@ public final class AppStore {
         invalidatePlaybackRequests()
         let requestID = playbackRequestID
         let previousSession = audioEngine.session
-        let previousPos = Int(audioEngine.currentTimeSec)
-        let previousDur = Int(audioEngine.durationSec)
+        let expiration = audioEngine.countdown.expiration
         do {
             let req = CorePlayRequest(
                 source: AppleMode.ximalaya.rawValue,
@@ -775,11 +852,14 @@ public final class AppStore {
                 extra: card.extra
             )
             let session = try await client.play(request: req)
-            guard requestID == playbackRequestID, !Task.isCancelled else {
+            guard requestID == playbackRequestID, !Task.isCancelled,
+                  expiration == audioEngine.countdown.expiration, !audioEngine.countdown.expireIfDue() else {
                 try? await client.closePlay(sessionId: session.sessionId)
                 return
             }
             if previousSession?.sessionId != session.sessionId {
+                let previousPos = Int(audioEngine.currentTimeSec)
+                let previousDur = Int(audioEngine.durationSec)
                 Task { [weak self] in
                     await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
                 }
@@ -862,10 +942,19 @@ public final class AppStore {
             card: session.asCard
         )
         if offline { report.localOnly = true }
-        try? await client.reportProgress(report)
-        if closeSession && !offline {
-            try? await client.closePlay(sessionId: session.sessionId)
+        // A slow periodic write must not overtake the final position or close.
+        let id = session.sessionId
+        let previous = progressWrites[id]
+        let write = Task {
+            await previous?.value
+            try? await client.reportProgress(report)
+            if closeSession && !offline {
+                try? await client.closePlay(sessionId: id)
+            }
         }
+        progressWrites[id] = write
+        await write.value
+        if progressWrites[id] == write { progressWrites[id] = nil }
     }
 
     public func updateXimalayaAlbumRule(albumID: String, rule: AlbumAudioRule) {

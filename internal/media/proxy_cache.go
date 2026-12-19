@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -56,6 +57,7 @@ type vodCachePool struct {
 type vodRouteCache struct {
 	pool    *vodCachePool
 	total   int64
+	etag    string
 	closed  bool
 	used    int64
 	chunks  map[int64]*vodCacheEntry
@@ -127,15 +129,22 @@ func (rc *vodRouteCache) totalSize() int64 {
 	return rc.total
 }
 
-func (rc *vodRouteCache) setTotalSize(total int64) {
-	if rc == nil || total <= 0 {
-		return
-	}
+// A route must never splice bytes from different representations.
+func (rc *vodRouteCache) acceptObject(total int64, etag string) bool {
 	rc.pool.mu.Lock()
-	if !rc.closed && rc.total <= 0 {
-		rc.total = total
+	defer rc.pool.mu.Unlock()
+	if rc.closed {
+		return false
 	}
-	rc.pool.mu.Unlock()
+	if (rc.total > 0 && total != rc.total) || (rc.etag != "" && etag != "" && rc.etag != etag) {
+		rc.closeLocked()
+		return false
+	}
+	rc.total = total
+	if etag != "" {
+		rc.etag = etag
+	}
+	return true
 }
 
 // Close releases all cached chunks owned by this route immediately.
@@ -146,6 +155,11 @@ func (rc *vodRouteCache) Close() {
 	p := rc.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	rc.closeLocked()
+}
+
+func (rc *vodRouteCache) closeLocked() {
+	p := rc.pool
 	if rc.closed {
 		return
 	}
@@ -262,43 +276,29 @@ func (rc *vodRouteCache) covers(offset, end int64) bool {
 	return true
 }
 
-// readPrefix returns a copy of the longest contiguous cached prefix starting
-// at offset, up to min(maxLen, vodCacheMaxReadSpan) bytes.
-func (rc *vodRouteCache) readPrefix(offset, maxLen int64) []byte {
-	if rc == nil || offset < 0 || maxLen <= 0 {
+// readPrefix copies only the contiguous hit into caller-owned storage. Never
+// hand a pooled chunk to a writer after unlocking: trim may already reuse it.
+func (rc *vodRouteCache) readPrefix(offset int64, dst []byte) []byte {
+	if rc == nil || offset < 0 || len(dst) == 0 {
 		return nil
 	}
 	p := rc.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if rc.closed {
-		return nil
-	}
-	want := min(maxLen, vodCacheMaxReadSpan)
-	cs := p.chunkSize
-	pos := offset
-	var out []byte
-	for want > 0 {
-		idx := pos / cs
-		rel := int(pos % cs)
-		e := rc.chunks[idx]
+	limit := min(len(dst), int(vodCacheMaxReadSpan))
+	n := 0
+	for n < limit {
+		e := rc.chunks[offset/p.chunkSize]
+		rel := int(offset % p.chunkSize)
 		if e == nil || rel < e.lo || rel >= e.hi {
 			break
 		}
 		p.touchLocked(e)
-		avail := min(int64(e.hi-rel), want)
-		chunkBytes := e.buf[rel : rel+int(avail)]
-		if out == nil {
-			out = make([]byte, 0, min(want, cs))
-		}
-		out = append(out, chunkBytes...)
-		pos += avail
-		want -= avail
-		if rel+int(avail) < int(cs) {
-			break
-		}
+		copied := copy(dst[n:limit], e.buf[rel:e.hi])
+		n += copied
+		offset += int64(copied)
 	}
-	return out
+	return dst[:n]
 }
 
 // nextHoleEnd returns the inclusive end offset of the uncached hole starting
@@ -493,32 +493,60 @@ func (t *vodCacheTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if err != nil {
 		return nil, err
 	}
-	switch resp.StatusCode {
-	case http.StatusPartialContent:
-		if rs, _, total, ok := parseContentRange(resp.Header.Get("Content-Range")); ok && total > 0 {
-			t.cache.setTotalSize(total)
-			resp.Body = &vodTeeReadCloser{
-				rc:     resp.Body,
-				cache:  t.cache,
-				offset: rs,
-			}
-		}
-	case http.StatusOK:
-		if resp.ContentLength > 0 {
-			t.cache.setTotalSize(resp.ContentLength)
-			resp.Body = &vodTeeReadCloser{
-				rc:     resp.Body,
-				cache:  t.cache,
-				offset: 0,
-			}
-		}
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		return resp, nil
 	}
+	// Unknown-length full responses cannot seed a range cache.
+	if resp.StatusCode == http.StatusOK && resp.ContentLength <= 0 {
+		return resp, nil
+	}
+	start, end, err := t.cache.validateResponse(resp, rg)
+	if err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	resp.Body = &vodTeeReadCloser{rc: resp.Body, cache: t.cache, offset: start, end: end}
 	return resp, nil
 }
 
+// Validate before exposing any bytes, both on a cold fetch and when filling a hole.
+// Some upstreams cap the returned range. Resume from its actual end in that case.
+func (rc *vodRouteCache) validateResponse(resp *http.Response, requested string) (int64, int64, error) {
+	bad := func() (int64, int64, error) {
+		return 0, 0, fmt.Errorf("media: inconsistent upstream range for %s", requested)
+	}
+	if enc := resp.Header.Get("Content-Encoding"); resp.Uncompressed || (enc != "" && !strings.EqualFold(enc, "identity")) {
+		return bad()
+	}
+	total := resp.ContentLength
+	start, end := int64(0), total-1
+	if resp.StatusCode == http.StatusPartialContent {
+		var ok bool
+		start, end, total, ok = parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok {
+			return bad()
+		}
+		from, to, partial, valid := parseSingleByteRange(requested, total)
+		if !valid || !partial || start != from || end > to || (resp.ContentLength >= 0 && resp.ContentLength != end-start+1) {
+			return bad()
+		}
+	} else if total <= 0 || resp.Header.Get("Content-Range") != "" {
+		return bad()
+	}
+	if !rc.acceptObject(total, resp.Header.Get("ETag")) {
+		return bad()
+	}
+	return start, end, nil
+}
+
 func parseContentRange(cr string) (start, end, total int64, ok bool) {
-	n, err := fmt.Sscanf(cr, "bytes %d-%d/%d", &start, &end, &total)
-	if err != nil || n != 3 || start < 0 || end < start || total <= 0 {
+	unit, spec, _ := strings.Cut(strings.TrimSpace(cr), " ")
+	span, size, _ := strings.Cut(spec, "/")
+	lo, hi, _ := strings.Cut(span, "-")
+	start, e1 := strconv.ParseInt(lo, 10, 64)
+	end, e2 := strconv.ParseInt(hi, 10, 64)
+	total, e3 := strconv.ParseInt(size, 10, 64)
+	if !strings.EqualFold(unit, "bytes") || strings.Contains(spec, "+") || e1 != nil || e2 != nil || e3 != nil || start < 0 || end < start || end >= total {
 		return 0, 0, 0, false
 	}
 	return start, end, total, true
@@ -528,16 +556,23 @@ type vodTeeReadCloser struct {
 	rc     io.ReadCloser
 	cache  *vodRouteCache
 	offset int64
+	end    int64
 }
 
 func (r *vodTeeReadCloser) Read(p []byte) (int, error) {
-	n, err := r.rc.Read(p)
+	if r.offset > r.end {
+		return 0, io.EOF
+	}
+	n, err := r.rc.Read(p[:min(int64(len(p)), r.end-r.offset+1)])
 	if n > 0 {
 		if r.cache.onBytes != nil {
 			r.cache.onBytes(n)
 		}
 		r.cache.put(r.offset, p[:n])
 		r.offset += int64(n)
+	}
+	if err == io.EOF && r.offset <= r.end {
+		err = io.ErrUnexpectedEOF
 	}
 	return n, err
 }
@@ -555,7 +590,6 @@ type vodHybridReader struct {
 	cache  *vodRouteCache
 	pos    int64
 	end    int64
-	buf    []byte
 	upBody io.ReadCloser
 	upEnd  int64
 	closed bool
@@ -565,11 +599,8 @@ func (r *vodHybridReader) Read(p []byte) (int, error) {
 	if r.closed || r.pos > r.end {
 		return 0, io.EOF
 	}
-	if len(r.buf) > 0 {
-		n := copy(p, r.buf)
-		r.buf = r.buf[n:]
-		r.pos += int64(n)
-		return n, nil
+	if len(p) == 0 {
+		return 0, nil
 	}
 	if r.upBody != nil {
 		if r.pos > r.upEnd {
@@ -603,9 +634,8 @@ func (r *vodHybridReader) Read(p []byte) (int, error) {
 			}
 		}
 	}
-	if cached := r.cache.readPrefix(r.pos, r.end-r.pos+1); len(cached) > 0 {
-		n := copy(p, cached)
-		r.buf = cached[n:]
+	dst := p[:min(int64(len(p)), r.end-r.pos+1)]
+	if n := len(r.cache.readPrefix(r.pos, dst)); n > 0 {
 		r.pos += int64(n)
 		return n, nil
 	}
@@ -617,29 +647,33 @@ func (r *vodHybridReader) Read(p []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	switch resp.StatusCode {
-	case http.StatusPartialContent:
-		r.upBody = resp.Body
-		r.upEnd = holeEnd
-	case http.StatusOK:
-		if r.pos > 0 {
-			if _, err := io.CopyN(io.Discard, resp.Body, r.pos); err != nil {
-				_ = resp.Body.Close()
-				return 0, err
-			}
-		}
-		r.upBody = resp.Body
-		r.upEnd = holeEnd
-	default:
-		_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		return 0, fmt.Errorf("media: upstream HTTP %d", resp.StatusCode)
 	}
+	_, actualEnd, err := r.cache.validateResponse(resp, upReq.Header.Get("Range"))
+	if err != nil {
+		resp.Body.Close()
+		return 0, err
+	}
+	if resp.StatusCode == http.StatusOK && r.pos > 0 {
+		// Bound the bandwidth cost of servers that ignore Range on a distant seek.
+		if r.pos > vodCacheMaxReadSpan {
+			resp.Body.Close()
+			return 0, fmt.Errorf("media: upstream ignored range at %d", r.pos)
+		}
+		if _, err := io.CopyN(io.Discard, resp.Body, r.pos); err != nil {
+			resp.Body.Close()
+			return 0, err
+		}
+	}
+	r.upBody = resp.Body
+	r.upEnd = min(holeEnd, actualEnd)
 	return r.Read(p)
 }
 
 func (r *vodHybridReader) Close() error {
 	r.closed = true
-	r.buf = nil
 	if r.upBody != nil {
 		err := r.upBody.Close()
 		r.upBody = nil

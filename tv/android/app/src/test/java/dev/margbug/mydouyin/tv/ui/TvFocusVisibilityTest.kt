@@ -47,6 +47,29 @@ class TvFocusVisibilityTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun defaultLayoutKeepsRemoteHintsAndFocusOutsideTouchOverride() {
+        val first = FocusRequester()
+        var clicked = false
+        composeRule.setContent {
+            MyDouyinTvTheme(accentOf(Mode.DOUYIN, null)) {
+                Column {
+                    CompositionLocalProvider(LocalIsTv provides false) {
+                        KeyHint("OK", "触屏提示")
+                    }
+                    KeyHint("OK", "遥控提示")
+                    PillButton("默认选项", { clicked = true }, modifier = Modifier.focusRequester(first))
+                }
+            }
+        }
+        composeRule.onNodeWithText("触屏提示").assertDoesNotExist()
+        composeRule.onNodeWithText("遥控提示").assertExists()
+        composeRule.runOnIdle { first.requestFocus() }
+        composeRule.onNodeWithText("默认选项").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertTrue(clicked) }
+    }
+
+    @Test
     fun nonTvFallbackSurfaceDrawsFocusBorderAndFiresOnFocusUnderDpad() {
         val firstRequester = FocusRequester()
         val focusedEvents = mutableListOf<String>()

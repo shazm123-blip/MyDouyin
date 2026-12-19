@@ -5,8 +5,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.DeviceInfo
@@ -233,6 +245,161 @@ class HongguoAutoAdvanceChromeTest {
             composeRule.waitForIdle()
         }
         assertTrue("timed out waiting for condition", predicate())
+    }
+
+    private data class TimeoutRequest(val millis: Long, val icons: Boolean, val text: Boolean, val controls: Boolean)
+
+    private class Timeouts(val controls: Long = 12_000, val text: Long = 8_000) : AccessibilityManager {
+        val requests = mutableSetOf<TimeoutRequest>()
+
+        override fun calculateRecommendedTimeoutMillis(
+            originalTimeoutMillis: Long,
+            containsIcons: Boolean,
+            containsText: Boolean,
+            containsControls: Boolean,
+        ): Long {
+            requests += TimeoutRequest(originalTimeoutMillis, containsIcons, containsText, containsControls)
+            return if (containsControls) controls else text
+        }
+    }
+
+    private lateinit var focus: FocusManager
+
+    private fun showPlayer(
+        vm: AppViewModel,
+        timeouts: AccessibilityManager?,
+        session: PlaySession = hongguoSession(),
+        fake: FakePlayerState = FakePlayerState(),
+        short: Boolean = false,
+    ) {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true, LocalAccessibilityManager provides timeouts) {
+                focus = LocalFocusManager.current
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, fake.asExoPlayer())
+            vm.intent(if (short) UiIntent.PlayShort else UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id), startAtSec = 0)
+            playerListener(vm.playback).onIsPlayingChanged(true)
+            vm.playback.onFirstFrameRendered()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun advance(ms: Long) {
+        composeRule.mainClock.advanceTimeBy(ms)
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun extendedTimeoutRestartsOnAccessibleSeekAndStillHidesWhenIdle() {
+        val vm = createReadyVm()
+        val timeouts = Timeouts()
+        showPlayer(vm, timeouts)
+        advance(5_000)
+        composeRule.onNodeWithText("红果自动连播测试剧").assertExists()
+        assertTrue(TimeoutRequest(4_000, icons = true, text = true, controls = true) in timeouts.requests)
+        composeRule.onNodeWithContentDescription("播放进度")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        advance(8_000)
+        composeRule.onNodeWithText("红果自动连播测试剧").assertExists()
+        advance(4_500)
+        composeRule.onNodeWithText("红果自动连播测试剧").assertDoesNotExist()
+    }
+
+    @Test
+    fun upKeepsQuickBarFocusedAndBackRestartsTheRecommendedTimeout() {
+        val vm = createReadyVm()
+        showPlayer(vm, Timeouts(controls = 6_000))
+        fun press(key: RemoteKey) = composeRule.runOnIdle {
+            vm.onKey(KeyInput(key, KeyPhase.DOWN))
+            vm.onKey(KeyInput(key, KeyPhase.UP))
+        }
+        press(RemoteKey.UP)
+        advance(8_000)
+        composeRule.onNodeWithText("▶ 下一集").assertIsFocused()
+        press(RemoteKey.BACK)
+        advance(4_500)
+        composeRule.onNodeWithText("▶ 下一集").assertDoesNotExist()
+        composeRule.onNodeWithText("红果自动连播测试剧").assertExists()
+        advance(2_000)
+        composeRule.onNodeWithText("红果自动连播测试剧").assertDoesNotExist()
+    }
+
+    @Test
+    fun missingAccessibilityManagerPreservesDefaultDurations() {
+        val vm = createReadyVm()
+        showPlayer(vm, timeouts = null)
+        composeRule.runOnIdle { vm.showToast("默认提示") }
+        advance(2_500)
+        composeRule.onNodeWithText("默认提示").assertExists()
+        advance(1_000)
+        composeRule.onNodeWithText("默认提示").assertDoesNotExist()
+        composeRule.onNodeWithText("红果自动连播测试剧").assertExists()
+        advance(1_000)
+        composeRule.onNodeWithText("红果自动连播测试剧").assertDoesNotExist()
+    }
+
+    @Test
+    fun focusedShortVideoActionPausesTimeoutUntilFocusLeaves() {
+        val vm = createReadyVm()
+        val session = hongguoSession().copy(source = Mode.DOUYIN, authorId = "author", author = "作者甲")
+        showPlayer(vm, Timeouts(controls = 6_000), session, short = true)
+        val author = composeRule.onNodeWithText("@作者甲")
+        author.performSemanticsAction(SemanticsActions.RequestFocus)
+        author.assertIsFocused()
+        advance(8_000)
+        author.assertIsFocused()
+        composeRule.runOnIdle { focus.clearFocus(force = true) }
+        advance(4_500)
+        author.assertExists()
+        advance(2_000)
+        author.assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("播放进度")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        composeRule.onNodeWithText("@作者甲").assertExists()
+    }
+
+    @Test
+    fun textOnlyNoticesUseTheirOwnTimeoutAndReplacementGetsFullTime() {
+        val vm = createReadyVm()
+        val timeouts = Timeouts()
+        showPlayer(vm, timeouts)
+        composeRule.runOnIdle { vm.showToast("第一条提示") }
+        advance(5_000)
+        composeRule.onNodeWithText("第一条提示")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertTrue(TimeoutRequest(3_000, icons = false, text = true, controls = false) in timeouts.requests)
+        composeRule.runOnIdle { vm.showToast("第二条提示") }
+        advance(4_500)
+        composeRule.onNodeWithText("第二条提示").assertExists()
+        advance(4_000)
+        composeRule.onNodeWithText("第二条提示").assertDoesNotExist()
+    }
+
+    @Test
+    fun indefiniteRecommendationDoesNotCarryChromeIntoAutoAdvance() {
+        val vm = createReadyVm()
+        val fake = FakePlayerState()
+        val first = hongguoSession()
+        val next = hongguoSession(episodeIndex = 1)
+        showPlayer(vm, Timeouts(controls = Long.MAX_VALUE), first, fake)
+        advance(15_000)
+        composeRule.onNodeWithText(first.title).assertExists()
+        composeRule.runOnIdle {
+            val req = PlayRequest(Mode.HONGGUO, first.id, episodeIndex = 1, episodeId = "ep-2")
+            prefetchedMap(vm)[prefetchKey(req)] = next
+            fake.playing = false
+            fake.playbackState = Player.STATE_ENDED
+            playerListener(vm.playback).onPlaybackStateChanged(Player.STATE_ENDED)
+        }
+        advance(500)
+        assertEquals(next.sessionId, vm.playback.session?.sessionId)
+        composeRule.onNodeWithText(first.title).assertDoesNotExist()
+        composeRule.runOnIdle { vm.showPlayerChrome() }
+        composeRule.onNodeWithText(next.title).assertExists()
     }
 
     @Test

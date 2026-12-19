@@ -1,11 +1,24 @@
 package dev.margbug.mydouyin.tv.player
 
+import android.content.ContextWrapper
+import android.os.Looper
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.ui.designsystem.PorcelainLightTokens
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,6 +32,33 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class PlaybackCachingAndPerfTest {
+    @Test
+    fun liveAndVodShareStartupAndRebufferThresholdsButNotBackBuffer() {
+        for (live in listOf(true, false)) {
+            val load = PlaybackController.createLoadControl(isLive = live, lowRamBudget = false)
+            val item = MediaItem.fromUri("https://example.test/stream")
+            val timeline = SinglePeriodTimeline(60_000_000L, true, live, live, null, item)
+            val period = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+            val id = PlayerId("test")
+            load.onPrepared(id)
+            try {
+                fun starts(bufferedMs: Long, rebuffering: Boolean) = load.shouldStartPlayback(
+                    LoadControl.Parameters(
+                        id, timeline, period,
+                        0L, bufferedMs * 1_000L, 1f, true, rebuffering, C.TIME_UNSET, C.TIME_UNSET,
+                    ),
+                )
+                assertFalse(starts(499, false))
+                assertTrue(starts(500, false))
+                assertFalse(starts(1_499, true))
+                assertTrue(starts(1_500, true))
+                assertEquals(if (live) 0L else 10_000_000L, load.getBackBufferDurationUs(id))
+            } finally {
+                load.onReleased(id)
+            }
+        }
+    }
+
     @Test
     fun lowRamBudgetUsesTotalMemWhenFlagIsUnset() {
         val mib = 1024L * 1024L
@@ -50,10 +90,31 @@ class PlaybackCachingAndPerfTest {
     }
 
     @Test
+    fun buildingVodSourceNeverConsultsStorageOnMain() = runBlocking {
+        val reads = AtomicInteger()
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun getApplicationContext() = this
+            override fun getCacheDir(): File {
+                if (Looper.myLooper() == Looper.getMainLooper()) reads.incrementAndGet()
+                return super.getCacheDir()
+            }
+        }
+        try {
+            MediaDiskCache.initialize(context)
+            MediaDiskCache.wrapForVod(DefaultDataSource.Factory(context), session).createDataSource()
+            assertEquals(0, reads.get())
+        } finally {
+            MediaDiskCache.release()
+        }
+    }
+
+    private val session = PlaySession("session", Mode.BILI, "id", streamUrl = "http://127.0.0.1/video.mp4")
+
+    @Test
     fun mediaDiskCacheWrapForVodReturnsUsableFactory() {
         val ctx = RuntimeEnvironment.getApplication()
         val upstream: DataSource.Factory = DefaultDataSource.Factory(ctx)
-        val wrapped = MediaDiskCache.wrapForVod(ctx, upstream)
+        val wrapped = MediaDiskCache.wrapForVod(upstream, session)
         assertNotNull(wrapped)
         assertNotNull(wrapped.createDataSource())
     }

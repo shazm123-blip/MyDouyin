@@ -359,7 +359,6 @@ public struct VideoPlayerView: View {
     @State private var gestureVolumeValue: Double = 0.7
     @State private var isSpeedBoostActive = false
     @State private var speedBoostRate: Double = 2.0
-    @State private var rateBeforeBoost: Double = 1.0
     @State private var hapticSelectionTrigger = 0
     @State private var hapticImpactTrigger = 0
 
@@ -628,7 +627,6 @@ public struct VideoPlayerView: View {
                                 let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
                                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
                                 let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
-                                let resumeSec = Int(engine.currentTimeSec)
                                 Task {
                                     await store.playVideo(
                                         card: session.asCard,
@@ -636,7 +634,7 @@ public struct VideoPlayerView: View {
                                         episodeId: activeEp?.id ?? "",
                                         routeId: activeRoute,
                                         quality: activeQuality,
-                                        resumeAtSec: resumeSec
+                                        replacingSessionID: session.sessionId
                                     )
                                 }
                             }
@@ -693,6 +691,9 @@ public struct VideoPlayerView: View {
         .onChange(of: voiceOver) { _, enabled in
             if enabled { showHUD = true }
             scheduleHUDAutoHide()
+        }
+        .onChange(of: engine.subtitleErrorMessage, initial: true) { _, message in
+            if let message, !showControlsSheet { store.showToast(message) }
         }
         .onChange(of: engine.errorMessage, initial: true) { _, error in
             if error != nil { Task { await store.recoverYouTubeIfNeeded(session) } }
@@ -945,10 +946,9 @@ public struct VideoPlayerView: View {
                 switch value {
                 case .second(true, let drag):
                     if !isSpeedBoostActive {
-                        rateBeforeBoost = engine.playbackRate
                         isSpeedBoostActive = true
                         speedBoostRate = 2.0
-                        engine.setRate(2.0)
+                        engine.setTemporaryRate(2.0)
                         hapticImpactTrigger += 1
                     }
                     if let drag {
@@ -956,7 +956,7 @@ public struct VideoPlayerView: View {
                         let targetRate = want3x ? 3.0 : 2.0
                         if targetRate != speedBoostRate {
                             speedBoostRate = targetRate
-                            engine.setRate(targetRate)
+                            engine.setTemporaryRate(targetRate)
                             hapticSelectionTrigger += 1
                         }
                     }
@@ -967,7 +967,7 @@ public struct VideoPlayerView: View {
             .onEnded { _ in
                 if isSpeedBoostActive {
                     isSpeedBoostActive = false
-                    engine.setRate(rateBeforeBoost)
+                    engine.setTemporaryRate(nil)
                 }
             }
     }
@@ -1721,7 +1721,6 @@ public struct VideoPlayerView: View {
                 let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
                 let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
-                let resumeSec = Int(engine.currentTimeSec)
                 Task {
                     await store.playVideo(
                         card: session.asCard,
@@ -1730,7 +1729,7 @@ public struct VideoPlayerView: View {
                         routeId: activeRoute,
                         quality: q.id,
                         audioTrack: activeAudio,
-                        resumeAtSec: resumeSec
+                        replacingSessionID: session.sessionId
                     )
                 }
             } label: {
@@ -1739,6 +1738,45 @@ public struct VideoPlayerView: View {
                     Spacer()
                     if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                 }
+            }
+        }
+    }
+
+    private var subtitleChoices: some View {
+        Section("字幕轨道") {
+            Button {
+                guard engine.session?.sessionId == session.sessionId else { return }
+                engine.disableSubtitles()
+            } label: {
+                HStack {
+                    Text("关闭字幕")
+                    Spacer()
+                    if engine.selectedSubtitleID.isEmpty { Image(systemName: "checkmark") }
+                }
+            }
+            .accessibilityAddTraits(engine.selectedSubtitleID.isEmpty ? .isSelected : [])
+            ForEach(session.subtitles) { sub in
+                Button {
+                    guard engine.session?.sessionId == session.sessionId, let client = store.client else { return }
+                    engine.requestSubtitle(sub, client: client)
+                } label: {
+                    HStack {
+                        Text(sub.label)
+                        Spacer()
+                        if engine.pendingSubtitleID == sub.id {
+                            ProgressView().controlSize(.small).accessibilityLabel("正在加载字幕")
+                        }
+                        if engine.selectedSubtitleID == sub.id {
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(engine.selectedSubtitleID == sub.id ? .isSelected : [])
+            }
+            if let message = engine.subtitleErrorMessage {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -1769,7 +1807,6 @@ public struct VideoPlayerView: View {
                                 let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
                                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
                                 let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
-                                let resumeSec = Int(engine.currentTimeSec)
                                 Task {
                                     await store.playVideo(
                                         card: session.asCard,
@@ -1778,7 +1815,7 @@ public struct VideoPlayerView: View {
                                         routeId: activeRoute,
                                         quality: activeQuality,
                                         audioTrack: track.id,
-                                        resumeAtSec: resumeSec
+                                        replacingSessionID: session.sessionId
                                     )
                                 }
                             } label: {
@@ -1793,36 +1830,7 @@ public struct VideoPlayerView: View {
                 }
 
                 if !session.subtitles.isEmpty {
-                    Section("字幕轨道") {
-                        Button {
-                            Task {
-                                if let client = store.client {
-                                    await engine.selectSubtitle(nil, client: client)
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text("关闭字幕")
-                                Spacer()
-                                if engine.selectedSubtitleID.isEmpty { Image(systemName: "checkmark") }
-                            }
-                        }
-                        ForEach(session.subtitles) { sub in
-                            Button {
-                                Task {
-                                    if let client = store.client {
-                                        await engine.selectSubtitle(sub, client: client)
-                                    }
-                                }
-                            } label: {
-                                HStack {
-                                    Text(sub.label)
-                                    Spacer()
-                                    if engine.selectedSubtitleID == sub.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                                }
-                            }
-                        }
-                    }
+                    subtitleChoices
                 }
 
                 Section("弹幕设置（默认关闭）") {
@@ -1850,12 +1858,7 @@ public struct VideoPlayerView: View {
 
                 Section("定时关闭") {
                     Picker("睡眠定时", selection: Binding(
-                        get: {
-                            if let rem = engine.sleepTimerRemainingSec {
-                                return rem < 0 ? -1 : max(1, (rem + 59) / 60)
-                            }
-                            return 0
-                        },
+                        get: { engine.sleepTimerSelection },
                         set: { engine.setSleepTimer(minutes: $0) }
                     )) {
                         Text("关闭").tag(0)
@@ -1863,6 +1866,9 @@ public struct VideoPlayerView: View {
                         Text("30 分钟").tag(30)
                         Text("60 分钟").tag(60)
                         Text("播完本集停").tag(-1)
+                    }
+                    if let remaining = engine.sleepTimerRemainingSec, remaining > 0 {
+                        LabeledContent("剩余时间", value: MediaFormatting.duration(remaining))
                     }
                 }
             }

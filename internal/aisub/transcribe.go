@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"douyin/internal/media"
+	"douyin/internal/netproxy"
 )
 
 type transcription struct {
@@ -158,7 +159,7 @@ func endpointRequest(ctx context.Context, client *http.Client, label, method, ba
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := client.Do(req)
+	resp, err := netproxy.LANClient(client).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("%s请求已取消或超时（%w）", label, ctx.Err())

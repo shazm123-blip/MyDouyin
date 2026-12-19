@@ -26,6 +26,7 @@ public actor ImagePipeline {
     private var endpoint: CoreEndpoint?
     private var embedded = false
     private let session: URLSession
+    private let encodedCache: URLCache
     private struct Flight {
         let id = UUID()
         let task: Task<CGImage?, Never>
@@ -43,17 +44,22 @@ public actor ImagePipeline {
             appropriateFor: nil,
             create: true
         ))?.appending(path: "MyDouyinCovers", directoryHint: .isDirectory)
-        cfg.urlCache = URLCache(
+        encodedCache = URLCache(
             memoryCapacity: 4 * 1024 * 1024,
             diskCapacity: 50 * 1024 * 1024,
             directory: cachesDir
         )
-        self.session = URLSession(configuration: cfg)
+        cfg.urlCache = encodedCache
+        self.session = URLSession(configuration: cfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
     }
 
     public func configure(endpoint: CoreEndpoint?, embedded: Bool = false) {
         self.embedded = embedded
-        self.endpoint = endpoint
+        self.endpoint = endpoint.flatMap { value in
+            guard let base = URL(string: value.apiBaseUrl), NetworkPrivacy.isCoreAddress(base),
+                  base.query == nil, base.fragment == nil else { return nil }
+            return value
+        }
     }
 
     public func clearMemory() {
@@ -91,7 +97,12 @@ public actor ImagePipeline {
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let clampedPx = max(120, min(maxPixelDimension, 1440))
-        let cacheKey = "\(source)|\(clampedPx)|\(rawURL)"
+        guard let targetURL = resolveURL(rawURL: rawURL, source: source) else { return nil }
+        let base = endpoint.flatMap { URL(string: $0.apiBaseUrl) }
+        let local = NetworkPrivacy.isCoreAddress(targetURL) && base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
+        let direct = embedded && local && targetURL.path == "/api/v1/image"
+        let digest = direct ? Self.coverKey(targetURL) : nil
+        let cacheKey = "\(source)|\(clampedPx)|\(digest ?? rawURL)"
         if let hit = cache.object(forKey: cacheKey as NSString) {
             return hit.image
         }
@@ -99,12 +110,8 @@ public actor ImagePipeline {
             return await receive(existing, key: cacheKey)
         }
 
-        let resolvedURL = resolveURL(rawURL: rawURL, source: source)
-        guard let targetURL = resolvedURL else { return nil }
-        let base = endpoint.flatMap { URL(string: $0.apiBaseUrl) }
-        let local = base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
         let token = local ? endpoint?.token ?? "" : ""
-        let direct = embedded && local && targetURL.path == "/api/v1/image"
+        let encodedCache = self.encodedCache
         let session = self.session
 
         let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
@@ -116,9 +123,17 @@ public actor ImagePipeline {
             }
             #if canImport(MyDouyinCore)
             if direct {
-                guard let (data, status) = try? await CoreClient.embeddedData(for: req),
-                      (200..<300).contains(status) else { return nil }
-                return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: clampedPx)
+                if let digest, let data = Self.cachedCover(key: digest, cache: encodedCache),
+                   let image = Self.downsample(data: data, maxPixelDimension: clampedPx) {
+                    return image
+                }
+                guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
+                      (200..<300).contains(status), !Task.isCancelled,
+                      let image = Self.downsample(data: data, maxPixelDimension: clampedPx) else { return nil }
+                if let digest, !Task.isCancelled {
+                    Self.storeCover(data, key: digest, cache: encodedCache)
+                }
+                return image
             }
             #endif
             guard let (data, response) = try? await session.data(for: req),
@@ -161,6 +176,36 @@ public actor ImagePipeline {
         return Task.isCancelled || flight.task.isCancelled ? nil : decoded
     }
 
+    // Embedded calls bypass URLSession. Keep only decoded-successful public covers
+    // in the same bounded cache, without persisting local tokens or CDN signatures.
+    nonisolated static func coverKey(_ url: URL) -> String? {
+        guard NetworkPrivacy.isCoreAddress(url), url.path == "/api/v1/image",
+              let key = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "ck" })?.value,
+              key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return key
+    }
+
+    nonisolated static func cachedCover(key: String, cache: URLCache, now: Date = Date()) -> Data? {
+        guard let url = URL(string: "https://covers.invalid/\(key)"),
+              let entry = cache.cachedResponse(for: URLRequest(url: url)),
+              let response = entry.response as? HTTPURLResponse,
+              let value = response.value(forHTTPHeaderField: "X-Cover-Time"),
+              let time = Double(value), (0..<86400).contains(now.timeIntervalSince1970 - time)
+        else { return nil }
+        return entry.data
+    }
+
+    nonisolated static func storeCover(_ data: Data, key: String, cache: URLCache, now: Date = Date()) {
+        guard data.count <= 2 * 1024 * 1024,
+              let url = URL(string: "https://covers.invalid/\(key)"),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                  headerFields: ["X-Cover-Time": String(now.timeIntervalSince1970), "Cache-Control": "private, max-age=86400"])
+        else { return }
+        cache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: URLRequest(url: url))
+    }
+
     public nonisolated static func unwrapProxyURL(_ rawURL: String) -> String {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -176,13 +221,23 @@ public actor ImagePipeline {
     }
 
     private func resolveURL(rawURL: String, source: String) -> URL? {
+        // Keep the media ID for renewal. Rebuild stale proxies below without
+        // copying their credentials to a different endpoint.
+        if let endpoint, let base = URL(string: endpoint.apiBaseUrl),
+           let proxy = URL(string: rawURL), NetworkPrivacy.isCoreAddress(proxy),
+           proxy.scheme == base.scheme, proxy.host == base.host, proxy.port == base.port,
+           proxy.path == "/api/v1/image",
+           URLComponents(url: proxy, resolvingAgainstBaseURL: false)?.queryItems?
+            .contains(where: { $0.name == "token" && $0.value == endpoint.token }) == true {
+            return proxy
+        }
         let candidate = Self.unwrapProxyURL(rawURL)
         guard let parsed = URL(string: candidate) else { return nil }
         if let endpoint,
            let base = URL(string: endpoint.apiBaseUrl),
            let scheme = parsed.scheme?.lowercased(),
            scheme == "http" || scheme == "https" {
-            if parsed.host == base.host && parsed.port == base.port {
+            if NetworkPrivacy.isCoreAddress(parsed), parsed.scheme == base.scheme, parsed.host == base.host, parsed.port == base.port {
                 return parsed
             }
             var imageEndpoint = base

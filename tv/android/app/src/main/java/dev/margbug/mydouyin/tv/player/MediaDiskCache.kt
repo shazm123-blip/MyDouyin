@@ -7,92 +7,138 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
-import java.io.IOException
+import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.StreamType
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
-/**
- * Process-wide bounded LRU disk cache for Media3 VOD playback and next-item head prefetch.
- * Keeping one [SimpleCache] instance per cache directory prevents Media3 multi-instance lock errors.
- */
+/** Only the exact progressive resource certified by Core may ignore a rotating loopback URL. */
+@OptIn(UnstableApi::class)
+internal fun vodCacheKeys(session: PlaySession, audio: Boolean): CacheKeyFactory {
+    val role = if (audio) "audio" else "video"
+    val url = if (audio) session.audioUrl else session.streamUrl
+    val token = if (audio) session.audioDiskCacheKey else session.diskCacheKey
+    val stable = !session.isLive && session.streamKind == StreamType.PROGRESSIVE &&
+        session.streamType in listOf("progressive", "webm-vp9") &&
+        token.length == 64 && token.all { it in '0'..'9' || it in 'a'..'f' }
+    val sessionId = session.sessionId
+    return CacheKeyFactory { spec ->
+        if (stable && spec.httpMethod == DataSpec.HTTP_METHOD_GET && spec.uri.toString() == url && spec.key == null) {
+            "vod-v1:$role:$token"
+        } else {
+            // Segment keys must include the full URI. Keep tokens out of the cache index.
+            val identity = "$sessionId\u0000$role\u0000${spec.key.orEmpty()}\u0000${spec.uri}"
+            "local-v1:" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).toHexString()
+        }
+    }
+}
+
+/** Process-wide LRU. Never wait for SimpleCache's index scan on the playback thread. */
 @OptIn(UnstableApi::class)
 internal object MediaDiskCache {
     const val MAX_CACHE_BYTES = 128L * 1024L * 1024L
     const val PREFETCH_BYTES = 1L * 1024L * 1024L
 
-    private var cache: SimpleCache? = null
-    private var cacheDirPath: String? = null
+    private class Store(
+        val disk: SimpleCache,
+        val db: StandaloneDatabaseProvider,
+        val meter: DiskCacheMeter,
+    )
 
-    @Synchronized
-    fun get(context: Context): SimpleCache? {
-        val appContext = context.applicationContext ?: context
-        val dir = appContext.cacheDir?.resolve("media-cache") ?: return null
-        val path = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
-        val existing = cache
-        if (existing != null && cacheDirPath == path) return existing
-        if (existing != null) {
-            return existing
+    @Volatile private var ready: Store? = null
+
+    fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats(0, 0, 0)
+
+    // The first successful open owns the directory until release(). Switching it
+    // while a player or prefetch still holds a data source would invalidate that source.
+    suspend fun initialize(context: Context): SimpleCache? {
+        ready?.let { return it.disk }
+        return withContext(Dispatchers.IO) {
+            synchronized(this@MediaDiskCache) { ready?.disk ?: open(context) }
         }
-        return runCatching {
-            if (!dir.exists()) dir.mkdirs()
-            val db = StandaloneDatabaseProvider(appContext)
-            SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES), db).also {
-                cache = it
-                cacheDirPath = path
-            }
-        }.getOrNull()
     }
 
-    fun wrapForVod(context: Context, upstream: DataSource.Factory): DataSource.Factory {
-        val disk = get(context) ?: return upstream
+    private fun open(context: Context): SimpleCache? {
+        var db: StandaloneDatabaseProvider? = null
+        var disk: SimpleCache? = null
+        return try {
+            val app = context.applicationContext ?: context
+            val dir = app.cacheDir?.resolve("media-cache") ?: return null
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return null
+            db = StandaloneDatabaseProvider(app)
+            val meter = DiskCacheMeter(LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES))
+            disk = SimpleCache(dir, meter, db)
+            disk.checkInitialization()
+            ready = Store(disk, db, meter)
+            disk
+        } catch (_: Exception) {
+            runCatching { disk?.release() }
+            runCatching { db?.close() }
+            null
+        }
+    }
+
+    /** Only during shutdown, after all data sources have been closed. */
+    @Synchronized
+    fun release() {
+        val store = ready ?: return
+        ready = null
+        try {
+            store.disk.release()
+        } finally {
+            store.db.close()
+        }
+    }
+
+    fun wrapForVod(upstream: DataSource.Factory, session: PlaySession, audio: Boolean = false): DataSource.Factory {
+        if (session.isLive || session.sessionId.isBlank()) return upstream
+        return ready?.factory(upstream, session, audio) ?: upstream
+    }
+
+    private fun Store.factory(
+        upstream: DataSource.Factory, session: PlaySession, audio: Boolean,
+    ): CacheDataSource.Factory {
+        val id = session.sessionId
         return CacheDataSource.Factory()
             .setCache(disk)
+            .setCacheKeyFactory(vodCacheKeys(session, audio))
             .setUpstreamDataSourceFactory(upstream)
-            .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(disk))
+            .setCacheReadDataSourceFactory { meter.reader(FileDataSource(), id) }
+            .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(meter.writer(disk, id)))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     suspend fun prefetchProgressiveHead(
-        context: Context,
-        upstream: DataSource.Factory,
-        url: String,
-        lengthBytes: Long = PREFETCH_BYTES,
+        context: Context, upstream: DataSource.Factory, session: PlaySession, lengthBytes: Long = PREFETCH_BYTES,
     ) {
+        val url = session.streamUrl
+        if (session.isLive || session.sessionId.isBlank() || session.streamKind != StreamType.PROGRESSIVE) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
-        val disk = get(context) ?: return
-        val dataSource = CacheDataSource.Factory()
-            .setCache(disk)
-            .setUpstreamDataSourceFactory(upstream)
-            .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(disk))
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-            .createDataSource()
-        val dataSpec = DataSpec.Builder()
-            .setUri(Uri.parse(url))
-            .setPosition(0)
-            .setLength(lengthBytes)
-            .build()
-        val writer = CacheWriter(dataSource, dataSpec, null, null)
+        initialize(context) ?: return
+        val store = ready ?: return
         withContext(Dispatchers.IO) {
+            val source = store.factory(upstream, session, audio = false).createDataSource()
+            val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
+            val writer = CacheWriter(source, spec, null, null)
             suspendCancellableCoroutine<Unit> { cont ->
                 cont.invokeOnCancellation { writer.cancel() }
                 try {
                     writer.cache()
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: IOException) {
-                    // Best-effort prefetch; foreground playback will stream directly if needed.
-                } catch (_: InterruptedException) {
-                    // Cancelled while waiting on IO.
-                } catch (_: Throwable) {
-                    // Never crash background prefetch on restricted environments.
+                } catch (_: Exception) {
+                    // Best effort. Playback can always stream from upstream.
                 } finally {
                     if (cont.isActive) cont.resume(Unit)
                 }

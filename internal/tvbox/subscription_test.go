@@ -81,3 +81,20 @@ func TestSubscriptionNeverDowngradesHTTPS(t *testing.T) {
 		})
 	}
 }
+
+func TestQRLoginIgnoresMediaHTTPPreference(t *testing.T) {
+	c := newTestClient()
+	u, _ := url.Parse(quarkUOPBase)
+	c.httpPreferred = map[string]time.Time{u.Host: time.Now().Add(time.Hour)}
+	hits := 0
+	c.api.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hits++
+		if r.URL.Scheme != "https" {
+			t.Fatal("login used media HTTP fallback")
+		}
+		return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"http://redirect.invalid/"}}, Request: r, Body: http.NoBody}, nil
+	})
+	if _, _, err := c.QuarkQRPoll(t.Context(), "dummy"); err == nil || hits != 1 {
+		t.Fatal("QR redirect not blocked")
+	}
+}

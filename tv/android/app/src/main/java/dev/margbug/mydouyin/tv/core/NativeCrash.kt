@@ -98,8 +98,5 @@ object NativeCrash {
     }
 
     private val appPath = Regex("""/data/app/[^/\s]+/""")
-    private val secret = Regex("""(?i)(token|cookie|sessionid|authorization)(\s*[=:]\s*)[^\s&;,)"']+""")
-
-    private fun redact(line: String): String =
-        secret.replace(appPath.replace(line, "/data/app/…/")) { "${it.groupValues[1]}${it.groupValues[2]}***" }
+    private fun redact(line: String): String = redactDiagnostics(appPath.replace(line, "/data/app/…/"))
 }

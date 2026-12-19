@@ -26,7 +26,6 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalEnterPip
-import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.shouldKeepScreenOn
 import kotlinx.coroutines.launch
 
@@ -55,10 +54,7 @@ class MainActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
-            CompositionLocalProvider(
-                LocalIsTv provides true,
-                LocalEnterPip provides ::enterTvPictureInPicture,
-            ) {
+            CompositionLocalProvider(LocalEnterPip provides ::enterTvPictureInPicture) {
                 BackHandler {
                     vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
                     vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.UP))

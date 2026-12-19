@@ -423,10 +423,10 @@ func (a *app) biliHandoffFor(bp *biliPlayer) {
 			defer cancel()
 			hdr, err := src.HDRPlayURL(ctx, bvid, epID, cid)
 			if err != nil {
-				log.Printf("bilibili: %s hands over qn=%d, no HDR: %v", bvid, pb.Quality, err)
+				log.Printf("bilibili: hands over qn=%d, no HDR: %v", pb.Quality, err)
 				return "", media.StreamOptions{}, false
 			}
-			log.Printf("bilibili: %s hands over qn=%d %s", bvid, hdr.Quality, hdr.DASH.Video.Codecs)
+			log.Printf("bilibili: hands over qn=%d %s", hdr.Quality, hdr.DASH.Video.Codecs)
 			u, opts := biliExtSource(hdr, client)
 			return u, opts, true
 		}

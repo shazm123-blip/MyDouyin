@@ -44,11 +44,9 @@ android {
         minSdk = 28
         targetSdk = 35
         if (!splitTvApks) ndk { abiFilters.addAll(tvAbis) }
-        // Mobile releases can override the desktop version, never the ABI list.
+        // Always use the mobile release track, including direct Gradle builds.
         val version = providers.gradleProperty("tvVersion").orNull
-            ?: Regex(""""version"\s*:\s*"([0-9.]+)"""")
-                .find(rootProject.file("../../mygo.json").readText())?.groupValues?.get(1)
-            ?: error("no version in mygo.json")
+            ?: rootProject.file("../../mobile-version.txt").readText().trim()
         val (major, minor, patch) = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(version)?.destructured
             ?: error("invalid TV version: $version")
         versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
@@ -113,6 +111,12 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
+}
+
+// ContractJsonTest reads the Go fixture outside the Android project.
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.file("../../internal/core/testdata/contract_fixtures.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // A direct Gradle build must not silently produce a single-ABI APK.

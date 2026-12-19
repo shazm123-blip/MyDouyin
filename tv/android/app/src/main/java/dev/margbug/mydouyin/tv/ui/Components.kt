@@ -91,6 +91,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -105,11 +106,12 @@ import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
 
+/** The TV app defaults to remote navigation. Touch layouts can opt out in a subtree. */
 val LocalIsTv = staticCompositionLocalOf { true }
 
 internal fun Context.hasTouchscreen(): Boolean = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 
-/** Both APKs run on tablets. AOSP boxes advertising a touchscreen switch on the first remote key (#489). */
+/** Device capabilities determine theme and reader defaults independently of the UI layout. */
 internal fun detectIsTvDevice(
     uiModeType: Int?,
     hasTouchscreen: Boolean,
@@ -167,17 +169,18 @@ fun TvSurface(
     focusScale: Float = TvDims.FOCUS_SCALE,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val focusObserver = Modifier.onFocusChanged {
+        focused = it.hasFocus
+        onFocus?.invoke(it.hasFocus)
+    }
     if (!LocalIsTv.current) {
-        var focused by remember { mutableStateOf(false) }
         Box(
             modifier
                 .clip(shape)
                 .background(if (focused) focusedContainer else container)
                 .then(if (focused) Modifier.border(TvDims.focusBorder, TvColors.focusRing, shape) else Modifier)
-                .onFocusChanged {
-                    focused = it.hasFocus
-                    onFocus?.invoke(it.hasFocus)
-                }
+                .then(focusObserver)
                 .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick),
             content = content,
         )
@@ -187,7 +190,6 @@ fun TvSurface(
     val pointer = remember { MutableInteractionSource() }
     val hovered by pointer.collectIsHoveredAsState()
     val focus = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
     val isDark = TvColors.isDark
     val hoverContainer = if ((isDark && focusedContainer.luminance() > 0.5f) || (!isDark && focusedContainer.luminance() < 0.35f)) {
         TvColors.focusFill
@@ -204,10 +206,7 @@ fun TvSurface(
         modifier = modifier
             .zIndex(if (focused) 1f else 0f)
             .focusRequester(focus)
-            .onFocusChanged {
-                focused = it.hasFocus
-                onFocus?.invoke(it.hasFocus)
-            }
+            .then(focusObserver)
             .hoverable(pointer)
             .tvPointerClick(
                 onClick = onPointerClick ?: { activate(onClick) },
@@ -261,6 +260,19 @@ internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Un
     }
 }
 
+// Only reuse the Core's opaque public thumbnail identity. Keep the JPEG retry
+// separate from the original bytes even after a process/port change.
+internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() / 86_400_000L): String? {
+    if ("ck=" !in url) return null
+    val proxy = url.toHttpUrlOrNull() ?: return null
+    if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
+    if (proxy.encodedPath != "/api/v1/image" || proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
+    val key = proxy.queryParameter("ck") ?: return null
+    if (key.length != 64 || !key.all { it in '0'..'9' || it in 'a'..'f' }) return null
+    val format = if (proxy.queryParameter("format")?.lowercase() in listOf("jpeg", "jpg")) "jpeg" else "auto"
+    return "cover:$day:$format:$key"
+}
+
 internal fun jpegFallbackCoverUrl(url: String): String? {
     val base = url.substringBefore('#')
     if (!base.substringBefore('?').endsWith("/api/v1/image") || '?' !in base) return null
@@ -288,16 +300,19 @@ fun Cover(
     var activeUrl by remember(url) { mutableStateOf(url) }
     var loaded by remember(url) { mutableStateOf(false) }
     val context = LocalContext.current
-    val model: Any = if (maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0) {
-        remember(activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
-            ImageRequest.Builder(context)
-                .data(activeUrl)
-                .size(maxDecodeWidthPx, maxDecodeHeightPx)
-                .precision(Precision.INEXACT)
-                .build()
-        }
-    } else {
-        activeUrl
+    val model: Any = remember(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
+        val key = stableCoverKey(activeUrl)
+        val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
+        if (key == null && !sized) activeUrl else ImageRequest.Builder(context)
+            .data(activeUrl)
+            .apply {
+                if (key != null) {
+                    diskCacheKey(key)
+                    memoryCacheKey("$key:$maxDecodeWidthPx:$maxDecodeHeightPx")
+                }
+                if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
+            }
+            .build()
     }
     AsyncImage(
         model = model,

@@ -1193,7 +1193,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 					break
 				}
 				if ctx.Err() == nil {
-					log.Printf("mylive: open %s:%s stage %d (%s) failed: %v", req.Platform, req.RoomID, cand.stage, cand.proto, perr)
+					log.Printf("mylive: open %s stage %d (%s) failed: %v", req.Platform, cand.stage, cand.proto, perr)
 				}
 				err = perr
 			}
@@ -1325,7 +1325,7 @@ func (a *app) liveConnectDanmakuForCell(cell *liveCell) {
 
 	statusCtx := livepkg.WithDanmakuStatus(ctx, func(online bool, err error) {
 		if err != nil && ctx.Err() == nil {
-			log.Printf("live: danmaku %s:%s disconnected: %v", plat, rid, err)
+			log.Printf("live: danmaku %s disconnected: %v", plat, err)
 		}
 		a.post(func() {
 			if a.ml != l || cell.wsGen != gen || ctx.Err() != nil {
@@ -1354,7 +1354,7 @@ func (a *app) liveConnectDanmakuForCell(cell *liveCell) {
 			})
 		})
 		if err != nil && ctx.Err() == nil {
-			log.Printf("live: danmaku %s:%s failed: %v", plat, rid, err)
+			log.Printf("live: danmaku %s failed: %v", plat, err)
 		}
 		a.post(func() {
 			if a.ml == l && cell.wsGen == gen {
@@ -1597,7 +1597,7 @@ func (a *app) liveCheckCell(c *ui.Context, cell *liveCell, now time.Time) {
 	if cell.pl.vp != nil {
 		if verr := cell.pl.vp.Err(); verr != nil && !cell.loading {
 			if cell.errMsg != verr.Error() {
-				log.Printf("mylive: %s:%s stage %d (%s) playback error: %v", cell.platform, cell.roomID, cell.fallbackStage, cell.activeProto, verr)
+				log.Printf("mylive: %s stage %d (%s) playback error: %v", cell.platform, cell.fallbackStage, cell.activeProto, verr)
 			}
 			// Bili has alternate CDNs even after startup. Other platforms
 			// use these stages for initial codec negotiation only.
@@ -1630,7 +1630,7 @@ func (a *app) liveCheckCell(c *ui.Context, cell *liveCell, now time.Time) {
 		if wait := 3*time.Second - now.Sub(cell.lastReconnectAt); wait <= 0 {
 			cell.autoReconnects++
 			cell.lastReconnectAt = now
-			log.Printf("mylive: reconnect %s:%s attempt %d: %v", cell.platform, cell.roomID, cell.autoReconnects, cell.errMsg)
+			log.Printf("mylive: reconnect %s attempt %d: %v", cell.platform, cell.autoReconnects, cell.errMsg)
 			cell.forceFlvFallback = false
 			cell.fallbackStage = 0
 			a.liveLoadStreamForCell(cell, false)

@@ -10,7 +10,7 @@
 #   scripts/release-mobile.sh [options]
 #
 # Options:
-#   --version <ver>       Override mobile version (default: mobile-version.txt, fallback 0.4.0)
+#   --version <ver>       Override mobile version (default: mobile-version.txt)
 #   --only android|ios    Build only Android or only iOS
 #   --skip-core           Forward --skip-core to Android and iOS build scripts
 #   --dry-run             Build/generate artifacts and print planned uploads without mutating remotes
@@ -100,7 +100,7 @@ elif [[ -f "$repo/mobile-version.txt" ]]; then
   version=$(tr -d '[:space:]' < "$repo/mobile-version.txt")
   version=${version#v}
 else
-  version="0.4.0"
+  die "missing mobile-version.txt; supply --version"
 fi
 [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || die "invalid mobile version"
 

@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 )
@@ -13,7 +12,7 @@ func BenchmarkColdImagePost(b *testing.B) {
 	raw := makeJPEG(160, 100)
 	seed := func() {
 		for i := range coverCacheMaxFiles + 1 {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("seed-%d.img", i)), raw, 0o600); err != nil {
+			if err := os.WriteFile(coverCacheFile(dir, fmt.Sprintf("seed-%d", i), coverEdge), raw, 0o600); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -28,7 +27,7 @@ func BenchmarkColdImagePost(b *testing.B) {
 	}, func(fn func()) { done <- fn })
 	im.cacheDir = dir
 	var i int
-	startWrites := coverCacheWrites.Load()
+	startReads, startWrites := coverCacheReads.Load(), coverCacheWrites.Load()
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
@@ -55,9 +54,8 @@ func BenchmarkColdImagePost(b *testing.B) {
 	if fetches.Load() != int64(b.N) {
 		b.Fatal("fixture hit the disk cache")
 	}
-	flushed := make(chan struct{})
-	coverWrites() <- func() { close(flushed) }
-	<-flushed
+	flushCoverWrites()
+	b.ReportMetric(float64(coverCacheReads.Load()-startReads)/float64(b.N), "disk-reads/op")
 	b.ReportMetric(float64(coverCacheWrites.Load()-startWrites)/float64(b.N), "disk-writes/op")
 	b.ReportMetric(160*100*4, "pixel-bytes")
 }

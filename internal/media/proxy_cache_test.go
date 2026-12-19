@@ -275,7 +275,7 @@ func TestVODCachePoolLRUEvictionPerRouteAndGlobal(t *testing.T) {
 		t.Fatal("oldest chunk 0 should have been evicted")
 	}
 	// Touch chunk 1 so chunk 2 becomes LRU in r1.
-	if got := r1.readPrefix(1*chunk, 16); !bytes.Equal(got, bytes.Repeat([]byte{'B'}, 16)) {
+	if got := r1.readPrefix(1*chunk, make([]byte, 16)); !bytes.Equal(got, bytes.Repeat([]byte{'B'}, 16)) {
 		t.Fatalf("chunk 1 read = %q", got)
 	}
 	r1.put(4*chunk, fillChunk('E'))

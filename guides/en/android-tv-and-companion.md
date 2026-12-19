@@ -81,7 +81,7 @@ Open `http://<NAS_IP>:43221` in a LAN browser, enter the admin token, and manage
 
 | Port | Purpose | Exposure policy |
 | --- | --- | --- |
-| `43220/tcp` | Encrypted Android TV companion sync (X25519 + HMAC + AES-GCM) | LAN; safe to port-forward alone if pairing a remote TV |
+| `43220/tcp` | Encrypted Android TV companion sync (X25519 + HMAC + AES-GCM) | Pair on a trusted LAN. Previously paired TVs can sync remotely. |
 | `43219/udp` | LAN UDP broadcast / unicast discovery probe | LAN only; do not expose to WAN |
 | `43221/tcp` | Admin WebUI and `/admin/api/*` (requires admin token) | **Trusted LAN or loopback only; never expose to public WAN** |
 

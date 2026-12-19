@@ -5,17 +5,29 @@ Hard engineering rules for automated agents and PR reviewers. Violations block a
 ## 1. Two Release & Maintenance Tracks
 
 - **Desktop track**: version in `mygo.json`, Git tags `v0.3.x`, desktop UI/app code in `internal/app` (plus shared Go packages).
-- **Mobile track**: version in `mobile-version.txt`, Git tags `mobile-v0.4.x`, shared core and clients in `internal/core`, `tv/android/`, and `ios/`.
+- **Mobile track**: version in `mobile-version.txt`, Git tags `mobile-v0.4.x`, shared core and current clients in `internal/core/`, `tv/android/`, and `apple/`.
 - Keep the two tracks separate in triage, release notes, version bumps, and post-release issue closing (`scripts/ops/close-fixed.sh <desktop|mobile> <version>`). Never close mobile issues on a desktop release or vice versa.
 
 ## 2. Mobile Co-Maintenance & Contract Sync
 
-- Any fix touching `internal/core` or shared mobile UX must be checked against **both** Android (`tv/android/`) and iOS (`ios/`).
-- Whenever Go wire types or bridge payloads in `internal/core` change, regenerate `internal/core/testdata/contract_fixtures.json` and update Android/iOS models and contract tests together:
-  ```bash
-  go test ./internal/core -run TestContractFixturesInSync -update-contract
-  ```
-- Do not modify `internal/core/testdata/contract_fixtures.json` by hand without matching Go wire struct changes.
+| Scope | Maintained source and build entry | Contract coverage |
+| --- | --- | --- |
+| Shared Go core | `internal/core/`, `cmd/ioscore/`, `cmd/tvcore/` | `internal/core/contract_test.go` generates and checks `internal/core/testdata/contract_fixtures.json` |
+| Apple SwiftUI | `apple/project.yml` defines `MyDouyinMobile` (iOS/iPadOS), `MyDouyinMac` and the Live Activity extension. Use `scripts/build-apple-core.sh` and `scripts/build-ios-ipa.sh`. | `apple/MyDouyinKit` owns `CoreBridge/WireModels.swift` and `MyDouyinKitTests/CoreContractTests.swift` |
+| Android TV | `tv/android/` and `scripts/build-android-tv.sh` | `core/Models.kt` and `core/ContractJsonTest.kt` read the same fixtures |
+| Archived UIKit | Keep `ios/` and its separate `scripts/build-ios-core.sh` for upstream history. Current builds and asset exports must work without this tree. | Leave `ios/MyDouyinTests/` isolated from the release checks |
+
+Check shared UX changes on both shipping clients. After Go wire changes, regenerate the fixture from Go, then update both clients' affected models and tests. Never edit the JSON fixture by hand.
+
+```bash
+go test ./internal/core -run '^TestContractFixturesInSync$' -update-contract
+```
+
+Run `./scripts/test-mobile-contracts.sh` from an Apple Silicon Mac with Xcode, Go, JDK 17 and the Android SDK. It checks Go, Swift and Kotlin without rewriting fixtures. It builds the Apple framework if absent. After changes to the native bridge, rebuild it with `./scripts/build-apple-core.sh --copy-to apple` before testing.
+
+The icon master is `apple/MyDouyinApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-iOS.png`. Use `./scripts/build-ios-icon.sh` to export assets and `./scripts/test-export-icons.sh` to check isolation in a temporary directory.
+
+The TV layout defaults to remote navigation. Keep the explicit touch override and both focus paths covered by `TvFocusVisibilityTest`. Device detection also controls theme and reader defaults.
 
 ## 3. Native Playback & No Bundled FFmpeg
 

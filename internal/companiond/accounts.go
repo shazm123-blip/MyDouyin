@@ -31,6 +31,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/live"
 	"douyin/internal/live/huya"
+	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
@@ -1810,7 +1811,7 @@ func (d *douyuQRSession) do(req *http.Request) ([]byte, error) {
 	req.Header.Set("User-Agent", douyuDesktopUA)
 	req.Header.Set("Referer", douyuLoginReferer)
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	resp, err := d.client.Do(req)
+	resp, err := netproxy.AccountClient(d.client).Do(req)
 	if err != nil {
 		return nil, err
 	}

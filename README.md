@@ -145,7 +145,7 @@ docker compose -f docker-compose.web.yml up -d
 mkdir -p data && chown 10001:10001 data && docker compose up -d --build
 ```
 
-启动后访问 `http://<NAS_IP>:43221`，口令见 `./data/admin-token`（`43221` 仅限局域网，异地连接电视只转发 `43220/tcp`）。
+启动后访问 `http://<NAS_IP>:43221`，口令见 `./data/admin-token`。`43221` 仅限局域网。请在可信局域网内配对，已配对的电视可通过 `43220/tcp` 异地同步。
 
 ---
 

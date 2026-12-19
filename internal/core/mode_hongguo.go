@@ -822,7 +822,7 @@ func (h *hongguoMode) card(s hg.Series) MediaCard {
 	}
 	return MediaCard{
 		Source: ModeHongguo, ID: s.ID, Title: s.Title, Subtitle: s.DisplayStatus(),
-		Author: strings.Join(s.Actors, " "), Cover: h.e.ImageURL(ModeHongguo, s.CoverURL),
+		Author: strings.Join(s.Actors, " "), Cover: h.e.coverURL(ModeHongguo, s.ID, s.CoverURL),
 		CoverFormat: hgCoverFormat(s.CoverURL), Aspect: Aspect3x4, Badge: badge, Score: s.Score,
 		TotalEpisodes: s.EpisodeCount, IsVertical: true, Extra: extra,
 	}
@@ -1269,7 +1269,7 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 	hist, _ := h.hist.Get(s.ID)
 	out := PlaySession{
 		ID: s.ID, Title: s.Title, Author: strings.Join(s.Actors, " "),
-		Cover: h.e.ImageURL(ModeHongguo, s.CoverURL), IsVertical: true, AspectRatio: 9.0 / 16,
+		Cover: h.e.coverURL(ModeHongguo, s.ID, s.CoverURL), IsVertical: true, AspectRatio: 9.0 / 16,
 		DurationSec: int(adaptFirstDur(pb.Duration, ep.Duration).Seconds()),
 		Routes:      []RouteRef{{ID: hgRoute, Name: "选集", Active: true}},
 		Episodes:    hgEpisodes(eps, hist), CurrentEpisodeIndex: idx,

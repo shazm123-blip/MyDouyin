@@ -710,6 +710,12 @@ cat >"$mob_repo/mygo.json" <<'EOF'
   "updates": {}
 }
 EOF
+if MYDOUYIN_REPO="$mob_repo" BUILD_ANDROID_TV_SCRIPT=/usr/bin/false \
+  "$script_dir/release-mobile.sh" --only android --no-upload >"$tmp/missing-version.log" 2>&1; then
+  echo "mobile release accepted a missing version file" >&2
+  exit 1
+fi
+grep -Fq 'missing mobile-version.txt' "$tmp/missing-version.log"
 printf '0.4.0\n' >"$mob_repo/mobile-version.txt"
 cat >"$mob_repo/CHANGELOG.md" <<'EOF'
 # Changelog

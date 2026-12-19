@@ -34,7 +34,7 @@
 ## 二、仓库隔离策略与共享 Go 内核底座
 
 ### 1. 仓库结构（最大化兼容上游协议同步）
-保留上游 `internal/` 目录不动；旧的 `internal/app`（MyGo）、旧 UIKit `ios/` 与 Windows/Linux 脚本仅做隔离不再维护，避免合并上游站点协议修复时产生大面积删除冲突。
+保留上游 `internal/` 目录不动；旧的 `internal/app`（MyGo）、旧 UIKit `ios/` 与 Windows/Linux 脚本仅做隔离不再维护，避免合并上游站点协议修复时产生大面积删除冲突。当前 Apple、Android TV 与 Go 内核的维护范围及契约测试入口见[维护矩阵](DESIGN_INVARIANTS.md#2-mobile-co-maintenance--contract-sync)。
 
 ```text
 MyDouyin/

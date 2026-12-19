@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -76,7 +78,7 @@ func (c *Client) resolveTVOAuthClient(ctx context.Context) (clientID, clientSecr
 	if err == nil {
 		req.Header.Set("User-Agent", tvCobaltUA)
 		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-		if resp, rerr := c.http.Do(req); rerr == nil {
+		if resp, rerr := netproxy.AccountClient(c.http).Do(req); rerr == nil {
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 			resp.Body.Close()
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -126,7 +128,7 @@ func (c *Client) StartDeviceLogin(ctx context.Context) (DeviceAuthCode, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", tvCobaltUA)
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return DeviceAuthCode{}, err
 	}
@@ -218,7 +220,7 @@ func (c *Client) PollDeviceLogin(ctx context.Context, deviceCode string) (Device
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", tvCobaltUA)
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return DeviceAuthPollResult{}, err
 	}
@@ -340,7 +342,7 @@ func (c *Client) accessTokenForSession(ctx context.Context, forceRefresh bool, t
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", tvCobaltUA)
 
-	resp, err := c.http.Do(req)
+	resp, err := netproxy.AccountClient(c.http).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -436,7 +438,7 @@ func (c *Client) postTVWithToken(ctx context.Context, path string, body map[stri
 		req.Header.Set("Referer", defaultBaseURL+"/tv")
 		req.Header.Set("Authorization", "Bearer "+token)
 
-		resp, err := c.http.Do(req)
+		resp, err := netproxy.AccountClient(c.http).Do(req)
 		if err != nil {
 			return 0, nil, err
 		}

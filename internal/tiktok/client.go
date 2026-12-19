@@ -24,6 +24,7 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/httpbody"
+	"douyin/internal/netproxy"
 	ttsign "douyin/internal/sign/tiktok"
 )
 
@@ -663,7 +664,7 @@ func (c *Client) callDirect(method, fullURL, body string) ([]byte, error) {
 	if ck := c.cookies().cookie; ck != "" {
 		req.Header.Set("Cookie", ck)
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := netproxy.AccountClient(c.httpClient()).Do(req)
 	if err != nil {
 		return nil, err
 	}

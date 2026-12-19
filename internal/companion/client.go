@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 
 	"douyin/internal/hub"
+	"douyin/internal/netproxy"
 )
 
 // Pairing is what the TV keeps of a pairing.
@@ -69,12 +70,30 @@ const (
 	clientPingWait  = 10 * time.Second
 )
 
+// Pairing transmits a code. Restrict it to a local peer. Previously paired
+// desktops can be remote and use the signed, sealed protocol for sync.
+type companionTransport struct {
+	pairing, paired http.RoundTripper
+}
+
+func (tr companionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/companion/v1/pair" || req.Header.Get("Authorization") == "" {
+		return tr.pairing.RoundTrip(req)
+	}
+	return tr.paired.RoundTrip(req)
+}
+
 // NewClient loads the pairings kept at path, migrating a legacy single-pairing
 // companion.json seamlessly into the saved registry.
 func NewClient(path, deviceID, deviceName string) *Client {
+	direct := netproxy.NewTransport(nil)
 	c := &Client{
 		path: path, deviceID: deviceID, deviceName: deviceName,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout:       30 * time.Second,
+			Transport:     companionTransport{pairing: netproxy.SyncTransport(direct), paired: direct},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("拒绝转发伴侣请求") },
+		},
 		streams: make(map[context.Context]context.CancelFunc),
 		wake:    make(chan struct{}, 1),
 	}

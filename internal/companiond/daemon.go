@@ -301,7 +301,7 @@ func (s *Server) Start() error {
 	}()
 
 	if s.tokenGenerated {
-		s.log.Printf("companiond: generated new admin token (saved to %s): %s", filepath.Join(s.dataDir, adminTokenFileName), s.adminToken)
+		s.log.Printf("companiond: generated new admin token (saved to %s)", filepath.Join(s.dataDir, adminTokenFileName))
 	} else if strings.TrimSpace(s.cfg.AdminToken) == "" {
 		s.log.Printf("companiond: loaded admin token from %s", filepath.Join(s.dataDir, adminTokenFileName))
 	}

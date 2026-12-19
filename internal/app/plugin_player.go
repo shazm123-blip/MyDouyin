@@ -2897,7 +2897,7 @@ func (a *app) pluginStageStatusOverlay(c *ui.Context, p *pluginApp, pl *pluginPl
 	if errMsg == "" && pl.detailErr != "" && pl.pl.vp == nil && !pl.loading {
 		errMsg = pl.detailErr
 	}
-	pl.pl.logShown(p.id, pl.card.ID, errMsg)
+	pl.pl.logShown(p.id, errMsg)
 	if errMsg != "" {
 		ui.Column(c.Key(prefix + "-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(12).
 			Background(ui.RGBA(0, 0, 0, 0.68)).ZIndex(14).Children(func() {

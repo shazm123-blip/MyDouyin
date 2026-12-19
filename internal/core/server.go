@@ -20,6 +20,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
+	"douyin/internal/privacy"
 )
 
 const version = "tvcore-1"
@@ -166,9 +167,13 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 		if err != nil {
 			e := asError(err)
 			// A refused write or login is what a report needs (#864); polling GETs would bury it.
-			// The message is the core's own answer: never the request's body.
+			// Route templates omit session/account IDs. Upstream errors may contain signed URLs.
 			if r.Method != http.MethodGet {
-				log.Printf("core: %s %s -> %d %s: %s", r.Method, r.URL.Path, e.Status, e.Code, e.Message)
+				route := r.Pattern
+				if route == "" {
+					route = r.Method + " " + r.URL.Path
+				}
+				log.Printf("core: %s -> %d %s: %s", route, e.Status, e.Code, privacy.Redact(e.Message))
 			}
 			writeError(w, e)
 			return
@@ -640,6 +645,7 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	account := c.diskCacheAccount(a)
 	scope := newScope(c.env)
 	s, err := a.Play(r.Context(), scope, req)
 	if err != nil {
@@ -674,6 +680,10 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if s.Headers == nil {
 		s.Headers = map[string]string{}
 	}
+	if account != "" && account != c.diskCacheAccount(a) {
+		account = ""
+	}
+	s.setDiskCacheKeys(c.env.profileDir, account, req)
 	c.addSession(scope, req.KeepLive)
 	return s, nil
 }
@@ -990,7 +1000,7 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 	meta := c.modeMetaOf(m)
 	card := MediaCard{
 		Source: m, ID: it.ID, Title: it.Title, Author: it.Author, AuthorID: it.UID,
-		Cover: c.env.ImageURL(m, it.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover: c.env.coverURL(m, it.ID, it.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
 		DurationSec: int(it.Duration.Seconds()), ProgressSec: int(it.Progress.Seconds()),
 		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
 		Subtitle: meta.Label, Extra: map[string]any{},

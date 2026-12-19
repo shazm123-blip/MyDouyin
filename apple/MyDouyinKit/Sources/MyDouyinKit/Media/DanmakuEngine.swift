@@ -12,76 +12,95 @@ public struct ActiveDanmakuFrame: Sendable, Hashable {
 /// Time-indexed lightweight danmaku layout engine designed for single-layer SwiftUI `Canvas` rendering.
 /// Allocates zero view nodes and computes active visible items purely from `(currentTime, preferences)`.
 public struct DanmakuEngine: Sendable {
-    public private(set) var items: [CoreDanmakuItem] = []
-    private var parsedColors: [UInt32] = []
+    static let segmentSeconds = 360.0
+
+    struct Segment: Sendable {
+        let items: [CoreDanmakuItem]
+        let colors: [UInt32]
+
+        init(_ batch: [CoreDanmakuItem]) {
+            items = batch.sorted { $0.timeSec < $1.timeSec }
+            colors = items.map { DanmakuEngine.parseColorHex($0.color) }
+        }
+
+        // Prepare just the incoming page on the generic executor, away from the player.
+        static func prepare(_ batch: [CoreDanmakuItem]) async -> Segment {
+            Segment(batch)
+        }
+    }
+
+    private var segments: [Int: Segment] = [:]
+
+    /// Snapshot for callers inspecting the retained window. Rendering reads pages directly.
+    public var items: [CoreDanmakuItem] {
+        segments.keys.sorted().flatMap { segments[$0]?.items ?? [] }
+    }
 
     public init(items: [CoreDanmakuItem] = []) {
-        let sorted = items.sorted { $0.timeSec < $1.timeSec }
-        self.items = sorted
-        self.parsedColors = sorted.map { Self.parseColorHex($0.color) }
+        append(items)
     }
 
     public mutating func append(_ newItems: [CoreDanmakuItem]) {
-        guard !newItems.isEmpty else { return }
-        items.append(contentsOf: newItems)
-        items.sort { $0.timeSec < $1.timeSec }
-        parsedColors = items.map { Self.parseColorHex($0.color) }
+        let batches = Dictionary(grouping: newItems) { Self.segmentIndex(at: $0.timeSec) }
+        guard let latest = batches.keys.max() else { return }
+        retain(around: latest)
+        for (index, batch) in batches where index >= latest - 1 {
+            install(Segment((segments[index]?.items ?? []) + batch), at: index)
+        }
+    }
+
+    static func segmentIndex(at timeSec: Double) -> Int {
+        guard timeSec.isFinite, timeSec > 0, timeSec < Double(Int.max) else { return 0 }
+        return Int(timeSec / segmentSeconds)
+    }
+
+    mutating func retain(around index: Int) {
+        segments = segments.filter { abs($0.key - index) <= 1 }
+    }
+
+    func contains(_ index: Int) -> Bool { segments[index] != nil }
+
+    mutating func install(_ segment: Segment, at index: Int) {
+        segments[index] = segment
     }
 
     public func activeFrames(at timeSec: Double, prefs: DanmakuPreferences, maxLanes: Int) -> [ActiveDanmakuFrame] {
-        guard prefs.enabled, !items.isEmpty, maxLanes > 0 else { return [] }
+        guard prefs.enabled, !segments.isEmpty, maxLanes > 0 else { return [] }
         let scrollDuration = max(3.5, 8.0 / max(0.5, prefs.speedMultiplier))
         let pinnedDuration = 4.0
-        let windowStart = timeSec - scrollDuration
-
+        let windowStart = timeSec - max(scrollDuration, pinnedDuration)
         var frames: [ActiveDanmakuFrame] = []
         frames.reserveCapacity(32)
-
-        // Binary search first item >= windowStart
-        var lo = 0
-        var hi = items.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if items[mid].timeSec < windowStart {
-                lo = mid + 1
-            } else {
-                hi = mid
+        for index in Self.segmentIndex(at: windowStart)...Self.segmentIndex(at: timeSec) {
+            guard let page = segments[index] else { continue }
+            var lo = 0
+            var hi = page.items.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if page.items[mid].timeSec < windowStart {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
             }
-        }
-
-        for idx in lo..<items.count {
-            let item = items[idx]
-            if item.timeSec > timeSec { break }
-            let isPinned = item.mode == 4 || item.mode == 5
-            if prefs.blockTopBottom && isPinned { continue }
-            let color = parsedColors[idx]
-            if prefs.blockColored && color != 0xFFFFFF { continue }
-
-            let elapsed = timeSec - item.timeSec
-            if isPinned {
-                guard elapsed <= pinnedDuration else { continue }
-                let lane = idx % maxLanes
+            for idx in lo..<page.items.count {
+                let item = page.items[idx]
+                if item.timeSec > timeSec { break }
+                let pinned = item.mode == 4 || item.mode == 5
+                if prefs.blockTopBottom && pinned { continue }
+                let color = page.colors[idx]
+                if prefs.blockColored && color != 0xFFFFFF { continue }
+                let elapsed = timeSec - item.timeSec
+                guard elapsed <= (pinned ? pinnedDuration : scrollDuration) else { continue }
                 frames.append(ActiveDanmakuFrame(
                     text: item.text,
                     colorHex: color,
-                    normalizedX: 0.5,
-                    lane: lane,
-                    isPinned: true
+                    normalizedX: pinned ? 0.5 : 1.08 - elapsed / scrollDuration * 1.38,
+                    lane: idx % maxLanes,
+                    isPinned: pinned
                 ))
-            } else {
-                guard elapsed <= scrollDuration else { continue }
-                let progress = elapsed / scrollDuration
-                let x = 1.08 - progress * 1.38
-                let lane = idx % maxLanes
-                frames.append(ActiveDanmakuFrame(
-                    text: item.text,
-                    colorHex: color,
-                    normalizedX: x,
-                    lane: lane,
-                    isPinned: false
-                ))
+                if frames.count >= 48 { return frames }
             }
-            if frames.count >= 48 { break }
         }
         return frames
     }

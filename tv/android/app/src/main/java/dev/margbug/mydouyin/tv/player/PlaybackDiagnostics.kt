@@ -15,6 +15,7 @@ import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.NativeCrash
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.redactDiagnostics
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,7 +40,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         if (sessionId == s.sessionId) return
         sessionId = s.sessionId
         val quality = s.qualities.firstOrNull { it.active }?.label ?: "自动"
-        summary = "mode=${s.source.id}  id=${safeText(s.id)}\n" +
+        summary = "mode=${s.source.id}\n" +
             "streamType=${s.streamType.ifBlank { s.streamKind.name }}  quality=${safeText(quality)}  isLive=${s.isLive}"
         // Keep the decoder names: Media3 reuses a codec for the next item without reporting it again.
         // A new player starts them over in [attach].
@@ -103,7 +104,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
     fun record(code: String) {
         if (events.size == 10) events.removeFirst()
         val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(Date())
-        events.addLast("$time  $code")
+        events.addLast("$time  ${redactDiagnostics(code)}")
     }
 
     fun report(context: Context): String = buildString {
@@ -120,9 +121,11 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine("分辨率  $resolution")
         appendLine("累计掉帧  $dropped")
         appendLine("缓冲  $buffer")
+        val disk = MediaDiskCache.stats()
+        appendLine("磁盘缓存（本次运行，字节）  同会话命中 ${disk.sameSession}  跨会话命中 ${disk.otherSession}  写入 ${disk.written}")
         appendLine("\n最近错误与恢复")
         append(events.joinToString("\n").ifEmpty { "暂无" })
-    }
+    }.let(::redactDiagnostics)
 
     suspend fun nativeSummary(context: Context): String = withContext(Dispatchers.IO) {
         val dir = CoreRuntime.dataDir(context)
@@ -133,10 +136,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         if (lines.isEmpty()) "" else lines.joinToString("\n", prefix = "\n\n内核 stderr / 崩溃摘要\n") { safeText(it) }
     }
 
-    private fun safeText(value: String): String = value
-        .replace(Regex("""(?i)\b(?:https?|wss?)://\S+"""), "[链接已隐藏]")
-        .replace(Regex("""(?i)(authorization|cookie|token|sessionid|password|secret|bearer)\b.*"""), "[已隐藏]")
-        .take(240)
+    private fun safeText(value: String): String = redactDiagnostics(value).take(240)
 }
 
 /** Require sustained playback with an audio track and no video output. A seek or pause starts a new window. */

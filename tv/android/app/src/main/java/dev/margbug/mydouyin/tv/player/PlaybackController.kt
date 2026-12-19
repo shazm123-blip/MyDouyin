@@ -130,6 +130,7 @@ class PlaybackController(
     private val onFirstFrame: () -> Unit = {},
     private val onPlayingStarted: () -> Unit = {},
     private val cinemaPrefs: () -> TvCinemaPrefs = { TvCinemaPrefs() },
+    private val onPrefetchReady: (Boolean) -> Unit = {},
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -195,6 +196,8 @@ class PlaybackController(
     private var mediaSessionSeq = 0
     private var builtForLive: Boolean? = null
     private var mediaPrefetchJob: Job? = null
+    private val prefetchGate = PrefetchGate()
+    private var prefetchReady = false
     private val audioCapsMonitor = HdmiAudioCapabilitiesMonitor(context) { snapshot ->
         audioCapabilities = snapshot
         refreshAudioAndVideoBadges()
@@ -206,7 +209,6 @@ class PlaybackController(
     private var progressJob: Job? = null
     private var firstFrameJob: Job? = null
     private var liveSocket: WebSocket? = null
-    private val loadedSegments = HashSet<Int>()
     private var endedFired = false
     /** True while paused by the sleep timer, so [suspend] tears down cleanly. */
     private var pausedForSleep = false
@@ -223,6 +225,10 @@ class PlaybackController(
     private val listener = object : Player.Listener {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             positionRevision++
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && renderedFirstFrame) {
+                interruptPrefetch()
+                loadSegmentFor(newPosition.positionMs)
+            }
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -243,6 +249,7 @@ class PlaybackController(
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
             buffering = state == Player.STATE_BUFFERING
+            if (buffering) interruptPrefetch()
             if (state == Player.STATE_ENDED) fireEnded()
             checkLiveStall(state, player?.playWhenReady == true)
             refreshAudioAndVideoBadges()
@@ -301,7 +308,6 @@ class PlaybackController(
         closeLive()
         closeCoreSession()
         danmaku.clear()
-        loadedSegments.clear()
         switching = true
         pausedForSleep = false
         renderedFirstFrame = false
@@ -346,7 +352,6 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         danmaku.clear()
-        loadedSegments.clear()
         switching = true
         preserveSeriesFrame = true
         pausedForSleep = false
@@ -378,8 +383,7 @@ class PlaybackController(
         origin: MediaCard? = null, playWhenReady: Boolean = true,
     ) {
         if (!switching && !endedFired) reportProgress(flush = true)
-        mediaPrefetchJob?.cancel()
-        mediaPrefetchJob = null
+        cancelMediaPrefetch()
         // Media3 fixes the codec selector and live/VOD LoadControl buffers when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
             (builtForLive != null && builtForLive != session.isLive)
@@ -399,6 +403,8 @@ class PlaybackController(
         session: PlaySession, request: PlayRequest, startAtSec: Int? = null,
         origin: MediaCard? = null, playWhenReady: Boolean = true,
     ) {
+        prefetchGate.opened(clockMs())
+        prefetchReady = false
         val previous = this.session
         val previousCoreId = activeCoreSessionId
         val nextCoreId = session.sessionId.takeIf { it.isNotBlank() }
@@ -486,8 +492,7 @@ class PlaybackController(
     }
 
     private fun releasePlayerAndSession() {
-        mediaPrefetchJob?.cancel()
-        mediaPrefetchJob = null
+        cancelMediaPrefetch()
         builtForLive = null
         runCatching { mediaSession?.release() }
         mediaSession = null
@@ -664,6 +669,7 @@ class PlaybackController(
         firstFrameJob?.cancel()
         firstFrameJob = null
         closeLive()
+        danmaku.clear()
         closeCoreSession()
     }
 
@@ -687,6 +693,8 @@ class PlaybackController(
             refreshAudioAndVideoBadges()
             return
         }
+        prefetchGate.opened(clockMs())
+        prefetchReady = false
         renderedFirstFrame = false
         preserveSeriesFrame = false
         firstFrameAnchorMs = resumeAtMs
@@ -706,6 +714,7 @@ class PlaybackController(
         if (switching || session == null) return
         // Two consecutive items can have identical dimensions and no size-change callback.
         if (measuredAspect == null) player?.videoSize?.let(::onVideoSize)
+        prefetchGate.firstFrame(clockMs())
         renderedFirstFrame = true
         preserveSeriesFrame = false
         firstFrameJob?.cancel()
@@ -918,17 +927,7 @@ class PlaybackController(
         runCatching { am?.getMemoryInfo(memInfo) }
         val lowRamBudget = isLowRamBudget(am?.isLowRamDevice == true, memInfo.totalMem)
         val isLive = session?.isLive == true
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                if (isLive) 4_000 else 10_000,
-                if (isLive) 12_000 else 25_000,
-                500,
-                if (isLive) 1_500 else 1_500,
-            )
-            .setBackBuffer(if (isLive) 0 else VOD_BACK_BUFFER_MS, false)
-            .setTargetBufferBytes(targetBufferBytes(lowRamBudget))
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
+        val load = createLoadControl(isLive, lowRamBudget)
         builtForLive = isLive
         val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
@@ -989,7 +988,7 @@ class PlaybackController(
         val core = checkNotNull(client()) { "core stopped" }
         val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
         val dataFactory: DataSource.Factory = if (!s.isLive && (s.streamUrl.startsWith("http://") || s.streamUrl.startsWith("https://"))) {
-            MediaDiskCache.wrapForVod(context, http)
+            MediaDiskCache.wrapForVod(http, s)
         } else {
             http
         }
@@ -1010,7 +1009,7 @@ class PlaybackController(
         }
         if (s.audioUrl.isEmpty()) return video
         val audioFactory: DataSource.Factory = if (!s.isLive && (s.audioUrl.startsWith("http://") || s.audioUrl.startsWith("https://"))) {
-            MediaDiskCache.wrapForVod(context, http)
+            MediaDiskCache.wrapForVod(http, s, audio = true)
         } else {
             http
         }
@@ -1018,23 +1017,43 @@ class PlaybackController(
         return MergingMediaSource(true, video, audio)
     }
 
-    /** Pre-warms the first 1 MiB of an upcoming progressive VOD stream into [MediaDiskCache]. */
-    fun prefetchMedia(session: PlaySession) {
+    internal fun cancelMediaPrefetch() {
         mediaPrefetchJob?.cancel()
         mediaPrefetchJob = null
-        if (session.isLive || session.streamKind != StreamType.PROGRESSIVE) return
+    }
+
+    private fun interruptPrefetch() {
+        prefetchGate.interrupted(clockMs())
+        if (prefetchReady) {
+            prefetchReady = false
+            cancelMediaPrefetch()
+            onPrefetchReady(false)
+        }
+    }
+
+    internal fun samplePrefetch(playing: Boolean, bufferedMs: Long, remainingMs: Long, speed: Float, now: Long = clockMs()) {
+        val ready = renderedFirstFrame && !switching && !pausedForSleep && error == null &&
+            prefetchGate.allows(now, playing, bufferedMs, remainingMs, speed)
+        if (!ready && prefetchReady) cancelMediaPrefetch()
+        if (ready || prefetchReady) onPrefetchReady(ready)
+        prefetchReady = ready
+    }
+
+    /** Pre-warms the first 1 MiB of an upcoming progressive VOD stream into [MediaDiskCache]. */
+    fun prefetchMedia(session: PlaySession) {
+        cancelMediaPrefetch()
+        if (!prefetchReady || session.isLive || session.streamKind != StreamType.PROGRESSIVE) return
         if (!session.streamUrl.startsWith("http://") && !session.streamUrl.startsWith("https://")) return
         val core = client() ?: return
         val upstream = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(session.headers)
-        mediaPrefetchJob = scope.launch {
-            MediaDiskCache.prefetchProgressiveHead(context, upstream, session.streamUrl)
+        mediaPrefetchJob = scope.launch(Dispatchers.IO) {
+            MediaDiskCache.prefetchProgressiveHead(context, upstream, session)
         }
     }
 
     private fun loadOverlays(s: PlaySession) {
         closeLive()
         danmaku.clear()
-        loadedSegments.clear()
         val prefs = settings()
         danmaku.density = prefs.danmakuDensity
         if (s.danmaku.supported && prefs.danmakuEnabled) {
@@ -1056,25 +1075,22 @@ class PlaybackController(
     /** VOD danmaku come in 6-minute segments (`seg` = position / 360 s). */
     private fun loadSegmentFor(positionMs: Long) {
         val s = session ?: return
-        if (!settings().danmakuEnabled) return
-        val seg = (positionMs / SEGMENT_MS).toInt()
-        val durMs = (s.durationSec.toLong() * 1000L).takeIf { it > 0L }
-        val maxSeg = if (durMs != null && (seg + 1) * SEGMENT_MS >= durMs) seg else seg + 1
-        for (i in seg..maxSeg) {
-            if (!loadedSegments.add(i)) continue
-            scope.launch {
-                val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull() ?: run {
-                    loadedSegments.remove(i)
-                    return@launch
-                }
-                if (session?.sessionId == s.sessionId) danmaku.add(items)
-            }
+        if (switching || !s.danmaku.supported || s.danmaku.mode != DanmakuMode.VOD || !settings().danmakuEnabled) return
+        val c = client() ?: return
+        danmaku.loadWindow(scope, s.sessionId, positionMs, s.durationSec.toLong() * 1000L) { index ->
+            c.danmaku(s.danmaku.endpoint, index)
         }
     }
 
     /** Called on the main thread after a settings change or player lifecycle transition. */
     internal fun syncLiveDanmaku() {
         val info = session?.danmaku
+        if (info?.mode == DanmakuMode.VOD) {
+            closeLive()
+            if (!settings().danmakuEnabled) danmaku.clear()
+            else if (renderedFirstFrame) player?.let { loadSegmentFor(it.currentPosition) }
+            return
+        }
         if (info == null || !info.supported || info.mode != DanmakuMode.LIVE ||
             info.wsEndpoint.isBlank() || !settings().danmakuEnabled ||
             player == null || switching || pausedForSleep
@@ -1127,7 +1143,7 @@ class PlaybackController(
         if (id == activeCoreSessionId) activeCoreSessionId = null
         val c = client() ?: return
         scope.launch {
-            runCatching { c.closePlay(id) }.onFailure { Log.w("Playback", "closePlay($id) failed: ${it.message}") }
+            runCatching { c.closePlay(id) }.onFailure { Log.w("Playback", "closePlay failed: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -1193,6 +1209,12 @@ class PlaybackController(
                 }
                 // Skip the outro: treat reaching it like the end.
                 val dur = durationMs()
+                if (!s.isLive && !ended) {
+                    samplePrefetch(
+                        p.isPlaying && p.playbackState == Player.STATE_READY,
+                        p.bufferedPosition - p.currentPosition, dur - p.currentPosition, p.playbackParameters.speed,
+                    )
+                }
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
                     p.currentPosition >= dur - s.skipOutroSec * 1000L
                 ) fireEnded()
@@ -1275,7 +1297,7 @@ class PlaybackController(
         }
         val saved = scope.launch(Dispatchers.IO) {
             previous?.join()
-            runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
+            runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.javaClass.simpleName}") }
         }
         lastProgressReport = saved
         if (syncWatchNext) {
@@ -1287,7 +1309,6 @@ class PlaybackController(
     }
 
     companion object {
-        const val SEGMENT_MS = 360_000L
         const val BOOST_SPEED = 2f
         const val FIRST_FRAME_POLL_MS = 100L
         const val FIRST_FRAME_FALLBACK_ADVANCE_MS = 150L
@@ -1306,6 +1327,19 @@ class PlaybackController(
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
+
+        internal fun createLoadControl(isLive: Boolean, lowRamBudget: Boolean): DefaultLoadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    if (isLive) 4_000 else 10_000,
+                    if (isLive) 12_000 else 25_000,
+                    500,
+                    1_500,
+                )
+                .setBackBuffer(if (isLive) 0 else VOD_BACK_BUFFER_MS, false)
+                .setTargetBufferBytes(targetBufferBytes(lowRamBudget))
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
 
         /** The rates the speed pickers offer. */
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f)

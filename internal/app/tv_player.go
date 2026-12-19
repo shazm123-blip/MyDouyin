@@ -2368,7 +2368,7 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	if shown != "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil { // the cause, which the HEVC offer's words replace
 		shown = tp.pl.vp.Err().Error()
 	}
-	tp.pl.logShown("tvbox", tp.vod.Title, shown)
+	tp.pl.logShown("tvbox", shown)
 	if errMsg != "" {
 		ui.Column(c.Key("tv-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(14).
 			Background(ui.RGBA(0, 0, 0, 0.7)).ZIndex(14).Children(func() {

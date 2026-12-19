@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -182,7 +184,7 @@ func doImageXReq(httpClient *http.Client, req *http.Request, step string) ([]byt
 	req.Header.Set("Origin", "https://www.douyin.com")
 	req.Header.Set("Referer", "https://www.douyin.com/")
 	req.Header.Set("User-Agent", ua)
-	resp, err := httpClient.Do(req)
+	resp, err := netproxy.AccountClient(httpClient).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("图片上传失败（%s）：%w", step, err)
 	}

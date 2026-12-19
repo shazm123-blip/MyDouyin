@@ -10,6 +10,10 @@
     <!-- Keep arbitrary user-configured LAN and TVBox HTTP sources working.
          Known public providers must use HTTPS and the system trust store. -->
     <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">dl.imclawd.tech</domain>
+        <domain includeSubdomains="true">api.openai.com</domain>
+        <domain includeSubdomains="true">dav.jianguoyun.com</domain>
+        <domain includeSubdomains="true">oauth2.googleapis.com</domain>
         <domain includeSubdomains="true">github.com</domain>
         <domain includeSubdomains="true">githubusercontent.com</domain>
         <domain includeSubdomains="true">youtube.com</domain>

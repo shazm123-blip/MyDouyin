@@ -80,6 +80,7 @@ import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
+import dev.margbug.mydouyin.tv.player.MediaDiskCache
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.playbackSessionKey
 import dev.margbug.mydouyin.tv.player.saveVideo
@@ -113,6 +114,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -196,6 +198,11 @@ data class ReplyThreads(val sessionKey: String = "", val threads: Map<String, Re
 /** Matches the comment list's item key, so a thread stays with its row as later pages append. */
 internal fun replyThreadKey(index: Int, comment: Comment) = "${comment.id}:$index"
 
+internal fun ReplyThreads.retaining(items: List<Comment>): ReplyThreads {
+    val keys = items.indices.mapTo(HashSet()) { replyThreadKey(items.stableSlot(it), items[it]) }
+    return copy(threads = threads.filterKeys { it in keys })
+}
+
 /** Inline previews are the whole thread only when the core sent every reply along with the comment. */
 internal fun needsReplyFetch(comment: Comment) = comment.id.isNotBlank() && comment.replyCount > comment.replies.size
 
@@ -214,10 +221,9 @@ internal fun commentTargetId(session: PlaySession): String {
 internal fun commentSessionKey(session: PlaySession): String =
     "${session.sessionId}|${session.source.id}|${commentTargetId(session)}"
 
-internal fun mergeCommentPage(base: CommentPage, next: CommentPage): CommentPage {
-    val seen = base.items.mapTo(HashSet(base.items.size + next.items.size)) { it.id }
-    val fresh = next.items.filter { it.id.isEmpty() || seen.add(it.id) }
-    val items = if (fresh.isEmpty()) base.items else base.items + fresh
+internal fun mergeCommentPage(base: CommentPage, next: CommentPage, limit: Int = COMMENT_LIMIT): CommentPage {
+    val window = base.items.commentWindow()
+    val items = window.appendFresh(window.fresh(next.items), limit)
     val nextCursor = next.nextCursor
     val hasMore = next.hasMore && nextCursor.isNotEmpty() && nextCursor != base.nextCursor
     return CommentPage(items = items, nextCursor = nextCursor, hasMore = hasMore)
@@ -548,6 +554,27 @@ private fun PlaySession.playableNextCard(): MediaCard? = nextCard?.takeIf { next
         !(next.source == source && next.id == id && next.episodeIndex == currentEpisodeIndex)
 }
 
+/** A response can already own a Core session when cancellation wins the dispatch back to Main. */
+internal suspend fun receivePrefetch(
+    close: (String) -> Unit,
+    fetch: suspend () -> PlaySession,
+): PlaySession {
+    var received: PlaySession? = null
+    try {
+        withContext(Dispatchers.IO) {
+            ensureActive()
+            // Once POST /play has started the only handle for DELETE is in its response.
+            // Drain just that response, even if the owner swipes away. Never warm its media.
+            withContext(NonCancellable) { received = fetch() }
+        }
+        currentCoroutineContext().ensureActive()
+        return checkNotNull(received)
+    } catch (e: CancellationException) {
+        received?.let { close(it.sessionId) }
+        throw e
+    }
+}
+
 internal fun prefetchKey(r: PlayRequest): String =
     "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}"
 
@@ -598,7 +625,9 @@ internal fun nextPlaybackAfterEnd(
     return EndOfPlaybackAction.None
 }
 
-/** The feed being watched. Its queue grows as more cards load. */
+private const val QUEUE_LOOKBACK = 20
+
+/** Bounded queue of references to playable cards. The selected card survives page eviction. */
 data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey: String?) {
     val current: MediaCard get() = cards[index]
 
@@ -606,13 +635,20 @@ data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey
 
     fun append(items: List<MediaCard>): PlaybackQueue {
         val action = openActionFor(current)
-        val seen = cards.mapTo(HashSet(cards.size)) { "${it.source.id}:${it.id}" }
-        val playable = items.filter {
+        val window = cards.cardWindow()
+        val playable = window.fresh(items.filter {
             !it.reservationOnly() && !it.isUserCard && !it.isDynamicPostCard &&
-                (action != OpenAction.LONG_PLAYER || openActionFor(it) == action) &&
-                seen.add("${it.source.id}:${it.id}")
-        }
-        return copy(cards = cards + playable)
+                (action != OpenAction.LONG_PLAYER || openActionFor(it) == action)
+        })
+        if (playable.isEmpty()) return this
+        val overflow = (cards.size + playable.size - CARD_LIMIT).coerceAtLeast(0)
+        // A page requested at the tail can arrive after the user has stepped back.
+        val protect = if (overflow > 0 && index < overflow + QUEUE_LOOKBACK) {
+            (index - QUEUE_LOOKBACK).coerceAtLeast(0)..minOf(index + QUEUE_LOOKBACK, cards.lastIndex)
+        } else IntRange.EMPTY
+        val merged = window.appendFresh(playable, CARD_LIMIT, protectedIndices = protect)
+        val newIndex = index - if (protect.isEmpty()) overflow else minOf(overflow, protect.first)
+        return copy(cards = merged, index = newIndex)
     }
 }
 
@@ -675,25 +711,23 @@ data class SearchSubmission(
     val loadingMoreKeys: Set<String> = emptySet(),
 )
 
-internal fun dedupCards(base: List<MediaCard>, extra: List<MediaCard>): List<MediaCard> {
-    if (extra.isEmpty()) return base
-    val seen = base.mapTo(HashSet(base.size + extra.size)) { "${it.source.id}:${it.id}" }
-    val fresh = extra.filter { seen.add("${it.source.id}:${it.id}") }
-    return if (fresh.isEmpty()) base else base + fresh
+internal fun dedupCards(base: List<MediaCard>, extra: List<MediaCard>, anchors: Set<String> = emptySet()): List<MediaCard> {
+    val window = base.cardWindow()
+    return window.appendFresh(window.fresh(extra), CARD_LIMIT, anchors)
 }
 
-internal fun SearchSection.mergePage(next: SearchSection): SearchSection =
+internal fun SearchSection.mergePage(next: SearchSection, anchors: Set<String> = emptySet()): SearchSection =
     copy(
-        items = dedupCards(items, next.items),
+        items = dedupCards(items, next.items, anchors),
         nextCursor = if (next.error.isNotEmpty() && next.nextCursor.isEmpty()) nextCursor else next.nextCursor,
         error = next.error,
         errorCode = next.errorCode,
     )
 
-internal fun SearchResponse.mergeSectionPage(sectionKey: String, next: SearchSection): SearchResponse =
+internal fun SearchResponse.mergeSectionPage(sectionKey: String, next: SearchSection, anchors: Set<String> = emptySet()): SearchResponse =
     copy(
         sections = sections.map { sec ->
-            if (sec.sectionKey == sectionKey) sec.mergePage(next) else sec
+            if (sec.sectionKey == sectionKey) sec.mergePage(next, anchors) else sec
         },
     )
 
@@ -822,7 +856,6 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
 }
 
 internal const val MAX_LIVE_AUTO_DOWNGRADES = 4
-internal const val MAX_PREFETCHED = 2
 
 /** Picks the next lower quality tier from a finest-first live quality list, or null at the lowest tier. */
 internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption? {
@@ -1093,6 +1126,7 @@ class AppViewModel internal constructor(
         onVodDecodeFailure = ::onVodDecodeFailure,
         onVodStreamError = ::onVodStreamError,
         onFirstFrame = ::onPlayerFirstFrame,
+        onPrefetchReady = ::onPrefetchReady,
         onPlayingStarted = ::onPlayerPlayingStarted,
         cinemaPrefs = { cinemaPrefs },
     )
@@ -1145,7 +1179,10 @@ class AppViewModel internal constructor(
     private val douyinRecommendations = listOf("recommend", "picks").associateBy { feedKey(Mode.DOUYIN, it) }
     private val pendingDislikes = mutableSetOf<String>()
     private val prefetched = LinkedHashMap<String, PlaySession>()
-    private val prefetchInFlight = mutableMapOf<String, Deferred<PlaySession>>()
+    private class Prefetch(val key: String, val task: Deferred<PlaySession>)
+    private var prefetchInFlight: Prefetch? = null
+    private var attemptedPrefetch: String? = null
+    private var prefetchRequestRunning = false
     private val feedAccessOrder = ArrayDeque<String>()
     private var webDavDirty = false
     private var authInitialized = false
@@ -1213,6 +1250,7 @@ class AppViewModel internal constructor(
         private set
     var liveGroups by mutableStateOf<Load<List<LiveGroup>>>(Load.Loading)
         private set
+    private var toastSequence = 0L
     var toast by mutableStateOf<ToastUi?>(null)
         private set
     internal var cloudSyncClockMs: () -> Long = { SystemClock.elapsedRealtime() }
@@ -1245,6 +1283,7 @@ class AppViewModel internal constructor(
                 is CoreStart.LibraryMissing -> core = CoreUi.Missing(r.reason)
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
+                    launch { MediaDiskCache.initialize(app) }
                     val c = CoreClient(r.endpoint)
                     client = c
                     imageLoader?.shutdown()
@@ -1463,6 +1502,7 @@ class AppViewModel internal constructor(
                     }
                 }
                 playbackQueue = null
+                returnCard = null
                 liveList = null
                 livePreferredQualityBySource.clear()
                 resetLiveRecoveryState()
@@ -1576,12 +1616,11 @@ class AppViewModel internal constructor(
     }
 
     fun showToast(message: String, level: ToastLevel = ToastLevel.INFO) {
-        val t = ToastUi(message, level, SystemClock.uptimeMillis())
-        toast = t
-        viewModelScope.launch {
-            delay(3_000)
-            if (toast?.id == t.id) toast = null
-        }
+        toast = ToastUi(message, level, ++toastSequence)
+    }
+
+    internal fun dismissToast(shown: ToastUi) {
+        if (toast?.id == shown.id) toast = null
     }
 
     private fun showError(e: Throwable) {
@@ -1828,6 +1867,19 @@ class AppViewModel internal constructor(
         }
     }
 
+    private var returnCard: Pair<String, String>? = null
+
+    private fun pageAnchors(key: String): Set<String> = buildSet {
+        returnCard?.takeIf { it.first == key }?.let { add(it.second) }
+        (focusedTarget as? FocusedTarget.Card)?.takeIf { it.feedKey == key }?.let { add(it.card.pageId()) }
+        playbackQueue?.takeIf { it.feedKey == key }?.let { add(it.current.pageId()) }
+    }
+
+    private fun updateFocusedList(key: String, items: List<MediaCard>) {
+        val target = focusedTarget as? FocusedTarget.Card ?: return
+        if (target.feedKey == key) focusedTarget = target.copy(list = items)
+    }
+
     /** Appends the next page for a grid or short feed, if its current request still owns the feed. */
     fun loadMore(m: Mode, channel: String, retry: Boolean = false) {
         val c = client ?: return
@@ -1842,21 +1894,21 @@ class AppViewModel internal constructor(
             var cursor = pageNow.nextCursor
             var fetched: FeedPage? = null
             var fetchErr: Throwable? = null
-            var accumulated = emptyList<MediaCard>()
-            var known = pageNow.items
+            var additions = emptyList<MediaCard>()
+            val known = pageNow.items.cardWindow()
+            val visited = mutableSetOf<String>()
             // Skip up to 2 empty-delta pages (e.g. heavy dedup) when the server still offers a new cursor.
             for (attempt in 0 until 3) {
+                visited.add(cursor)
                 val res = runCatching { c.feed(m, channel, cursor, st.filter) }
                 val next = res.getOrNull()
                 if (next == null) {
-                    if (fetched == null) fetchErr = res.exceptionOrNull()
+                    fetchErr = res.exceptionOrNull()
                     break
                 }
                 fetched = next
-                val fresh = dedupCards(known, next.items).drop(known.size)
-                accumulated = accumulated + fresh
-                known = known + fresh
-                if (accumulated.isNotEmpty() || !next.hasMore || next.nextCursor.isEmpty() || next.nextCursor == cursor) {
+                additions = known.fresh(next.items)
+                if (additions.isNotEmpty() || !next.hasMore || next.nextCursor.isEmpty() || next.nextCursor in visited) {
                     break
                 }
                 cursor = next.nextCursor
@@ -1864,12 +1916,10 @@ class AppViewModel internal constructor(
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
             // A dislike can remove cards while this one-use cursor is in flight.
-            val additions = if (current === pending) {
-                accumulated
-            } else {
+            if (current !== pending) {
                 if (key !in douyinRecommendations || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
-                // Exclude repeats of the removed cards even if this page predates the write.
-                dedupCards(pageNow.items, accumulated).drop(pageNow.items.size)
+                // The original snapshot excluded disliked cards. Also exclude any newly present rows.
+                additions = base.items.cardWindow().fresh(additions)
             }
             if (fetched == null) {
                 feeds[key] = current.copy(
@@ -1878,12 +1928,16 @@ class AppViewModel internal constructor(
                 )
                 return@launch
             }
+            val window = if (base === pageNow) known else base.items.cardWindow()
             val merged = base.copy(
-                items = dedupCards(base.items, additions),
+                items = window.appendFresh(additions, CARD_LIMIT, pageAnchors(key)),
                 nextCursor = fetched.nextCursor,
-                hasMore = fetched.hasMore,
+                hasMore = fetched.hasMore && fetched.nextCursor.isNotEmpty() && (fetchErr != null || fetched.nextCursor !in visited),
             )
-            feeds[key] = current.copy(load = Load.Ready(merged), loadingMore = false, loadMoreError = null)
+            feeds[key] = current.copy(
+                load = Load.Ready(merged), loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
+            )
+            updateFocusedList(key, merged.items)
             playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
         }
     }
@@ -1955,6 +2009,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
+        returnCard = feedKey?.let { it to card.pageId() }
         when (openActionFor(card)) {
             OpenAction.DYNAMIC_POST -> openDynamicPost(card)
             OpenAction.CREATOR -> openCreator(card)
@@ -1986,6 +2041,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
+        returnCard = feedKey?.let { it to card.pageId() }
         val cards = list.filterNot { it.reservationOnly() || it.isUserCard || it.isDynamicPostCard }.ifEmpty { listOf(card) }
         playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
         playOrigin = card
@@ -2372,19 +2428,29 @@ class AppViewModel internal constructor(
         cancelResolve()
         if (!autoAdvance) clearAutoAdvance()
         if (sleepTimer.state.isExpired) return
+        val key = prefetchKey(request)
+        discardPrefetch(except = key)
         val target = PendingPlay(request, startAtSec, playWhenReady, beforeOpen, autoAdvance)
         pendingPlay = target
         if (playbackStopped) return
         resolveJob = viewModelScope.launch {
             if (request.source == Mode.HONGGUO) playback.lastProgressReport?.join()
-            val key = prefetchKey(request)
             var pending = prefetched.remove(key)
             try {
                 if (pending == null) {
                     // Removing a flight transfers its sole close/open responsibility to this job.
-                    val flight = prefetchInFlight.remove(key)
+                    val flight = prefetchInFlight?.takeIf { it.key == key }?.task
                     if (flight != null) {
-                        pending = withContext(NonCancellable) { flight.await() }
+                        prefetchInFlight = null
+                        try {
+                            pending = flight.await()
+                        } catch (e: CancellationException) {
+                            // Stop a pending handoff and recover a result that won the race
+                            // so the outer cleanup closes it.
+                            flight.cancel()
+                            pending = withContext(NonCancellable) { runCatching { flight.await() }.getOrNull() }
+                            throw e
+                        }
                     } else {
                         // Capture the result before dispatching back to a possibly cancelled UI job.
                         withContext(Dispatchers.IO) { pending = c.play(request) }
@@ -2507,6 +2573,8 @@ class AppViewModel internal constructor(
             } else {
                 request
             }
+            discardPrefetch()
+            attemptedPrefetch = null
             playback.open(s, effectiveReq, startAtSec, playOrigin, playWhenReady)
             resetComments()
             if (relatedWorksForId != s.id) {
@@ -2525,9 +2593,6 @@ class AppViewModel internal constructor(
             }
             if (s.source == Mode.HONGGUO && relatedWorksForId != s.id && playback.renderedFirstFrame) {
                 onPlayerFirstFrame()
-            }
-            if (remote is RemoteState.ShortFeed || s.source == Mode.HONGGUO) {
-                prefetchNext()
             }
         } else {
             closeCorePlayAsync(s.sessionId)
@@ -2670,6 +2735,7 @@ class AppViewModel internal constructor(
         // A first play interrupted before open has no session to resume on Continue.
         clearAutoAdvance()
         resolveJob?.cancel()
+        clearPrefetched()
         playback.pauseForSleep()
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.SLEEP_TIMER) {
             intent(UiIntent.CloseModal)
@@ -2818,44 +2884,69 @@ class AppViewModel internal constructor(
     private fun nextPrefetchRequest(): PlayRequest? =
         nextPrefetchRequest(playback.session, playback.request, playbackQueue, ::queuedRequestFor)
 
-    /** Resolves the next episode, season, or feed card in the background so advance starts at once. */
-    private fun prefetchNext() {
-        if (playbackStopped || sleepTimer.state.isExpired) return
+    /** Called by the existing progress loop, after a frame and a healthy playback sample. */
+    private fun onPrefetchReady(ready: Boolean) {
+        if (pendingPlay != null || playback.switching || playbackStopped || sleepTimer.state.isExpired) return
+        if (!ready) {
+            // Keep an already resolved session for handoff, but stop all speculative IO.
+            if (prefetchInFlight != null) {
+                discardPrefetch()
+                attemptedPrefetch = null
+            }
+            return
+        }
+        if (remote !is RemoteState.ShortFeed && !(remote is RemoteState.LongPlayer && playback.session?.source == Mode.HONGGUO)) return
         val req = nextPrefetchRequest() ?: return
         val key = prefetchKey(req)
-        if (key in prefetched || key in prefetchInFlight) return
+        if (key == attemptedPrefetch || key in prefetched || prefetchInFlight?.key == key) return
         val c = client ?: return
+        discardPrefetch()
+        // Never queue speculative calls behind a superseded POST. A later sample can retry.
+        if (prefetchRequestRunning) return
+        attemptedPrefetch = key
         val flight = viewModelScope.async(start = CoroutineStart.LAZY) {
-            if (req.source == Mode.HONGGUO) playback.lastProgressReport?.join()
-            val result = runCatching { c.play(req) }
-            if (prefetchInFlight[key] === coroutineContext[Job]) {
-                prefetchInFlight.remove(key)
-                result.onSuccess { s ->
-                    if ((remote is RemoteState.ShortFeed || remote is RemoteState.LongPlayer) && nextPrefetchRequest()?.let(::prefetchKey) == key) {
-                        storePrefetched(key, s)
+            val owner = coroutineContext[Job]
+            try {
+                if (req.source == Mode.HONGGUO) playback.lastProgressReport?.join()
+                prefetchRequestRunning = true
+                val session = try {
+                    receivePrefetch(::closeCorePlayAsync) { c.play(req) }
+                } finally {
+                    prefetchRequestRunning = false
+                }
+                if (prefetchInFlight?.task === owner) {
+                    val wanted = pendingPlay?.request ?: nextPrefetchRequest()
+                    if (wanted?.let(::prefetchKey) == key && isPlayerRemoteState(remote)) {
+                        prefetched[key] = session
+                        if (pendingPlay == null) playback.prefetchMedia(session)
                     } else {
-                        closeCorePlayAsync(s.sessionId)
+                        closeCorePlayAsync(session.sessionId)
                     }
                 }
+                // When detached by resolve(), only the foreground job owns the result.
+                session
+            } finally {
+                if (prefetchInFlight?.task === owner) prefetchInFlight = null
             }
-            result.getOrThrow()
         }
-        prefetchInFlight[key] = flight
+        prefetchInFlight = Prefetch(key, flight)
         flight.start()
     }
 
-    private fun storePrefetched(key: String, session: PlaySession) {
-        prefetched.remove(key)?.let { previous ->
-            if (previous.sessionId != session.sessionId) closeCorePlayAsync(previous.sessionId)
+    private fun discardPrefetch(except: String? = null) {
+        playback.cancelMediaPrefetch()
+        val stale = prefetchInFlight
+        if (stale != null && stale.key != except) {
+            prefetchInFlight = null
+            stale.task.cancel()
         }
-        prefetched[key] = session
-        playback.prefetchMedia(session)
-        while (prefetched.size > MAX_PREFETCHED) {
-            val iterator = prefetched.entries.iterator()
-            if (!iterator.hasNext()) break
-            val evicted = iterator.next().value
+        val iterator = prefetched.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key == except) continue
+            val id = entry.value.sessionId
             iterator.remove()
-            closeCorePlayAsync(evicted.sessionId)
+            closeCorePlayAsync(id)
         }
     }
 
@@ -2868,14 +2959,7 @@ class AppViewModel internal constructor(
     private fun clearPrefetched() {
         deferredPostFrameJob?.cancel()
         deferredPostFrameJob = null
-        val flights = prefetchInFlight.values.toList()
-        prefetchInFlight.clear()
-        flights.forEach { flight ->
-            viewModelScope.launch { runCatching { flight.await() }.onSuccess { closeCorePlayAsync(it.sessionId) } }
-        }
-        val unused = prefetched.values.map { it.sessionId }
-        prefetched.clear()
-        unused.forEach(::closeCorePlayAsync)
+        discardPrefetch()
     }
 
     private fun resetComments() {
@@ -2902,7 +2986,7 @@ class AppViewModel internal constructor(
             val result = runCatching { c.comments(s.source, targetId, "") }
             ensureActive()
             if (comments !== pending) return@launch
-            comments = pending.copy(load = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
+            comments = pending.copy(load = result.fold({ Load.Ready(mergeCommentPage(CommentPage(), it)) }, { Load.Failed(errorOf(it)) }))
         }
     }
 
@@ -2923,7 +3007,11 @@ class AppViewModel internal constructor(
             if (comments !== pending) return@launch
             comments = result.fold(
                 onSuccess = { next ->
-                    pending.copy(load = Load.Ready(mergeCommentPage(pageNow, next)), loadingMore = false, loadMoreError = null)
+                    val merged = mergeCommentPage(pageNow, next)
+                    if (replyThreads.threads.isNotEmpty() && replyThreads.sessionKey == key) {
+                        replyThreads = replyThreads.retaining(merged.items)
+                    }
+                    pending.copy(load = Load.Ready(merged), loadingMore = false, loadMoreError = null)
                 },
                 onFailure = { err ->
                     pending.copy(loadingMore = false, loadMoreError = errorOf(err).message)
@@ -3005,7 +3093,7 @@ class AppViewModel internal constructor(
             val now = replyThreads.takeIf { it.sessionKey == sessionKey } ?: return@launch
             val t = now.threads[key] ?: return@launch
             val next = result.fold(
-                { page -> t.copy(page = base?.let { mergeCommentPage(it, page) } ?: page, loading = false) },
+                { page -> t.copy(page = mergeCommentPage(base ?: CommentPage(), page, REPLY_LIMIT), loading = false) },
                 { err -> t.copy(loading = false, error = errorOf(err).message) },
             )
             replyThreads = now.copy(threads = now.threads + (key to next))
@@ -3510,9 +3598,10 @@ class AppViewModel internal constructor(
             val nextSection = sections.firstOrNull { it.sectionKey == key }
                 ?: sections.singleOrNull()?.takeIf { it.source == latest.source && (it.error.isNotEmpty() || latest.kind.isEmpty()) }
                 ?: latest.copy(items = emptyList(), error = result.exceptionOrNull()?.let { errorOf(it).message } ?: "未收到下一页，请重试", errorCode = "")
-            val merged = curReady.mergeSectionPage(key, nextSection)
-            search = search.copy(submission = curSub.copy(load = Load.Ready(merged), loadingMoreKeys = nextKeys))
             val qKey = searchQueueFeedKey(query, key)
+            val merged = curReady.mergeSectionPage(key, nextSection, pageAnchors(qKey))
+            merged.sections.firstOrNull { it.sectionKey == key }?.let { updateFocusedList(qKey, it.items) }
+            search = search.copy(submission = curSub.copy(load = Load.Ready(merged), loadingMoreKeys = nextKeys))
             playbackQueue?.let { q -> if (q.feedKey == qKey) playbackQueue = q.append(nextSection.items) }
         }
     }

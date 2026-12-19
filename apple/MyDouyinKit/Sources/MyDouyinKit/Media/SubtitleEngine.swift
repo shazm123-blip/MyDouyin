@@ -25,6 +25,19 @@ public struct SubtitleEngine: Sendable {
         self.cues = cues
     }
 
+    // Swift 6.0/6.1 already run nonisolated async functions on the generic executor.
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    static func load(fetch: @Sendable () async throws -> String) async throws -> SubtitleEngine {
+        try Task.checkCancellation()
+        let raw = try await fetch()
+        try Task.checkCancellation()
+        let result = parse(raw)
+        try Task.checkCancellation()
+        return result
+    }
+
     public static func parse(_ raw: String) -> SubtitleEngine {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let blocks = normalized.components(separatedBy: "\n\n")
@@ -32,6 +45,7 @@ public struct SubtitleEngine: Sendable {
         parsed.reserveCapacity(blocks.count)
 
         for block in blocks {
+            if Task.isCancelled { return SubtitleEngine() }
             let lines = block
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -45,7 +59,8 @@ public struct SubtitleEngine: Sendable {
             let parts = timing.components(separatedBy: "-->")
             guard parts.count >= 2,
                   let start = parseTimestamp(parts[0]),
-                  let end = parseTimestamp(parts[1].split(separator: " ").first.map(String.init) ?? parts[1]) else {
+                  let end = parseTimestamp(parts[1].split(separator: " ").first.map(String.init) ?? parts[1]),
+                  start.isFinite, end.isFinite, start >= 0, end > start else {
                 continue
             }
             let textLines = lines.dropFirst(timingIdx + 1).map(stripHTMLTags).filter { !$0.isEmpty }

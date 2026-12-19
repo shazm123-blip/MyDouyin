@@ -2,6 +2,7 @@ import { api, button, el, image, toast } from './ui.js'
 
 // The full hls.js build handles the alternate audio renditions in core's DASH playlists.
 async function attach(media, url, hls, signal, fail) {
+  if (signal.aborted) return
   if (!hls && !/\.m3u8(?:$|\?)/i.test(url)) {
     media.src = url
     return
@@ -83,16 +84,20 @@ function syncAudio(video, audio, resume, signal) {
   audio.addEventListener('waiting', () => {
     if (video.paused || audio.paused || audio.seeking) return
     video.pause()
-    audio.addEventListener('canplay', () => video.play().catch(() => { resume.hidden = false }), { once: true, signal })
+    audio.addEventListener('canplay', () => video.play().catch(() => {
+      if (!signal.aborted) resume.hidden = false
+    }), { once: true, signal })
   }, { signal })
 }
 
 export function mountMedia(stage, video, session, position, signal, opts = {}) {
+  if (signal.aborted) return null
   if (session.cover) video.poster = image(session.cover, session.source)
   const layers = el('div', { class: 'bullets', 'aria-hidden': 'true' })
   const audio = session.audioUrl ? el('audio', { preload: 'auto' }) : null
   const error = el('p', { class: 'media-error', role: 'alert' })
   const resume = button('点击播放', () => {
+    if (signal.aborted) return
     // Start both elements inside the gesture on browsers that gate each track.
     const started = [video.play()]
     if (audio) started.push(audio.play())
@@ -113,7 +118,7 @@ export function mountMedia(stage, video, session, position, signal, opts = {}) {
     resume.hidden = true
     error.textContent = message
   }
-  video.onplaying = () => { resume.hidden = true }
+  video.addEventListener('playing', () => { resume.hidden = true }, { signal })
   video.addEventListener('loadedmetadata', () => {
     if (position > 0 && !session.isLive && position < video.duration - 1) video.currentTime = position
   }, { once: true, signal })
@@ -142,15 +147,9 @@ export function mountMedia(stage, video, session, position, signal, opts = {}) {
   const tracks = audio ? [video, audio] : [video]
   for (const media of tracks) {
     media.addEventListener('error', () => fail(media === audio ? '独立音轨加载失败，请切换音质。' : '此媒体无法播放，请切换画质或兼容线路。'), { signal })
+    media.defaultPlaybackRate = media.playbackRate = opts.rate || 1
   }
-  const loading = [attach(video, session.streamUrl, session.streamType === 'hls', signal, fail)]
-  if (audio) loading.push(attach(audio, session.audioUrl, false, signal, fail))
-  Promise.all(loading).then(() => {
-    if (!signal.aborted) return video.play()
-  }).catch(err => {
-    if (err.name === 'NotAllowedError') resume.hidden = false
-    else if (err.name !== 'AbortError') fail(err.message)
-  })
+  // Register cleanup before a direct or native HLS source can start loading.
   signal.addEventListener('abort', () => {
     for (const media of tracks) {
       media.pause()
@@ -158,6 +157,15 @@ export function mountMedia(stage, video, session, position, signal, opts = {}) {
       media.load()
     }
   }, { once: true })
+  const loading = [attach(video, session.streamUrl, session.streamType === 'hls', signal, fail)]
+  if (audio) loading.push(attach(audio, session.audioUrl, false, signal, fail))
+  Promise.all(loading).then(() => {
+    if (!signal.aborted && opts.autoplay !== false) return video.play()
+  }).catch(err => {
+    if (signal.aborted) return
+    if (err.name === 'NotAllowedError') resume.hidden = false
+    else if (err.name !== 'AbortError') fail(err.message)
+  })
   return { video, layers }
 }
 

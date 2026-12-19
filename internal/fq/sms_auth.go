@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"douyin/internal/netproxy"
 	fqsign "douyin/internal/sign/fq"
 )
 
@@ -114,7 +115,7 @@ func newSMSAuthManager(auth *AuthManager, hc *http.Client, limiter *HostLimiter,
 	}
 	dev := defaultAppDevice()
 	return &smsAuthManager{
-		httpClient:     hc,
+		httpClient:     netproxy.AccountClient(hc),
 		limiter:        limiter,
 		auth:           auth,
 		now:            now,

@@ -1351,7 +1351,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             guard let self else { return }
             do {
                 let base = cfg.baseURL.hasSuffix("/") ? String(cfg.baseURL.dropLast()) : cfg.baseURL
-                guard let url = URL(string: "\(base)/audio/speech") else {
+                guard let url = URL(string: "\(base)/audio/speech"), NetworkPrivacy.permitsSpeech(url) else {
                     throw URLError(.badURL)
                 }
                 var req = URLRequest(url: url)
@@ -1369,7 +1369,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                     "response_format": "mp3",
                 ]
                 req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-                let (data, response) = try await URLSession.shared.data(for: req)
+                let (data, response) = try await PrivateRequestDelegate.speechSession.data(for: req)
                 guard !Task.isCancelled else { return }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), !data.isEmpty else {
                     throw URLError(.badServerResponse)

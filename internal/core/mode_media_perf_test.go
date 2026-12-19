@@ -109,3 +109,46 @@ func BenchmarkTVDanmakuSegment(b *testing.B) {
 	b.ReportMetric(float64(conns.Load())/float64(b.N), "TCP/op")
 	b.ReportMetric(float64(dataBytes.Load())/float64(b.N), "upstream-B/op")
 }
+
+func TestBiliDanmakuLongPlaybackEvictsAndReloads(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/x/frontend/finger/spi" {
+			fmt.Fprint(w, `{"code":0,"data":{"b_3":"fixture","b_4":"fixture"}}`)
+			return
+		}
+		index, _ := strconv.Atoi(r.URL.Query().Get("segment_index"))
+		requests.Add(1)
+		w.Write(danmakuTestReply(index))
+	}))
+	defer server.Close()
+	adapter, err := newBiliMode(&env{profileDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := adapter.(*biliMode)
+	fixture := newDanmakuPerfMode(t, server)
+	m.svc, m.details = fixture.svc, fixture.details
+	read := func(i int) {
+		t.Helper()
+		items, err := m.Danmaku(t.Context(), fakeBV, 0, i)
+		if err != nil || len(items) != 1 || items[0].TimeSec != float64(i*360+10) {
+			t.Fatalf("segment %d: %v, err=%v", i, items, err)
+		}
+	}
+	for i := range 20 {
+		read(i)
+	}
+	if n := len(m.danmaku.m); n > 3 {
+		t.Fatalf("retained %d segments after two hours, want at most 3", n)
+	}
+	read(18)
+	read(19)
+	if requests.Load() != 20 {
+		t.Fatal("nearby segments were fetched again")
+	}
+	read(0)
+	if requests.Load() != 21 {
+		t.Fatal("first segment was not evicted")
+	}
+}

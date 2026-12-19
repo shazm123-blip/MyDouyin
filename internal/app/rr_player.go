@@ -1986,7 +1986,7 @@ func (a *app) rrStageStatusOverlay(c *ui.Context, rp *rrPlayer) {
 	if errMsg == "" && rp.detailErr != "" && rp.pl.vp == nil && !rp.loading {
 		errMsg = rp.detailErr
 	}
-	rp.pl.logShown("renren", rp.drama.ID, errMsg)
+	rp.pl.logShown("renren", errMsg)
 	if errMsg != "" {
 		ui.Column(c.Key("rr-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(12).
 			Background(ui.RGBA(0, 0, 0, 0.68)).ZIndex(14).Children(func() {

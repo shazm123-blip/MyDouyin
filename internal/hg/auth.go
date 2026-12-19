@@ -23,6 +23,8 @@ import (
 
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -521,7 +523,7 @@ func (s *AccountService) collectCredentials(ctx context.Context, attempt *qrAtte
 			}
 			req.Header.Set("User-Agent", passportUA)
 			req.Header.Set("Referer", s.passport+"/")
-			resp, err := attempt.client.Do(req)
+			resp, err := netproxy.AccountClient(attempt.client).Do(req)
 			if err != nil {
 				return nil, errors.New("暂时无法连接红果扫码登录服务，请稍后重试")
 			}
@@ -629,7 +631,7 @@ func (s *AccountService) passportGET(ctx context.Context, attempt *qrAttempt, pa
 			}
 		}
 	}
-	resp, err := attempt.client.Do(req)
+	resp, err := netproxy.AccountClient(attempt.client).Do(req)
 	if err != nil {
 		// The error text would carry the polling token in its URL.
 		return nil, errors.New("暂时无法连接红果扫码登录服务，请稍后重试")

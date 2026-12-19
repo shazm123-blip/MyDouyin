@@ -14,6 +14,14 @@ import org.junit.Test
 
 /** #304 & #410: what 版本与更新 shows for check, download, archive pre-validation, and PackageInstaller events. */
 class AppUpdateTest {
+    @Test fun downloadVariantFollowsTheRunningArmAbiOnly() {
+        assertEquals("armeabi-v7a", recommendedTvVariant("armeabi-v7a"))
+        assertEquals("arm64-v8a", recommendedTvVariant("arm64-v8a"))
+        assertEquals("universal", recommendedTvVariant(null))
+        assertEquals("universal", recommendedTvVariant("x86_64"))
+    }
+
+
     private val found = TvUpdate(current = "0.2.90", latest = "0.2.91", newer = true, notes = "- **画质** 修复", asset = "mydouyin-tv-0.2.91-armeabi-v7a.apk")
 
     @Test

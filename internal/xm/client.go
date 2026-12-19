@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
@@ -718,7 +720,7 @@ func (c *Client) doRaw(ctx context.Context, spec requestSpec) ([]byte, *http.Res
 		cp.Jar = spec.Jar
 		hc = &cp
 	}
-	resp, err := hc.Do(req)
+	resp, err := netproxy.AccountClient(hc).Do(req)
 	if err != nil {
 		return nil, nil, err
 	}

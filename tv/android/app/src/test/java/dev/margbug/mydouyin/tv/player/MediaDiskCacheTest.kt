@@ -1,0 +1,202 @@
+package dev.margbug.mydouyin.tv.player
+
+import android.content.ContextWrapper
+import android.net.Uri
+import android.os.Looper
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.PlaySession
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class MediaDiskCacheTest {
+    private val app = RuntimeEnvironment.getApplication()
+    private val data = ByteArray(64 * 1024) { it.toByte() }
+    private val upstream = DataSource.Factory {
+        ByteArrayDataSource(data)
+    }
+
+    private fun session(id: String) = PlaySession(
+        sessionId = id, source = Mode.BILI, id = "BV-1", streamType = "progressive",
+        streamUrl = "http://127.0.0.1:4321/s/$id/stream.mp4", diskCacheKey = "a".repeat(64),
+    )
+
+    @After fun release() = MediaDiskCache.release()
+
+    private fun read(
+        s: PlaySession, start: Int = 0, size: Int = data.size, audio: Boolean = false,
+        upstream: DataSource.Factory = this.upstream,
+    ): ByteArray {
+        val source = MediaDiskCache.wrapForVod(upstream, s, audio).createDataSource()
+        val spec = DataSpec.Builder().setUri(if (audio) s.audioUrl else s.streamUrl)
+            .setPosition(start.toLong()).setLength(size.toLong()).build()
+        val output = ByteArray(size)
+        try {
+            source.open(spec)
+            var pos = 0
+            while (pos < size) {
+                val n = source.read(output, pos, size - pos)
+                check(n > 0)
+                pos += n
+            }
+        } finally {
+            source.close()
+        }
+        return output
+    }
+
+    @Test fun concurrentInitializationIsSingleAndNeverTouchesStorageOnMain() = runBlocking {
+        val accesses = AtomicInteger()
+        val mainReads = AtomicInteger()
+        val ctx = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getCacheDir(): File {
+                if (Looper.myLooper() == Looper.getMainLooper()) mainReads.incrementAndGet()
+                accesses.incrementAndGet()
+                return super.getCacheDir()
+            }
+        }
+        val caches = List(12) { async(Dispatchers.Default) { MediaDiskCache.initialize(ctx) } }.awaitAll()
+        assertTrue(caches.first() != null && caches.all { it === caches.first() })
+        repeat(10) { MediaDiskCache.initialize(ctx) }
+        assertEquals(0, mainReads.get())
+        assertEquals(1, accesses.get())
+    }
+
+    @Test fun cacheDirectoryChangesOnlyAfterRelease() = runBlocking {
+        val first = checkNotNull(MediaDiskCache.initialize(app))
+        val alternate = File(app.cacheDir, "alternate")
+        val ctx = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getCacheDir() = alternate
+        }
+        assertTrue(first === MediaDiskCache.initialize(ctx))
+        assertFalse(alternate.exists())
+        MediaDiskCache.release()
+        val reopened = checkNotNull(MediaDiskCache.initialize(ctx))
+        assertTrue(first !== reopened)
+        assertTrue(File(alternate, "media-cache").isDirectory)
+    }
+
+    @Test fun unavailableCacheDoesNotPreventPlaybackOrLaterRetry() = runBlocking {
+        val bad = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getCacheDir(): File = throw SecurityException("storage unavailable")
+        }
+        assertEquals(null, MediaDiskCache.initialize(bad))
+        assertArrayEquals(data, read(session("fallback")))
+        assertTrue(MediaDiskCache.initialize(app) != null)
+    }
+
+    @Test fun prefetchPlaybackAndReopenReuseOnlyVerifiedRanges() = runBlocking {
+        val a = session("first")
+        val b = session("second")
+        val before = MediaDiskCache.stats()
+        MediaDiskCache.prefetchProgressiveHead(app, upstream, a, 16_384)
+        val cold = MediaDiskCache.stats()
+        assertEquals(16_384L, cold.written - before.written)
+        assertArrayEquals(data.copyOfRange(0, 16_384), read(a, size = 16_384))
+        val same = MediaDiskCache.stats()
+        assertEquals(16_384L, same.sameSession - cold.sameSession)
+        assertArrayEquals(data, read(b))
+        val second = MediaDiskCache.stats()
+        assertEquals(16_384L, second.otherSession - same.otherSession)
+        assertEquals(49_152L, second.written - same.written)
+        assertArrayEquals(data, read(b))
+        val mixed = MediaDiskCache.stats()
+        assertEquals(16_384L, mixed.otherSession - second.otherSession)
+        assertEquals(49_152L, mixed.sameSession - second.sameSession)
+        assertEquals(second.written, mixed.written)
+        assertArrayEquals(data, read(b.copy(diskCacheKey = "b".repeat(64))))
+        assertEquals(data.size.toLong(), MediaDiskCache.stats().written - mixed.written)
+        assertFalse(MediaDiskCache.initialize(app)!!.keys.any { "127.0.0.1" in it || "first" in it })
+    }
+
+    @Test fun reopeningDiskIndexCountsPersistedBytesAsOlderHits() = runBlocking {
+        val first = session("first")
+        MediaDiskCache.initialize(app)
+        assertArrayEquals(data, read(first))
+        MediaDiskCache.release()
+        MediaDiskCache.initialize(app)
+        val before = MediaDiskCache.stats()
+        assertArrayEquals(data, read(session("later")))
+        val after = MediaDiskCache.stats()
+        assertEquals(data.size.toLong(), after.otherSession - before.otherSession)
+        assertEquals(before.written, after.written)
+    }
+
+    @Test fun offlineRewindAfterReopenDoesNotServeAnotherQuality() = runBlocking {
+        // The fixture contains one distinct KiB per simulated second.
+        val second = 1024
+        val clip = ByteArray(60 * second) { (it / second).toByte() }
+        val hd = ByteArray(clip.size) { (it / second + 64).toByte() }
+        val attempts = AtomicInteger()
+        val offline = DataSource.Factory {
+            object : DataSource by ByteArrayDataSource(clip) {
+                override fun open(dataSpec: DataSpec): Long {
+                    attempts.incrementAndGet()
+                    throw IOException("offline")
+                }
+            }
+        }
+        val first = session("first")
+        checkNotNull(MediaDiskCache.initialize(app))
+        assertArrayEquals(clip, read(first, size = clip.size, upstream = DataSource.Factory { ByteArrayDataSource(clip) }))
+        MediaDiskCache.release()
+        checkNotNull(MediaDiskCache.initialize(app))
+        val again = session("again")
+        val rewind = clip.size - 30 * second
+        val expected = clip.copyOfRange(rewind, rewind + second)
+        assertArrayEquals(expected, read(again, rewind, second, upstream = offline))
+        assertEquals(0, attempts.get())
+        assertEquals(second.toLong(), MediaDiskCache.stats().otherSession)
+
+        val changed = session("hd").copy(diskCacheKey = "b".repeat(64))
+        assertThrows(IOException::class.java) { read(changed, rewind, second, upstream = offline) }
+        assertTrue(attempts.get() > 0)
+        val online = DataSource.Factory { ByteArrayDataSource(hd) }
+        assertArrayEquals(hd.copyOfRange(rewind, rewind + second), read(changed, rewind, second, upstream = online))
+        assertArrayEquals(expected, read(again, rewind, second, upstream = offline))
+    }
+
+    @Test fun unverifiedStreamsAndManifestsCannotShareAContentKey() {
+        val a = session("one")
+        val b = session("two")
+        fun key(s: PlaySession, url: String = s.streamUrl, audio: Boolean = false) =
+            vodCacheKeys(s, audio).buildCacheKey(DataSpec(Uri.parse(url)))
+        assertEquals(key(a), key(b))
+        assertNotEquals(key(a.copy(diskCacheKey = "")), key(b.copy(streamUrl = a.streamUrl, diskCacheKey = "")))
+        assertNotEquals(key(a.copy(diskCacheKey = "bad")), key(b.copy(diskCacheKey = "bad")))
+        assertNotEquals(key(a), key(a, a.streamUrl + "?other"))
+        val audio = a.copy(audioUrl = "https://cdn/audio", audioDiskCacheKey = a.diskCacheKey)
+        assertNotEquals(key(audio), key(audio, audio.audioUrl, true))
+        for (type in listOf("hls", "dash")) {
+            val manifest = a.copy(streamType = type)
+            assertNotEquals(key(a), key(manifest))
+            assertNotEquals(key(manifest, "https://cdn/1"), key(manifest, "https://cdn/2"))
+            assertNotEquals(key(manifest), key(manifest.copy(sessionId = "new")))
+        }
+        assertNotEquals(key(a), key(a.copy(isLive = true)))
+    }
+}

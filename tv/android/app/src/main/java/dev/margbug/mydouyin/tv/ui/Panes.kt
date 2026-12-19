@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.core.runningAbi
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -386,8 +387,8 @@ private fun LazyListScope.searchResultItems(
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
                     modifier = Modifier.focusRestorer(),
                 ) {
-                    itemsIndexed(section.items, key = { idx, it -> "${it.source.id}:${it.id}:$idx" }) { idx, card ->
-                        val focusKey = "search/$secKey/user/${card.id}/$idx"
+                    itemsIndexed(section.items, key = { idx, it -> "${it.source.id}:${it.id}:${section.items.stableSlot(idx)}" }) { idx, card ->
+                        val focusKey = "search/$secKey/user/${card.id}/${section.items.stableSlot(idx)}"
                         UserCardView(
                             card = card,
                             onClick = { vm.openCard(card, section.items) },
@@ -410,7 +411,7 @@ private fun LazyListScope.searchResultItems(
                 ) {
                     row.forEachIndexed { colIndex, card ->
                         val flatIndex = rowIndex * columns + colIndex
-                        val focusKey = "search/$secKey/grid/${card.id}/$flatIndex"
+                        val focusKey = "search/$secKey/grid/${card.id}/${section.items.stableSlot(flatIndex)}"
                         MediaCardView(
                             card = card,
                             aspect = sectionAspect,
@@ -494,6 +495,11 @@ private fun SearchHorizontalRow(
 ) {
     val rowState = rememberLazyListState()
     val qKey = searchQueueFeedKey(query, section.sectionKey)
+    LaunchedEffect(vm.restoreFocusKey, section.items) {
+        section.items.restoredIndex("search/${section.sectionKey}/row", vm.restoreFocusKey)?.let { index ->
+            if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
+        }
+    }
     if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
         LaunchedEffect(rowState, section.sectionKey, section.nextCursor, section.items.size) {
             snapshotFlow {
@@ -510,8 +516,8 @@ private fun SearchHorizontalRow(
         verticalAlignment = Alignment.Top,
         modifier = Modifier.focusRestorer(),
     ) {
-        itemsIndexed(section.items, key = { index, c -> "${c.source.id}:${c.id}:$index" }) { index, card ->
-            val focusKey = "search/${section.sectionKey}/row/${card.id}/$index"
+        itemsIndexed(section.items, key = { index, c -> "${c.source.id}:${c.id}:${section.items.stableSlot(index)}" }) { index, card ->
+            val focusKey = "search/${section.sectionKey}/row/${card.id}/${section.items.stableSlot(index)}"
             if (card.isUserCard) {
                 UserCardView(
                     card = card,
@@ -1334,7 +1340,13 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item { SettingsHeader("关于与诊断") }
-    item { SettingRow("当前版本", appVersionLine(androidx.compose.ui.platform.LocalContext.current)) { vm.showToast("独立原生构建 · 不跟随上游自动更新") } }
+    item {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        SettingRow("当前版本", appVersionLine(context)) {
+            val variant = recommendedTvVariant(runningAbi(context))
+            vm.showToast("本机建议下载 $variant.apk · 仅支持 ARM 电视")
+        }
+    }
     item { SettingRow("更新策略", "已关闭上游自动更新") { vm.showToast("仅通过本地构建更新，避免被上游包覆盖") } }
     item { SettingRow("诊断信息", "查看与复制") { vm.openDiagnostics() } }
 }

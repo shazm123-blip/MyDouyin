@@ -133,7 +133,7 @@ Run 24/7 encrypted Android TV sync, 10-platform WebUI cookie/QR management, and 
 mkdir -p data && chown 10001:10001 data && docker compose up -d --build
 ```
 
-Open `http://<NAS_IP>:43221` with the admin token from `./data/admin-token` (keep `43221` on LAN only; forward only `43220/tcp` for remote TVs).
+Open `http://<NAS_IP>:43221` with the admin token from `./data/admin-token`. Keep `43221` on the LAN. Pair on a trusted LAN. Previously paired TVs can sync remotely over `43220/tcp`.
 
 ---
 

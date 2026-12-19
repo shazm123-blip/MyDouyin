@@ -15,6 +15,13 @@ class RunningAbiTest {
         assertEquals("x86_64", resolveRunningAbi("/lib/x86_64", true, intel))
     }
 
+    @Test fun processBitnessNeverFallsBackToAnIncompatibleSplit() {
+        assertNull(resolveRunningAbi(null, false, listOf("arm64-v8a")))
+        assertNull(resolveRunningAbi(null, true, listOf("armeabi-v7a")))
+        assertEquals("armeabi-v7a", resolveRunningAbi("/lib/arm64", false, arm))
+        assertEquals("arm64-v8a", resolveRunningAbi("/lib/arm", true, arm))
+    }
+
     @Test fun unknownDirectoryUsesProcessBitnessThenDevicePreference() {
         for (abis in listOf(arm, intel)) {
             assertEquals(abis.last(), resolveRunningAbi(null, false, abis))

@@ -45,6 +45,17 @@ internal fun SemanticsNodeInteraction.renderedPixel(x: Int, y: Int): Color {
 class CoverFallbackTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun coverKeysIgnoreCoreRestartButSeparateFormatAndExpiry() {
+        val key = "b".repeat(64)
+        val url = "http://127.0.0.1:8888/api/v1/image?ck=$key&cover=123&token=secret"
+        val previous = requireNotNull(stableCoverKey(url, 123))
+        assertEquals(previous, stableCoverKey(url.replace(":8888", ":7777").replace("secret", "new"), 123))
+        org.junit.Assert.assertNotEquals(previous, stableCoverKey(url, 124))
+        org.junit.Assert.assertNotEquals(previous, stableCoverKey("$url&format=jpeg", 123))
+        assertNull(stableCoverKey(url.replace("127.0.0.1", "example.com"), 123))
+        assertNull(stableCoverKey(url.replace(key, "untrusted"), 123))
+    }
+
     @Test fun onlyCoreImagesGetOneJpegRetry() {
         val url = "/api/v1/image?source=hongguo&url=https%3A%2F%2Fcdn.test%2Fa%3Fformat%3Djpeg"
         val retry = requireNotNull(jpegFallbackCoverUrl(url))

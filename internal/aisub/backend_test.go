@@ -504,3 +504,19 @@ func TestSessionSurvivesTransientChunkErrorsAndFailsOnAuthError(t *testing.T) {
 		t.Fatalf("permanent 401 should not retry chunks, audio reads = %d", authCalls.Load())
 	}
 }
+
+func TestTranscriptionNeverRedirectsPrivateBody(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			http.Redirect(w, r, "/other", 307)
+			return
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	err := endpointRequest(t.Context(), server.Client(), "ASR", "POST", server.URL, "/audio/transcriptions", "dummy", "audio/wav", strings.NewReader("private-audio"), &struct{}{})
+	if err == nil || hits.Load() != 1 {
+		t.Fatalf("unexpected redirect: %d requests, err=%v", hits.Load(), err)
+	}
+}

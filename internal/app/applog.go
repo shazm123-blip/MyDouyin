@@ -8,13 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 
 	"douyin/internal/media"
+	"douyin/internal/privacy"
 	"github.com/egoist/mygo"
 )
 
@@ -82,7 +83,7 @@ func startLog(dir string) {
 	}
 	// The file first: io.MultiWriter stops at the first error, and a
 	// Windows GUI's stderr may be no handle at all.
-	log.SetOutput(io.MultiWriter(l, os.Stderr))
+	log.SetOutput(io.MultiWriter(l, privacy.LogWriter{Out: os.Stderr}))
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
 	setCrashLog(dir)
@@ -131,35 +132,31 @@ func (l *logFile) Write(p []byte) (int, error) {
 	return len(p), err
 }
 
-// urlQuery is a URL's query or fragment, where signatures, tokens and
-// device ids ride.
-var urlQuery = regexp.MustCompile(`(https?://[^\s"'<>?#]+)[?#][^\s"'<>]*`)
-
 var homeDir = sync.OnceValue(func() string {
 	h, _ := os.UserHomeDir()
 	return h
 })
 
 // redactLog drops what a log line should not carry into a public issue:
-// URLs' queries, and the user's name in their home folder's path.
+// URLs, credentials, viewing IDs and the user's name in their home folder's path.
 func redactLog(s string) string {
-	s = urlQuery.ReplaceAllString(s, "$1?…")
+	s = privacy.Redact(s)
 	if h := homeDir(); len(h) > 3 {
 		s = strings.ReplaceAll(s, h, "~")
 	}
 	return s
 }
 
-// logShown logs msg once when it starts to show for the player of mode's
-// id: a frame that shows the same error again writes nothing, and a frame
+// logShown logs msg once when it starts to show for the player of a mode.
+// A frame that shows the same error again writes nothing, and a frame
 // with none ("") clears it, so a retry that fails again is logged again.
-func (p *players) logShown(mode, id, msg string) {
+func (p *players) logShown(mode, msg string) {
 	if p.shownErr == msg {
 		return
 	}
 	p.shownErr = msg
 	if msg != "" {
-		log.Printf("%s: play %s: %s", mode, id, msg)
+		log.Printf("%s: play: %s", mode, redactLog(msg))
 	}
 }
 

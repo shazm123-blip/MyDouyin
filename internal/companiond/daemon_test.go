@@ -1144,3 +1144,11 @@ func TestAdminSessionRevocationRateLimitCSRFAndReloadLog(t *testing.T) {
 		t.Fatalf("rate-limited login status = %d, want 429", resp.StatusCode)
 	}
 }
+
+func TestGeneratedAdminTokenNeverLogged(t *testing.T) {
+	var buf bytes.Buffer
+	srv := startTestDaemon(t, func(c *Config) { c.Logger = log.New(&buf, "", 0) })
+	if strings.Contains(buf.String(), srv.AdminToken()) || !strings.Contains(buf.String(), "admin-token") {
+		t.Fatal("startup log must identify the token file without printing its contents")
+	}
+}

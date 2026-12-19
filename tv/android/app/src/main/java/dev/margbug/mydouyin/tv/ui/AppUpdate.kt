@@ -72,7 +72,11 @@ internal fun downloadStep(update: TvUpdate, d: TvDownload): UpdateUi = when (d.s
 /** Release notes are the desktop's Markdown: drop the emphasis marks a TV shows as text. */
 internal fun plainNotes(notes: String): String = notes.replace("**", "").replace("`", "").trim()
 
-/** 0.3.16 · 影院原生版 · arm64-v8a */
+internal fun recommendedTvVariant(abi: String?): String = when (abi) {
+    "arm64-v8a", "armeabi-v7a" -> abi
+    else -> "universal"
+}
+
 fun appVersionLine(context: Context): String =
     listOfNotNull(BuildConfig.VERSION_NAME.substringBefore('-'), "影院原生版", runningAbi(context)).joinToString(" · ")
 

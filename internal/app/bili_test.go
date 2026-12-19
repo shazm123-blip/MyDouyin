@@ -2509,7 +2509,7 @@ func TestBiliLogsStreamAddressThatFailed(t *testing.T) {
 		t.Fatalf("playing quality %d, want the fallback's 64", q)
 	}
 	got := logged.String()
-	if !strings.Contains(got, "bilibili: open BV1dead00001 at dead.mcdn.example:4483 failed after ") || !strings.Contains(got, "load DASH video index") {
+	if strings.Contains(got, "BV1dead00001") || !strings.Contains(got, "bilibili: open at dead.mcdn.example:4483 failed after ") || !strings.Contains(got, "load DASH video index") {
 		t.Fatalf("app.log does not name the failed host:\n%s", got)
 	}
 	if strings.Contains(got, "upos-sz-mirrorcos") {

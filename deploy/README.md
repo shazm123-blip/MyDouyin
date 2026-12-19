@@ -141,12 +141,9 @@ environment:
   MYDOUYIN_ADMIN_TOKEN: "替换为你自己的高强度随机口令"
 ```
 
-2. 自动生成与读取：当 `MYDOUYIN_ADMIN_TOKEN` 为空时，服务首次启动会自动生成 32 位随机十六进制口令，以 `0600` 权限持久化保存在 `/data/admin-token`（二进制直装模式为 `/var/lib/mydouyin-companion/admin-token`），同时在启动日志中打印。可通过以下任一命令获取：
+2. 自动生成与读取：当 `MYDOUYIN_ADMIN_TOKEN` 为空时，服务首次启动会自动生成 32 位随机十六进制口令，以 `0600` 权限持久化保存在 `/data/admin-token`（二进制直装模式为 `/var/lib/mydouyin-companion/admin-token`）。启动日志只记录文件位置。请按安装方式读取口令文件。
 
 ```bash
-# Docker：查看容器启动日志中的口令提示
-docker logs mydouyin-companion
-
 # Docker：直接读取持久化目录中的口令文件
 cat ./data/admin-token
 # 使用命名卷时：
@@ -154,7 +151,6 @@ docker exec mydouyin-companion cat /data/admin-token
 
 # 二进制 systemd 直装模式：
 sudo cat /var/lib/mydouyin-companion/admin-token
-journalctl -u mydouyin-companion -n 30 --no-pager
 ```
 
 获取口令后，在同一局域网用电脑或手机浏览器访问 `http://NAS_IP:43221`，输入口令即可登录管理台。
@@ -165,7 +161,7 @@ journalctl -u mydouyin-companion -n 30 --no-pager
 
 | 端口与协议 | 环境变量 | 用途 | 暴露范围建议 |
 | :--- | :--- | :--- | :--- |
-| `43220/tcp` | `MYDOUYIN_COMPANION_PORT` | Android TV 伴侣配对、同步与引擎代理（X25519 密钥协商 + HMAC 签名 + AES-GCM 加密） | 局域网开放；异地电视连接时可单独在路由器做端口转发 |
+| `43220/tcp` | `MYDOUYIN_COMPANION_PORT` | Android TV 伴侣配对、同步与引擎代理（X25519 密钥协商 + HMAC 签名 + AES-GCM 加密） | 请在可信局域网内配对。已配对的电视可异地同步 |
 | `43219/udp` | 固定协议端口 | 局域网 UDP 广播与单播探测响应 | 仅限局域网，无需也不应转发至公网 |
 | `43221/tcp` | `MYDOUYIN_ADMIN_ADDR` | Web 管理界面、`/admin/api/*` 管理接口与 `/healthz` 健康检查 | 仅限受信任局域网或本机回环，严禁直接暴露到公网 WAN |
 
@@ -181,7 +177,7 @@ journalctl -u mydouyin-companion -n 30 --no-pager
 2. 在默认打开的 **伴侣配对** 标签页中，确认当前 6 位数字配对码（单次有效，有效期 5 分钟；若已过期点击 **生成新配对码**）。
 3. 根据你的网络模式，在 Android TV 端完成连接：
    - 同网段自动发现（适用于 Linux `network_mode: host`、二进制直装或无网桥隔离环境）：打开 Android TV 端应用，进入 **设置 -> 客厅伴侣**，在自动发现列表中选择 `MyDouyin NAS`（或你设置的 `MYDOUYIN_SERVER_NAME`），输入 6 位配对码完成绑定。
-   - 跨网段或 Docker 默认桥接模式（推荐通用方式）：打开 Android TV 端应用，进入 **设置 -> 客厅伴侣 -> 手动输入地址**，地址栏填写 `NAS_IP:43220`（将 `NAS_IP` 替换为 NAS 的实际局域网 IP 或异地域名/公网 IP，注意端口是 `43220` 而非 `43221`），再输入管理台上的 6 位配对码即可完成配对。
+   - 跨网段或 Docker 默认桥接模式（推荐通用方式）：打开 Android TV 端应用，进入 **设置 -> 客厅伴侣 -> 手动输入地址**，地址栏填写 `NAS_IP:43220`（将 `NAS_IP` 替换为 NAS 的实际局域网 IP，配对码仅发送到本机或内网地址），再输入管理台上的 6 位配对码即可完成配对。
 4. 配对成功后，管理台 **伴侣配对** 页会显示已绑定电视设备名称与在线状态，后续在管理台导入的平台 Cookie、添加的 TVBox 订阅源与修改的代理/TTS 配置都会自动同步至电视端。
 
 ### 局域网 IPTV 订阅

@@ -165,38 +165,86 @@ func (c *Core) modeNeedsProxy(m Mode) bool {
 // plain GET with its site's Referer. Both paths negotiate HEIC before caching.
 func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	raw := q.Get("url")
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		writeError(w, errBadRequest("图片地址无效"))
-		return
-	}
+	raw, id := q.Get("url"), q.Get("cover")
 	w.Header().Add("Vary", "Accept")
 	m, _ := c.parseMode(q.Get("source"))
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	var a adapter
+	if m != "" {
+		a, _ = c.mode(m)
+	}
+	refresh, canRefresh := a.(coverRefresher)
+	canRefresh = canRefresh && id != "" && len(id) <= 128
+	timeout := 20 * time.Second
+	if canRefresh {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	// Mode fetchers use their own clients, so the target is checked here
-	// before any of them, as the proxied client relies on too.
-	if err := checkImageURL(ctx, u, m == ModeTVBox); err != nil {
+
+	var data []byte
+	var ct string
+	var err error
+	if canRefresh && (raw == "" || expiredCover(raw)) {
+		err = errors.New("封面地址已失效")
+	} else {
+		first := ctx
+		if canRefresh {
+			var stop context.CancelFunc
+			first, stop = context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+		}
+		data, ct, err = c.fetchImage(first, a, m, raw)
+	}
+	// Renew only media covers. Never retry policy failures or cancelled cells.
+	retryable := func() bool {
+		return canRefresh && err != nil && ctx.Err() == nil && asError(err).Status >= 500
+	}
+	if retryable() {
+		candidate := refresh.freshCover(ctx, id, raw)
+		if candidate != "" && candidate != raw && !expiredCover(candidate) && ctx.Err() == nil {
+			data, ct, err = c.fetchImage(ctx, a, m, candidate)
+		}
+		if f, ok := a.(*fanqieMode); ok {
+			// A batched URL can itself be stale. Try the detail source
+			// once without opening the reader or loading a chapter list.
+			fresh := candidate
+			if retryable() {
+				fresh = f.svc.BookDetailCover(ctx, id, raw)
+				if fresh != "" && fresh != candidate && fresh != raw && !expiredCover(fresh) && ctx.Err() == nil {
+					data, ct, err = c.fetchImage(ctx, a, m, fresh)
+				}
+			}
+			if err == nil && ctx.Err() == nil {
+				f.svc.RememberBookCover(id, raw, fresh)
+				if candidate != "" && candidate != raw && candidate != fresh {
+					f.svc.RememberBookCover(id, candidate, fresh)
+				}
+			}
+		}
+	}
+	if err != nil {
 		writeError(w, asError(err))
 		return
 	}
-	if m != "" {
-		if a, err := c.mode(m); err == nil {
-			data, ct, ok, err := a.Image(ctx, raw)
-			if err != nil {
-				writeError(w, asError(err))
-				return
-			}
-			if ok {
-				if isHTMLImageError(ct, data) {
-					writeError(w, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片返回了网页内容", Action: ActionRetry})
-					return
-				}
-				data, ct = maybeTranscodeHEIC(r, ct, data)
-				writeImage(w, ct, data)
-				return
-			}
+	data, ct = maybeTranscodeHEIC(r, ct, data)
+	writeImage(w, ct, data)
+}
+
+func (c *Core) fetchImage(ctx context.Context, a adapter, m Mode, raw string) ([]byte, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, "", errBadRequest("图片地址无效")
+	}
+	if err := checkImageURL(ctx, u, m == ModeTVBox); err != nil {
+		return nil, "", err
+	}
+	if a != nil {
+		data, ct, ok, err := a.Image(ctx, raw)
+		if err != nil {
+			return nil, "", err
+		}
+		if ok {
+			return checkedImage(data, ct)
 		}
 	}
 	client := directImageClient
@@ -215,29 +263,24 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if e := (*Error)(nil); errors.As(err, &e) {
-			writeError(w, e)
-		} else {
-			writeError(w, ErrUpstream(err))
-		}
-		return
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		writeError(w, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片加载失败：" + resp.Status, Action: ActionRetry})
-		return
+		return nil, "", errors.New("图片加载失败：" + resp.Status)
 	}
 	data, err := httpbody.Read(resp, maxImageBytes)
 	if err != nil {
-		writeError(w, ErrUpstream(err))
-		return
+		return nil, "", err
 	}
-	if isHTMLImageError(resp.Header.Get("Content-Type"), data) {
-		writeError(w, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "图片返回了网页内容", Action: ActionRetry})
-		return
+	return checkedImage(data, resp.Header.Get("Content-Type"))
+}
+
+func checkedImage(data []byte, ct string) ([]byte, string, error) {
+	if len(data) == 0 || isHTMLImageError(ct, data) {
+		return nil, "", errors.New("图片返回了网页内容或空数据")
 	}
-	data, ct := maybeTranscodeHEIC(r, resp.Header.Get("Content-Type"), data)
-	writeImage(w, ct, data)
+	return data, ct, nil
 }
 
 func isHTMLImageError(ct string, data []byte) bool {

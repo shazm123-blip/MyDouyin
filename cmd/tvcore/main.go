@@ -32,6 +32,7 @@ import "C"
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -40,9 +41,14 @@ import (
 	"unsafe"
 
 	"douyin/internal/core"
+	"douyin/internal/privacy"
 
 	_ "golang.org/x/crypto/x509roots/fallback" // Registers the CA bundle used by Go HTTPS clients.
 )
+
+func init() {
+	log.SetOutput(privacy.LogWriter{Out: os.Stderr})
+}
 
 var (
 	mu      sync.Mutex
