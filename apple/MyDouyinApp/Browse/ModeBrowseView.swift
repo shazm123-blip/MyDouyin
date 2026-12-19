@@ -91,16 +91,8 @@ public struct ModeBrowseView: View {
         store.loadingFeedKeys.contains(feedKey)
     }
 
-    private var minCardWidth: CGFloat {
-        switch mode {
-        case .bili, .youtube: 244
-        case .hongguo, .fanqie: 128
-        case .ximalaya: 148
-        }
-    }
-
     private func cardGrid(_ items: [CoreMediaCard]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minCardWidth), spacing: 16, alignment: .top)], spacing: 20) {
+        LazyVGrid(columns: MediaCardView.gridColumns(for: mode), spacing: 20) {
             ForEach(items, id: \.stableKey) { card in
                 MediaCardView(
                     card: card,
@@ -113,7 +105,6 @@ public struct ModeBrowseView: View {
                 .id(card.stableKey)
             }
         }
-        .scrollTargetLayout()
     }
 
     private func refresh() async {
@@ -226,15 +217,21 @@ public struct ModeBrowseView: View {
                         ForEach(visibleShelves) { shelf in
                             if visibleShelves.count == 1 && page.items.isEmpty {
                                 Text(shelf.title).font(.title3.weight(.semibold))
-                                cardGrid(shelf.items)
+                                cardGrid(shelf.items).scrollTargetLayout()
                             } else {
-                                shelfSection(shelf).id(shelf.id)
+                                // A video can appear in several groups. Restore by shelf, not by video.
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(shelf.title).font(.title3.weight(.semibold))
+                                    cardGrid(shelf.items)
+                                }
+                                .id(shelf.id)
                             }
                         }
                     }
 
                     if !page.items.isEmpty {
                         cardGrid(page.items)
+                            .scrollTargetLayout()
                             .overlay(alignment: .bottom) {
                                 if page.hasMore, !page.nextCursor.isEmpty, store.loadMoreErrors[fKey] == nil {
                                     PageBoundary {
@@ -837,37 +834,5 @@ public struct ModeBrowseView: View {
             .padding(.vertical, 8)
         }
         .background(Color.appCanvasPrimary)
-    }
-
-    private func shelfSection(_ shelf: CoreShelf) -> some View {
-        let ratio: Double = switch shelf.aspect {
-        case "16:9": 16.0 / 9.0
-        case "2:3": 2.0 / 3.0
-        case "1:1": 1.0
-        default: mode.defaultAspectRatio
-        }
-        let cardWidth: CGFloat = ratio >= 1.3 ? 248 : (ratio == 1.0 ? 156 : 136)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(shelf.title)
-                .font(.title3.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(shelf.items, id: \.stableKey) { card in
-                        MediaCardView(
-                            card: card,
-                            aspectRatio: ratio,
-                            onSelect: { onOpenDetail(card) },
-                            onPlayDirect: {
-                                Task { await store.openCardForPlayback(card) }
-                            },
-                            onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
-                        )
-                        .frame(width: cardWidth)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
     }
 }

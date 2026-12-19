@@ -235,34 +235,24 @@ public struct HubHomeView: View {
                 }
 
                 if store.history.count > 1 {
-                    let cardSpacing: CGFloat = 16
                     VStack(alignment: .leading, spacing: 12) {
                         Text("继续观看与阅读")
                             .font(.title3.weight(.semibold))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: cardSpacing) {
-                                ForEach(store.history.dropFirst().prefix(20), id: \.stableKey) { card in
-                                    MediaCardView(
-                                        card: card,
-                                        aspectRatio: 16.0 / 9.0,
-                                        showModeBadge: true,
-                                        onSelect: { onOpenDetail(card) },
-                                        onPlayDirect: {
-                                            Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
-                                        },
-                                        onRemoveHistory: {
-                                            Task { await store.removeHistoryItem(card) }
-                                        }
-                                    )
-                                    .containerRelativeFrame(.horizontal) { width, _ in
-                                        if dynamicTypeSize.isAccessibilitySize {
-                                            return min(width, 244)
-                                        }
-                                        return min(244, max(0, (width - cardSpacing) / 2))
+                        LazyVGrid(columns: MediaCardView.gridColumns(for: nil), spacing: 20) {
+                            ForEach(store.history.dropFirst().prefix(20), id: \.stableKey) { card in
+                                MediaCardView(
+                                    card: card,
+                                    aspectRatio: 16.0 / 9.0,
+                                    showModeBadge: true,
+                                    onSelect: { onOpenDetail(card) },
+                                    onPlayDirect: {
+                                        Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
+                                    },
+                                    onRemoveHistory: {
+                                        Task { await store.removeHistoryItem(card) }
                                     }
-                                }
+                                )
                             }
-                            .padding(.vertical, 2)
                         }
                     }
                 }
@@ -505,59 +495,59 @@ public struct HubHomeView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(store.offlineBooks.prefix(8)) { book in
-                        Button {
-                            let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
-                            Task { await store.openCardForPlayback(card) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, maxPixels: 200)
-                                    .frame(width: 44, height: 60)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(book.bookTitle)
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(1)
-                                    Text("已缓存 \(book.cachedChapterCount) 章 · \(MediaFormatting.byteCount(book.sizeBytes))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+                ForEach(store.offlineBooks.prefix(8)) { book in
+                    Button {
+                        let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
+                        Task { await store.openCardForPlayback(card) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, maxPixels: 200)
+                                .frame(width: 44, height: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(book.bookTitle)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text("已缓存 \(book.cachedChapterCount) 章 · \(MediaFormatting.byteCount(book.sizeBytes))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
-                            .padding(10)
-                            .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                     }
+                    .buttonStyle(.plain)
+                }
 
-                    ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
-                        Button {
-                            let card = CoreMediaCard(source: item.source, id: item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
-                            Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 240)
-                                    .frame(width: 72, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(1)
-                                    Text("\(item.quality.isEmpty ? "离线视频" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
+                ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
+                    Button {
+                        let card = CoreMediaCard(source: item.source, id: item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                        Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 240)
+                                .frame(width: 72, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(item.quality.isEmpty ? "离线视频" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
-                            .padding(10)
-                            .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.appHairline, lineWidth: 0.5))
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }

@@ -102,6 +102,15 @@ public struct ModeBadgePill: View {
 }
 
 public struct MediaCardView: View {
+    static func gridColumns(for mode: AppleMode?) -> [GridItem] {
+        let minimum: CGFloat = switch mode {
+        case .bili, .youtube, nil: 244
+        case .hongguo, .fanqie: 128
+        case .ximalaya: 148
+        }
+        return [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .top)]
+    }
+
     public let card: CoreMediaCard
     public var aspectRatio: Double? = nil
     public var showModeBadge: Bool = false

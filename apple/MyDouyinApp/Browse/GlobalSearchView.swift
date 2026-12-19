@@ -49,7 +49,7 @@ public struct GlobalSearchView: View {
                         let nonEmpty = sections.filter { !$0.items.isEmpty }
                         if !nonEmpty.isEmpty {
                             ForEach(nonEmpty) { section in
-                                searchSectionRow(section)
+                                searchSectionRow(section, autoLoad: selectedMode != nil && nonEmpty.count == 1)
                             }
                             if isSearching { ProgressView("正在搜索其他平台…") }
                         } else {
@@ -143,9 +143,8 @@ public struct GlobalSearchView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func searchSectionRow(_ section: CoreSearchSection) -> some View {
+    private func searchSectionRow(_ section: CoreSearchSection, autoLoad: Bool) -> some View {
         let mode = AppleMode(rawValue: section.source)
-        let cardWidth: CGFloat = (mode == .bili || mode == .youtube) ? 248 : 138
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 if let mode {
@@ -157,36 +156,29 @@ public struct GlobalSearchView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                if let mode, !section.nextCursor.isEmpty {
-                    if pageTasks[section.id] != nil {
-                        ProgressView().controlSize(.small)
-                    } else if failedPages.contains(section.id) {
-                        Button("加载失败，重试") {
-                            loadMore(section, mode: mode)
-                        }
-                        .buttonStyle(.borderless)
-                    }
+            }
+            LazyVGrid(columns: MediaCardView.gridColumns(for: mode), spacing: 20) {
+                ForEach(section.items, id: \.stableKey) { card in
+                    MediaCardView(
+                        card: card,
+                        onSelect: { onOpenDetail(card) },
+                        onPlayDirect: { Task { await store.openCardForPlayback(card) } }
+                    )
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(section.items, id: \.stableKey) { card in
-                        MediaCardView(
-                            card: card,
-                            onSelect: { onOpenDetail(card) },
-                            onPlayDirect: { Task { await store.openCardForPlayback(card) } }
-                        )
-                        .frame(width: cardWidth)
-                        .background {
-                            if let mode, !section.nextCursor.isEmpty, !failedPages.contains(section.id),
-                               card.stableKey == section.items.last?.stableKey {
-                                PageBoundary { loadMore(section, mode: mode) }
-                                    .id(section.nextCursor)
-                            }
-                        }
-                    }
+            if let mode, !section.nextCursor.isEmpty {
+                if pageTasks[section.id] != nil {
+                    ProgressView().controlSize(.small)
+                } else if failedPages.contains(section.id) {
+                    Button("加载失败，重试") { loadMore(section, mode: mode) }
+                } else if autoLoad {
+                    PageBoundary { loadMore(section, mode: mode) }
+                        .frame(height: 32)
+                        .id(section.nextCursor)
+                } else {
+                    // Don't push later platforms out of reach as the user scrolls past.
+                    Button("加载更多\(mode.displayName)结果") { loadMore(section, mode: mode) }
                 }
-                .padding(.vertical, 2)
             }
         }
     }
