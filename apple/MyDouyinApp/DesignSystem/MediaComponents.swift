@@ -23,10 +23,21 @@ public struct AsyncCoverImage: View {
         self.alignment = alignment
     }
 
+    private var cropAlignment: Alignment {
+        #if os(macOS)
+        // YouTube often pads a 16:9 thumbnail to 4:3. Trim both bars equally
+        // while keeping the top of portrait artwork and explicit alignments.
+        if source == AppleMode.youtube.rawValue, alignment == .top, let image, image.width > image.height {
+            return .center
+        }
+        #endif
+        return alignment
+    }
+
     public var body: some View {
         // The parent owns the size. A decoded image must not widen its cell.
         Color.appSurfaceControl
-            .overlay(alignment: alignment) {
+            .overlay(alignment: cropAlignment) {
                 if let image {
                     Image(decorative: image, scale: 1.0)
                         .resizable()

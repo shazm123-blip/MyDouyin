@@ -219,7 +219,7 @@ public struct MacAuxiliaryPlayerWindow: View {
                     .foregroundStyle(.white)
             }
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .task(id: "\(store.client != nil)-\(loadNonce)") {
             guard localSession == nil, let client = store.client else { return }
             do {
@@ -933,9 +933,15 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
 
     func makeCoordinator() -> MacVideoScreen { MacVideoScreen() }
 
+    // A preferred color scheme on an embedded hosting view changes its whole
+    // NSWindow. Keep the theater dark locally, including after a full-screen move.
+    private func playerRoot(_ screen: MacVideoScreen) -> AnyView {
+        AnyView(content().environment(store).environment(screen).environment(\.colorScheme, .dark))
+    }
+
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
-        let host = NSHostingView(rootView: AnyView(content().environment(store).environment(context.coordinator)))
+        let host = NSHostingView(rootView: playerRoot(context.coordinator))
         host.sizingOptions = []
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
@@ -950,7 +956,7 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         let screen = context.coordinator
-        (screen.player as? NSHostingView<AnyView>)?.rootView = AnyView(content().environment(store).environment(screen))
+        (screen.player as? NSHostingView<AnyView>)?.rootView = playerRoot(screen)
         DispatchQueue.main.async {
             screen.syncTopSafeInset()
         }

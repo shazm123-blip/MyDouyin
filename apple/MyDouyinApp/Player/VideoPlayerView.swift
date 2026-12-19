@@ -471,7 +471,6 @@ public struct VideoPlayerView: View {
                     #endif
                 }
                 .background(Color.black)
-                .preferredColorScheme(.dark)
                 .sheet(isPresented: $showControlsSheet) { playerOptionsSheet }
                 #if os(macOS)
                 .onExitCommand(perform: onClose)
@@ -481,6 +480,7 @@ public struct VideoPlayerView: View {
             }
         }
         #if os(iOS)
+        .preferredColorScheme(.dark)
         .onAppear {
             AppOrientationController.updateForVideo(isPortraitVideo: isPortraitVideo)
         }
@@ -726,7 +726,6 @@ public struct VideoPlayerView: View {
                 scheduleHUDAutoHide()
             }
         }
-        .preferredColorScheme(.dark)
         .sensoryFeedback(.selection, trigger: hapticSelectionTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: hapticImpactTrigger)
         .sheet(isPresented: $showControlsSheet) {
