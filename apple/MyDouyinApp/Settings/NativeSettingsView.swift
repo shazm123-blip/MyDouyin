@@ -20,6 +20,7 @@ public struct NativeSettingsView: View {
     @Environment(\.appearsActive) private var windowActive
     @AppStorage(VideoPlaybackEngine.spatializeStereoKey) private var spatializeStereo = false
     #endif
+    @State private var preloadStatus = "检查中…"
     @State private var cacheUsageText = "计算中…"
     @State private var cacheDetails: CoreClient.CacheUsage?
     @State private var nativeImageBytes: Int64 = 0
@@ -35,6 +36,7 @@ public struct NativeSettingsView: View {
     public var body: some View {
         settingsContent
             .task(id: store.client.map(ObjectIdentifier.init)) { await refreshCacheUsage() }
+            .onChange(of: store.preferences.warmCatalogsOnLaunch) { _, _ in preloadStatus = store.catalogPreloadStatus }
             .onChange(of: store.coreSettings.cacheMiB) { _, _ in
                 Task { await refreshCacheUsage() }
             }
@@ -338,6 +340,7 @@ public struct NativeSettingsView: View {
     }
 
     private func refreshCacheUsage() async {
+        preloadStatus = store.catalogPreloadStatus
         guard let client = store.client else {
             cacheDetails = nil
             cacheUsageText = "暂不可用"
@@ -406,6 +409,7 @@ public struct NativeSettingsView: View {
                     LabeledContent("图片", value: cacheSize(usage.thumbnailBytes + nativeImageBytes))
                     LabeledContent("其中未使用的预热缓存", value: cacheSize(usage.unusedPrefetchBytes))
                 }
+                LabeledContent("预加载状态（刷新时）", value: preloadStatus)
                 Button("刷新占用") { Task { await refreshCacheUsage() } }
             } label: {
                 LabeledContent("通用缓存占用", value: cacheUsageText)

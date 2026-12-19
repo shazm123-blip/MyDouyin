@@ -85,3 +85,10 @@ import Testing
     #expect(!replace(key: "other", cards: [items[1]], visible: []))
     #expect(work.next()?.cover == "b")
 }
+
+@Test @MainActor func connectedCatalogDoesNotRequireAPhysicalInterface() {
+    typealias Policy = AppStore.CatalogNetworkPolicy
+    #expect(Policy(connected: false, constrained: false) == .offline)
+    #expect(Policy(connected: true, constrained: true) == .constrained)
+    #expect(Policy(connected: true, constrained: false) == .ready)
+}

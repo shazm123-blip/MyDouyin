@@ -109,6 +109,8 @@ public final class AppStore {
     private var feedLRUOrder: [String] = []
     @ObservationIgnored private var lastPageSizes: [String: Int] = [:]
     @ObservationIgnored private let browsingNetwork = NWPathMonitor()
+    @ObservationIgnored private var lastNetworkPolicy: CatalogNetworkPolicy?
+    @ObservationIgnored private var runningLaunchBatch = false
     private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
     @ObservationIgnored private var launchRequests: [String: UUID] = [:]
@@ -126,9 +128,12 @@ public final class AppStore {
             self.preferences = AppLocalPreferences()
         }
         wireEngineCallbacks()
-        browsingNetwork.pathUpdateHandler = { [weak self] _ in
+        browsingNetwork.pathUpdateHandler = { [weak self] path in
+            let policy = CatalogNetworkPolicy(path)
             Task { @MainActor [weak self] in
-                guard let self, self.launchWarmup != nil else { return }
+                guard let self, self.lastNetworkPolicy != policy else { return }
+                self.lastNetworkPolicy = policy
+                guard self.launchWarmup != nil else { return }
                 self.stopLaunchWarmup()
                 self.scheduleLaunchWarmup()
             }
@@ -141,18 +146,27 @@ public final class AppStore {
     // Lightweight directory only. Book pages use stricter launch and quota checks.
     public func prepareBookCategories() async {
         guard let client, !Task.isCancelled else { return }
-        let path = browsingNetwork.currentPath
-        guard path.status == .satisfied, !path.isConstrained, !ProcessInfo.processInfo.isLowPowerModeEnabled,
-              path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) || path.usesInterfaceType(.cellular) else { return }
+        guard allowsCatalogPrefetch else { return }
         _ = try? await client.recommendations(mode: .fanqie, channel: "category", filter: ["gender": "-1"],
                                              previewOnly: false, prefetch: true)
     }
 
+    // Some tunnels expose only a virtual interface. Reachability and
+    // Low Data Mode govern preloading regardless of the interface type.
+    enum CatalogNetworkPolicy: Equatable {
+        case offline, constrained, ready
+
+        init(connected: Bool, constrained: Bool) {
+            self = !connected ? .offline : constrained ? .constrained : .ready
+        }
+
+        init(_ path: NWPath) {
+            self.init(connected: path.status == .satisfied, constrained: path.isConstrained)
+        }
+    }
+
     private var allowsCatalogPrefetch: Bool {
-        let path = browsingNetwork.currentPath
-        return path.status == .satisfied && !path.isConstrained &&
-            (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) || path.usesInterfaceType(.cellular)) &&
-            !ProcessInfo.processInfo.isLowPowerModeEnabled
+        CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready && !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
     private var allowsDramaPrefetch: Bool {
@@ -208,17 +222,42 @@ public final class AppStore {
         quietUntil = .now.advanced(by: .milliseconds(800))
     }
 
+    private var catalogPauseReason: String? {
+        if !preferences.warmCatalogsOnLaunch { return "已关闭" }
+        if inBackground { return "后台暂停" }
+        switch CatalogNetworkPolicy(browsingNetwork.currentPath) {
+        case .offline: return "网络不可用"
+        case .constrained: return "低数据模式下暂停"
+        case .ready: break
+        }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "低电量模式下暂停" }
+        if activeReaderCard != nil { return "阅读时暂停" }
+        if activeVideoSession != nil || audioEngine.isPlaying || ttsEngine.isSpeaking { return "播放时暂停" }
+        if downloads.contains(where: { $0.phase == .active }) { return "下载时暂停" }
+        return nil
+    }
+
+    public var catalogPreloadStatus: String {
+        if let reason = catalogPauseReason { return reason }
+        if finishedCatalogBatch { return "启动批次已结束" }
+        if launchWarmup == nil { return "等待启动" }
+        if !runningLaunchBatch { return "启动批次已中断" }
+        if ContinuousClock.now < quietUntil || feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
+            return "前台请求优先"
+        }
+        return "启动批次进行中"
+    }
+
     private func canPrepare() -> Bool {
-        !Task.isCancelled && !inBackground && preferences.warmCatalogsOnLaunch &&
-        allowsCatalogPrefetch && activeReaderCard == nil && activeVideoSession == nil &&
-        !audioEngine.isPlaying && !ttsEngine.isSpeaking && !downloads.contains { $0.phase == .active }
+        !Task.isCancelled && catalogPauseReason == nil
     }
 
     private func waitForIdle() async -> Bool {
         // A temporary foreground activity suspends the current slot. Returning
         // false would discard the rest of the queue until the next app launch.
         while !Task.isCancelled && !inBackground && preferences.warmCatalogsOnLaunch {
-            if browsingNetwork.currentPath.status != .satisfied { return false }
+            // A path policy change restarts the queue without polling.
+            if CatalogNetworkPolicy(browsingNetwork.currentPath) != .ready { return false }
             if canPrepare(), ContinuousClock.now >= quietUntil,
                !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) { return true }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return false }
@@ -230,9 +269,14 @@ public final class AppStore {
     // in Go so background work never evicts the reader's active SwiftUI feed.
     func scheduleLaunchWarmup() {
         guard launchWarmup == nil, preferences.warmCatalogsOnLaunch, !inBackground, let client else { return }
+        lastNetworkPolicy = CatalogNetworkPolicy(browsingNetwork.currentPath)
         finishedCatalogBatch = false
         warmBookCount = 0
+        runningLaunchBatch = true
         launchWarmup = Task(priority: .utility) { [weak self] in
+            defer {
+                if !Task.isCancelled { self?.runningLaunchBatch = false }
+            }
             // Bootstrap already started the event stream. Yield the main actor
             // once and let the path monitor reschedule if networking isn't ready.
             await Task.yield()
