@@ -3,14 +3,19 @@ package dev.margbug.mydouyin.tv.player
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.NativeCrash
@@ -29,6 +34,8 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
     private var summary = "暂无播放记录"
     private var videoDecoder = "—"
     private var audioDecoder = "—"
+    private var audioInput = "—"
+    private var audioOutput = "—"
     private var resolution = "—"
     private var dropped = 0L
     private var buffer = "—"
@@ -52,6 +59,8 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
     fun attach(player: ExoPlayer) {
         videoDecoder = "—"
         audioDecoder = "—"
+        audioInput = "—"
+        audioOutput = "—"
         player.addAnalyticsListener(this)
     }
 
@@ -61,6 +70,28 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
 
     override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
         audioDecoder = decoderName
+    }
+
+    override fun onAudioInputFormatChanged(
+        eventTime: AnalyticsListener.EventTime,
+        format: Format,
+        decoderReuseEvaluation: DecoderReuseEvaluation?,
+    ) {
+        audioInput = "${format.sampleMimeType}  ${format.channelCount} ch  ${format.sampleRate} Hz"
+        Log.i("MyMediaAudio", "input $audioInput")
+    }
+
+    // AudioTrack describes Android's output, not the downstream HDMI receiver.
+    override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+        with(audioTrackConfig) {
+            val codec = when (encoding) {
+                C.ENCODING_PCM_16BIT -> "PCM16"
+                C.ENCODING_PCM_FLOAT -> "PCM float"
+                else -> PassthroughPolicy.shortCodecName(encoding)
+            }
+            audioOutput = "$codec  encoding=$encoding  mask=0x${channelConfig.toString(16)}  $sampleRate Hz"
+        }
+        Log.i("MyMediaAudio", "AudioTrack $audioOutput")
     }
 
     override fun onVideoSizeChanged(eventTime: AnalyticsListener.EventTime, videoSize: VideoSize) {
@@ -118,6 +149,8 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine(summary)
         appendLine("视频解码器  $videoDecoder")
         appendLine("音频解码器  $audioDecoder")
+        appendLine("音频输入  $audioInput")
+        appendLine("Android 音频输出  $audioOutput")
         appendLine("分辨率  $resolution")
         appendLine("累计掉帧  $dropped")
         appendLine("缓冲  $buffer")

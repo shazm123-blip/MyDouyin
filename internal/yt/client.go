@@ -1123,22 +1123,81 @@ func (c *Client) watchDirect(ctx context.Context, videoID, avoidClient string) (
 	return c.fetchDirect(ctx, videoID, avoidClient, false)
 }
 
+type directClient struct {
+	name        string
+	id          string
+	version     string
+	ua          string
+	fullFormats bool // exposes VP9/AV1/4K/HDR directly, no need to probe lower clients
+	seekSafe    bool // GVS serves mid/late byte-range seeks with 206 without a PO token
+	client      map[string]any
+}
+
+func (c *Client) directPlayer(ctx context.Context, id, cpn, vis string, cand directClient) (map[string]any, error) {
+	cl := make(map[string]any, len(cand.client)+1)
+	for k, v := range cand.client {
+		cl[k] = v
+	}
+	if vis != "" {
+		cl["visitorData"] = vis
+	}
+	payload := map[string]any{
+		"videoId":        id,
+		"cpn":            cpn,
+		"context":        map[string]any{"client": cl},
+		"contentCheckOk": true,
+		"racyCheckOk":    true,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	u := c.baseURL + "/youtubei/v1/player?prettyPrint=false"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", cand.ua)
+	req.Header.Set("X-YouTube-Client-Name", cand.id)
+	req.Header.Set("X-YouTube-Client-Version", cand.version)
+	if vis != "" {
+		req.Header.Set("X-Goog-Visitor-Id", vis)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	resp.Body.Close()
+	if rerr != nil {
+		return nil, rerr
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("yt: %s player HTTP %d", cand.name, resp.StatusCode)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 func (c *Client) fetchDirect(ctx context.Context, videoID, avoidClient string, compareQuality bool) (*WatchSession, map[string]string, error) {
+	sess, headers, err := c.fetchDirectVideo(ctx, videoID, avoidClient, compareQuality)
+	if err == nil && sess != nil && sess.PlayabilityErr == "" && !sess.IsLive && len(c.cfg.DirectAudioCodecs) > 0 {
+		c.addSurroundAudio(ctx, sess, headers["User-Agent"])
+	}
+	return sess, headers, err
+}
+
+func (c *Client) fetchDirectVideo(ctx context.Context, videoID, avoidClient string, compareQuality bool) (*WatchSession, map[string]string, error) {
 	height := c.cfg.DirectHeight
 	id := ExtractVideoID(videoID)
 	if id == "" {
 		return nil, nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
 	}
 	vis := c.ensureVisitorData(ctx)
-	type directClient struct {
-		name        string
-		id          string
-		version     string
-		ua          string
-		fullFormats bool // exposes VP9/AV1/4K/HDR directly, no need to probe lower clients
-		seekSafe    bool // GVS serves mid/late byte-range seeks with 206 without a PO token
-		client      map[string]any
-	}
 	candidates := []directClient{
 		{
 			name: "VISIONOS", id: "101", version: visionOSClientVersion, ua: visionOSUA,
@@ -1223,55 +1282,8 @@ func (c *Client) fetchDirect(ctx context.Context, videoID, avoidClient string, c
 		if fallback != nil && fallbackSeekSafe && cand.name == "IOS" {
 			continue
 		}
-		cl := make(map[string]any, len(cand.client)+1)
-		for k, v := range cand.client {
-			cl[k] = v
-		}
-		if vis != "" {
-			cl["visitorData"] = vis
-		}
-		payload := map[string]any{
-			"videoId":        id,
-			"cpn":            cpn,
-			"context":        map[string]any{"client": cl},
-			"contentCheckOk": true,
-			"racyCheckOk":    true,
-		}
-		raw, err := json.Marshal(payload)
+		doc, err := c.directPlayer(ctx, id, cpn, vis, cand)
 		if err != nil {
-			lastErr = err
-			continue
-		}
-		u := c.baseURL + "/youtubei/v1/player?prettyPrint=false"
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", cand.ua)
-		req.Header.Set("X-YouTube-Client-Name", cand.id)
-		req.Header.Set("X-YouTube-Client-Version", cand.version)
-		if vis != "" {
-			req.Header.Set("X-Goog-Visitor-Id", vis)
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
-		resp.Body.Close()
-		if rerr != nil {
-			lastErr = rerr
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("yt: %s player HTTP %d", cand.name, resp.StatusCode)
-			continue
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(data, &doc); err != nil {
 			lastErr = err
 			continue
 		}

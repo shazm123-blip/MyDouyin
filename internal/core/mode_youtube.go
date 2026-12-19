@@ -57,10 +57,11 @@ type ytMode struct {
 func newYTMode(e *env) (adapter, error) {
 	av1 := media.SupportsAV1Hardware() || (e.applePlayback && e.appleAV1)
 	cfg := yt.Config{
-		ProfileDir: e.profileDir, // where a companion's youtube-session.json lands
-		ProxyURL:   strings.TrimSpace(e.settings.Get().ProxyURL),
-		AllowAV1:   av1,
-		PreferH264: !av1,
+		ProfileDir:        e.profileDir, // where a companion's youtube-session.json lands
+		ProxyURL:          strings.TrimSpace(e.settings.Get().ProxyURL),
+		AllowAV1:          av1,
+		PreferH264:        !av1,
+		DirectAudioCodecs: e.androidAudioCodecs,
 	}
 	for _, limit := range e.androidVideoLimits {
 		if limit.Height > 1080 {
@@ -1361,7 +1362,7 @@ func androidCanDecode(f yt.Format, codec string, limits []VideoDecodeLimit) bool
 	if codec == "vp9" {
 		switch {
 		case f.Codecs == "vp9" || strings.HasPrefix(f.Codecs, "vp09.00"):
-		case strings.HasPrefix(f.Codecs, "vp09.02"):
+		case f.Codecs == "vp9.2" || strings.HasPrefix(f.Codecs, "vp09.02"):
 			needsHDR = true
 		default:
 			return false
@@ -1405,7 +1406,7 @@ func directVideo(formats []yt.Format, wantH int, hdrPref int, av1, audio bool, a
 		if h <= 0 || f.URL == "" || !f.IsVideo || f.Itag <= 0 {
 			continue
 		}
-		isHDR := f.IsHDR || strings.HasPrefix(f.Codecs, "vp09.02")
+		isHDR := f.IsHDR || f.Codecs == "vp9.2" || strings.HasPrefix(f.Codecs, "vp09.02")
 		rank := 0
 		switch {
 		case strings.HasPrefix(f.Codecs, "avc1"), strings.HasPrefix(f.Codecs, "avc3"):

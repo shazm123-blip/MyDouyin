@@ -20,6 +20,8 @@ import (
 type Config struct {
 	// DirectHeight scores a TV VOD response using the actual decoder and available audio.
 	DirectHeight func([]Format) int
+	// DirectAudioCodecs enables supplemental surround tracks for capable TV outputs.
+	DirectAudioCodecs []string
 
 	ProfileDir string       // directory for youtube-session.json; "" keeps session in memory
 	ProxyURL   string       // optional explicit overseas proxy; "" follows OS/env proxy

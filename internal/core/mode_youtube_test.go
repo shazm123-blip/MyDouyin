@@ -562,3 +562,17 @@ func TestAndroidYouTubeHDRAndDolby51AudioSession(t *testing.T) {
 		t.Fatalf("expected AAC stereo active, got audioQualities=%+v", sessionAAC.AudioQualities)
 	}
 }
+
+func TestAndroidYouTubeShortVP9Profile2(t *testing.T) {
+	// VISIONOS uses the short vp9.2 spelling for itag 337.
+	formats := []yt.Format{
+		{Itag: 337, Width: 3840, Height: 2160, FPS: 30, IsVideo: true, Codecs: "vp9.2", MimeType: "video/webm", URL: "hdr"},
+		{Itag: 313, Width: 3840, Height: 2160, FPS: 30, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", URL: "sdr"},
+	}
+	for _, hdr := range []bool{true, false} {
+		v, options := directVideo(formats, 0, 0, false, true, []VideoDecodeLimit{{Codec: "vp9", Width: 3840, Height: 2160, FPS: 30, HDR: hdr}})
+		if v == nil || (v.Itag == 337) != hdr || (options[0].ID == "2160hdr") != hdr {
+			t.Errorf("HDR=%v: video=%+v options=%+v", hdr, v, options)
+		}
+	}
+}
