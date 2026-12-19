@@ -13,11 +13,11 @@ struct FeedAnchor: Codable {
         Data(SHA256.hash(data: Data(id.utf8))).base64EncodedString()
     }
 
-    func target(in ids: [String], now: Date) -> Int? {
+    func target(in ids: [String], now: Date, fallbackIndex: Int? = nil) -> Int? {
         let age = now.timeIntervalSince(saved)
         guard age >= 0, age < 86400, !ids.isEmpty else { return nil }
         if ids.indices.contains(index), Self.hash(ids[index]) == digest { return index }
-        return ids.firstIndex { Self.hash($0) == digest } ?? min(max(0, index), ids.count - 1)
+        return ids.firstIndex { Self.hash($0) == digest } ?? min(max(0, index), fallbackIndex ?? ids.count - 1, ids.count - 1)
     }
 
     func canUseOffset(in ids: [String], width: CGFloat) -> Bool {
@@ -56,6 +56,7 @@ struct FeedPositionStore {
 private struct FeedPositionModifier: ViewModifier {
     let key: String
     let ids: [String]
+    let fallbackIndex: Int?
     let cursor: String
     let onWindow: ((Set<String>) -> Void)?
     let onUserScroll: ((Set<String>) -> Void)?
@@ -79,7 +80,7 @@ private struct FeedPositionModifier: ViewModifier {
             .task(id: key.isEmpty || ids.isEmpty || width <= 0 ? "" : key) {
                 guard !key.isEmpty, !ids.isEmpty, width > 0, restored != key else { return }
                 restored = key
-                guard let entry = storage.read(key), let index = entry.target(in: ids, now: Date()) else {
+                guard let entry = storage.read(key), let index = entry.target(in: ids, now: Date(), fallbackIndex: fallbackIndex) else {
                     position.scrollTo(edge: .top)
                     return
                 }
@@ -120,10 +121,10 @@ private struct UnpositionedWindow: ViewModifier {
 
 public extension View {
     @ViewBuilder
-    func restoringFeedPosition(key: String, ids: [String], cursor: String = "", onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
+    func restoringFeedPosition(key: String, ids: [String], cursor: String = "", fallbackIndex: Int? = nil, onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
         if key.isEmpty || ids.isEmpty {
             modifier(UnpositionedWindow(cursor: cursor, onWindow: onWindow))
         }
-        else { modifier(FeedPositionModifier(key: key, ids: ids, cursor: cursor, onWindow: onWindow, onUserScroll: onUserScroll)) }
+        else { modifier(FeedPositionModifier(key: key, ids: ids, fallbackIndex: fallbackIndex, cursor: cursor, onWindow: onWindow, onUserScroll: onUserScroll)) }
     }
 }

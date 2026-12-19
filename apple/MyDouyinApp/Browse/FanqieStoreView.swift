@@ -134,7 +134,8 @@ struct FanqieStoreView: View {
                 .scrollTargetLayout(isEnabled: !usesSharedFeed)
                 .padding(.horizontal, 18).padding(.vertical, 14).padding(.bottom, 36)
             }
-            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey), cursor: page.nextCursor, onWindow: { visible in
+            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey), cursor: page.nextCursor,
+                fallbackIndex: store.launchFallback(for: .fanqie, key: page.positionKey), onWindow: { visible in
                 if directory {
                     store.prepareBookDirectory(page, gender: gender, visible: visible)
                 } else {

@@ -336,7 +336,8 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 20)
         }
-        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page), cursor: page?.nextCursor ?? "", onWindow: { visible in
+        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page), cursor: page?.nextCursor ?? "",
+            fallbackIndex: store.launchFallback(for: mode, key: page?.positionKey ?? ""), onWindow: { visible in
             guard let page, !(mode == .youtube && channelID == "library") else { return }
             if mode == .fanqie, channelID == "category", page.items.isEmpty {
                 store.prepareBookDirectory(page, gender: "-1", visible: visible)

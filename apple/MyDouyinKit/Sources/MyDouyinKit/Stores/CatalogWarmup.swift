@@ -87,6 +87,31 @@ enum CatalogBatch {
     }
 }
 
+// Keep one in-flight cover when a new visibility callback still needs it.
+// Replace the rest of the work instead of finishing a stale scroll window.
+struct CoverTail {
+    private var key = ""
+    private var current: CoreMediaCard?
+    private var pending: ArraySlice<CoreMediaCard> = []
+
+    mutating func replace(key: String, cards: [CoreMediaCard], visible: Set<String>) -> Bool {
+        pending = cards[...]
+        if key == self.key, let current,
+           visible.contains(current.stableKey) || cards.contains(where: { $0.cover == current.cover }) {
+            pending.removeAll { $0.cover == current.cover }
+            return true
+        }
+        self.key = key
+        current = nil
+        return false
+    }
+
+    mutating func next() -> CoreMediaCard? {
+        current = pending.popFirst()
+        return current
+    }
+}
+
 // Drive replenishment from actual visible rows, independent of provider page sizes.
 struct FeedLookahead {
     private var identity = ""
@@ -96,10 +121,11 @@ struct FeedLookahead {
     private var fastTarget: Int?
     private var previousViewport: (first: Int, screen: Int)?
 
-    mutating func update(key: String, end: Int, total: Int, screen: Int,
+    mutating func update(key: String, end: Int, total: Int, screen visible: Int, capacity: Int = 0,
                          now: ContinuousClock.Instant = .now) -> (count: Int, needsPage: Bool) {
         // New rows can expand a short first screen without a scroll.
-        let first = end - screen
+        let first = end - visible
+        let screen = max(visible, capacity)
         let entering = identity != key || sample == nil
         if let last = previousViewport, first == last.first, screen > last.screen { filling = true }
         previousViewport = (first, screen)

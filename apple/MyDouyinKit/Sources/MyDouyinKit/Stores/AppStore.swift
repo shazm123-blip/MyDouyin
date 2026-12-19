@@ -194,6 +194,7 @@ public final class AppStore {
     @ObservationIgnored private var quietUntil = ContinuousClock.now
     @ObservationIgnored private var lookahead = FeedLookahead()
     @ObservationIgnored private var windowCovers = Set<String>()
+    @ObservationIgnored private var coverTail = CoverTail()
     @ObservationIgnored private var windowTask: Task<Void, Never>?
     public private(set) var finishedCatalogBatch = false
     @ObservationIgnored private(set) var warmBookCount = 0
@@ -343,6 +344,15 @@ public final class AppStore {
         }
     }
 
+    // If the saved card disappeared, the screen must use the same fallback
+    // as the preloader. Appending rows must not move it to the new tail.
+    @ObservationIgnored private var launchFallbacks: [AppleMode: (key: String, index: Int)] = [:]
+
+    public func launchFallback(for mode: AppleMode, key: String) -> Int? {
+        guard !key.isEmpty, let fallback = launchFallbacks[mode], fallback.key == key else { return nil }
+        return fallback.index
+    }
+
     private func launchAnchor(_ page: CoreFeedPage) -> Int {
         guard let entry = FeedPositionStore(defaults: .standard).read(page.positionKey) else { return 0 }
         return entry.target(in: page.items.map(\.stableKey), now: Date()) ?? 0
@@ -359,6 +369,9 @@ public final class AppStore {
         }
         guard let initial = feedByModeChannel[key] else { return }
         let anchor = launchAnchor(initial)
+        if unclaimed() {
+            launchFallbacks[mode] = initial.items.isEmpty ? nil : (initial.positionKey, initial.items.count - 1)
+        }
         while unclaimed(), canPrepare(), await waitForIdle(), unclaimed() {
             let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens, anchor: anchor)
             guard !hasFeedRequest(key), let page = feedByModeChannel[key],
@@ -504,8 +517,13 @@ public final class AppStore {
         await prepareImages(candidates, mode: .youtube, interactive: true)
     }
 
-    public func leaveCatalogWindow() {
+    private func cancelWindowImages() {
         windowTask?.cancel()
+        coverTail = CoverTail()
+    }
+
+    public func leaveCatalogWindow() {
+        cancelWindowImages()
         windowCovers.removeAll()
         lookahead = FeedLookahead()
     }
@@ -513,25 +531,41 @@ public final class AppStore {
     @discardableResult
     public func prepareVisibleCards(_ items: [CoreMediaCard], visible: Set<String>, mode: AppleMode,
                                     list: Bool = false, pageKey: String = "") -> Bool {
-        if mode.usesScreenWindow && visible.isEmpty { windowTask?.cancel() }
+        if mode.usesScreenWindow && visible.isEmpty { cancelWindowImages() }
         guard !visible.isEmpty, let first = items.firstIndex(where: { visible.contains($0.stableKey) }) else { return false }
         catalogInteraction()
-        windowTask?.cancel()
-        guard canPrepare() else { return false }
+        guard canPrepare() else { cancelWindowImages(); return false }
         let end = (items.lastIndex(where: { visible.contains($0.stableKey) }) ?? first) + 1
         let screen = min(visible.count, end - first)
         let key = mode.rawValue + "|" + pageKey + "|" + (mode.usesScreenWindow && !pageKey.isEmpty ? "" : items.first?.stableKey ?? "")
-        let plan = lookahead.update(key: key, end: end, total: items.count, screen: screen)
+        // A partially filled last row or the loading footer can hide most
+        // targets. Keep the grid capacity separate from the visible indices.
+        let grid = !list && !pageKey.isEmpty && (mode == .hongguo || mode == .fanqie)
+        let capacity = grid ? CatalogWindow.count(mode: mode, size: catalogSize, light: true) : 0
+        let plan = lookahead.update(key: key, end: end, total: items.count, screen: screen, capacity: capacity)
         // Visible images are requested by their views. Only prepare the missing tail.
         let cards = Array(items.dropFirst(end).prefix(plan.count))
         // Successful covers in overlapping short responses need no new
         // decode or request. Drop the marker when a cover leaves the tail.
         let track = mode == .hongguo || mode == .fanqie
-        if track { windowCovers.formIntersection(cards.map(\.cover)) }
-        else { windowCovers.removeAll() }
-        if !cards.isEmpty {
-            windowTask = Task(priority: .utility) { [weak self] in
-                await self?.prepareImages(cards, mode: mode, list: list, interactive: true, trackWindow: track)
+        if track {
+            windowCovers.formIntersection(cards.map(\.cover))
+            if coverTail.replace(key: key, cards: cards, visible: visible) { return plan.needsPage }
+            windowTask?.cancel()
+            if !cards.isEmpty {
+                windowTask = Task(priority: .utility) { [weak self] in
+                    while !Task.isCancelled, let self, let card = self.coverTail.next() {
+                        await self.prepareImages([card], mode: mode, list: list, interactive: true, trackWindow: true)
+                    }
+                }
+            }
+        } else {
+            cancelWindowImages()
+            windowCovers.removeAll()
+            if !cards.isEmpty {
+                windowTask = Task(priority: .utility) { [weak self] in
+                    await self?.prepareImages(cards, mode: mode, list: list, interactive: true)
+                }
             }
         }
         return plan.needsPage
@@ -541,7 +575,7 @@ public final class AppStore {
         guard !directory.positionKey.isEmpty, canPrepare(),
               let options = directory.filters.first?.options, !visible.isEmpty else { return }
         catalogInteraction()
-        windowTask?.cancel()
+        cancelWindowImages()
         let selected = options.filter { visible.contains($0.id) }
         windowTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
@@ -566,7 +600,7 @@ public final class AppStore {
     }
 
     func stopLaunchWarmup() {
-        windowTask?.cancel()
+        cancelWindowImages()
         windowCovers.removeAll()
         lookahead = FeedLookahead()
         launchWarmup?.cancel()
