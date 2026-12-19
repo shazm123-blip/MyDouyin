@@ -230,7 +230,7 @@ func (t *tvboxMode) config(ctx context.Context) (*tvbox.LoadedConfig, error) {
 		err = tvbox.ErrEmptySubscription
 	}
 	if err != nil {
-		return nil, tvboxErr(fmt.Errorf("订阅「%s」载入失败：%w", sub.Name, err))
+		return nil, tvboxSubscriptionErr(err, sub.Name)
 	}
 	if cfg.ActiveDepot != "" && cfg.ActiveDepot != st.ActiveDepotURL {
 		st.ActiveDepotURL = cfg.ActiveDepot
@@ -507,6 +507,17 @@ func tvboxErr(err error) error {
 		return errBadRequest("订阅里没有片源")
 	}
 	return ErrUpstream(err)
+}
+
+func tvboxSubscriptionErr(err error, name string) *Error {
+	failure := asError(tvboxErr(err))
+	if failure.Code == "upstream" || failure.Code == "timeout" {
+		failure.Message = tvbox.SubscriptionErrorMessage(err)
+	}
+	if name != "" {
+		failure.Message = fmt.Sprintf("订阅「%s」载入失败：%s", name, failure.Message)
+	}
+	return failure
 }
 
 // --- ids and cards ---

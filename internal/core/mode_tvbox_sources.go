@@ -405,11 +405,7 @@ func (t *tvboxMode) addSubscription(ctx context.Context, in TVSourceInput) (TVSo
 		if os.IsNotExist(err) && !strings.Contains(in.URL, "://") {
 			return TVSourceAdded{}, errBadRequest("这不是订阅地址：订阅地址一般以 http:// 或 https:// 开头")
 		}
-		failure := asError(tvboxErr(err))
-		if failure.Code == "upstream" || failure.Code == "timeout" {
-			failure.Message = tvbox.SubscriptionErrorMessage(err)
-		}
-		return TVSourceAdded{}, failure
+		return TVSourceAdded{}, tvboxSubscriptionErr(err, "")
 	}
 	sub, st, err := t.store.AddSubscriptionWithUA(in.Name, in.URL, ua)
 	if err != nil {

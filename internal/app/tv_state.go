@@ -816,10 +816,7 @@ func (a *app) tvAddSubscriptionWithUA(name, rawURL, userAgent string) {
 			}
 			t.subSubmitting = false
 			if err != nil {
-				t.subErr = tvErrorText(err)
-				if errors.Is(err, fs.ErrNotExist) && !strings.Contains(rawURL, "://") {
-					t.subErr = "这不是订阅地址：订阅地址一般以 http:// 或 https:// 开头"
-				}
+				t.subErr = tvSubscriptionErrorText(err, rawURL)
 				if !t.subDialogOpen { // added from 发现's banner, with no field to show it under
 					a.toast = "添加片源失败：" + t.subErr
 				}
@@ -1084,7 +1081,7 @@ func (a *app) tvLoadConfig() {
 				err = tvbox.ErrEmptySubscription
 			}
 			if err != nil {
-				t.configErr = tvErrorText(err)
+				t.configErr = tvSubscriptionErrorText(err, sub.URL)
 				t.subErr = t.configErr
 				return
 			}
@@ -3086,7 +3083,7 @@ func tvErrorText(err error) string {
 	case isWinsockErrno(err, 10065) || isWinsockErrno(err, 10051):
 		return "网络不可达，检查网络和地址"
 	case errors.As(err, &cert):
-		return "服务器的 HTTPS 证书无效，可以试试把 https:// 换成 http://"
+		return "服务器的 HTTPS 证书无效，请检查网络或更换可信链接"
 	case errors.Is(err, fs.ErrNotExist):
 		return "找不到这个文件或地址"
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
@@ -3101,6 +3098,21 @@ func tvErrorText(err error) string {
 		return "连不上服务器，检查网络和地址"
 	}
 	return strings.TrimPrefix(err.Error(), "tvbox: ")
+}
+
+// tvSubscriptionErrorText describes a subscription load failure without echoing
+// its URL, credentials, nested depot address, or server-controlled error text.
+func tvSubscriptionErrorText(err error, rawURL string) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, tvbox.ErrEmptySubscription), errors.Is(err, tvbox.ErrNotSubscription), isConnRefused(err):
+		return tvErrorText(err)
+	case errors.Is(err, fs.ErrNotExist) && rawURL != "" && !strings.Contains(rawURL, "://"):
+		return "这不是订阅地址：订阅地址一般以 http:// 或 https:// 开头"
+	default:
+		return tvbox.SubscriptionErrorMessage(err)
+	}
 }
 
 func isConnRefused(err error) bool {

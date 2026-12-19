@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -3625,5 +3627,30 @@ func TestTVSubscriptionCustomUserAgentAndLivePlayback(t *testing.T) {
 	mu.Unlock()
 	if len(uas) < 2 || uas[0] != "DesktopCustomUA/1.0" || uas[len(uas)-1] != "DesktopUpdatedUA/2.0" {
 		t.Fatalf("seenPlaylistUAs = %v", uas)
+	}
+}
+
+func TestTVSubscriptionErrorSanitizationAndNoHTTPDowngradeHint(t *testing.T) {
+	t.Parallel()
+	certErr := &tls.CertificateVerificationError{
+		Err: x509.HostnameError{Host: "mirror.example", Certificate: &x509.Certificate{}},
+	}
+	if got := tvErrorText(certErr); strings.Contains(strings.ToLower(got), "http://") {
+		t.Fatalf("tvErrorText(cert) must not suggest downgrading to http://: %q", got)
+	}
+	cause := &url.Error{
+		Op:  "Get",
+		URL: "https://mirror.example/private?token=secret-desktop-962",
+		Err: certErr,
+	}
+	for _, msg := range []string{
+		tvSubscriptionErrorText(cause, cause.URL),
+		tvSubscriptionErrorText(fmt.Errorf("tvbox: subscription %s is empty", cause.URL), cause.URL),
+	} {
+		for _, leak := range []string{"mirror.example", "private", "secret-desktop-962", "http://"} {
+			if strings.Contains(strings.ToLower(msg), leak) {
+				t.Fatalf("tvSubscriptionErrorText leaked %q: %q", leak, msg)
+			}
+		}
 	}
 }

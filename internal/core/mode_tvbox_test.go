@@ -844,3 +844,167 @@ func TestTVBoxCrossSiteFailoverAndCleanMetadata(t *testing.T) {
 		t.Fatalf("expected cross-site failover to healthy::901, got id=%q author=%q stream=%q", sess.ID, sess.Author, sess.StreamURL)
 	}
 }
+
+func TestTVBoxSavedSubscriptionLoadSanitizesErrors(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "internal secret-body-leak", http.StatusBadGateway)
+			return
+		}
+		io.WriteString(w, `{"sites":[{"key":"s1","name":"测试站","type":1,"api":"https://example.invalid/api"}]}`)
+	}))
+	defer srv.Close()
+
+	dataDir, cacheDir := t.TempDir(), t.TempDir()
+	c, err := Start(dataDir, cacheDir, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subURL := srv.URL + "/private/sub.json?token=secret-token-962"
+	var added TVSourceAdded
+	if st := call(t, c, "POST", "/api/v1/tvbox/sources", TVSourceInput{Kind: "sub", Name: "私密源", URL: subURL}, &added); st != http.StatusOK {
+		t.Fatalf("add sub: HTTP %d", st)
+	}
+	c.Stop()
+
+	fail.Store(true)
+	c2, err := Start(dataDir, cacheDir, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Stop()
+
+	var errResp struct{ Error Error }
+	st := call(t, c2, "GET", "/api/v1/modes/tvbox/feed?channel=library", nil, &errResp)
+	if st != http.StatusBadGateway {
+		t.Fatalf("feed status = %d, want 502 (%+v)", st, errResp.Error)
+	}
+	if !strings.Contains(errResp.Error.Message, "订阅「私密源」载入失败") || !strings.Contains(errResp.Error.Message, "HTTP 502") {
+		t.Fatalf("unexpected sanitized error = %q", errResp.Error.Message)
+	}
+	for _, leak := range []string{"secret-token-962", "secret-body-leak", "/private/sub.json", srv.URL} {
+		if strings.Contains(errResp.Error.Message, leak) {
+			t.Fatalf("saved subscription error leaked %q: %q", leak, errResp.Error.Message)
+		}
+	}
+}
+
+func TestTVBoxSavedSubscriptionErrorSanitized(t *testing.T) {
+	var depotHits atomic.Int32
+	var base string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sub.json":
+			fmt.Fprintf(w, `{"urls":[{"name":"私密仓库","url":"%s/depot-secret?token=depottok"}]}`, base)
+		case "/depot-secret":
+			depotHits.Add(1)
+			http.Error(w, "upstream secret failure", http.StatusBadGateway)
+		default:
+			http.Error(w, "empty", http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	base = srv.URL
+
+	c, err := Start(t.TempDir(), t.TempDir(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tv := a.(*tvboxMode)
+	subURL := base + "/sub.json?token=subtok"
+	sub, st, err := tv.store.AddSubscription("私密源", subURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ActiveSubID = sub.ID
+	if err := tv.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = tv.config(context.Background())
+	if err == nil {
+		t.Fatal("expected saved subscription load error")
+	}
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "upstream" {
+		t.Fatalf("expected upstream *Error, got %v (%+v)", err, ce)
+	}
+	if !strings.HasPrefix(ce.Message, "订阅「私密源」载入失败：") || !strings.Contains(ce.Message, "HTTP 502") {
+		t.Fatalf("unexpected message: %q", ce.Message)
+	}
+	for _, secret := range []string{"subtok", "depottok", "depot-secret", "upstream secret failure", srv.URL} {
+		if strings.Contains(ce.Message, secret) {
+			t.Fatalf("saved subscription error leaked %q: %q", secret, ce.Message)
+		}
+	}
+	if depotHits.Load() == 0 {
+		t.Fatal("expected depot request to run")
+	}
+}
+
+func TestTVBoxSavedSubscriptionTimeoutErrorSanitized(t *testing.T) {
+	var depotHits atomic.Int32
+	var base string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sub.json":
+			fmt.Fprintf(w, `{"urls":[{"name":"私密仓库","url":"%s/depot-secret?token=depottok"}]}`, base)
+		case "/depot-secret":
+			depotHits.Add(1)
+			<-r.Context().Done()
+		default:
+			http.Error(w, "empty", http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	base = srv.URL
+
+	c, err := Start(t.TempDir(), t.TempDir(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tv := a.(*tvboxMode)
+	subURL := base + "/sub.json?token=subtok"
+	sub, st, err := tv.store.AddSubscription("私密源", subURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ActiveSubID = sub.ID
+	if err := tv.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = tv.config(ctx)
+	if err == nil {
+		t.Fatal("expected saved subscription timeout error")
+	}
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "timeout" {
+		t.Fatalf("expected timeout *Error, got %v (%+v)", err, ce)
+	}
+	if !strings.HasPrefix(ce.Message, "订阅「私密源」载入失败：") || !strings.Contains(ce.Message, "超时") {
+		t.Fatalf("unexpected message: %q", ce.Message)
+	}
+	for _, secret := range []string{"subtok", "depottok", "depot-secret", srv.URL} {
+		if strings.Contains(ce.Message, secret) {
+			t.Fatalf("saved subscription timeout error leaked %q: %q", secret, ce.Message)
+		}
+	}
+	if depotHits.Load() == 0 {
+		t.Fatal("expected depot request to run")
+	}
+}
