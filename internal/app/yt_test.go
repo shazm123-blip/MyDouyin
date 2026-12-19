@@ -782,19 +782,31 @@ func TestYTPlayerSignerAndIIFEHelpers(t *testing.T) {
 	t.Parallel()
 	sample := `var _yt_player={};(function(g){var window=this;function helper(x){return x}
 Kza=function(a,b="",c=""){a=new g.Kz(a,!0);a.set("alr","yes");return a};function other(){return 1}})(_yt_player);`
-	if got, err := findYTPlayerSigner(sample); err != nil || got != (ytPlayerSigner{name: "Kza"}) {
-		t.Fatalf("findYTPlayerSigner = %+v, %v; want Kza without setup", got, err)
+	if got, err := yt.FindPlayerSigner(sample); err != nil || got != (yt.PlayerSigner{Name: "Kza"}) {
+		t.Fatalf("FindPlayerSigner = %+v, %v; want Kza without setup", got, err)
 	}
 	obfuscated := `g.B=[];
 z6a=function(a,b="",c=""){a.B?1:0};
 Vr=function(a,b=g.d[12],c=g.d[12]){var e=g.B[55]%18215;g.B[e^3330]=e^11157728;a=new g.nk(a,!0);a[g.d[e^3484]](g.d[e^3752],g.d[e^1301]);return a};
-foo(){g.B[54]=1;g.B[55]=513383;b=Vr("");g.B[54]=6790049}`
-	if got, err := findYTPlayerSigner(obfuscated); err != nil || got != (ytPlayerSigner{name: "Vr", setup: "g.B[55]=513383;"}) {
-		t.Fatalf("findYTPlayerSigner(obfuscated) = %+v, %v; want Vr seeded by g.B[55]=513383;", got, err)
+foo(){g.B[54]=1;g.B[55]=513383;
+b=Vr("");g.B[54]=6790049}`
+	if got, err := yt.FindPlayerSigner(obfuscated); err != nil || got != (yt.PlayerSigner{Name: "Vr", Setup: "g.B[55]=513383;"}) {
+		t.Fatalf("FindPlayerSigner(obfuscated) = %+v, %v; want Vr seeded by g.B[55]=513383;", got, err)
 	}
-	body, err := unwrapYTPlayerIIFE(sample)
+	seededNewline := `Bl=function(a,b=g.d[81],c=g.d[81]){var e=g.D[15]%28662;g.D[2]=e^30234916;a=new g.Lj(a,!0);a[g.d[e^4347]](g.d[e^5932],g.d[e^5148]);return a};
+a=this.Ka;g.D[15]=12730163;
+b=Bl("");g.D[14]=7114309`
+	if got, err := yt.FindPlayerSigner(seededNewline); err != nil || got != (yt.PlayerSigner{Name: "Bl", Setup: "g.D[15]=12730163;"}) {
+		t.Fatalf("FindPlayerSigner(seededNewline) = %+v, %v; want Bl seeded by g.D[15]=12730163;", got, err)
+	}
+	defaultsFirst := `JP=function(a,b,c){b=b===void 0?"":b;var e=g.B[3]%99;a=new g.qL(a,!0);return a};
+g.B[3]=42;b=JP("")`
+	if got, err := yt.FindPlayerSigner(defaultsFirst); err != nil || got != (yt.PlayerSigner{Name: "JP", Setup: "g.B[3]=42;"}) {
+		t.Fatalf("FindPlayerSigner(defaultsFirst) = %+v, %v; want JP seeded by g.B[3]=42;", got, err)
+	}
+	body, err := yt.UnwrapPlayerIIFE(sample)
 	if err != nil {
-		t.Fatalf("unwrapYTPlayerIIFE error: %v", err)
+		t.Fatalf("UnwrapPlayerIIFE error: %v", err)
 	}
 	if strings.HasPrefix(body, "var window=this;") {
 		t.Fatalf("expected var window=this; stripped, got %q", body)
@@ -853,12 +865,12 @@ func TestYTLiveIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchText(PlayerJSURL): %v", err)
 	}
-	signer, err := findYTPlayerSigner(jsCode)
+	signer, err := yt.FindPlayerSigner(jsCode)
 	if err != nil {
-		t.Fatalf("findYTPlayerSigner on live base.js (%d bytes): %v", len(jsCode), err)
+		t.Fatalf("FindPlayerSigner on live base.js (%d bytes): %v", len(jsCode), err)
 	}
-	if _, err := unwrapYTPlayerIIFE(jsCode); err != nil {
-		t.Fatalf("unwrapYTPlayerIIFE failed on live base.js: %v", err)
+	if _, err := yt.UnwrapPlayerIIFE(jsCode); err != nil {
+		t.Fatalf("UnwrapPlayerIIFE failed on live base.js: %v", err)
 	}
 	t.Logf("Live base.js (%d bytes): signer=%+v IIFE unwrapped OK", len(jsCode), signer)
 
