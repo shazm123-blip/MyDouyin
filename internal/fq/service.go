@@ -627,6 +627,19 @@ func (s *Service) Ranks(ctx context.Context) (*RanksResult, error) {
 	return nil, err
 }
 
+// RecommendationPreview fetches the public recommendation shelf without
+// blocking its display on a separate score lookup. It carries no paging state.
+func (s *Service) RecommendationPreview(ctx context.Context) ([]BookSummary, error) {
+	board, err := s.web.RecommendList(ctx, 20, 0)
+	if err != nil {
+		return nil, err
+	}
+	if board.FontUnmapped {
+		return nil, ErrUnavailable
+	}
+	return board.Items, nil
+}
+
 // RecommendList queries Fanqie's /api/rank/recommend/list endpoint.
 func (s *Service) RecommendList(ctx context.Context, limit, offset int) (*RankBoard, error) {
 	board, err := s.web.RecommendList(ctx, limit, offset)
@@ -1209,15 +1222,18 @@ func (s *Service) enrichSummaryPtrs(ctx context.Context, items []*BookSummary) {
 		if !isBuiltinSource(b.SourceID) || b.BookID == "" {
 			continue
 		}
+		// A score cache hit does not repair a title in the rotating web font.
+		repair := HasPUA(b.Title) || HasPUA(b.Author)
 		if b.Score != "" {
 			known[b.BookID] = b.Score
-			continue
-		}
-		if cached, hit := s.scoreCache.Get(b.BookID); hit {
-			if cached != "" {
-				b.Score = cached
+			if !repair {
+				continue
 			}
-			continue
+		} else if cached, hit := s.scoreCache.Get(b.BookID); hit {
+			b.Score = cached
+			if !repair {
+				continue
+			}
 		}
 		if _, dup := seenMissing[b.BookID]; !dup {
 			seenMissing[b.BookID] = struct{}{}
@@ -1235,20 +1251,51 @@ func (s *Service) enrichSummaryPtrs(ctx context.Context, items []*BookSummary) {
 	}
 	bctx, cancel := context.WithTimeout(ctx, scoreEnrichBatchTimeout)
 	defer cancel()
-	fetched, err := s.app.FetchBookScores(bctx, missing)
-	if err != nil || len(fetched) == 0 {
+	rows, err := s.app.fetchBookRows(bctx, missing)
+	if err != nil || len(rows) == 0 {
 		return
+	}
+	fetched := make(map[string]string, len(rows))
+	for _, b := range items {
+		if b == nil || !isBuiltinSource(b.SourceID) {
+			continue
+		}
+		row, ok := rows[b.BookID]
+		if !ok {
+			continue
+		}
+		if b.Score == "" {
+			b.Score = NormalizeBookScore(row.Score.String())
+		}
+		fetched[b.BookID] = b.Score
+		if !HasPUA(b.Title) && !HasPUA(b.Author) {
+			continue
+		}
+		// Match by ID, not response order. The existing per-book fallback
+		// handles only rows the batch endpoint could not resolve.
+		info := row.toSummary(b.BookID)
+		if info.Title != "" && HasPUA(b.Title) {
+			b.Title = info.Title
+		}
+		if info.Author != "" && HasPUA(b.Author) {
+			b.Author = info.Author
+		}
+		if info.Category != "" && (b.Category == "" || HasPUA(b.Category)) {
+			b.Category = info.Category
+		}
+		if info.CreationStatus != "" {
+			b.CreationStatus = info.CreationStatus
+		}
+		if info.ChapterCount > 0 {
+			b.ChapterCount = info.ChapterCount
+		}
+		if cover := sanitizeCloudCoverURL(info.CoverURL); cover != "" {
+			b.CoverURL = cover
+		}
+		b.FontUnmapped = HasPUA(b.Title) || HasPUA(b.Author) || HasPUA(b.Category) || HasPUA(b.Abstract)
 	}
 	s.scoreCache.PutBatch(fetched)
 	s.store.UpdateBookScores(BuiltinSourceID, fetched)
-	for _, b := range items {
-		if b == nil || b.Score != "" || !isBuiltinSource(b.SourceID) {
-			continue
-		}
-		if sc := fetched[b.BookID]; sc != "" {
-			b.Score = sc
-		}
-	}
 }
 
 func (s *Service) AddBookmark(bm Bookmark) (Bookmark, error) {

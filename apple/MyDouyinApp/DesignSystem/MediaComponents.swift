@@ -2,6 +2,24 @@ import CoreGraphics
 import MyDouyinKit
 import SwiftUI
 
+/// Attach to the last card or the bottom of a grid. Visibility follows the
+/// actual scroll viewport, even when SwiftUI has laid out offscreen rows.
+struct PageBoundary: View {
+    let load: @MainActor () async -> Void
+    @State private var visible = false
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+            .task(id: visible) {
+                guard visible, !Task.isCancelled else { return }
+                await load()
+            }
+    }
+}
+
 /// Downsampled cover image backed by `ImagePipeline` so GPU textures match display size.
 public struct AsyncCoverImage: View {
     public let url: String

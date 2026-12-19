@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 
@@ -88,6 +89,8 @@ const maxDanmakuLines = 12
 
 // Settings are the TV's own (GET/PUT /api/v1/settings).
 type Settings struct {
+	AdaptiveCache     bool     `json:"adaptiveCache"`
+	CacheMiB          int      `json:"cacheMiB"`
 	Theme             string   `json:"theme"` // dark oled
 	ProxyURL          string   `json:"proxyUrl"`
 	TVBoxUseProxy     bool     `json:"tvboxUseProxy"`
@@ -144,6 +147,7 @@ type Settings struct {
 }
 
 var defaultSettings = Settings{
+	AdaptiveCache: true, CacheMiB: defaultCacheMiB(runtime.GOOS),
 	Theme: "dark", AutoNext: true, Danmaku: true, DanmakuDensity: 1, DanmakuSize: 1,
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
 	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true, LoudnessNorm: true,
@@ -183,6 +187,9 @@ func openSettings(path string) *settingsStore {
 	}
 	if !validTapToPause(st.s.TapToPause) {
 		st.s.TapToPause = defaultSettings.TapToPause
+	}
+	if !validCacheMiB(st.s.CacheMiB) {
+		st.s.CacheMiB = defaultSettings.CacheMiB
 	}
 	if !slices.Contains(playbackSpeeds, st.s.DefaultSpeed) {
 		st.s.DefaultSpeed = defaultSettings.DefaultSpeed
@@ -271,6 +278,12 @@ func cloneSettings(s Settings) Settings {
 	return s
 }
 
+func (st *settingsStore) adaptiveEnabled() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.s.AdaptiveCache
+}
+
 func (st *settingsStore) Get() Settings {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -290,6 +303,9 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	next := cloneSettings(st.s)
 	if err := json.Unmarshal(patch, &next); err != nil {
 		return old, old, errBadRequest("设置格式不对：" + err.Error())
+	}
+	if !validCacheMiB(next.CacheMiB) {
+		return old, old, errBadRequest("通用缓存须为 256 至 8192 MiB")
 	}
 	if next.DefaultMode != "" {
 		if _, ok := parseModeIn(string(next.DefaultMode), all); !ok {

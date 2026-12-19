@@ -31,6 +31,7 @@ public struct ModeBrowseView: View {
         let mode: AppleMode
         let client: ObjectIdentifier?
         var channel = ""
+        var revision: UUID?
     }
 
     private var isCompactLayout: Bool {
@@ -83,7 +84,7 @@ public struct ModeBrowseView: View {
     }
 
     private var currentFeed: CoreFeedPage? {
-        store.feedByModeChannel[feedKey]
+        store.feedByModeChannel[feedKey] ?? store.feedPreviews[feedKey]
     }
 
     private var isLoading: Bool {
@@ -109,8 +110,10 @@ public struct ModeBrowseView: View {
                     },
                     onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
                 )
+                .id(card.stableKey)
             }
         }
+        .scrollTargetLayout()
     }
 
     private func refresh() async {
@@ -130,7 +133,8 @@ public struct ModeBrowseView: View {
                 channelBar
                 Divider()
             }
-            if !isYouTubeSubscriptions, let filters = store.filterGroupsByFeed[feedKey], !filters.isEmpty {
+            if !isYouTubeSubscriptions, let filters = store.filterGroupsByFeed[feedKey], !filters.isEmpty,
+               !(mode == .fanqie && activeChannelID == "category" && store.activeFiltersByFeed[feedKey]?["category"] == nil) {
                 filterBar(filters)
                 Divider()
             }
@@ -170,7 +174,8 @@ public struct ModeBrowseView: View {
                 }
             }
         }
-        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init))) {
+        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init),
+                               revision: store.recommendationRevision[mode])) {
             await store.ensureChannelsLoaded(for: mode)
         }
         .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init), channel: effectiveChannelID)) {
@@ -186,6 +191,12 @@ public struct ModeBrowseView: View {
         .sheet(isPresented: $showAllYouTubeChannelsSheet) {
             youtubeChannelsSheet
         }
+    }
+
+    private func positionIDs(_ page: CoreFeedPage?) -> [String] {
+        guard let page, !page.positionKey.isEmpty else { return [] }
+        if page.shelves.count > 1 { return page.shelves.map(\.id) }
+        return (page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items).map(\.stableKey)
     }
 
     @ViewBuilder
@@ -213,25 +224,31 @@ public struct ModeBrowseView: View {
                                 Text(shelf.title).font(.title3.weight(.semibold))
                                 cardGrid(shelf.items)
                             } else {
-                                shelfSection(shelf)
+                                shelfSection(shelf).id(shelf.id)
                             }
                         }
                     }
 
                     if !page.items.isEmpty {
                         cardGrid(page.items)
-                            .task(id: "\(fKey)|\(page.items.count)|\(page.nextCursor)") {
-                                if page.hasMore && page.items.count < 16 && store.loadMoreErrors[fKey] == nil {
-                                    await store.loadMoreFeed(mode: mode, channel: channelID)
+                            .overlay(alignment: .bottom) {
+                                if page.hasMore, !page.nextCursor.isEmpty, store.loadMoreErrors[fKey] == nil {
+                                    PageBoundary {
+                                        guard store.feedByModeChannel[fKey]?.nextCursor == page.nextCursor else { return }
+                                        await store.loadMoreFeed(mode: mode, channel: channelID)
+                                    }
+                                    .frame(height: 160)
+                                    // Keep the same marker once the sliding feed reaches its item cap.
+                                    .id(page.items.count)
                                 }
                             }
 
-                        if page.hasMore || loading || store.loadMoreErrors[fKey] != nil {
+                        if loading || store.loadMoreErrors[fKey] != nil {
                             HStack(spacing: 12) {
                                 Spacer()
                                 if loading {
                                     ProgressView()
-                                    Text("正在加载更多…")
+                                    Text(store.feedPreviews[fKey] == nil ? "正在加载更多…" : "正在更新内容…")
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 } else if let loadErr = store.loadMoreErrors[fKey] {
@@ -244,25 +261,26 @@ public struct ModeBrowseView: View {
                                     }
                                     .buttonStyle(.bordered)
                                     .clipShape(Capsule())
-                                } else {
-                                    Button("加载更多") {
-                                        Task { await store.loadMoreFeed(mode: mode, channel: channelID, retry: true) }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .clipShape(Capsule())
                                 }
                                 Spacer()
                             }
                             .padding(.vertical, 12)
-                            .onAppear {
-                                if page.hasMore && !loading && store.loadMoreErrors[fKey] == nil {
-                                    Task { await store.loadMoreFeed(mode: mode, channel: channelID) }
-                                }
-                            }
                         }
                     }
 
-                    if visibleShelves.isEmpty && page.items.isEmpty && !loading {
+                    if mode == .fanqie, channelID == "category", page.items.isEmpty,
+                       let group = page.filters.first(where: { $0.key == "category" }), !group.options.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 12)], spacing: 12) {
+                            ForEach(group.options) { option in
+                                Button {
+                                    store.requestFeedFilter(mode: mode, channel: channelID, key: group.key, value: option.value)
+                                } label: {
+                                    Text(option.label).frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    } else if visibleShelves.isEmpty && page.items.isEmpty && !loading {
                         ContentUnavailableView(
                             "暂无内容",
                             systemImage: mode.sfSymbol,
@@ -295,13 +313,15 @@ public struct ModeBrowseView: View {
                     .padding(.top, 80)
                 }
             }
+            .scrollTargetLayout(isEnabled: (page?.shelves.count ?? 0) > 1)
             .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 20)
         }
+        .restoringFeedPosition(key: page?.positionKey ?? "", ids: positionIDs(page))
         .safeAreaInset(edge: .top) {
             if page != nil, let message = store.browseErrors[fKey] {
                 HStack {
-                    Text(message).font(.footnote)
+                    Text(store.feedPreviews[fKey] == nil ? message : "正在显示上次的内容。\(message)").font(.footnote)
                     Button("重试") { Task { await refresh() } }
                 }.padding().adaptiveChrome(.regularMaterial)
             }

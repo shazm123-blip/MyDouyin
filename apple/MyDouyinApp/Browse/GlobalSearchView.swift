@@ -31,7 +31,7 @@ public struct GlobalSearchView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if isSearching {
+                    if isSearching && !sections.contains(where: { !$0.items.isEmpty }) {
                         HStack(spacing: 10) {
                             ProgressView()
                             Text("正在搜索「\(query)」…")
@@ -51,6 +51,7 @@ public struct GlobalSearchView: View {
                             ForEach(nonEmpty) { section in
                                 searchSectionRow(section)
                             }
+                            if isSearching { ProgressView("正在搜索其他平台…") }
                         } else {
                             let errors = sections.compactMap { $0.error.isEmpty ? nil : "\($0.label.isEmpty ? $0.source : $0.label)：\($0.error)" }
                             ContentUnavailableView(
@@ -159,8 +160,8 @@ public struct GlobalSearchView: View {
                 if let mode, !section.nextCursor.isEmpty {
                     if pageTasks[section.id] != nil {
                         ProgressView().controlSize(.small)
-                    } else {
-                        Button(failedPages.contains(section.id) ? "加载失败，重试" : "加载更多") {
+                    } else if failedPages.contains(section.id) {
+                        Button("加载失败，重试") {
                             loadMore(section, mode: mode)
                         }
                         .buttonStyle(.borderless)
@@ -176,6 +177,13 @@ public struct GlobalSearchView: View {
                             onPlayDirect: { Task { await store.openCardForPlayback(card) } }
                         )
                         .frame(width: cardWidth)
+                        .background {
+                            if let mode, !section.nextCursor.isEmpty, !failedPages.contains(section.id),
+                               card.stableKey == section.items.last?.stableKey {
+                                PageBoundary { loadMore(section, mode: mode) }
+                                    .id(section.nextCursor)
+                            }
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -273,7 +281,8 @@ public struct GlobalSearchView: View {
 
     private func loadMore(_ section: CoreSearchSection, mode: AppleMode) {
         let id = section.id
-        guard let client = store.client, pageTasks[id] == nil else { return }
+        guard let client = store.client, pageTasks[id] == nil, !section.nextCursor.isEmpty,
+              sections.first(where: { $0.id == id })?.nextCursor == section.nextCursor else { return }
         let term = submittedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         failedPages.remove(id)
         pageTasks[id] = Task {
@@ -303,21 +312,40 @@ public struct GlobalSearchView: View {
         guard !trimmed.isEmpty, let client = store.client else { return }
         let modeSnapshot = selectedMode
         searchError = nil
+        sections = []
         isSearching = true
         hasSearched = true
         defer { if !Task.isCancelled { isSearching = false } }
+        if modeSnapshot == nil {
+            await withTaskGroup(of: [CoreSearchSection].self) { group in
+                for mode in AppleMode.allCases {
+                    group.addTask {
+                        (try? await client.globalSearchPart(query: trimmed, mode: mode).sections) ?? []
+                    }
+                }
+                for await part in group {
+                    guard !Task.isCancelled else { return }
+                    // Append in completion order to keep already visible results in place.
+                    sections.append(contentsOf: part.map(Self.uniqueItems))
+                }
+            }
+            if sections.isEmpty && !Task.isCancelled { searchError = "搜索失败，请重试" }
+            return
+        }
         do {
             let res = try await client.search(query: trimmed, mode: modeSnapshot)
             guard !Task.isCancelled else { return }
-            sections = res.sections.map { section in
-                var result = section
-                var seen = Set<String>()
-                result.items = section.items.filter { seen.insert($0.stableKey).inserted }
-                return result
-            }
+            sections = res.sections.map(Self.uniqueItems)
         } catch {
             guard !Task.isCancelled else { return }
             searchError = error.localizedDescription
         }
+    }
+
+    private nonisolated static func uniqueItems(_ section: CoreSearchSection) -> CoreSearchSection {
+        var result = section
+        var seen = Set<String>()
+        result.items = section.items.filter { seen.insert($0.stableKey).inserted }
+        return result
     }
 }

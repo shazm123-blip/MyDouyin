@@ -29,11 +29,13 @@ struct FanqieStoreView: View {
     @State private var query = ""
     @State private var search = ""
     @State private var searching = false
-    @State private var page = CoreFeedPage()
-    @State private var loading = false
-    @State private var failure: String?
+    @State private var localPage = CoreFeedPage()
+    @State private var localLoading = false
+    @State private var localFailure: String?
+    @State private var retryNextPage = false
     @State private var ticket = UUID()
     @State private var loadedRequest: Request?
+    @State private var recentPages: [Request: (date: Date, page: CoreFeedPage)] = [:]
 
     private struct Request: Hashable {
         let channel: String
@@ -68,7 +70,24 @@ struct FanqieStoreView: View {
         }
     }
 
+    private struct LoadID: Equatable {
+        let request: Request
+        let client: ObjectIdentifier?
+        let revision: UUID?
+    }
+
     private var directory: Bool { search.isEmpty && section == .category && category == nil }
+    private var usesSharedFeed: Bool { section == .mall && search.isEmpty }
+    private var sharedKey: String { store.feedKey(mode: .fanqie, channel: request.channel) }
+    private var page: CoreFeedPage {
+        guard usesSharedFeed else { return localPage }
+        return store.feedByModeChannel[sharedKey] ?? store.feedPreviews[sharedKey] ?? CoreFeedPage()
+    }
+    private var loading: Bool { usesSharedFeed ? store.loadingFeedKeys.contains(sharedKey) : localLoading }
+    private var failure: String? {
+        guard usesSharedFeed else { return localFailure }
+        return store.browseErrors[sharedKey] ?? store.loadMoreErrors[sharedKey]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -92,11 +111,6 @@ struct FanqieStoreView: View {
                         categoryGrid
                     } else if !page.items.isEmpty {
                         books
-                        if page.hasMore && failure == nil {
-                            Button("加载更多") { Task { await load(more: true) } }
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .disabled(loading)
-                        }
                     } else if !loading && failure == nil {
                         ContentUnavailableView(emptyTitle, systemImage: "books.vertical",
                                                description: Text(emptyHint))
@@ -105,14 +119,22 @@ struct FanqieStoreView: View {
                         ContentUnavailableView {
                             Label("加载失败", systemImage: "exclamationmark.circle")
                         } description: { Text(failure) } actions: {
-                            Button("重试") { Task { await load(more: !page.items.isEmpty && page.hasMore) } }
+                            Button("重试") { Task {
+                                await load(more: usesSharedFeed ? store.loadMoreErrors[sharedKey] != nil : retryNextPage)
+                            } }
                         }
                     } else if loading {
-                        ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
+                        if page.items.isEmpty && !(directory && !categories.isEmpty) {
+                            ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
+                        } else {
+                            ProgressView().frame(maxWidth: .infinity).accessibilityLabel("正在更新书目")
+                        }
                     }
                 }
+                .scrollTargetLayout(isEnabled: !usesSharedFeed)
                 .padding(.horizontal, 18).padding(.vertical, 14).padding(.bottom, 36)
             }
+            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey))
             .id(request)
             .refreshable { await load() }
         }
@@ -132,13 +154,20 @@ struct FanqieStoreView: View {
             if term == search { Task { await load() } } else { search = term }
         }
         .onChange(of: query) { _, text in if text.isEmpty { search = "" } }
-        .task(id: request) {
-            if loadedRequest != request || section == .history || section == .shelf { await load() }
+        .task(id: store.client.map(ObjectIdentifier.init), priority: .utility) {
+            await store.prepareBookCategories()
         }
-        .onChange(of: store.client != nil) { _, ready in if ready { Task { await load() } } }
+        .task(id: LoadID(request: request, client: store.client.map(ObjectIdentifier.init),
+                         revision: store.recommendationRevision[.fanqie])) {
+            if usesSharedFeed || loadedRequest != request || section == .history || section == .shelf {
+                await load(refresh: false)
+            }
+        }
         .onChange(of: store.activeReaderCard == nil) { _, closed in
             if closed && (section == .history || section == .shelf) { Task { await load() } }
         }
+        .onChange(of: store.recommendationRevision[.fanqie]) { _, _ in clearBookLists() }
+        .onChange(of: store.client.map(ObjectIdentifier.init)) { _, _ in clearBookLists() }
     }
 
     @ViewBuilder private var controls: some View {
@@ -260,8 +289,12 @@ struct FanqieStoreView: View {
                         }
                         .multilineTextAlignment(.leading)
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).id(book.stableKey)
                 }
+            }
+            .scrollTargetLayout()
+            .overlay(alignment: .bottom) {
+                pageBoundary.frame(height: 160).id(page.items.count)
             }
         } else {
             ForEach(Array(page.items.enumerated()), id: \.element.stableKey) { index, book in
@@ -288,6 +321,22 @@ struct FanqieStoreView: View {
                         }.accessibilityLabel(book.appleMode == .fanqie ? "继续阅读" : "继续播放")
                     }
                 }
+                .id(book.stableKey)
+                .background {
+                    if index == page.items.count - 1 { pageBoundary.id(page.nextCursor) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pageBoundary: some View {
+        if page.hasMore, !page.nextCursor.isEmpty, failure == nil {
+            let current = request
+            let cursor = page.nextCursor
+            PageBoundary {
+                guard current == request, !loading, failure == nil, cursor == page.nextCursor else { return }
+                await load(more: true)
             }
         }
     }
@@ -314,43 +363,90 @@ struct FanqieStoreView: View {
         return section == .category ? "试试其他筛选条件" : "下拉刷新或去书城看看"
     }
 
-    private func load(more: Bool = false) async {
+    private func clearBookLists() {
+        ticket = UUID()
+        localPage = CoreFeedPage()
+        localLoading = false
+        localFailure = nil
+        recentPages.removeAll()
+        loadedRequest = nil
+    }
+
+    private func load(more: Bool = false, refresh: Bool = true) async {
         guard let client = store.client else { return }
         let current = request
+        if usesSharedFeed {
+            if more {
+                await store.loadMoreFeed(mode: .fanqie, channel: current.channel, retry: true)
+            } else if refresh {
+                await store.ensureFeedLoaded(mode: .fanqie, channel: current.channel, forceRefresh: true)
+            } else {
+                await store.selectChannel(mode: .fanqie, channelID: current.channel)
+            }
+            return
+        }
+        if more && (localLoading || loadedRequest != current) { return }
         let id = UUID()
         ticket = id
-        loading = true
-        failure = nil
+        localLoading = true
+        localFailure = nil
         let cursor = more ? page.nextCursor : ""
-        if !more {
+        if !more && (loadedRequest != current || !["category", "charts"].contains(current.channel)) {
             loadedRequest = nil
-            page = CoreFeedPage()
+            localPage = CoreFeedPage()
             if directory { categories = [] }
         }
-        defer { if ticket == id { loading = false } }
+        defer { if ticket == id { localLoading = false } }
         do {
             var result = CoreFeedPage()
-            if !current.search.isEmpty {
+            let cacheable = current.channel == "category" || current.channel == "charts"
+            let cached = recentPages[current].flatMap { Date().timeIntervalSince($0.date) < 180 ? $0.page : nil }
+            if !more && !refresh, let cached {
+                result = cached
+            } else if !current.search.isEmpty {
                 let response = try await client.search(query: current.search, mode: .fanqie, cursor: cursor)
-                guard let matches = response.sections.first else { return }
+                guard let matches = response.sections.first else { throw CoreClientError.invalidResponse }
                 if !matches.error.isEmpty { throw CoreClientError.invalidResponse }
                 result.items = matches.items
                 result.nextCursor = matches.nextCursor
                 result.hasMore = !matches.nextCursor.isEmpty
+            } else if !more && cacheable {
+                if loadedRequest != current,
+                   let preview = try? await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                                  filter: current.filter, previewOnly: true) {
+                    guard ticket == id, request == current, store.client === client, !Task.isCancelled else { return }
+                    if directory { categories = preview.filters.first?.options ?? [] }
+                    if current.channel == "charts" && board.isEmpty { charts = preview.filters }
+                    localPage = preview
+                }
+                try Task.checkCancellation()
+                result = try await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                          filter: current.filter, previewOnly: false, refresh: refresh)
+                if !refresh { result = result.preservingOrder(of: localPage) }
             } else {
                 result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter)
             }
-            guard ticket == id, request == current, !Task.isCancelled else { return }
+            guard ticket == id, request == current, store.client === client, !Task.isCancelled else { return }
+            if !more && cacheable && (refresh || cached == nil) {
+                recentPages[current] = (Date(), result)
+                if recentPages.count > 12, let oldest = recentPages.min(by: { $0.value.date < $1.value.date }) {
+                    recentPages[oldest.key] = nil
+                }
+            }
             if directory { categories = result.filters.first?.options ?? [] }
             if current.channel == "charts" && board.isEmpty { charts = result.filters }
+            if !more { localPage = CoreFeedPage(); localPage.positionKey = result.positionKey }
             loadedRequest = current
             var seen = Set(page.items.map(\.stableKey))
             let fresh = result.items.filter { seen.insert($0.stableKey).inserted }
-            page.items += fresh
-            page.nextCursor = result.nextCursor
-            page.hasMore = result.hasMore && !fresh.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
+            localPage.items += fresh
+            localPage.nextCursor = result.nextCursor
+            localPage.hasMore = result.hasMore && !fresh.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
         } catch {
-            if ticket == id && !Task.isCancelled { failure = error.localizedDescription }
+            guard ticket == id, request == current, store.client === client, !Task.isCancelled else { return }
+            retryNextPage = more
+            let saved = !more && ["category", "charts"].contains(current.channel) && (!localPage.items.isEmpty || (directory && !categories.isEmpty))
+            localFailure = (saved ? "正在显示上次的内容。" : "") + error.localizedDescription
         }
     }
 }

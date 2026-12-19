@@ -148,6 +148,9 @@ type Config struct {
 // DefaultConfig returns a Config populated with recommended production defaults.
 func DefaultConfig(dir string) Config {
 	return Config{
+		// Built-in web, app and OHG clients use domestic origins. A custom
+		// ProxyFunc still takes precedence. External sources have their own client.
+		ProxyFunc:    func(*http.Request) (*url.URL, error) { return nil, nil },
 		Dir:          dir,
 		CacheLimitMB: DefaultCacheLimitMB,
 		DirectoryTTL: DefaultDirectoryTTL,

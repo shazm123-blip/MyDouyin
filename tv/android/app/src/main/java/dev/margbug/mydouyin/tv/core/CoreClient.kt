@@ -11,7 +11,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -131,17 +134,30 @@ class CoreClient(
     suspend fun dmThread(id: String, refresh: Boolean): DmThread =
         get(v1("douyin", "dms", id).apply { if (refresh) addQueryParameter("refresh", "1") })
 
-    suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap()): FeedPage =
+    suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap(), batch: String? = null, refresh: Boolean = false, resume: Boolean = false, prefetch: Boolean = false): FeedPage =
         get(
             v1("modes", mode.id, "feed")
                 .addQueryParameter("channel", channel)
                 .addQueryParameter("cursor", cursor)
-                .addQueryParameter("filter", encodeFilter(filter)),
+                .addQueryParameter("filter", encodeFilter(filter))
+                .apply {
+                    addQueryParameter("cache", if (refresh) "refresh" else if (resume) "resume" else "prefer")
+                    if (prefetch) addQueryParameter("prefetch", "1")
+                    if (cursor.isEmpty()) addQueryParameter("preview", "save")
+                    if (batch != null) addQueryParameter("batch", batch)
+                },
         )
+
+    /** Reads only metadata saved by the core. The live request always owns pagination. */
+    suspend fun feedPreview(mode: Mode, channel: String, filter: Map<String, String> = emptyMap(), prefetch: Boolean = false): FeedPage =
+        get(v1("modes", mode.id, "feed").addQueryParameter("channel", channel)
+            .addQueryParameter("filter", encodeFilter(filter)).addQueryParameter("preview", "read")
+            .apply { if (prefetch) addQueryParameter("prefetch", "1") })
 
     suspend fun detail(card: MediaCard): Detail =
         get(
             v1("modes", card.source.id, "detail")
+                .addQueryParameter("cache", "prefer")
                 .addQueryParameter("id", card.id)
                 .addQueryParameter("siteKey", card.extra["siteKey"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "")
                 .addQueryParameter("extra", if (card.extra.isEmpty()) "" else card.extra.toString()),
@@ -165,6 +181,50 @@ class CoreClient(
                 .addQueryParameter("mode", mode?.id ?: "all")
                 .addQueryParameter("cursor", cursor),
         )
+
+    suspend fun globalSearchPart(query: String, mode: Mode, first: Boolean): SearchResponse =
+        get(v1("search").addQueryParameter("q", query)
+            .addQueryParameter("mode", mode.id)
+            .addQueryParameter("aggregate", if (first) "first" else "part"))
+
+    /** Each update is a complete snapshot. Conflation may skip frames, never sites. */
+    fun tvBoxSearch(query: String, first: Boolean? = null): Flow<SearchResponse> = callbackFlow<SearchResponse> {
+        val url = v1("search").addQueryParameter("q", query).addQueryParameter("mode", Mode.TVBOX.id)
+            .addQueryParameter("stream", "1")
+        if (first != null) url.addQueryParameter("aggregate", if (first) "first" else "part")
+        val call = http.newCall(Request.Builder().url(url.build()).build())
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { close(e) }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                        val body = it.body ?: throw IOException("未收到搜索结果")
+                        if (it.header("Content-Type")?.startsWith("application/x-ndjson") != true) {
+                            trySend(decode(SearchResponse.serializer(), body.string()))
+                        } else {
+                            val input = body.source()
+                            val items = mutableListOf<MediaCard>()
+                            var complete = false
+                            while (isActive) {
+                                val line = input.readUtf8Line() ?: break
+                                val next = decode(SearchResponse.serializer(), line).sections.single()
+                                items.addAll(next.items)
+                                complete = next.items.isEmpty()
+                                trySend(SearchResponse(listOf(next.copy(items = items.toList()))))
+                            }
+                            if (!complete && isActive) throw IOException("搜索连接中断")
+                        }
+                    }
+                    close()
+                } catch (e: Exception) {
+                    close(e)
+                }
+            }
+        })
+        awaitClose { call.cancel() }
+    }.conflate()
 
     suspend fun suggest(query: String, mode: Mode): SuggestResponse =
         get(v1("search", "suggest").addQueryParameter("q", query).addQueryParameter("mode", mode.id))

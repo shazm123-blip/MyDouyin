@@ -38,6 +38,7 @@ func seedDefaultTVBoxSubscription(profileDir string) {
 
 const (
 	tvboxRequestTimeout    = 20 * time.Second
+	tvboxCatalogTimeout    = 5 * time.Second
 	tvboxSpiderTimeout     = 45 * time.Second // a T3 engine may wait on a netdisk login
 	tvboxSpiderInitTimeout = 90 * time.Second // cold JAR download + dex2jar + unidbg init on Home
 	tvboxConfigTimeout     = 30 * time.Second
@@ -74,7 +75,8 @@ type tvboxMode struct {
 	// discover is one page of a 发现 shelf (Douban, or TMDB with a key).
 	discover func(ctx context.Context, catID string, page int, tmdbKey string) ([]tvbox.DiscoverItem, bool, error)
 
-	cfgMu sync.Mutex // one config load at a time
+	selection uint64     // protected by mu, fences late library requests
+	cfgMu     sync.Mutex // one config load at a time
 
 	mu       sync.Mutex
 	cfg      *tvbox.LoadedConfig
@@ -252,6 +254,7 @@ func (t *tvboxMode) cachedConfig(key string) *tvbox.LoadedConfig {
 
 func (t *tvboxMode) setConfig(key string, cfg *tvbox.LoadedConfig) {
 	t.mu.Lock()
+	t.selection++
 	t.cfg, t.cfgKey = cfg, key
 	t.homes = map[string]tvboxHome{}
 	t.details = map[string]tvboxDetail{}
@@ -420,12 +423,13 @@ func (t *tvboxMode) searchSites(cfg *tvbox.LoadedConfig) []tvbox.Site {
 
 func (t *tvboxMode) home(ctx context.Context, site tvbox.Site) (*tvbox.HomeResult, error) {
 	t.mu.Lock()
+	current := t.cfg
 	h, ok := t.homes[site.Key]
 	t.mu.Unlock()
 	if ok && time.Since(h.at) < tvboxCacheTTL {
 		return h.res, nil
 	}
-	homeTimeout := siteTimeout(site)
+	homeTimeout := catalogSiteTimeout(site)
 	if site.Type == tvbox.SiteSpider {
 		homeTimeout = tvboxSpiderInitTimeout
 	}
@@ -439,7 +443,9 @@ func (t *tvboxMode) home(ctx context.Context, site tvbox.Site) (*tvbox.HomeResul
 		res = &tvbox.HomeResult{}
 	}
 	t.mu.Lock()
-	t.homes[site.Key] = tvboxHome{res: res, at: time.Now()}
+	if t.cfg == current {
+		t.homes[site.Key] = tvboxHome{res: res, at: time.Now()}
+	}
 	t.mu.Unlock()
 	return res, nil
 }
@@ -463,6 +469,18 @@ func (t *tvboxMode) defaultHome(ctx context.Context, cfg *tvbox.LoadedConfig, si
 		}
 	}
 	return site, home, err
+}
+
+// Use a shorter budget for ordinary HTTP catalog requests only. Do
+// not shorten playback, user-defined site timeouts or engine startup.
+func catalogSiteTimeout(site tvbox.Site) time.Duration {
+	if site.Type == tvbox.SiteSpider {
+		return tvboxSpiderTimeout
+	}
+	if site.Timeout > 0 {
+		return time.Duration(min(site.Timeout, 20)) * time.Second
+	}
+	return tvboxCatalogTimeout
 }
 
 func siteTimeout(site tvbox.Site) time.Duration {
@@ -689,6 +707,8 @@ func (t *tvboxMode) discoverFeed(ctx context.Context) (FeedPage, error) {
 	}
 	cats := tvbox.DiscoverCategories()
 	shelves := make([]Shelf, len(cats)+1)
+	emit, _ := ctx.Value(tvboxPreviewKey{}).(func(Shelf))
+	var first sync.Once
 	ctx, cancel := context.WithTimeout(ctx, tvboxRequestTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -723,6 +743,13 @@ func (t *tvboxMode) discoverFeed(ctx context.Context) (FeedPage, error) {
 				sh.Items = append(sh.Items, t.discoverCard(it))
 			}
 			shelves[i+1] = sh
+			if emit != nil && len(sh.Items) > 0 && ctx.Err() == nil {
+				first.Do(func() {
+					preview := sh
+					preview.HasMore, preview.Cursor = false, ""
+					emit(preview)
+				})
+			}
 		}()
 	}
 	wg.Wait()
@@ -764,6 +791,8 @@ func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) (
 	if ok && time.Since(d.at) < tvboxCacheTTL {
 		return d.items, d.more, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, tvboxCatalogTimeout)
+	defer cancel()
 	items, more, err := t.discover(ctx, catID, page, t.store.LoadState().TMDBKey)
 	if err != nil {
 		return nil, false, err
@@ -772,6 +801,28 @@ func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) (
 	t.disc[key] = tvboxDisc{items: items, more: more, at: time.Now()}
 	t.mu.Unlock()
 	return items, more, nil
+}
+
+// Persist a selection only once that source has produced a usable
+// page. Failed and superseded switches must not poison the next visit.
+func (t *tvboxMode) librarySelection(cfg *tvbox.LoadedConfig, key string) func() {
+	t.mu.Lock()
+	t.selection++
+	token := t.selection
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.selection != token || t.cfg != cfg {
+			return
+		}
+		st := t.store.LoadState()
+		sub, ok := activeSubscription(st)
+		if !ok || t.cfgKey != subConfigKey(sub, st.ActiveDepotURL) || st.ActiveSiteKey == key {
+			return
+		}
+		_ = t.store.SelectSite(st.ActiveSubID, st.ActiveDepotURL, key)
+	}
 }
 
 // libraryFeed is 片库: one site's categories as a grid. Filter keys: site
@@ -802,11 +853,13 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 					return FeedPage{}, t.engineError([]tvbox.Site{s}, 0, false)
 				}
 				site = s
-				st := t.store.LoadState()
-				st.ActiveSiteKey = s.Key
-				_ = t.store.SaveState(st)
+				break
 			}
 		}
+	}
+	commit := func() {}
+	if want != "" && want == site.Key && q.Cursor == "" {
+		commit = t.librarySelection(cfg, want)
 	}
 	var home *tvbox.HomeResult
 	if want == "" {
@@ -833,6 +886,9 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 		tid = folder
 	} else if tid == "" {
 		page.Items = t.vodCards(home.Items, site)
+		if ctx.Err() == nil && len(page.Items) > 0 {
+			commit()
+		}
 		return page, nil
 	}
 	pg, _ := strconv.Atoi(q.Cursor)
@@ -845,7 +901,7 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, siteTimeout(site))
+	ctx, cancel := context.WithTimeout(ctx, catalogSiteTimeout(site))
 	defer cancel()
 	res, err := t.svc.Category(ctx, site, tid, pg, filters)
 	if err != nil {
@@ -857,6 +913,9 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 	page.Items = t.vodCards(res.Items, site)
 	if len(res.Items) > 0 && (res.HasMore || (res.PageCount > 0 && pg < res.PageCount)) {
 		page.HasMore, page.NextCursor = true, strconv.Itoa(pg+1)
+	}
+	if ctx.Err() == nil && (len(page.Items) > 0 || len(home.Categories) > 0) {
+		commit()
 	}
 	return page, nil
 }
@@ -944,6 +1003,10 @@ func (t *tvboxMode) Search(ctx context.Context, q, cursor string) (SearchSection
 	if cursor != "" {
 		return SearchSection{}, nil
 	}
+	return t.searchProgress(ctx, q, nil)
+}
+
+func (t *tvboxMode) searchProgress(ctx context.Context, q string, emit func([]MediaCard)) (SearchSection, error) {
 	cfg, err := t.vodConfig(ctx)
 	if err != nil {
 		return SearchSection{}, err
@@ -967,23 +1030,44 @@ func (t *tvboxMode) Search(ctx context.Context, q, cursor string) (SearchSection
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	hits := t.svc.SearchSites(ctx, sites, q, nil)
+	// SearchSites serializes callbacks as sites finish. Legacy callers
+	// still receive a single response ordered by subscription.
 	var out SearchSection
-	succeeded := false
-	for _, h := range hits {
+	succeeded, matched := false, false
+	consume := func(h tvbox.SearchHit) {
 		if h.Err == "" {
 			succeeded = true
 		}
-		site := tvbox.Site{Key: h.SiteKey, Name: h.SiteName}
-		for _, c := range t.vodCards(h.Items, site) {
-			if !strings.HasPrefix(c.ID, tvboxSearchPrefix) && c.Extra["folder"] == nil {
-				out.Items = append(out.Items, c)
-			}
+		cards := t.vodCards(h.Items, tvbox.Site{Key: h.SiteKey, Name: h.SiteName})
+		cards = slices.DeleteFunc(cards, func(c MediaCard) bool {
+			return strings.HasPrefix(c.ID, tvboxSearchPrefix) || c.Extra["folder"] != nil
+		})
+		if len(cards) == 0 {
+			return
+		}
+		matched = true
+		if emit != nil {
+			emit(cards)
+		} else {
+			out.Items = append(out.Items, cards...)
+		}
+	}
+	if emit != nil {
+		t.svc.SearchCatalog(ctx, sites, q, consume)
+	} else {
+		for _, hit := range t.svc.SearchCatalog(ctx, sites, q, nil) {
+			consume(hit)
 		}
 	}
 	out.LocalType3, out.SkippedType3 = t.searchDiagnostics(cfg)
-	if len(out.Items) == 0 && !succeeded && allSpiderSites(sites) && (!t.svc.CompanionStatus().Running || len(out.SkippedType3) > 0) {
+	if !matched && !succeeded && allSpiderSites(sites) && (!t.svc.CompanionStatus().Running || len(out.SkippedType3) > 0) {
 		return SearchSection{}, t.engineError(cfg.Sites, cfg.Diag.SkippedDex, true)
+	}
+	if !matched && !succeeded {
+		if err := ctx.Err(); err != nil {
+			return SearchSection{}, err
+		}
+		return SearchSection{}, &Error{Status: http.StatusBadGateway, Code: "upstream", Message: "片源暂时无法连接，请稍后重试", Action: ActionRetry}
 	}
 	return out, nil
 }
@@ -1024,4 +1108,8 @@ func validHTTPURL(raw string) (string, bool) {
 	}
 	u, err := url.Parse(raw)
 	return raw, err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func (*tvboxMode) previewAccount(channel string) (string, bool) {
+	return "", channel == "discover"
 }

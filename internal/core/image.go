@@ -168,6 +168,32 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	raw, id := q.Get("url"), q.Get("cover")
 	w.Header().Add("Vary", "Accept")
 	m, _ := c.parseMode(q.Get("source"))
+	if q.Get("cache") == thumbnailStore {
+		w.Header().Set("Cache-Control", "no-store")
+		if q.Get("preview") == "1" {
+			c.thumbnailPreview(w, r, q.Get("ck"))
+			return
+		}
+		// Recompute identity from the upstream resource. Never trust a supplied
+		// digest on a write, or start a site adapter on a warm disk hit.
+		key := thumbnailKey(m, id, raw)
+		if key == "" || c.env.thumbnails == nil {
+			writeError(w, asError(errBadRequest("缩略图地址无效")))
+			return
+		}
+		start := time.Now()
+		data, err := c.env.thumbnails.Get(r.Context(), key, func(work context.Context) ([]byte, bool, error) {
+			return c.fetchThumbnail(work, m, id, raw)
+		})
+		if err != nil {
+			writeError(w, asError(err))
+			return
+		}
+		c.env.cacheAccess(false, time.Since(start), false)
+		data, ct := maybeTranscodeHEIC(r, "", data)
+		writeImage(w, ct, data)
+		return
+	}
 	var a adapter
 	if m != "" {
 		a, _ = c.mode(m)
@@ -299,7 +325,9 @@ func writeImage(w http.ResponseWriter, ct string, data []byte) {
 		ct = http.DetectContentType(data)
 	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	}
 	_, _ = w.Write(data)
 }
 

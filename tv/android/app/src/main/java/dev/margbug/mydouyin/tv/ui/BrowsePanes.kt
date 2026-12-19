@@ -112,7 +112,7 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab, feedHolder: SaveableStateHold
         }
         Box(Modifier.weight(1f).fillMaxSize().clipToBounds()) {
             // Switching channels must not dispose the focused tab along with its feed.
-            feedHolder.SaveableStateProvider(vm.feedKey(vm.mode, tab.id)) {
+            feedHolder.SaveableStateProvider("${vm.mode.id}/${tab.id}") {
                 when {
                     tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
                     tab.kind == ChannelKind.DISK -> DiskPane(vm)
@@ -237,11 +237,13 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
         when (val load = state.load) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
-            is Load.Ready -> when {
+            is Load.Ready -> androidx.compose.runtime.key(key, state.filter, load.value.positionKey) {
+                when {
                 subscriptions -> YouTubeSubscriptionsPane(vm, key, tab, load.value, state)
                 swipe -> HongguoSwipeStagePane(vm, key, tab, load.value, state)
                 grid -> GridFeed(vm, key, tab, load.value, state)
                 else -> ShelvesFeed(vm, key, load.value)
+                }
             }
         }
     }
@@ -337,18 +339,24 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
         }
         CompositionLocalProvider(LocalBringIntoViewSpec provides ShelvesPivot) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                val vertical = rememberFeedPosition(page.positionKey, shelves.map { it.id })
+                val rows = rememberLazyListState(vertical.index, vertical.offset)
+                SaveFeedPosition(vertical) {
+                    if (rows.isScrollInProgress) null else rows.firstVisibleItemIndex to rows.firstVisibleItemScrollOffset
+                }
                 LazyColumn(
                     Modifier
                         .fillMaxSize()
                         .clipToBounds()
                         .focusRestorer(),
+                    state = rows,
                     contentPadding = PaddingValues(
                         top = 16.dp,
                         bottom = 120.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
+                    itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == vertical.index, scope = page.positionKey) }
                 }
                 // Soft top fade overlay avoids a full-screen Offscreen FBO pass on TV GPUs.
                 Box(
@@ -365,13 +373,22 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean) {
+private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean, scope: String) {
+    val rowKey = remember(scope, shelf.id) {
+        if (scope.isBlank() || shelf.id in listOf("history", "continue", "home")) "" else positionDigest(scope + "/" + shelf.id)
+    }
+    val anchor = rememberFeedPosition(rowKey, remember(shelf.items) { shelf.items.map { it.pageId() } })
+    val rowState = rememberLazyListState(anchor.index, anchor.offset)
+    SaveFeedPosition(anchor) {
+        if (rowState.isScrollInProgress) null else rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset
+    }
     val aspect = if (vm.modeInfo().isVertical && shelf.aspect == Aspect.LANDSCAPE) Aspect.VERTICAL else shelf.aspect
     Column {
         SectionTitle(shelf.title)
         CompositionLocalProvider(LocalBringIntoViewSpec provides RowPivot) {
             LazyRow(
                 Modifier.focusRestorer(),
+                state = rowState,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(vertical = 10.dp, horizontal = 10.dp),
             ) {
@@ -383,7 +400,7 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
                         onClick = { vm.openCard(card, shelf.items, if (shelf.id == "all") key else null) },
                         onLongClick = { vm.openCardMenu(card, focusKey, shelf.items, if (shelf.id == "all") key else null) },
                         onFocused = { vm.onCardFocused(card, focusKey, shelf.items, if (shelf.id == "all") key else null) },
-                        restoreFocus = vm.restoreFocusKey == focusKey || (first && i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
+                        restoreFocus = vm.restoreFocusKey == focusKey || (first && i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                         onRestored = { vm.restoreFocusKey = null },
                     )
                 }
@@ -532,7 +549,11 @@ private fun GridFeed(
             val list = hongguo && vm.hongguoList
             val spacing = if (isTv) 20.dp else 12.dp
             val columns = feedGridColumns(mode, maxWidth, inset, aspect, isTv, vm.hongguoList, vm.youtubeList, spacing)
-            val grid = rememberLazyGridState()
+            val anchor = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
+            val grid = rememberLazyGridState(anchor.index, anchor.offset)
+            SaveFeedPosition(anchor) {
+                if (grid.isScrollInProgress) null else grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+            }
             LaunchedEffect(vm.restoreFocusKey, items) {
                 items.restoredIndex("$key/grid", vm.restoreFocusKey)?.let { index ->
                     if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
@@ -594,7 +615,7 @@ private fun GridFeed(
                                 vm.onCardFocused(card, focusKey, items, key)
                                 if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(mode, tab.id)
                             },
-                            restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
+                            restoreFocus = vm.restoreFocusKey == focusKey || (i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },
                         )
                     }
@@ -1006,11 +1027,15 @@ private fun HongguoSwipeStagePane(
         StatusMessage("暂无推荐短剧")
         return
     }
-    var spotlightId by rememberSaveable(key) { mutableStateOf(items.first().id) }
+    val anchor = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
+    var spotlightId by rememberSaveable(key) { mutableStateOf(items[anchor.index].id) }
     val spotlight = remember(items, spotlightId) {
         items.firstOrNull { it.id == spotlightId } ?: items.first()
     }
-    val rowState = rememberLazyListState()
+    val rowState = rememberLazyListState(anchor.index, anchor.offset)
+    SaveFeedPosition(anchor) {
+        if (rowState.isScrollInProgress) null else rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset
+    }
     LaunchedEffect(vm.restoreFocusKey, items) {
         items.restoredIndex("$key/swipe", vm.restoreFocusKey)?.let { index ->
             if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
@@ -1133,7 +1158,7 @@ private fun HongguoSwipeStagePane(
                                 vm.onCardFocused(card, focusKey, items, key)
                                 if (nearRowEnd(i, items.size)) vm.loadMore(Mode.HONGGUO, tab.id)
                             },
-                            restoreFocus = vm.restoreFocusKey == focusKey || (i == 0 && vm.restoreFocusKey == FOCUS_FIRST),
+                            restoreFocus = vm.restoreFocusKey == focusKey || (i == anchor.index && vm.restoreFocusKey == FOCUS_FIRST),
                             onRestored = { vm.restoreFocusKey = null },
                         )
                     }

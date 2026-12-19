@@ -63,6 +63,9 @@ func TestOHGCatalogExtractsRawScoresAndFiltersHeat(t *testing.T) {
 		}
 		switch u.Path {
 		case "/service/2/device_register/":
+			if u.Hostname() != appRegisterHost {
+				t.Errorf("catalog registration host = %q, want %q", u.Hostname(), appRegisterHost)
+			}
 			return &sdk.Response{StatusCode: 200, Body: []byte(`{"new_user":1,"device_id_str":"7100000000000001","install_id_str":"7100000000000002"}`)}, nil
 		case "/reading/bookapi/bookmall/tab/v":
 			return &sdk.Response{StatusCode: 200, Body: []byte(`{"code":0,"message":"SUCCESS","data":{"tab_item":[{"tab_type":2,"title":"小说","has_more":false,"cell_data":[{"cell_data":[{"book_data":[{"book_id":"7143038691944959011","book_name":"十日终焉","author":"杀虫队队员","score":"9.9","rank_score":"3.031亿热度"},{"book_id":"7143038691944959012","book_name":"无评分新书","author":"新人","score":"0","rank_score":"12万热度"}]}]}]}]}}`)}, nil

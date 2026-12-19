@@ -7,6 +7,8 @@ import kotlinx.serialization.json.decodeFromJsonElement
 
 /** A frame of `WS /api/v1/events` (contract §6), parsed into one case per event type. */
 sealed interface CoreEvent {
+    @Serializable data class TVBoxPreview(val requestId: String, val shelf: Shelf) : CoreEvent
+    @Serializable data class HongguoPreview(val requestId: String, val items: List<MediaCard>) : CoreEvent
     @Serializable data class RemoteSearch(val query: String, val mode: String = "all") : CoreEvent
     @Serializable data class RemoteOpen(val source: Mode, val id: String, val url: String = "") : CoreEvent
     @Serializable data class SourceAdded(val kind: String = "", val name: String = "") : CoreEvent
@@ -28,6 +30,8 @@ sealed interface CoreEvent {
             val p = frame.payload
             return runCatching {
                 when (frame.type) {
+                    "tvbox.preview" -> CoreJson.decodeFromJsonElement<TVBoxPreview>(p)
+                    "hongguo.preview" -> CoreJson.decodeFromJsonElement<HongguoPreview>(p)
                     "remote.search" -> CoreJson.decodeFromJsonElement<RemoteSearch>(p)
                     "remote.open" -> CoreJson.decodeFromJsonElement<RemoteOpen>(p)
                     "remote.source_added" -> CoreJson.decodeFromJsonElement<SourceAdded>(p)

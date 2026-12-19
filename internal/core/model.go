@@ -130,12 +130,13 @@ type Shelf struct {
 }
 
 type FeedPage struct {
-	Hero       *MediaCard    `json:"hero"`
-	Shelves    []Shelf       `json:"shelves"`
-	Items      []MediaCard   `json:"items"`
-	Filters    []FilterGroup `json:"filters"`
-	NextCursor string        `json:"nextCursor"`
-	HasMore    bool          `json:"hasMore"`
+	PositionKey string        `json:"positionKey,omitempty"`
+	Hero        *MediaCard    `json:"hero"`
+	Shelves     []Shelf       `json:"shelves"`
+	Items       []MediaCard   `json:"items"`
+	Filters     []FilterGroup `json:"filters"`
+	NextCursor  string        `json:"nextCursor"`
+	HasMore     bool          `json:"hasMore"`
 }
 
 type Episode struct {

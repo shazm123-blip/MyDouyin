@@ -89,6 +89,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -263,6 +264,11 @@ internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Un
 // Only reuse the Core's opaque public thumbnail identity. Keep the JPEG retry
 // separate from the original bytes even after a process/port change.
 internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() / 86_400_000L): String? {
+    if (url.startsWith("cached-cover:")) {
+        val digest = url.removePrefix("cached-cover:")
+        if (digest.length != 64 || !digest.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return "cover:$day:auto:$digest"
+    }
     if ("ck=" !in url) return null
     val proxy = url.toHttpUrlOrNull() ?: return null
     if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
@@ -273,7 +279,16 @@ internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() 
     return "cover:$day:$format:$key"
 }
 
+// Core thumbnails have one disk owner. A preview must never retry over the network.
+internal fun coreThumbnailMode(url: String): String? {
+    if ("thumb-v1" !in url || stableCoverKey(url) == null) return null
+    val proxy = url.toHttpUrlOrNull() ?: return null
+    if (proxy.queryParameter("cache") != "thumb-v1") return null
+    return if (proxy.queryParameter("preview") == "1") "preview" else "live"
+}
+
 internal fun jpegFallbackCoverUrl(url: String): String? {
+    if (coreThumbnailMode(url) == "preview") return null
     val base = url.substringBefore('#')
     if (!base.substringBefore('?').endsWith("/api/v1/image") || '?' !in base) return null
     val query = base.substringAfter('?')
@@ -301,13 +316,20 @@ fun Cover(
     var loaded by remember(url) { mutableStateOf(false) }
     val context = LocalContext.current
     val model: Any = remember(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
-        val key = stableCoverKey(activeUrl)
+        val mode = coreThumbnailMode(activeUrl)
+        val key = if (mode == null) stableCoverKey(activeUrl) else {
+            // Short-lived decoded variants only. Disk freshness belongs to the core.
+            "thumb:$mode:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
+        }
+        val preview = activeUrl.startsWith("cached-cover:")
         val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
         if (key == null && !sized) activeUrl else ImageRequest.Builder(context)
-            .data(activeUrl)
+            // Use Coil's HTTP disk reader, with network disabled on a preview miss.
+            .data(if (preview) "http://127.0.0.1/preview/$key" else activeUrl)
             .apply {
+                if (preview) networkCachePolicy(CachePolicy.DISABLED)
                 if (key != null) {
-                    diskCacheKey(key)
+                    if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
                     memoryCacheKey("$key:$maxDecodeWidthPx:$maxDecodeHeightPx")
                 }
                 if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)

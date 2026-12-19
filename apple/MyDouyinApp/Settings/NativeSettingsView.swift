@@ -19,6 +19,8 @@ public struct NativeSettingsView: View {
     #if os(macOS)
     @AppStorage(VideoPlaybackEngine.spatializeStereoKey) private var spatializeStereo = false
     #endif
+    @State private var editingCache = false
+    @State private var cacheSizeText = ""
     @State private var qrLoginMode: AppleMode?
     @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
@@ -318,6 +320,38 @@ public struct NativeSettingsView: View {
     @ViewBuilder
     private var storageAndAboutSections: some View {
         Section("存储与缓存") {
+            Toggle("自动分配封面与页面缓存", isOn: Binding(
+                get: { store.coreSettings.adaptiveCache },
+                set: { enabled in Task { await store.setAdaptiveCache(enabled) } }
+            ))
+            Text("关闭后重置分配记录，恢复固定比例。").font(.caption).foregroundStyle(.secondary)
+            Picker("通用缓存上限", selection: Binding(
+                get: { store.coreSettings.cacheMiB },
+                set: { size in
+                    if size == -1 {
+                        cacheSizeText = String(store.coreSettings.cacheMiB)
+                        editingCache = true
+                    } else {
+                        Task { await store.setCacheLimit(size) }
+                    }
+                }
+            )) {
+                ForEach(Set(CoreSettings.cacheOptions + [store.coreSettings.cacheMiB]).sorted(), id: \.self) { size in
+                    Text("\(size) MiB" + (size == CoreSettings.defaultCacheMiB ? "（默认）" : "")).tag(size)
+                }
+                Text("自定义…").tag(-1)
+            }
+            .alert("自定义通用缓存", isPresented: $editingCache) {
+                TextField("256–8192 MiB", text: $cacheSizeText)
+                Button("取消", role: .cancel) {}
+                Button("保存") {
+                    if let size = Int(cacheSizeText) { Task { await store.setCacheLimit(size) } }
+                }.disabled(!(256...8192).contains(Int(cacheSizeText) ?? 0))
+            } message: {
+                Text("请输入 256 至 8192 之间的整数，单位为 MiB。")
+            }
+            Text("包含图片、页面与目录。调低上限会回收旧缓存，保留视频缓存和主动下载。")
+                .font(.footnote).foregroundStyle(.secondary)
             Button("释放图片与内存缓存") {
                 Task {
                     await ImagePipeline.shared.clearMemory()

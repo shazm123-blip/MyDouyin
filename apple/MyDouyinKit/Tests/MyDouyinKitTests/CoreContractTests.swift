@@ -54,6 +54,7 @@ struct CoreContractTests {
         #expect(channels.map(\.kind) == ["shelves", "live"])
 
         let feed = try decode(CoreFeedPage.self, "feedPage")
+        #expect(feed.positionKey == "example-page")
         #expect(feed.hero == nil)
         #expect(feed.shelves.first?.aspect == "2:3")
         #expect(feed.filters.first?.options.first?.label == "全部")
@@ -138,6 +139,8 @@ struct CoreContractTests {
         #expect(accounts[0].active)
 
         let settings = try decode(CoreSettings.self, "settings")
+        #expect(settings.cacheMiB == 512)
+        #expect(settings.adaptiveCache)
         #expect(settings.biliAudioQuality == "flac")
 
         let davView = try decode(CoreWebDAVView.self, "webdavView")

@@ -796,6 +796,10 @@ func TestPublicationListCategoryListAndCategoriesDefaultLanding(t *testing.T) {
 		t.Fatalf("unexpected pub page 1: %+v", pub1)
 	}
 
+	preview, err := svc.RecommendationPreview(t.Context())
+	if err != nil || len(preview) != 1 || preview[0].Title != "特工易冷" {
+		t.Fatalf("public recommendations: %v %v", preview, err)
+	}
 	rec, err := svc.RecommendList(context.Background(), 1, 0)
 	if err != nil {
 		t.Fatalf("RecommendList failed: %v", err)

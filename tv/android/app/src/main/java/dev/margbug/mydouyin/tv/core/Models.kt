@@ -293,6 +293,7 @@ data class FeedPage(
     val filters: List<FilterGroup> = emptyList(),
     val nextCursor: String = "",
     val hasMore: Boolean = false,
+    val positionKey: String = "",
 )
 
 @Immutable
@@ -824,6 +825,8 @@ enum class TapToPause(val label: String) {
 @Immutable
 @Serializable
 data class TvSettings(
+    val cacheMiB: Int = 512,
+    val adaptiveCache: Boolean = true,
     val theme: String = "dark",
     @SerialName("oledBlack") val oledPureBlack: Boolean = false,
     val shortVideoScale: VideoScaleMode = VideoScaleMode.FIT_CENTER,

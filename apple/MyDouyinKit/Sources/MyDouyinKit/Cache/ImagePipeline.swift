@@ -34,11 +34,11 @@ public actor ImagePipeline {
     }
     private var inFlight: [String: Flight] = [:]
 
-    public init() {
+    public init(cacheDirectory: URL? = nil) {
         let cfg = CoreClient.loopbackConfiguration(.default)
         cfg.timeoutIntervalForRequest = 20
         cfg.requestCachePolicy = .useProtocolCachePolicy
-        let cachesDir = (try? FileManager.default.url(
+        let cachesDir = cacheDirectory ?? (try? FileManager.default.url(
             for: .cachesDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
@@ -69,6 +69,10 @@ public actor ImagePipeline {
     }
 
     nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
+        // A recommendation snapshot is cache-only, including on YouTube.
+        if rawURL.hasPrefix("cached-cover:") || URL(string: rawURL).map({ thumbnailMode($0) == .preview }) == true {
+            return [rawURL]
+        }
         var result: [String] = []
         for value in [rawURL, previous] {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,12 +101,23 @@ public actor ImagePipeline {
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let clampedPx = max(120, min(maxPixelDimension, 1440))
+        // Local recommendation previews have no live URL. A miss must not
+        // trigger a detail request or share a failed flight with the live cover.
+        if rawURL.hasPrefix("cached-cover:") {
+            let key = String(rawURL.dropFirst("cached-cover:".count))
+            guard Self.isCoverKey(key), let data = Self.cachedCover(key: key, cache: encodedCache) else { return nil }
+            return Self.downsample(data: data, maxPixelDimension: clampedPx)
+        }
         guard let targetURL = resolveURL(rawURL: rawURL, source: source) else { return nil }
         let base = endpoint.flatMap { URL(string: $0.apiBaseUrl) }
         let local = NetworkPrivacy.isCoreAddress(targetURL) && base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
         let direct = embedded && local && targetURL.path == "/api/v1/image"
-        let digest = direct ? Self.coverKey(targetURL) : nil
-        let cacheKey = "\(source)|\(clampedPx)|\(digest ?? rawURL)"
+        let mode = local ? Self.thumbnailMode(targetURL) : nil
+        let digest = (direct || mode != nil) ? Self.coverKey(targetURL) : nil
+        // Keep preview misses out of live flights. Go owns the only encoded copy.
+        let nativeDigest = mode == nil ? digest : nil
+        let scope = mode.map { "\($0.rawValue)|\(Int(Date().timeIntervalSince1970) / 3600)|" } ?? ""
+        let cacheKey = "\(scope)\(source)|\(clampedPx)|\(digest ?? rawURL)"
         if let hit = cache.object(forKey: cacheKey as NSString) {
             return hit.image
         }
@@ -123,14 +138,14 @@ public actor ImagePipeline {
             }
             #if canImport(MyDouyinCore)
             if direct {
-                if let digest, let data = Self.cachedCover(key: digest, cache: encodedCache),
+                if let digest = nativeDigest, let data = Self.cachedCover(key: digest, cache: encodedCache),
                    let image = Self.downsample(data: data, maxPixelDimension: clampedPx) {
                     return image
                 }
                 guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status), !Task.isCancelled,
                       let image = Self.downsample(data: data, maxPixelDimension: clampedPx) else { return nil }
-                if let digest, !Task.isCancelled {
+                if let digest = nativeDigest, !Task.isCancelled {
                     Self.storeCover(data, key: digest, cache: encodedCache)
                 }
                 return image
@@ -176,15 +191,28 @@ public actor ImagePipeline {
         return Task.isCancelled || flight.task.isCancelled ? nil : decoded
     }
 
+    enum ThumbnailMode: String, Sendable { case preview, live }
+
+    nonisolated static func thumbnailMode(_ url: URL) -> ThumbnailMode? {
+        guard coverKey(url) != nil,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              items.contains(where: { $0.name == "cache" && $0.value == "thumb-v1" }) else { return nil }
+        return items.contains(where: { $0.name == "preview" && $0.value == "1" }) ? .preview : .live
+    }
+
     // Embedded calls bypass URLSession. Keep only decoded-successful public covers
     // in the same bounded cache, without persisting local tokens or CDN signatures.
     nonisolated static func coverKey(_ url: URL) -> String? {
         guard NetworkPrivacy.isCoreAddress(url), url.path == "/api/v1/image",
               let key = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .first(where: { $0.name == "ck" })?.value,
-              key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+              isCoverKey(key)
         else { return nil }
         return key
+    }
+
+    private nonisolated static func isCoverKey(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     nonisolated static func cachedCover(key: String, cache: URLCache, now: Date = Date()) -> Data? {

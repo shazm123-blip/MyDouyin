@@ -1280,6 +1280,22 @@ private fun LazyListScope.generalSettingsItems(
             vm.openSleepTimerModal()
         }
     }
+    item { SettingsHeader("存储与缓存") }
+    item {
+        var editing by remember { mutableStateOf(false) }
+        SettingRow("通用缓存上限", "${s.cacheMiB} MiB" + if (s.cacheMiB == 512) "（默认）" else "") {
+            editing = true
+        }
+        if (editing) CacheBudgetDialog(s.cacheMiB, { editing = false }) { size ->
+            editing = false
+            set { it.copy(cacheMiB = size) }
+        }
+    }
+    item {
+        SettingRow("自动分配封面与页面缓存（关闭重置）", onOff(s.adaptiveCache)) {
+            set { it.copy(adaptiveCache = !it.adaptiveCache) }
+        }
+    }
     item { SettingsHeader("索尼影院与音画（HDMI eARC）") }
     item {
         val cinema = vm.cinemaPrefs
@@ -1956,5 +1972,39 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
             }
         }
         PillButton("取消", vm::cancelPairing)
+    }
+}
+
+@Composable
+private fun CacheBudgetDialog(current: Int, dismiss: () -> Unit, save: (Int) -> Unit) {
+    var value by remember { mutableStateOf(current.toString()) }
+    var focused by remember { mutableStateOf(false) }
+    val size = value.toIntOrNull() ?: 0
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        Column(
+            Modifier.background(TvColors.surface, RoundedCornerShape(20.dp)).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("通用缓存上限", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
+            Text("图片、页面与目录共用。调低会回收旧缓存，保留视频缓存和下载。", color = TvColors.textDim)
+            SettingRow("常用大小", "$size MiB") { value = cycle(generalCacheOptions, size).toString() }
+            Text("自定义 256–8192 MiB", color = TvColors.textDim)
+            BasicTextField(
+                value = value,
+                onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) value = it },
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = TvColors.text),
+                cursorBrush = SolidColor(LocalAccent.current),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                    .border(2.dp, if (focused) TvColors.focusRing else TvColors.border, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("取消", dismiss)
+                PillButton("默认", { value = "512" })
+                if (size in 256..8192) PillButton("保存", { save(size) }, selected = true)
+            }
+        }
     }
 }

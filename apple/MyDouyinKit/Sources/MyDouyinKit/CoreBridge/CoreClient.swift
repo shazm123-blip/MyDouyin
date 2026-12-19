@@ -90,9 +90,23 @@ public final class CoreClient: Sendable {
     public func feed(mode: AppleMode, channel: String, cursor: String = "", filter: [String: String] = [:]) async throws -> CoreFeedPage {
         try await get(["modes", mode.rawValue, "feed"], query: [
             "channel": channel,
+            "cache": "prefer",
             "cursor": cursor,
             "filter": Self.encodeFilter(filter),
         ])
+    }
+
+    public func recommendations(mode: AppleMode, channel: String, filter: [String: String],
+                                previewOnly: Bool, batch: UUID? = nil, refresh: Bool = false, resume: Bool = false, prefetch: Bool = false) async throws -> CoreFeedPage {
+        var query = ["channel": channel, "filter": Self.encodeFilter(filter), "preview": previewOnly ? "read" : "save"]
+        if !previewOnly { query["cache"] = refresh ? "refresh" : (resume ? "resume" : "prefer") }
+        if prefetch { query["prefetch"] = "1" }
+        if let batch { query["batch"] = batch.uuidString }
+        return try await get(["modes", mode.rawValue, "feed"], query: query)
+    }
+
+    func publicBookRecommendations() async throws -> CoreFeedPage {
+        try await get(["modes", "fanqie", "feed"], query: ["channel": "discover", "preview": "public"])
     }
 
     public func detail(card: CoreMediaCard) async throws -> CoreDetail {
@@ -102,6 +116,7 @@ public final class CoreClient: Sendable {
         }
         return try await get(["modes", card.source, "detail"], query: [
             "id": card.id,
+            "cache": "prefer",
             "extra": extraJSON,
         ])
     }
@@ -158,6 +173,11 @@ public final class CoreClient: Sendable {
 
     public func search(query: String, mode: AppleMode?, cursor: String = "") async throws -> CoreSearchResponse {
         try await get(["search"], query: ["q": query, "mode": mode?.rawValue ?? "all", "cursor": cursor])
+    }
+
+    public func globalSearchPart(query: String, mode: AppleMode) async throws -> CoreSearchResponse {
+        try await get(["search"], query: ["q": query, "mode": mode.rawValue,
+                                         "aggregate": mode == AppleMode.allCases.first ? "first" : "part"])
     }
 
     public func suggest(query: String, mode: AppleMode) async throws -> CoreSuggestResponse {

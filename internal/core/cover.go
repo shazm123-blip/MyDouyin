@@ -21,6 +21,11 @@ type coverRefresher interface {
 }
 
 func (e *env) coverURL(m Mode, id, raw string) string {
+	return e.mediaCoverURL(m, id, raw, false)
+}
+
+// Live artwork can change under a stable video ID. Keep its existing short-lived path.
+func (e *env) mediaCoverURL(m Mode, id, raw string, live bool) string {
 	if e == nil {
 		return raw
 	}
@@ -32,6 +37,9 @@ func (e *env) coverURL(m Mode, id, raw string) string {
 	if id == "" {
 		return e.ImageURL(m, raw)
 	}
+	if m == ModeBili && bili.ExtractBVID(id) == id {
+		raw = bili.ResizeImageURL(bili.NormalizeImageURL(raw), 640, 360)
+	}
 	if strings.HasPrefix(raw, "//") {
 		raw = "https:" + raw
 	}
@@ -39,7 +47,10 @@ func (e *env) coverURL(m Mode, id, raw string) string {
 		raw = ytFallback(id, "")
 	}
 	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}, "cover": {id}}
-	if key := coverCacheKey(m, id, raw); key != "" {
+	if key := thumbnailKey(m, id, raw); key != "" && e.thumbnails != nil && !live {
+		q.Set("cache", thumbnailStore)
+		q.Set("ck", key)
+	} else if key := coverCacheKey(m, id, raw); key != "" {
 		q.Set("ck", key)
 	}
 	return e.getAPIBase() + "/api/v1/image?" + q.Encode()

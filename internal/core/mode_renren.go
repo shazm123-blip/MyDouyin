@@ -866,3 +866,18 @@ func (r *renrenMode) Trim() {
 	r.details.clear()
 	r.danmaku.clear()
 }
+
+func (r *renrenMode) previewAccount(channel string) (string, bool) {
+	if channel != rrChHome && channel != rrChFilter && channel != rrChRank {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !slices.ContainsFunc(r.categories, func(c rr.Channel) bool { return channel == rrChCat+c.Position }) {
+			return "", false
+		}
+	}
+	if !r.svc.LoggedIn() {
+		return "", true
+	}
+	id := r.svc.CurrentAccount().ID
+	return id, id != ""
+}

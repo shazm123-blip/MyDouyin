@@ -104,3 +104,16 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         isDark ? 0x121214 : 0xFFFFFF
     }
 }
+
+extension AppleMode {
+    /// Public catalogs only. The core independently checks the account and channel.
+    func supportsPreview(_ channel: String) -> Bool {
+        switch self {
+        case .bili: ["home", "hot", "pgc"].contains(channel)
+        case .youtube: ["home", "music", "news", "courses", "sports", "live"].contains(channel)
+        case .hongguo: ["recommend", "discover", "live_action", "comic", "rank"].contains(channel)
+        case .fanqie: ["discover", "hot", "publication", "category", "charts", "rank"].contains(channel)
+        case .ximalaya: ["home", "filter", "rank"].contains(channel) || channel.hasPrefix("hc:")
+        }
+    }
+}

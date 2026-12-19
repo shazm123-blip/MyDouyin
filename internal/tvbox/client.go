@@ -1095,6 +1095,18 @@ func (c *Client) Search(ctx context.Context, site Site, keyword string, page int
 // hits follow the order of sites; sites that cannot search are left out, as
 // are type-3 sites while the T3 engine is not ready.
 func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit)) []SearchHit {
+	return c.searchSites(ctx, sites, keyword, onHit, 0)
+}
+
+// SearchCatalog is for interactive multi-site browsing only. Playback
+// resolution and failover still use SearchSites with the full deadline.
+func (c *Client) SearchCatalog(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit)) []SearchHit {
+	return c.searchSites(ctx, sites, keyword, onHit, 3200*time.Millisecond)
+}
+
+func (c *Client) searchSites(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit), soft time.Duration) []SearchHit {
+	enough := make(chan struct{})
+	good, rows := 0, 0
 	hits := make([]SearchHit, len(sites))
 	used := make([]bool, len(sites))
 	sem := make(chan struct{}, searchWorkers)
@@ -1125,6 +1137,11 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 					timeout = time.Duration(s.Timeout) * time.Second
 				}
 				sctx, cancel := context.WithTimeout(ctx, timeout)
+				// Start the soft deadline after acquiring a worker. A queued
+				// site gets the same chance as one started immediately.
+				if soft > 0 && s.Timeout <= 0 && s.Type != SiteSpider && len(sites) > 2 {
+					go cancelSlowSite(sctx, cancel, enough, soft)
+				}
 				res, err := c.Search(sctx, s, keyword, 1)
 				cancel()
 				<-sem
@@ -1137,11 +1154,26 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 				hit.Err = ctx.Err().Error()
 			}
 			hits[i] = hit
-			if onHit != nil {
-				cbMu.Lock()
-				onHit(hit)
-				cbMu.Unlock()
+			cbMu.Lock()
+			if soft > 0 && hit.Err == "" && (good < 2 || rows < 12) {
+				count := 0
+				for _, v := range hit.Items {
+					if v.ID != "" && v.ID != "no_data" && v.ID != "msearchdetail" && v.Action == "" && !v.Folder {
+						count++
+					}
+				}
+				if count > 0 {
+					good++
+					rows += count
+					if good >= 2 && rows >= 12 {
+						close(enough)
+					}
+				}
 			}
+			if onHit != nil {
+				onHit(hit)
+			}
+			cbMu.Unlock()
 		}(i, s)
 	}
 	wg.Wait()
@@ -1152,6 +1184,23 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 		}
 	}
 	return out
+}
+
+// A useful result set and an elapsed site budget are both necessary.
+// A rare query with no matches keeps the original per-site timeout.
+func cancelSlowSite(ctx context.Context, cancel context.CancelFunc, enough <-chan struct{}, budget time.Duration) {
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	select {
+	case <-ctx.Done():
+	case <-enough:
+		cancel()
+	}
 }
 
 // ---------------------------------------------------------------- Play

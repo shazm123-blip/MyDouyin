@@ -1,0 +1,155 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	"douyin/internal/assetcache"
+	"douyin/internal/bili"
+	_ "golang.org/x/image/webp"
+)
+
+const thumbnailStore = "thumb-v1"
+
+func newThumbnailStore(dir string, size int) *assetcache.Store {
+	limit, _ := cacheShares(runtime.GOOS, size)
+	return assetcache.New(filepath.Join(dir, thumbnailStore), assetcache.Policy{
+		Limit: limit, MaxEntry: 2 << 20, Fresh: 7 * 24 * time.Hour, Retain: 30 * 24 * time.Hour,
+	})
+}
+
+var publicYT = regexp.MustCompile(`^/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/[a-zA-Z0-9_-]+\.(?:jpg|webp)$`)
+var publicBili = regexp.MustCompile(`^/bfs/archive/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)(?:@[a-zA-Z0-9_.,-]+)?$`)
+
+// Only known public video artwork can cross accounts. Query parameters that
+// select a crop, encoding or version must remain part of the identity.
+func thumbnailKey(m Mode, id, raw string) string {
+	if m != ModeBili && m != ModeYouTube {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawPath != "" || u.ForceQuery {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	switch m {
+	case ModeBili:
+		if id == "" || bili.ExtractBVID(id) != id || u.RawQuery != "" || !publicBili.MatchString(u.Path) {
+			return ""
+		}
+		switch host {
+		case "i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com":
+			u.Host = "i0.hdslb.com"
+		case "i0.biliimg.com", "i1.biliimg.com", "i2.biliimg.com":
+			u.Host = "i0.biliimg.com"
+		default:
+			return ""
+		}
+	case ModeYouTube:
+		match := publicYT.FindStringSubmatch(u.Path)
+		if len(match) != 2 || match[1] != id || strings.Contains(filepath.Base(u.Path), "_live") {
+			return ""
+		}
+		switch host {
+		case "i.ytimg.com", "i1.ytimg.com", "i2.ytimg.com", "i3.ytimg.com", "i4.ytimg.com":
+			u.Host = "i.ytimg.com"
+		default:
+			return ""
+		}
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return ""
+		}
+		for name, values := range q {
+			if (name != "sqp" && name != "rs") || len(values) != 1 {
+				return ""
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	sum := sha256.Sum256([]byte(thumbnailStore + "\x00" + string(m) + "\x00" + id + "\x00" + u.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func validThumbnail(data []byte) bool {
+	if len(data) > 2<<20 {
+		return false
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || (kind != "jpeg" && kind != "png" && kind != "webp") ||
+		cfg.Width < 121 || cfg.Height < 68 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > 2<<20 {
+		return false
+	}
+	// Reject truncated objects, not just bad headers, before making them durable.
+	_, _, err = image.Decode(bytes.NewReader(data))
+	return err == nil
+}
+
+func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]byte, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c.profileMu.RLock()
+	defer c.profileMu.RUnlock()
+	a, err := c.modeLocked(m)
+	if err != nil {
+		return nil, false, err
+	}
+	first, stop := context.WithTimeout(ctx, 5*time.Second)
+	b, _, err := c.fetchImage(first, a, m, raw)
+	stop()
+	if err == nil {
+		return b, validThumbnail(b), nil
+	}
+	// Renew once per flight. A different image must not poison the old version.
+	if refresh, ok := a.(coverRefresher); ok && ctx.Err() == nil && asError(err).Status >= 500 {
+		fresh := refresh.freshCover(ctx, id, raw)
+		if fresh != "" && fresh != raw && !expiredCover(fresh) && ctx.Err() == nil {
+			b, _, err = c.fetchImage(ctx, a, m, fresh)
+		}
+	}
+	return b, false, err
+}
+
+// A saved preview carries only the digest. Rebind it to the current process
+// when reading, without storing the proxy URL, credentials or a fallback URL.
+func (e *env) bindPreview(page FeedPage) FeedPage {
+	bind := func(cards []MediaCard) []MediaCard {
+		out := append([]MediaCard(nil), cards...)
+		for i, c := range out {
+			if key, ok := strings.CutPrefix(c.Cover, thumbnailStore+":"); ok {
+				q := url.Values{"cache": {thumbnailStore}, "ck": {key}, "token": {e.token}, "preview": {"1"}}
+				out[i].Cover = e.getAPIBase() + "/api/v1/image?" + q.Encode()
+			}
+		}
+		return out
+	}
+	page.Items = bind(page.Items)
+	page.Shelves = append([]Shelf(nil), page.Shelves...)
+	for i := range page.Shelves {
+		page.Shelves[i].Items = bind(page.Shelves[i].Items)
+	}
+	return page
+}
+
+func (c *Core) thumbnailPreview(w http.ResponseWriter, r *http.Request, key string) {
+	if c.env.thumbnails != nil {
+		if b, err := c.env.thumbnails.Get(r.Context(), key, nil); err == nil {
+			c.env.cacheAccess(false, 0, true)
+			writeImage(w, "", b)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNotFound)
+}

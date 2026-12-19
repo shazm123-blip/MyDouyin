@@ -12,12 +12,16 @@ import (
 // events is WS /api/v1/events: every connected TV screen gets every event.
 // A subscriber that falls 64 events behind loses the oldest.
 type events struct {
-	mu   sync.Mutex
-	subs map[chan Event]struct{}
+	onAuth func()
+	mu     sync.Mutex
+	subs   map[chan Event]struct{}
 }
 
 // Emit sends an event of typ to every subscriber.
 func (ev *events) Emit(typ string, payload any) {
+	if typ == EvAuthUpdated && ev.onAuth != nil {
+		ev.onAuth()
+	}
 	e := Event{Type: typ, Payload: payload}
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
@@ -93,6 +97,8 @@ const (
 	EvHandoff           = "companion.handoff"
 	EvCompanionStatus   = "companion.status"
 	EvAuthUpdated       = "auth.updated"
+	EvTVBoxPreview      = "tvbox.preview"
+	EvHongguoPreview    = "hongguo.preview"
 	EvToast             = "toast"
 	// EvDownloadUpdated is sent on every download state change and
 	// throttled progress step, with the DownloadItem as its payload.

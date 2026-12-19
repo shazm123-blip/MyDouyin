@@ -19,3 +19,19 @@ import Testing
     #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now) == bytes)
     #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now.addingTimeInterval(86_401)) == nil)
 }
+
+@Test func sharedThumbnailsHaveOneDiskOwnerAndLocalOnlyPreview() throws {
+    let key = String(repeating: "d", count: 64)
+    let live = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&ck=\(key)&token=new"
+    let preview = live + "&preview=1"
+    let url = try #require(URL(string: live))
+    let local = try #require(URL(string: preview))
+    #expect(ImagePipeline.thumbnailMode(url) == .live)
+    #expect(ImagePipeline.thumbnailMode(local) == .preview)
+    #expect(ImagePipeline.coverKey(url) == ImagePipeline.coverKey(local))
+    #expect(ImagePipeline.thumbnailMode(URL(string: "https://cdn.test/api/v1/image?cache=thumb-v1&ck=\(key)")!) == nil)
+    for raw in [preview, "cached-cover:\(key)"] {
+        #expect(ImagePipeline.coverCandidates(raw, source: "youtube", mediaID: "0SXVsOH_HLw", previous: live) == [raw])
+    }
+    #expect(ImagePipeline.coverCandidates(live, source: "youtube", mediaID: "0SXVsOH_HLw", previous: "").count == 3)
+}

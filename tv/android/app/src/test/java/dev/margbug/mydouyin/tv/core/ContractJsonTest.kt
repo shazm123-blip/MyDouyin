@@ -127,6 +127,7 @@ class ContractJsonTest {
         assertEquals("v42", thread.messages[2].share?.id)
 
         val feed = fixture("feedPage", FeedPage.serializer())
+        assertEquals("example-page", feed.positionKey)
         assertNull(feed.hero)
         assertEquals(Aspect.POSTER, feed.shelves.single().aspect)
         assertEquals("全部", feed.filters.single().options.single().label)

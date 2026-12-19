@@ -1,0 +1,1006 @@
+﻿来源（含条件编译）,相对文件,行,类型,名称或入口
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,10,视图,MyDouyinAppleApp
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,22,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,23,加载或跳转,onOpenURL
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,29,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,32,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,35,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,42,Button,立即同步 WebDAV
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,49,Button,播放 / 暂停
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,78,Button,上一集
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,83,Button,下一集
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,95,Button,切换选集与分季侧栏
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,106,WindowGroup,视频窗口
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,145,WindowGroup,MyMedia
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,148,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,152,加载或跳转,onOpenURL
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,155,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,158,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,161,加载或跳转,onContinueUserActivity
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,167,Button,播放 / 暂停
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,186,Button,上一集
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,191,Button,下一集
+iOS / Mac,apple/MyDouyinApp/App/MyDouyinApp.swift,203,Button,切换选集与分季侧栏
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,6,视图,AudioTabAccessory
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,17,视图,MiniAudioBar
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,163,视图,MenuBarAudioPopover
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,232,Button,停止
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,246,Button,打开主窗口
+iOS / Mac,apple/MyDouyinApp/Audio/MiniAudioBar.swift,258,视图,MenuBarAudioProgress
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,5,视图,XimalayaPlayerView
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,135,Button,关闭定时
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,136,Button,15 分钟后停止
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,137,Button,30 分钟后停止
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,138,Button,60 分钟后停止
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,139,Button,播完本集后停止
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,177,navigationTitle,正在收听
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,180,Button,收起
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,183,加载或跳转,sheet showTranscript
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,186,加载或跳转,sheet showEpisodes
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,195,子视图,transcriptSheet
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,214,navigationTitle,音频文稿
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,217,Button,关闭
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,226,子视图,episodesSheet
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,243,navigationTitle,专辑选集
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,246,Button,关闭
+iOS / Mac,apple/MyDouyinApp/Audio/XimalayaPlayerView.swift,256,视图,XimalayaTimelineBar
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,5,视图,FanqieStoreView
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,11,选项,书城
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,11,选项,分类
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,11,选项,榜单
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,11,选项,书架
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,11,选项,历史
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,14,选项,推荐
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,14,选项,热门
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,14,选项,出版
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,95,Picker,阅读
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,105,Button,结束搜索
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,120,Label,加载失败
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,122,Button,重试
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,137,加载或跳转,refreshable
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,139,navigationTitle,番茄小说
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,144,Label,离线阅读
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,150,加载或跳转,onSubmit
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,155,加载或跳转,task LoadID
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,168,子视图,controls
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,193,Picker,状态
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,196,Picker,字数
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,200,Button,清除筛选
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,204,Picker,排序
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,219,Picker,读者
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,227,Button,总榜
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,244,Picker,榜单
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,252,Picker,收藏类型
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,260,子视图,categoryGrid
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,274,子视图,books
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,326,子视图,pageBoundary
+iOS,apple/MyDouyinApp/Browse/FanqieStoreView.swift,337,子视图,cover
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,4,视图,GlobalSearchView
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,44,Label,搜索失败
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,46,Button,重试
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,80,navigationTitle,全局搜索
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,87,加载或跳转,onSubmit
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,99,加载或跳转,task store.client
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,108,子视图,modeFilterBar
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,132,子视图,filterPill
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,146,子视图,searchSectionRow
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,164,Button,加载失败，重试
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,195,子视图,suggestionsView
+iOS / Mac,apple/MyDouyinApp/Browse/GlobalSearchView.swift,202,Button,清空
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,4,视图,ModeBrowseView
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,102,子视图,cardGrid
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,171,Label,刷新
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,175,加载或跳转,task BrowseTaskID
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,179,加载或跳转,task BrowseTaskID
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,189,加载或跳转,sheet showAllYouTubeChannelsSheet
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,251,Button,重试加载
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,285,Label,加载失败
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,287,Button,重新加载
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,315,Button,重试
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,319,加载或跳转,refreshable
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,328,子视图,youtubeSubscriptionsBody
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,373,Button,全部订阅
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,401,子视图,wideYouTubeChannelList
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,525,子视图,compactYouTubeChannelStrip
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,629,子视图,youtubeChannelsSheet
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,682,navigationTitle,订阅频道
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,685,Button,完成
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,691,子视图,hongguoSwipeBanner
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,720,Label,立即开刷
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,725,Button,查看详情
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,738,子视图,channelBar
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,768,子视图,filterBar
+iOS / Mac,apple/MyDouyinApp/Browse/ModeBrowseView.swift,813,子视图,shelfSection
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,7,视图,PageBoundary
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,16,加载或跳转,task visible
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,24,视图,AsyncCoverImage
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,70,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,82,视图,ModeBadgePill
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,104,视图,MediaCardView
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,233,加载或跳转,contextMenu
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,245,Label,在新窗口打开
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,253,Label,从继续观看移除
+iOS / Mac,apple/MyDouyinApp/DesignSystem/MediaComponents.swift,260,视图,ToastOverlay
+iOS / Mac,apple/MyDouyinApp/DesignSystem/ThemeTokens.swift,131,视图,AdaptiveChromeFillModifier
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,4,视图,MediaDetailView
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,28,选项,选集 / 目录
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,29,选项,相关推荐
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,30,选项,评论
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,66,Label,详情加载失败
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,68,Button,重试
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,104,加载或跳转,sheet showAlbumRuleSheet
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,107,加载或跳转,task card.stableKey
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,113,子视图,headerSection
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,180,子视图,actionRow
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,228,Label,阅读番茄原著
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,239,Button,缓存后 50 章
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,242,Button,缓存后 100 章
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,249,Label,离线缓存
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,279,Label,专辑跳过与倍速
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,291,子视图,episodesSection
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,326,Button,全选
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,329,Button,开始下载
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,430,子视图,relatedSection
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,472,子视图,commentsSection
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,517,子视图,ximalayaAlbumRuleSheet
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,521,Section,跳过片头与片尾（仅对本专辑生效）
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,531,Section,专辑记忆倍速
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,532,Picker,播放倍速
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,542,navigationTitle,专辑播放记忆
+iOS / Mac,apple/MyDouyinApp/Detail/MediaDetailView.swift,545,Button,完成
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,5,视图,HubHomeView
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,45,子视图,phoneHome
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,94,Label,离线内容
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,115,navigationTitle,首页
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,117,加载或跳转,refreshable
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,124,子视图,homeCover
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,137,子视图,spotlight
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,195,子视图,historyMenu
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,197,Label,查看详情
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,200,Label,从历史记录移除
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,207,子视图,recentRow
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,228,子视图,wideHome
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,293,navigationTitle,首页
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,297,子视图,heroContinueCard
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,405,子视图,welcomeCard
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,429,Label,立即浏览
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,438,Label,账号与同步
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,454,子视图,platformEntryTile
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,475,Label,已登录
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,497,子视图,offlineSummarySection
+iOS / Mac,apple/MyDouyinApp/Home/HubHomeView.swift,503,Button,管理全部
+iOS / Mac,apple/MyDouyinApp/Player/HongguoSplitPlayerView.swift,6,视图,HongguoSplitPlayerView
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,84,视图,NativeVideoSurface
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,109,视图,MacAVPlayerLayerView
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,139,视图,IOSAVPlayerLayerView
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,169,视图,AirPlayRouteButton
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,184,视图,MacAirPlayPicker
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,193,视图,IOSAirPlayPicker
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,205,视图,DanmakuCanvasOverlay
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,240,视图,LiveDanmakuLayer
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,256,视图,VideoTimelineRow
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,322,视图,VideoPlayerView
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,366,选项,选集
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,367,选项,选季与原著
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,368,选项,弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,446,Button,返回
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,461,Button,切回原生画质
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,474,加载或跳转,sheet showControlsSheet
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,484,加载或跳转,onAppear
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,499,子视图,nativePlayer
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,617,Button,切换画质
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,622,Button,用官方播放器续播
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,626,Button,重试
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,672,加载或跳转,onAppear
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,731,加载或跳转,sheet showControlsSheet
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,734,加载或跳转,sheet showCatalogSheet
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,744,Button,完成
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,752,加载或跳转,onAppear
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,793,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,798,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1001,子视图,gestureIndicatorOverlay
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1046,子视图,meterPill
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1068,子视图,skipButton
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1083,子视图,transportControls
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1426,子视图,catalogPanel
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1430,Picker,面板切换
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1469,子视图,groupedEpisodesSection
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1574,子视图,seasonsAndNovelSection
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1690,子视图,danmakuQuickSection
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1692,Toggle,开启弹幕（默认关闭）
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1698,Toggle,屏蔽顶部 / 底部弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1704,Toggle,屏蔽彩色弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1715,子视图,qualityChoices
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1744,子视图,subtitleChoices
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1745,Section,字幕轨道
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1783,子视图,playerOptionsSheet
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1796,Section,画质
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1802,Section,多语言音轨
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1835,Section,弹幕设置（默认关闭）
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1836,Toggle,显示弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1840,Picker,同屏区域
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1848,Toggle,屏蔽顶部/底部弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1852,Toggle,屏蔽彩色弹幕
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1858,Section,定时关闭
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1859,Picker,睡眠定时
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1874,navigationTitle,播放与音画设置
+iOS / Mac,apple/MyDouyinApp/Player/VideoPlayerView.swift,1880,Button,完成
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,4,视图,FanqieReaderView
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,124,Label,无法打开章节
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,126,Button,重试
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,168,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,177,Button,重试
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,178,Button,取消
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,225,加载或跳转,sheet showTypographySheet
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,226,加载或跳转,sheet showTOCSheet
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,227,加载或跳转,sheet showCommentsSheet
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,234,Button,关闭
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,237,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,241,alert,书签操作失败
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,242,Button,知道了
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,244,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,249,加载或跳转,task autoReadID
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,256,加载或跳转,task book.id
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,321,子视图,pagedReader
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,372,子视图,verticalScrollReader
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,406,Button,上一章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,410,Button,本章评论
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,414,Button,下一章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,431,子视图,pageTextView
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,472,子视图,readerHUDOverlay
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,480,Label,返回
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,513,Button,缓存后 10 章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,514,Button,缓存后 50 章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,515,Button,缓存后 100 章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,516,Button,缓存全本
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,518,Label,缓存章节
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,523,Button,查看章评
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,524,Toggle,滚动模式显示段评
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,526,Label,评论
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,539,Button,上一章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,546,Button,下一章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,601,子视图,typographySheet
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,604,Section,纸张与夜间模式
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,605,Toggle,跟随系统深色模式
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,644,Section,翻页与分栏
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,645,Picker,翻页方式
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,651,Picker,大屏分栏（iPad / Mac）
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,659,Section,字体、字号与间距
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,660,Picker,正文字体
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,686,Section,自动与听书
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,692,Picker,听书引擎
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,701,Picker,番茄官方音色
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,725,Toggle,显示行尾段评气泡
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,731,Section,离线预缓存
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,732,Picker,自动预缓存后续章节
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,750,Button,缓存后 20 章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,753,Button,缓存后 50 章
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,756,Button,缓存全本
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,762,navigationTitle,阅读排版与听书设置
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,765,Button,完成
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,807,子视图,tocSheet
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,812,Section,书签
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,824,Section,本章正文
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,856,navigationTitle,目录与书签
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,858,Button,关闭
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,1153,视图,ReaderPageActions
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReaderView.swift,1170,视图,ReaderPageKeys
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReviews.swift,4,视图,FanqieReviews
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReviews.swift,18,Picker,排序
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReviews.swift,49,Button,重试
+iOS / Mac,apple/MyDouyinApp/Reader/FanqieReviews.swift,54,加载或跳转,task sort
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,7,视图,DownloadsView
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,22,Section,离线存储空间统计
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,28,Toggle,仅 Wi-Fi 下载
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,82,Button,离线阅读
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,107,navigationTitle,离线缓存与下载
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,113,Label,刷新
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,117,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,122,子视图,downloadRow
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,152,Button,播放
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,172,Button,取消
+iOS / Mac,apple/MyDouyinApp/Settings/DownloadsView.swift,180,Button,重试
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,15,视图,NativeSettingsView
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,33,Label,通用与同步
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,35,Label,播放与音频
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,37,Label,阅读与听书
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,39,Label,账号与网络
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,41,Label,存储与关于
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,44,加载或跳转,sheet qrLoginMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,47,加载或跳转,sheet smsLoginMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,50,加载或跳转,sheet cookieImportMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,53,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,64,navigationTitle,设置
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,65,加载或跳转,sheet qrLoginMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,68,加载或跳转,sheet smsLoginMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,71,加载或跳转,sheet cookieImportMode
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,74,加载或跳转,task
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,82,子视图,generalAndSyncForm
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,86,Section,菜单栏听书播控
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,87,Picker,显示策略
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,99,子视图,playbackAndAudioForm
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,103,子视图,readerAndTTSForm
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,107,子视图,accountsAndNetworkForm
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,111,子视图,storageAndAboutForm
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,118,子视图,webdavSyncSection
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,119,Section,云端同步（WebDAV）
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,125,子视图,playbackAndAudioSections
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,126,Section,视频播放与快捷键
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,127,Picker,全局默认倍速
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,135,Picker,方向键快进/快退步长
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,143,Toggle,YouTube 默认开启中英双语字幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,147,Toggle,B 站默认开启字幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,152,Toggle,允许立体声视频使用空间音频
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,155,Picker,红果横屏默认布局
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,163,Section,弹幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,164,Toggle,默认开启弹幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,168,Toggle,屏蔽顶部/底部弹幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,172,Toggle,屏蔽彩色弹幕
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,180,子视图,readerAndTTSSections
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,181,Section,番茄小说默认排版
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,182,Toggle,跟随系统深色模式
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,183,Picker,默认纸张主题
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,189,Picker,默认翻页方式
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,195,Picker,大屏分栏策略
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,201,Toggle,显示行尾段评气泡
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,205,Picker,自动预缓存后续章节
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,215,Section,听书语音
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,216,Picker,首选语音引擎
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,242,子视图,accountsAndNetworkSections
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,243,Section,平台账号
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,284,Button,退出登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,293,Button,短信登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,297,Button,扫码登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,300,Button,扫码登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,304,Button,导入 Cookie
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,313,Section,YouTube 网络代理
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,319,子视图,storageAndAboutSections
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,320,Section,存储与缓存
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,321,Button,释放图片与内存缓存
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,328,Button,清空番茄离线书籍缓存
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,336,Button,清空离线书籍缓存
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,343,Button,取消
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,349,Section,关于 MyMedia
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,358,视图,WebDAVConfigEditor
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,379,Button,保存并测试
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,384,Button,立即上传
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,389,Button,云端拉取
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,401,加载或跳转,onAppear
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,427,视图,ProxyConfigEditor
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,434,Button,应用代理（仅对 YouTube 生效）
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,449,加载或跳转,onAppear
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,455,视图,PureGoQRLoginSheet
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,489,Button,复制验证码
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,509,Button,重新获取二维码
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,519,Button,关闭
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,526,加载或跳转,task reloadNonce
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,608,视图,CookieImportSheet
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,627,navigationTitle,导入 Cookie
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,630,Button,取消
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,633,Button,导入
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,657,视图,AccountModeDetailView
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,671,Section,当前状态
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,682,Section,账号操作
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,684,Button,退出登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,695,Label,扫码登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,703,Label,短信登录
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,710,Label,导入 Cookie
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,722,视图,PureGoSMSLoginSheet
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,741,Section,手机号
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,756,Section,短信验证码
+iOS / Mac,apple/MyDouyinApp/Settings/NativeSettingsView.swift,787,Button,取消
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,9,视图,IPadShellView
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,40,加载或跳转,sheet showSettingsSheet
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,45,Button,完成
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,71,加载或跳转,sheet showDownloadsSheet
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,76,Button,完成
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,87,加载或跳转,sheet Bindable
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,92,加载或跳转,fullScreenCover Binding
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,102,加载或跳转,fullScreenCover Bindable
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,117,子视图,tabContent
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,119,Tab,首页
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,136,加载或跳转,navigationDestination CoreMediaCard.self
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,147,Label,下载
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,153,Label,设置
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,160,Tab,影视
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,163,Picker,视频平台
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,176,加载或跳转,navigationDestination CoreMediaCard.self
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,184,Tab,阅读
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,188,Tab,听书
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,192,Tab,搜索
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,200,Tab,哔哩哔哩
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,203,Tab,YouTube
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,206,Tab,红果短剧
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,213,Tab,离线缓存
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,226,Button,重连
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,252,视图,ModeNavigationContainer
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,265,加载或跳转,navigationDestination CoreMediaCard.self
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,274,视图,SearchNavigationContainer
+iOS,apple/MyDouyinApp/Shell/IPadShellView.swift,282,加载或跳转,navigationDestination CoreMediaCard.self
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,9,视图,MacShellView
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,29,Label,继续看与读听
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,31,Label,全局搜索
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,35,Section,平台
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,47,Section,媒体库
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,72,加载或跳转,navigationDestination CoreMediaCard.self
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,95,Label,同步 WebDAV
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,143,加载或跳转,sheet Bindable
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,151,子视图,detailRoot
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,179,视图,MacAuxiliaryPlayerWindow
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,206,Label,无法播放
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,210,Button,重试
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,224,加载或跳转,task
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,268,视图,AuxiliaryVideoSurface
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,419,加载或跳转,onAppear
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,486,视图,MacVolumeControl
+Mac,apple/MyDouyinApp/Shell/MacShellView.swift,915,视图,MacVideoScreenButton
+iOS,apple/MyDouyinLiveActivity/MyDouyinLiveActivityBundle.swift,15,视图,MyDouyinLiveActivityWidget
+iOS,apple/MyDouyinLiveActivity/MyDouyinLiveActivityBundle.swift,146,视图,CompactLeadingView
+iOS,apple/MyDouyinLiveActivity/MyDouyinLiveActivityBundle.swift,158,视图,CompactTrailingView
+iOS,apple/MyDouyinLiveActivity/MyDouyinLiveActivityBundle.swift,182,视图,MinimalLiveActivityView
+iOS,apple/MyDouyinLiveActivity/MyDouyinLiveActivityBundle.swift,203,视图,LockScreenLiveActivityView
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/AudioPassthrough.kt,18,枚举,FrameRateMatchMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/AudioPassthrough.kt,88,组件或操作,load
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/AudioPassthrough.kt,199,枚举,AudioBadgeTone
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/AudioPassthrough.kt,362,组件或操作,start
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/Danmaku.kt,17,枚举,BulletKind
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/Danmaku.kt,76,组件或操作,loadWindow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/DiskCacheMeter.kt,56,组件或操作,open
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/MediaDiskCache.kt,72,组件或操作,open
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,279,组件或操作,startAudioCapabilitiesMonitor
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,283,组件或操作,refreshAudioCapabilities
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,381,组件或操作,open
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,560,组件或操作,handlePlayerError
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,689,组件或操作,resume
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,745,组件或操作,togglePlayPause
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,769,组件或操作,playWhenReady
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,798,组件或操作,resumeFromSleep
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,851,组件或操作,selectSubtitle
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,882,组件或操作,refreshAudioAndVideoBadges
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,1054,组件或操作,loadOverlays
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,1076,组件或操作,loadSegmentFor
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,1150,组件或操作,startFirstFrameFallback
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlaybackController.kt,1162,组件或操作,startProgressLoop
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,313,枚举,ShortStageOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,375,组件或操作,DanmakuLayer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,385,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,441,组件或操作,SubtitleLayer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,447,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,499,组件或操作,TvPlayerClockBadge
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,502,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,519,组件或操作,playbackSessionKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,560,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,631,组件或操作,LongPlayerScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,758,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,775,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,790,组件或操作,PlaybackTimeLabel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,863,组件或操作,AudioPlayerStage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,978,组件或操作,AudioStatusRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1006,组件或操作,AudioArtworkCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1037,组件或操作,XimalayaArtworkFallback
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1069,组件或操作,CinemaTechBadge
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1084,组件或操作,CinemaTechBadgeRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1107,组件或操作,PlayerChrome
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1228,枚举,DrawerTab
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,EPISODES 选集
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,SEASONS 选季
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,COLLECTION 合集
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,ROUTES 线路
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,CHAPTERS 章节
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,QUALITY 画质
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,AUDIO_QUALITY 音质
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,AUDIO_TRACK 音轨
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,SPEED 倍速
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,SUBTITLES 字幕
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,DANMAKU 弹幕
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,SKIP 片头片尾
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,COMMENTS 评论
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,INTERACT 互动
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1229,选项,SLEEP 定时
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1327,组件或操作,TopQuickBar
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1483,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1490,组件或操作,LoadingPlayerDrawer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1518,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1525,组件或操作,LiveErrorOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1545,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1558,组件或操作,BottomDrawer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1578,组件或操作,picked
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1636,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1680,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1744,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1745,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1810,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1986,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,1997,组件或操作,SeasonWorkCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2074,组件或操作,ChannelList
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2121,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2130,组件或操作,ShortFeedScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2141,组件或操作,TvShortFeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2372,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2381,组件或操作,ShortRightPanelBox
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2410,组件或操作,TvShortProgressBar
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2481,组件或操作,ShortVideoStage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2511,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2583,组件或操作,FadingPanel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2588,组件或操作,InfoPanel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2677,组件或操作,ShortInfo
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2748,组件或操作,SideDrawer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2815,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2959,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,2970,组件或操作,RelatedWorkRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3044,组件或操作,EpisodeCell
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3074,组件或操作,CommentsListContent
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3083,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3091,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3127,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3204,组件或操作,shownReplies
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3236,组件或操作,TouchCommentRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3291,组件或操作,TouchReplyRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3304,组件或操作,CommentAvatar
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3318,组件或操作,SelectableComment
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3338,组件或操作,CommentImages
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3366,组件或操作,CommentRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3441,组件或操作,playbackOptionsText
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3543,组件或操作,PlaybackOptionsPanel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3547,组件或操作,picked
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3607,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3616,组件或操作,ActionDock
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PlayerScreens.kt,3687,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/PrefetchGate.kt,9,组件或操作,opened
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/TvVideoSurface.kt,46,组件或操作,PlayerSurface
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/TvVideoSurface.kt,91,组件或操作,VideoOutput
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,9,枚举,RemoteKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,11,枚举,KeyPhase
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,16,枚举,ModalKind
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,58,枚举,ShortPhase
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,61,枚举,ReaderOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,135,组件或操作,onKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,247,组件或操作,playerSurfaceClick
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,441,组件或操作,openModePicker
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,481,枚举,OpenAction
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/remote/RemoteMachine.kt,483,组件或操作,openActionFor
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,118,组件或操作,AppRoot
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,159,组件或操作,CoreProblem
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,184,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,194,组件或操作,ReadyRoot
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,203,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,272,组件或操作,BrowseLayout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,287,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,326,组件或操作,ContentPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,397,组件或操作,ModePickerOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,402,组件或操作,WideModePickerOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,409,组件或操作,pick
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,458,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,473,组件或操作,ModeGroupTile
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,632,组件或操作,OverlayFrame
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,679,组件或操作,ModalFrame
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,697,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,706,组件或操作,AccountModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,742,组件或操作,PhoneRemoteTouch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,780,组件或操作,PhoneRemoteContent
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,818,组件或操作,PhoneRemoteModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,862,组件或操作,LoginModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,942,组件或操作,SmsLoginModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,1014,组件或操作,SmsInputField
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,1061,组件或操作,ToastHost
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,1063,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppRoot.kt,1104,组件或操作,ErrorPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppUpdate.kt,189,组件或操作,start
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppUpdate.kt,249,组件或操作,startViaActionView
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppUpdate.kt,288,组件或操作,openPermissionSettings
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,枚举,Page
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,HUB
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,FEED
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,SEARCH
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,HISTORY
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,SETTINGS
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,154,入口,COMPANION
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,248,枚举,ShortDrawerTab
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,248,选项,EPISODES 选集
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,248,选项,RELATED 相关作品
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,248,选项,COMMENTS 评论
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,321,枚举,TouchScreenOrientation
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,338,枚举,TvPlayerClockMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,349,组件或操作,loadTouchOrientation
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,352,组件或操作,loadTvPlayerClockMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,355,组件或操作,loadThemeMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,359,组件或操作,loadThemeMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,372,组件或操作,loadReaderPaperTheme
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,392,枚举,ReaderMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,402,枚举,ReaderPageTransition
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,412,枚举,ReaderLineHeight
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,424,枚举,ReaderAutoScrollSpeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,437,组件或操作,load
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,446,枚举,ReaderWidth
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,471,组件或操作,loadReaderFontSp
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,483,组件或操作,loadReaderWidth
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,491,组件或操作,loadReaderMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,499,组件或操作,loadReaderLineHeight
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,507,组件或操作,loadReaderPageTransition
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,515,组件或操作,loadReaderAntiMistouch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,523,组件或操作,loadReaderAutoScrollSpeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,538,组件或操作,loadReaderCharOffset
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,682,枚举,KeyboardLayout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,704,组件或操作,pick
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,713,组件或操作,toggleLayout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,750,组件或操作,searchQueueFeedKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,794,组件或操作,startupPlatforms
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,797,组件或操作,startupMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,819,组件或操作,toggleModeVisibility
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,847,组件或操作,toggleHiddenChannel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,966,组件或操作,toggleHongguoLayout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,975,组件或操作,toggleYouTubeLayout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,983,组件或操作,chooseThemeMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,994,组件或操作,chooseTouchOrientation
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1004,组件或操作,chooseTvPlayerClockMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1075,组件或操作,openWatchNext
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1230,组件或操作,openDiagnostics
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1294,组件或操作,startCore
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1383,组件或操作,showPlayerChrome
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1394,组件或操作,onKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1618,组件或操作,openSources
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1641,组件或操作,showToast
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1649,组件或操作,showError
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1665,组件或操作,loadModes
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1676,组件或操作,chooseMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1702,组件或操作,switchActiveModeInBackground
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1722,组件或操作,selectMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1743,组件或操作,loadChannels
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1758,组件或操作,selectChannel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1776,组件或操作,showPage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1801,组件或操作,openSettingsCategory
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1829,组件或操作,refreshFeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1874,组件或操作,loadFeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,1949,组件或操作,loadMore
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2060,组件或操作,openCardMenu
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2071,组件或操作,openCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2103,组件或操作,openShortFeedCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2117,组件或操作,requestFor
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2122,组件或操作,openDetail
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2128,组件或操作,openDynamicPost
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2152,组件或操作,selectDynamicPostImage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2181,组件或操作,openDynamicLinkedVideo
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2188,组件或操作,openCreator
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2215,组件或操作,playCardImmediately
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2233,组件或操作,openCurrentPlayerDetail
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2260,组件或操作,openModePickerFromContextMenu
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2273,组件或操作,refreshCurrentBrowseList
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2293,组件或操作,openCreator
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2304,组件或操作,openCurrentPlayerCreator
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2319,组件或操作,toggleCreatorFollow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2359,组件或操作,fetchDetail
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2386,组件或操作,selectRoute
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2387,组件或操作,selectEpisodeGroup
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2390,组件或操作,playFromDetail
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2407,组件或操作,toggleDetailAction
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2461,组件或操作,play
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2667,组件或操作,switchQuality
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2679,组件或操作,switchAudioQuality
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2686,组件或操作,switchAudioTrack
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2691,组件或操作,switchRoute
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2710,组件或操作,playRouteEpisode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2718,组件或操作,playEpisode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2754,组件或操作,selectSleepTimer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2762,组件或操作,openSleepTimerModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2880,组件或操作,playQueuedCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,2938,组件或操作,loadMoreNearEnd
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3037,组件或操作,loadComments
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3058,组件或操作,loadMoreComments
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3099,组件或操作,toggleVideoDownload
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3135,组件或操作,toggleCommentReplies
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3146,组件或操作,loadCommentReplies
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3168,组件或操作,selectShortDrawerTab
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3177,组件或操作,openShortDrawer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3185,组件或操作,openRelatedWorksDrawer
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3187,组件或操作,openLongDrawerTab
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3200,组件或操作,loadRelatedWorks
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3223,组件或操作,playRelatedCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3243,组件或操作,refreshDouyinRecommend
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3471,组件或操作,playLiveChannel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3491,组件或操作,playTvboxLive
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3508,组件或操作,openGlobalSearch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3523,组件或操作,openModeSearch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3568,组件或操作,pickLetter
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3576,组件或操作,toggleKeyboard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3592,组件或操作,loadSuggest
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3608,组件或操作,submitSearch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3615,组件或操作,retrySearch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3709,组件或操作,loadMoreSearch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3744,组件或操作,loadMoreSearchByFeedKey
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3772,组件或操作,refreshHistory
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,3791,组件或操作,refreshHongguoHistory
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4069,组件或操作,openDms
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4074,组件或操作,refreshDms
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4083,组件或操作,loadDmInbox
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4099,组件或操作,openDmThread
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4108,组件或操作,refreshDmThread
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4117,组件或操作,loadDmThread
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4141,组件或操作,loadDouyinChannelCatalog
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4149,组件或操作,toggleDouyinChannel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4158,组件或操作,toggleModeVisibility
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4169,组件或操作,refreshAuth
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4182,组件或操作,startLogin
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4254,组件或操作,startSmsLogin
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4359,组件或操作,startSmsCooldown
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4389,组件或操作,openAccount
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4401,组件或操作,switchAccount
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4439,组件或操作,openPhoneRemote
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4446,组件或操作,refreshRemoteUrl
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4458,组件或操作,refreshCompanion
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4484,组件或操作,toggleCompanionManual
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4498,组件或操作,submitPairing
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4547,组件或操作,loadWebDav
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4577,组件或操作,activateCompanion
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4626,组件或操作,selectReaderPaperTheme
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4653,组件或操作,openReader
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4659,组件或操作,loadChapter
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4673,组件或操作,showChapter
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4713,组件或操作,openReaderToc
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4733,组件或操作,fetchReaderToc
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4748,组件或操作,toggleReaderTocOrder
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4768,组件或操作,openReaderChapter
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4804,组件或操作,selectReaderWidth
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4808,组件或操作,selectReaderMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4812,组件或操作,selectReaderLineHeight
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4816,组件或操作,selectReaderPageTransition
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4820,组件或操作,selectReaderAntiMistouch
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4824,组件或操作,selectReaderAutoScrollSpeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4848,组件或操作,refreshSources
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4850,组件或操作,fetchSources
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4901,组件或操作,showErrorMessage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4905,组件或操作,activateSource
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4954,组件或操作,openDisk
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,4992,组件或操作,refreshLiveGroups
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/AppViewModel.kt,5116,枚举,ImageTrimAction
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,99,组件或操作,ChannelPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,134,组件或操作,ModeSearchBar
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,146,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,203,组件或操作,HongguoLayoutButton
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,213,组件或操作,YouTubeLayoutButton
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,223,组件或操作,FeedPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,252,组件或操作,HeroBackdrop
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,273,组件或操作,HeroHeader
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,314,组件或操作,ShelvesFeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,368,组件或操作,ShelfRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,443,组件或操作,GridFilters
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,454,组件或操作,FilterRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,504,组件或操作,GridFeed
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,524,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,536,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,543,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,547,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,618,组件或操作,GridLoadMoreFooter
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,649,组件或操作,YouTubeSubscriptionsPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,666,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,672,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,827,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,833,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,838,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,898,组件或操作,YouTubeChannelRailItem
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,994,组件或操作,HongguoSwipeStagePane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,1003,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,1014,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/BrowsePanes.kt,1020,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CompanionManual.kt,202,组件或操作,ManualCompanionPad
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CompanionManual.kt,215,组件或操作,submit
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CompanionManual.kt,225,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,161,组件或操作,TvSurface
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,200,组件或操作,activate
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,291,组件或操作,Cover
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,348,组件或操作,ModeIcon
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,440,组件或操作,MediaCardView
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,459,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,660,组件或操作,PillButton
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,734,组件或操作,SectionTitle
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,748,组件或操作,StatusMessage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,768,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,776,组件或操作,KeyHint
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,791,组件或操作,KeyHintLabel
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Components.kt,809,组件或操作,QrCode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/ContextMenu.kt,70,枚举,RailFocusItem
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/ContextMenu.kt,536,组件或操作,ContextMenuModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/ContextMenu.kt,628,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,57,组件或操作,CreatorScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,64,组件或操作,WideCreatorScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,108,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,115,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,118,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,216,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/CreatorScreen.kt,225,组件或操作,CreatorHeader
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DetailScreen.kt,103,组件或操作,DetailScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DetailScreen.kt,114,组件或操作,WideDetailScreen
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DetailScreen.kt,248,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DetailScreen.kt,361,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DiagnosticsDialog.kt,154,组件或操作,DiagnosticsDialog
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DiagnosticsDialog.kt,163,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DiagnosticsDialog.kt,297,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,186,组件或操作,DynamicTextCardSurface
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,241,组件或操作,DynamicPostModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,412,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,423,组件或操作,ArticleParagraph
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,457,组件或操作,DynamicPostHeader
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,516,组件或操作,DynamicAuthorAvatar
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,546,组件或操作,DynamicPostTextSection
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,620,组件或操作,DynamicImageGalleryPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,634,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,639,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,754,组件或操作,FullscreenImageOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,768,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,773,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,854,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,864,组件或操作,GalleryPhoto
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/DynamicPostDialog.kt,885,组件或操作,DpadScrollableTextColumn
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,71,组件或操作,HubHomePane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,87,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,96,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,101,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,278,组件或操作,HubHistoryStatus
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,312,组件或操作,HubHeroSection
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,403,组件或操作,HubEmptyOnboarding
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HubHomePane.kt,439,组件或操作,PlatformEntryCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/ModeGroups.kt,9,枚举,ModeGroup
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,106,组件或操作,SearchPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,120,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,319,组件或操作,SearchScopeButton
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,334,组件或操作,searchGridColumns
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,489,组件或操作,SearchHorizontalRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,498,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,504,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,561,组件或操作,UserCardView
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,619,组件或操作,LetterKeypad
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,647,组件或操作,T9Keypad
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,653,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,773,组件或操作,TouchSearchPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,783,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,789,组件或操作,submit
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,849,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,888,组件或操作,SearchWords
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,899,组件或操作,HistoryPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,982,枚举,SettingsCategory
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,983,选项,GENERAL 通用与播放
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,984,选项,DANMAKU_SUBTITLE 弹幕与字幕
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,985,选项,PLATFORMS 平台显隐
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,986,选项,PLATFORM_ACCOUNTS 账号与同步
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1028,组件或操作,SettingsPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1037,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1152,组件或操作,SettingsCategoryItem
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1204,组件或操作,CinemaStatusDashboardCard
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1240,组件或操作,StatusDashboardChip
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1460,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1586,组件或操作,SettingsHeader
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1596,组件或操作,SettingRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1641,组件或操作,CompanionPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1654,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1828,组件或操作,SavedCompanionRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1922,组件或操作,PairingPad
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Panes.kt,1926,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Rail.kt,72,组件或操作,Rail
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Rail.kt,111,组件或操作,enterContent
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Rail.kt,114,组件或操作,openPage
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Rail.kt,181,组件或操作,RailItem
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,48,枚举,SleepTimerPreset
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,49,选项,OFF 关闭
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,50,选项,END_OF_EPISODE 播完本集
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,103,组件或操作,select
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,188,组件或操作,SleepTimerModal
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,237,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,250,组件或操作,SleepExpiredOverlay
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/SleepTimer.kt,323,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvTimeout.kt,7,枚举,TvTimeout
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,80,组件或操作,LocalT3Setting
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,95,组件或操作,T3Diagnostics
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,107,组件或操作,SourcesPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,273,组件或操作,AddSourceForm
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,339,组件或操作,SourceInputField
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,385,枚举,SourceGroup
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,410,组件或操作,SourceMenu
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,459,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,467,组件或操作,SourceRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,478,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,490,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,492,组件或操作,RestoreFocus
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,493,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,571,组件或操作,DiskPane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,625,组件或操作,ListRow
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,679,组件或操作,LivePane
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/TvboxPanes.kt,720,组件或操作,LiveChannelGrid
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/WebDavSync.kt,50,组件或操作,WebDavSyncSection
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/WebDavSync.kt,56,异步加载,LaunchedEffect
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/WebDavSync.kt,98,组件或操作,WebDavField
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/designsystem/MyDouyinTokens.kt,128,枚举,ReaderPaperTheme
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/theme/TvTheme.kt,30,枚举,AppThemeMode
+Android TV,tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/theme/TvTheme.kt,241,组件或操作,MyDouyinTvTheme
+共享 API,internal/core/server.go,56,路由,GET /api/v1/health
+共享 API,internal/core/server.go,57,路由,POST /api/v1/diagnostics/snapshot
+共享 API,internal/core/server.go,58,路由,GET /api/v1/update
+共享 API,internal/core/server.go,59,路由,GET /api/v1/update/download
+共享 API,internal/core/server.go,60,路由,POST /api/v1/update/download
+共享 API,internal/core/server.go,61,路由,DELETE /api/v1/update/download
+共享 API,internal/core/server.go,62,路由,GET /api/v1/modes
+共享 API,internal/core/server.go,63,路由,GET /api/v1/modes/{mode}/icon
+共享 API,internal/core/server.go,64,路由,POST /api/v1/modes/{mode}/ai_search
+共享 API,internal/core/server.go,65,路由,GET /api/v1/plugins
+共享 API,internal/core/server.go,66,路由,POST /api/v1/plugins
+共享 API,internal/core/server.go,67,路由,GET /api/v1/plugins/market
+共享 API,internal/core/server.go,68,路由,POST /api/v1/plugins/market/{id}/install
+共享 API,internal/core/server.go,69,路由,DELETE /api/v1/plugins/{id}
+共享 API,internal/core/server.go,70,路由,POST /api/v1/plugins/{id}/verify
+共享 API,internal/core/server.go,71,路由,GET /api/v1/image
+共享 API,internal/core/server.go,72,路由,GET /api/v1/modes/{mode}/channels
+共享 API,internal/core/server.go,73,路由,GET /api/v1/modes/{mode}/feed
+共享 API,internal/core/server.go,74,路由,GET /api/v1/modes/{mode}/detail
+共享 API,internal/core/server.go,75,路由,GET /api/v1/modes/{mode}/comments
+共享 API,internal/core/server.go,76,路由,POST /api/v1/modes/{mode}/comments
+共享 API,internal/core/server.go,77,路由,POST /api/v1/modes/{mode}/comments/like
+共享 API,internal/core/server.go,78,路由,GET /api/v1/modes/{mode}/emotes
+共享 API,internal/core/server.go,79,路由,GET /api/v1/search
+共享 API,internal/core/server.go,80,路由,GET /api/v1/search/suggest
+共享 API,internal/core/server.go,81,路由,DELETE /api/v1/search/recent
+共享 API,internal/core/server.go,82,路由,POST /api/v1/play
+共享 API,internal/core/server.go,83,路由,DELETE /api/v1/play/{id}
+共享 API,internal/core/server.go,84,路由,POST /api/v1/play/progress
+共享 API,internal/core/server.go,85,路由,POST /api/v1/play/interact
+共享 API,internal/core/server.go,86,路由,GET /api/v1/danmaku
+共享 API,internal/core/server.go,87,路由,GET /api/v1/seek-preview
+共享 API,internal/core/server.go,88,路由,GET /api/v1/subtitle
+共享 API,internal/core/server.go,89,路由,GET /api/v1/danmaku/ws
+共享 API,internal/core/server.go,90,路由,POST /api/v1/live/comment
+共享 API,internal/core/server.go,91,路由,GET /api/v1/downloads
+共享 API,internal/core/server.go,92,路由,POST /api/v1/downloads
+共享 API,internal/core/server.go,93,路由,POST /api/v1/downloads/{jobId}/cancel
+共享 API,internal/core/server.go,94,路由,POST /api/v1/downloads/{jobId}/retry
+共享 API,internal/core/server.go,95,路由,DELETE /api/v1/downloads/{jobId}
+共享 API,internal/core/server.go,96,路由,GET /api/v1/downloads/{jobId}/file
+共享 API,internal/core/server.go,97,路由,GET /api/v1/downloads/{jobId}/hls/{path...}
+共享 API,internal/core/server.go,98,路由,GET /api/v1/hub/history
+共享 API,internal/core/server.go,99,路由,DELETE /api/v1/hub/history
+共享 API,internal/core/server.go,100,路由,GET /api/v1/tvbox/sources
+共享 API,internal/core/server.go,101,路由,POST /api/v1/tvbox/sources
+共享 API,internal/core/server.go,102,路由,DELETE /api/v1/tvbox/sources/{id}
+共享 API,internal/core/server.go,103,路由,POST /api/v1/tvbox/sources/{id}/activate
+共享 API,internal/core/server.go,104,路由,GET /api/v1/tvbox/disk/list
+共享 API,internal/core/server.go,105,路由,GET /api/v1/tvbox/live/groups
+共享 API,internal/core/server.go,106,路由,GET /api/v1/fanqie/chapter
+共享 API,internal/core/server.go,107,路由,GET /api/v1/fanqie/bookmarks
+共享 API,internal/core/server.go,108,路由,POST /api/v1/fanqie/bookmarks
+共享 API,internal/core/server.go,109,路由,DELETE /api/v1/fanqie/bookmarks
+共享 API,internal/core/server.go,112,路由,GET /api/v1/weread/chapter
+共享 API,internal/core/server.go,113,路由,POST /api/v1/weread/progress
+共享 API,internal/core/server.go,114,路由,GET /api/v1/modes/{mode}/chapter
+共享 API,internal/core/server.go,115,路由,POST /api/v1/modes/{mode}/progress
+共享 API,internal/core/server.go,116,路由,POST /api/v1/fanqie/progress
+共享 API,internal/core/server.go,117,路由,GET /api/v1/fanqie/audio/tones
+共享 API,internal/core/server.go,118,路由,GET /api/v1/fanqie/audio/play
+共享 API,internal/core/server.go,119,路由,POST /api/v1/fanqie/audio/stream
+共享 API,internal/core/server.go,120,路由,DELETE /api/v1/hongguo/reservations
+共享 API,internal/core/server.go,121,路由,POST /api/v1/hongguo/sync
+共享 API,internal/core/server.go,122,路由,GET /api/v1/douyin/dms
+共享 API,internal/core/server.go,123,路由,GET /api/v1/douyin/dms/{id}
+共享 API,internal/core/server.go,124,路由,GET /api/v1/auth/status
+共享 API,internal/core/server.go,125,路由,POST /api/v1/auth/{mode}/qr/start
+共享 API,internal/core/server.go,126,路由,GET /api/v1/auth/{mode}/qr/poll
+共享 API,internal/core/server.go,127,路由,POST /api/v1/auth/{mode}/sms/send
+共享 API,internal/core/server.go,128,路由,POST /api/v1/auth/{mode}/sms/verify
+共享 API,internal/core/server.go,129,路由,POST /api/v1/auth/{mode}/import
+共享 API,internal/core/server.go,130,路由,POST /api/v1/auth/{mode}/logout
+共享 API,internal/core/server.go,131,路由,POST /api/v1/auth/{mode}/verified
+共享 API,internal/core/server.go,132,路由,GET /api/v1/auth/{mode}/accounts
+共享 API,internal/core/server.go,133,路由,POST /api/v1/auth/{mode}/accounts/{id}/switch
+共享 API,internal/core/server.go,134,路由,DELETE /api/v1/auth/{mode}/accounts/{id}
+共享 API,internal/core/server.go,135,路由,GET /api/v1/settings
+共享 API,internal/core/server.go,136,路由,PUT /api/v1/settings
+共享 API,internal/core/server.go,137,路由,POST /api/v1/native/proxy
+共享 API,internal/core/server.go,138,路由,GET /api/v1/companion/discover
+共享 API,internal/core/server.go,139,路由,POST /api/v1/companion/pair
+共享 API,internal/core/server.go,140,路由,DELETE /api/v1/companion/pair
+共享 API,internal/core/server.go,141,路由,GET /api/v1/companion/status
+共享 API,internal/core/server.go,142,路由,POST /api/v1/companion/sync
+共享 API,internal/core/server.go,143,路由,POST /api/v1/companion/activate
+共享 API,internal/core/server.go,144,路由,DELETE /api/v1/companion/saved/{id}
+共享 API,internal/core/server.go,145,路由,GET /api/v1/webdav
+共享 API,internal/core/server.go,146,路由,PUT /api/v1/webdav
+共享 API,internal/core/server.go,147,路由,POST /api/v1/webdav/test
+共享 API,internal/core/server.go,148,路由,POST /api/v1/webdav/upload
+共享 API,internal/core/server.go,149,路由,POST /api/v1/webdav/restore
+共享 API,internal/core/server.go,150,路由,GET /api/v1/events
+共享 API,internal/core/server.go,151,路由,GET /api/v1/native/bridge

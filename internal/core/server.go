@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"douyin/internal/dy"
+	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 	"douyin/internal/privacy"
@@ -162,10 +164,29 @@ func (c *Core) auth(next http.Handler) http.Handler {
 
 // handle adapts a handler that returns a value or an error.
 func (c *Core) handle(fn endpoint) http.HandlerFunc {
+	timing := os.Getenv("MYDOUYIN_PAGE_TIMING") == "1"
 	return func(w http.ResponseWriter, r *http.Request) {
+		status := http.StatusOK
+		if timing {
+			started := time.Now()
+			defer func() {
+				// Only registered templates and known mode names. Never log raw paths,
+				// filter values, search terms, account IDs or playback URLs.
+				q := r.URL.Query()
+				mode := Mode(r.PathValue("mode"))
+				if mode == "" {
+					mode = Mode(q.Get("mode"))
+				}
+				if !slices.Contains(AppleProfileModes, mode) && !slices.Contains(TVProfileModes, mode) {
+					mode = "-"
+				}
+				log.Printf("core timing route=%q mode=%s filter=%t cursor=%t preview=%t status=%d elapsed_ms=%.2f", r.Pattern, mode, q.Get("filter") != "", q.Get("cursor") != "", q.Get("preview") == "read", status, time.Since(started).Seconds()*1000)
+			}()
+		}
 		v, err := fn(r)
 		if err != nil {
 			e := asError(err)
+			status = e.Status
 			// A refused write or login is what a report needs (#864); polling GETs would bury it.
 			// Route templates omit session/account IDs. Upstream errors may contain signed URLs.
 			if r.Method != http.MethodGet {
@@ -176,6 +197,10 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 				log.Printf("core: %s -> %d %s: %s", route, e.Status, e.Code, privacy.Redact(e.Message))
 			}
 			writeError(w, e)
+			return
+		}
+		if stream, ok := v.(http.HandlerFunc); ok {
+			stream(w, r)
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
@@ -277,13 +302,44 @@ func (c *Core) channels(r *http.Request) (any, error) {
 }
 
 func (c *Core) feed(r *http.Request) (any, error) {
-	_, a, err := c.pathMode(r)
+	m, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
 	}
 	q := r.URL.Query()
 	filter, _ := url.ParseQuery(q.Get("filter"))
-	return a.Feed(r.Context(), FeedQuery{Channel: q.Get("channel"), Cursor: q.Get("cursor"), Filter: filter})
+	query := FeedQuery{Channel: q.Get("channel"), Cursor: q.Get("cursor"), Filter: filter}
+	ctx := r.Context()
+	if id := q.Get("batch"); len(id) > 0 && len(id) <= 64 && m == ModeHongguo && query.Cursor == "" && len(filter) == 0 && hgDiscoverChannel[query.Channel] != "" {
+		if h, ok := a.(*hongguoMode); ok && q.Get("preview") == "save" {
+			scope := previewScope(a, query.Channel)
+			cold := q.Get("cache") != "refresh" && q.Get("cache") != "resume"
+			ctx = context.WithValue(ctx, hgFirstKey{}, hgFirstRequest{
+				supplement:  cold && q.Get("prefetch") != "1",
+				preloadHome: cold && q.Get("prefetch") == "1",
+				show: func(items []hg.Series, source string) bool {
+					if scope == "" || scope != previewScope(a, query.Channel) || r.Context().Err() != nil {
+						return false
+					}
+					c.env.events.Emit(EvHongguoPreview, map[string]any{"requestId": id, "channel": query.Channel, "items": h.cards(items), "stage": source})
+					return true
+				},
+			})
+		}
+	}
+	if id := q.Get("batch"); id != "" && len(id) <= 64 && m == ModeTVBox && query.Channel == "discover" && query.Cursor == "" && len(filter) == 0 && q.Get("preview") == "save" {
+		ctx = context.WithValue(ctx, tvboxPreviewKey{}, func(sh Shelf) {
+			if r.Context().Err() == nil {
+				c.env.events.Emit(EvTVBoxPreview, map[string]any{"requestId": id, "shelf": sh})
+			}
+		})
+	}
+	start := time.Now()
+	page, err := c.env.cachedFeed(ctx, m, a, query, q.Get("preview"), q.Get("cache"))
+	if err == nil && q.Get("preview") != "public" && q.Get("prefetch") != "1" && query.Cursor == "" && page.PositionKey != "" && len(page.Items)+len(page.Shelves)+len(page.Filters) > 0 {
+		c.env.cacheAccess(true, time.Since(start), q.Get("preview") == "read")
+	}
+	return page, err
 }
 
 func (c *Core) detail(r *http.Request) (any, error) {
@@ -301,7 +357,7 @@ func (c *Core) detail(r *http.Request) (any, error) {
 			return nil, errBadRequest("extra 不是 JSON 对象")
 		}
 	}
-	d, err := a.Detail(r.Context(), dq)
+	d, err := c.env.cachedDetail(r.Context(), m, a, dq, q.Get("cache"))
 	if err != nil {
 		return nil, err
 	}
@@ -498,11 +554,27 @@ func (c *Core) search(r *http.Request) (any, error) {
 		singleMode = true
 	}
 	cursor := q.Get("cursor")
-	if cursor == "" {
+	// A native global search can render one provider at a time. Match the
+	// aggregate endpoint's single section per provider and record only once.
+	part := q.Get("aggregate")
+	partial := singleMode && (part == "first" || part == "part")
+	if partial && part == "first" && cursor == "" {
+		c.env.hub.RecordSearch(text, c.searchSource("all"))
+	} else if !partial && cursor == "" {
 		c.env.hub.RecordSearch(text, c.searchSource(mode))
+	}
+	if singleMode && targets[0] == ModeTVBox && cursor == "" && q.Get("stream") == "1" {
+		if adapter, err := c.mode(targets[0]); err == nil {
+			if progressive, ok := adapter.(progressiveSearcher); ok {
+				return streamSearch(progressive, targets[0], c.modeMetaOf(targets[0]).Label, text), nil
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
+	if partial {
+		return map[string]any{"sections": []SearchSection{c.searchMode(ctx, targets[0], text, cursor)}}, nil
+	}
 	if singleMode {
 		return map[string]any{"sections": c.searchModeMulti(ctx, targets[0], text, cursor)}, nil
 	}
@@ -826,7 +898,11 @@ func (c *Core) interact(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.Interact(r.Context(), in)
+	result, err := a.Interact(r.Context(), in)
+	if err == nil {
+		c.env.catalog.invalidateDetails(in.Source)
+	}
+	return result, err
 }
 
 func (c *Core) danmaku(r *http.Request) (any, error) {
@@ -1000,7 +1076,7 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 	meta := c.modeMetaOf(m)
 	card := MediaCard{
 		Source: m, ID: it.ID, Title: it.Title, Author: it.Author, AuthorID: it.UID,
-		Cover: c.env.coverURL(m, it.ID, it.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover: c.env.mediaCoverURL(m, it.ID, it.Cover, it.Live), CoverFormat: "auto", Aspect: Aspect16x9,
 		DurationSec: int(it.Duration.Seconds()), ProgressSec: int(it.Progress.Seconds()),
 		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
 		Subtitle: meta.Label, Extra: map[string]any{},
@@ -1312,6 +1388,9 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 	old, cur, err := c.env.settings.Patch(patch)
 	if err != nil {
 		return cur, err
+	}
+	if old.CacheMiB != cur.CacheMiB || old.AdaptiveCache != cur.AdaptiveCache {
+		c.env.resizeCache()
 	}
 	if old.ProxyURL != cur.ProxyURL {
 		if c.plugins != nil {

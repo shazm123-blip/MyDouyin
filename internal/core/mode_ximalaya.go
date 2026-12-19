@@ -1167,3 +1167,18 @@ func (x *ximalayaMode) freshCover(ctx context.Context, id, old string) string {
 	}
 	return ""
 }
+
+func (x *ximalayaMode) previewAccount(channel string) (string, bool) {
+	if channel != xmChHome && channel != xmChFilter && channel != xmChRank {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if !slices.ContainsFunc(x.homeChannels, func(c xm.HomeChannel) bool { return channel == xmChPrefix+strconv.Itoa(c.PageID) }) {
+			return "", false
+		}
+	}
+	if !x.svc.LoggedIn() {
+		return "", true
+	}
+	id := x.svc.CurrentSession().UID
+	return id, id != ""
+}

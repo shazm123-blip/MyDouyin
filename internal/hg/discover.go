@@ -2,7 +2,6 @@ package hg
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,6 +43,9 @@ func (c *Client) Discover(ctx context.Context, channel, cursor string) (Page[Ser
 				return page, nil
 			}
 		}
+	}
+	if opts.Cursor == "" && channel == "推荐" && (account == nil || !account.LoggedIn()) {
+		ctx = context.WithValue(ctx, discoverWaitKey{}, &discoverWait{limit: 3400 * time.Millisecond})
 	}
 	page, err := guest.Discover(ctx, opts)
 	return mapSummaryPage(page), err
@@ -109,9 +111,13 @@ func (t discoverTransport) Do(ctx context.Context, r *sdk.Request) (*sdk.Respons
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	body, err := readSDKBody(resp)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		body = compactDiscoverBody(req.URL.Path, body)
+		captureDiscoverPreview(ctx, r.URL, body)
 	}
 	return &sdk.Response{StatusCode: resp.StatusCode, Body: body}, nil
 }
