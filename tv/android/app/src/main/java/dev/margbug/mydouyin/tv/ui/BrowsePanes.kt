@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -313,12 +314,14 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
 private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
     val isTv = LocalIsTv.current
     val horizontal = !vm.modeInfo().isVertical
-    val continueRow = vm.history.valueOrNull?.filter { it.source == vm.mode && it.progressSec > 0 }.orEmpty()
-    val showContinue = horizontal && continueRow.isNotEmpty()
-    val shelves = buildList {
-        if (showContinue) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
-        addAll(page.shelves.filter { it.items.isNotEmpty() && !(showContinue && it.id == "history" && it.title == "继续观看") })
-        if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
+    val shelves = remember(vm.history, vm.mode, horizontal, page) {
+        val continueRow = vm.history.valueOrNull?.filter { it.source == vm.mode && it.progressSec > 0 }.orEmpty()
+        val showContinue = horizontal && continueRow.isNotEmpty()
+        buildList {
+            if (showContinue) add(Shelf("continue", "继续观看", Aspect.LANDSCAPE, continueRow.take(20)))
+            addAll(page.shelves.filter { it.items.isNotEmpty() && !(showContinue && it.id == "history" && it.title == "继续观看") })
+            if (page.items.isNotEmpty()) add(Shelf("all", "全部", page.items.first().aspect, page.items))
+        }
     }
     if (shelves.isEmpty()) {
         StatusMessage("这里还没有内容")
@@ -333,36 +336,28 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
             Spacer(Modifier.height(6.dp))
         }
         CompositionLocalProvider(LocalBringIntoViewSpec provides ShelvesPivot) {
-            LazyColumn(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        val fadePx = 12.dp.toPx().coerceAtMost(size.height * 0.25f)
-                        if (fadePx > 0f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black),
-                                    startY = 0f,
-                                    endY = fadePx,
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(size.width, fadePx),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        }
-                    }
-                    .clipToBounds()
-                    .focusRestorer(),
-                contentPadding = PaddingValues(
-                    top = 16.dp,
-                    bottom = 120.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-            ) {
-                itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .focusRestorer(),
+                    contentPadding = PaddingValues(
+                        top = 16.dp,
+                        bottom = 120.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                ) {
+                    itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
+                }
+                // Soft top fade overlay avoids a full-screen Offscreen FBO pass on TV GPUs.
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(12.dp)
+                        .background(Brush.verticalGradient(listOf(TvColors.ground, Color.Transparent))),
+                )
             }
         }
     }
@@ -550,7 +545,7 @@ private fun GridFeed(
                         val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
                         val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
                         layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
-                    }.collect { nearEnd ->
+                    }.distinctUntilChanged().collect { nearEnd ->
                         if (nearEnd) vm.loadMore(mode, tab.id)
                     }
                 }
@@ -836,7 +831,7 @@ private fun YouTubeSubscriptionsPane(
                                     val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
                                     val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
                                     layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
-                                }.collect { nearEnd ->
+                                }.distinctUntilChanged().collect { nearEnd ->
                                     if (nearEnd) vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
                                 }
                             }

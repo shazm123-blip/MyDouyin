@@ -14,6 +14,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -22,6 +23,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -182,11 +184,17 @@ class PlaybackController(
         private set
     var videoBadges by mutableStateOf(VideoTechBadges())
         private set
+    val frameRateMatchMode: FrameRateMatchMode
+        get() = cinemaPrefs().frameRateMatch
+    val videoFrameRate: Float
+        get() = player?.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
     var inPictureInPicture by mutableStateOf(false)
 
     val danmaku = DanmakuScheduler()
     private var mediaSession: MediaSession? = null
     private var mediaSessionSeq = 0
+    private var builtForLive: Boolean? = null
+    private var mediaPrefetchJob: Job? = null
     private val audioCapsMonitor = HdmiAudioCapabilitiesMonitor(context) { snapshot ->
         audioCapabilities = snapshot
         refreshAudioAndVideoBadges()
@@ -370,8 +378,12 @@ class PlaybackController(
         origin: MediaCard? = null, playWhenReady: Boolean = true,
     ) {
         if (!switching && !endedFired) reportProgress(flush = true)
-        // Media3 fixes the codec selector when the player is built.
-        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
+        mediaPrefetchJob?.cancel()
+        mediaPrefetchJob = null
+        // Media3 fixes the codec selector and live/VOD LoadControl buffers when the player is built.
+        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
+            (builtForLive != null && builtForLive != session.isLive)
+        ) {
             releasePlayerAndSession()
         }
         applyOpenedState(session, request, startAtSec, origin, playWhenReady)
@@ -474,6 +486,9 @@ class PlaybackController(
     }
 
     private fun releasePlayerAndSession() {
+        mediaPrefetchJob?.cancel()
+        mediaPrefetchJob = null
+        builtForLive = null
         runCatching { mediaSession?.release() }
         mediaSession = null
         player?.let(::releaseForRebuild)
@@ -899,6 +914,9 @@ class PlaybackController(
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(memInfo) }
+        val lowRamBudget = isLowRamBudget(am?.isLowRamDevice == true, memInfo.totalMem)
         val isLive = session?.isLive == true
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -907,9 +925,11 @@ class PlaybackController(
                 500,
                 if (isLive) 1_500 else 1_500,
             )
-            .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
+            .setBackBuffer(if (isLive) 0 else VOD_BACK_BUFFER_MS, false)
+            .setTargetBufferBytes(targetBufferBytes(lowRamBudget))
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
+        builtForLive = isLive
         val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)
@@ -926,7 +946,30 @@ class PlaybackController(
                 player = it
                 runCatching {
                     mediaSession?.release()
-                    mediaSession = MediaSession.Builder(context, it)
+                    val sessionPlayer = object : ForwardingPlayer(it) {
+                        override fun getAvailableCommands(): Player.Commands =
+                            super.getAvailableCommands().buildUpon()
+                                .add(Player.COMMAND_SEEK_TO_NEXT)
+                                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                                .build()
+
+                        override fun isCommandAvailable(command: Int): Boolean = when (command) {
+                            Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                            -> true
+                            else -> super.isCommandAvailable(command)
+                        }
+
+                        override fun seekToNext() = onSkip(1)
+                        override fun seekToNextMediaItem() = onSkip(1)
+                        override fun seekToPrevious() = onSkip(-1)
+                        override fun seekToPreviousMediaItem() = onSkip(-1)
+                    }
+                    mediaSession = MediaSession.Builder(context, sessionPlayer)
                         .setId("mydouyin-tv-${++mediaSessionSeq}")
                         .build()
                 }
@@ -945,6 +988,11 @@ class PlaybackController(
         // Streams come from the core's loopback media server: its client skips the system proxy.
         val core = checkNotNull(client()) { "core stopped" }
         val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
+        val dataFactory: DataSource.Factory = if (!s.isLive && (s.streamUrl.startsWith("http://") || s.streamUrl.startsWith("https://"))) {
+            MediaDiskCache.wrapForVod(context, http)
+        } else {
+            http
+        }
         val item = MediaItem.Builder().setUri(s.streamUrl).apply {
             when (s.streamKind) {
                 StreamType.HLS -> setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -954,15 +1002,33 @@ class PlaybackController(
             if (s.isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
         }.build()
         val video = when (s.streamKind) {
-            StreamType.HLS -> HlsMediaSource.Factory(http)
+            StreamType.HLS -> HlsMediaSource.Factory(dataFactory)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(item)
-            StreamType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
-            StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(http).createMediaSource(item)
+            StreamType.DASH -> DashMediaSource.Factory(dataFactory).createMediaSource(item)
+            StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(dataFactory).createMediaSource(item)
         }
         if (s.audioUrl.isEmpty()) return video
-        val audio = ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.audioUrl))
+        val audioFactory: DataSource.Factory = if (!s.isLive && (s.audioUrl.startsWith("http://") || s.audioUrl.startsWith("https://"))) {
+            MediaDiskCache.wrapForVod(context, http)
+        } else {
+            http
+        }
+        val audio = ProgressiveMediaSource.Factory(audioFactory).createMediaSource(MediaItem.fromUri(s.audioUrl))
         return MergingMediaSource(true, video, audio)
+    }
+
+    /** Pre-warms the first 1 MiB of an upcoming progressive VOD stream into [MediaDiskCache]. */
+    fun prefetchMedia(session: PlaySession) {
+        mediaPrefetchJob?.cancel()
+        mediaPrefetchJob = null
+        if (session.isLive || session.streamKind != StreamType.PROGRESSIVE) return
+        if (!session.streamUrl.startsWith("http://") && !session.streamUrl.startsWith("https://")) return
+        val core = client() ?: return
+        val upstream = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(session.headers)
+        mediaPrefetchJob = scope.launch {
+            MediaDiskCache.prefetchProgressiveHead(context, upstream, session.streamUrl)
+        }
     }
 
     private fun loadOverlays(s: PlaySession) {
@@ -1229,9 +1295,14 @@ class PlaybackController(
         const val EPISODE_TAIL_MS = 5_000L
         const val LOW_RAM_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
+        const val LOW_RAM_TOTAL_MEM_BYTES = 2_200L * 1024L * 1024L
+        const val VOD_BACK_BUFFER_MS = 10_000
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
+
+        internal fun isLowRamBudget(isLowRamDevice: Boolean, totalMemBytes: Long): Boolean =
+            isLowRamDevice || totalMemBytes in 1L..LOW_RAM_TOTAL_MEM_BYTES
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
@@ -1246,9 +1317,16 @@ class PlaybackController(
             if (card.isVertical && card.aspect == Aspect.LANDSCAPE) Aspect.VERTICAL.ratio else card.aspect.ratio
 
         /** A live frame is one danmaku object or a `{items:[...]}` batch. */
-        fun parseLiveFrame(text: String): List<DanmakuItem> =
-            runCatching { listOf(CoreJson.decodeFromString(DanmakuItem.serializer(), text)) }.getOrNull()
-                ?: runCatching { CoreJson.decodeFromString(DanmakuPage.serializer(), text).items }.getOrDefault(emptyList())
+        fun parseLiveFrame(text: String): List<DanmakuItem> {
+            val isBatch = text.contains("\"items\"")
+            return if (isBatch) {
+                runCatching { CoreJson.decodeFromString(DanmakuPage.serializer(), text).items }.getOrNull()
+                    ?: runCatching { listOf(CoreJson.decodeFromString(DanmakuItem.serializer(), text)) }.getOrDefault(emptyList())
+            } else {
+                runCatching { listOf(CoreJson.decodeFromString(DanmakuItem.serializer(), text)) }.getOrNull()
+                    ?: runCatching { CoreJson.decodeFromString(DanmakuPage.serializer(), text).items }.getOrDefault(emptyList())
+            }
+        }
     }
 }
 

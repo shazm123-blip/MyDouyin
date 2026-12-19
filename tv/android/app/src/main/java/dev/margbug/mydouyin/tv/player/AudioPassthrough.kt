@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.Context
+import android.os.Build
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -19,9 +21,14 @@ enum class FrameRateMatchMode(val id: String, val label: String) {
     OFF("off", "关闭");
 
     @OptIn(UnstableApi::class)
-    fun toMedia3Strategy(): Int = when (this) {
+    fun toMedia3Strategy(sdkInt: Int = Build.VERSION.SDK_INT): Int = when (this) {
         SEAMLESS -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
-        ALWAYS -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        ALWAYS -> if (sdkInt >= Build.VERSION_CODES.S) {
+            // API 31+ applies CHANGE_FRAME_RATE_ALWAYS directly on the Surface (#applySurfaceFrameRate).
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        } else {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        }
         OFF -> C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
     }
 
@@ -31,6 +38,32 @@ enum class FrameRateMatchMode(val id: String, val label: String) {
 
         fun next(current: FrameRateMatchMode): FrameRateMatchMode =
             entries[(entries.indexOf(current) + 1) % entries.size]
+    }
+}
+
+/** Applies or clears Android 12+ Surface frame-rate matching for [FrameRateMatchMode.ALWAYS]. */
+internal fun applySurfaceFrameRate(surface: Surface?, frameRate: Float, mode: FrameRateMatchMode): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || surface == null || !surface.isValid) return false
+    return when {
+        mode == FrameRateMatchMode.ALWAYS && frameRate.isFinite() && frameRate > 0f -> {
+            runCatching {
+                surface.setFrameRate(
+                    frameRate,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS,
+                )
+            }.isSuccess
+        }
+        mode == FrameRateMatchMode.OFF -> {
+            runCatching {
+                surface.setFrameRate(
+                    0f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+                )
+            }.isSuccess
+        }
+        else -> false
     }
 }
 

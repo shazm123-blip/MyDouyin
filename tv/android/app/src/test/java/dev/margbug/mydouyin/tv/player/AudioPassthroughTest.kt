@@ -121,4 +121,12 @@ class AudioPassthroughTest {
         assertEquals(format, configured)
         assertTrue(processor.isActive)
     }
+
+    @Test
+    fun frameRateMatchAlwaysUsesSurfaceApiOnAndroid12AndSeamlessEarlier() {
+        assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS, FrameRateMatchMode.SEAMLESS.toMedia3Strategy(sdkInt = 31))
+        assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, FrameRateMatchMode.ALWAYS.toMedia3Strategy(sdkInt = 31))
+        assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS, FrameRateMatchMode.ALWAYS.toMedia3Strategy(sdkInt = 30))
+        assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, FrameRateMatchMode.OFF.toMedia3Strategy(sdkInt = 31))
+    }
 }

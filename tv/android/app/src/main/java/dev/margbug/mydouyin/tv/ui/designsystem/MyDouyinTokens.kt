@@ -50,7 +50,7 @@ val PorcelainLightTokens = MyDouyinColorTokens(
     well = Color(0xFFE1E8F4),
     textPrimary = Color(0xF00E1525),     // rgba(14,21,37,0.94) cool midnight ink
     textSecondary = Color(0xB30E1525),   // rgba(14,21,37,0.70) WCAG AA
-    textTertiary = Color(0x940E1525),    // rgba(14,21,37,0.58) WCAG AA
+    textTertiary = Color(0xAD0E1525),    // rgba(14,21,37,0.68) WCAG AA >= 4.5:1 on surfaceElevated
     hairline = Color(0x140E1A33),        // rgba(14,26,51,0.08)
     hairlineStrong = Color(0x290E1A33),  // rgba(14,26,51,0.16)
     positive = Color(0xFF16A34A),

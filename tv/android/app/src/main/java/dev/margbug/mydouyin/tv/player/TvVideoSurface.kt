@@ -7,6 +7,7 @@ import android.view.TextureView
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -48,27 +49,93 @@ fun PlayerSurface(pb: PlaybackController, modifier: Modifier = Modifier) {
     key(texture) { VideoOutput(pb, modifier, texture) }
 }
 
+private class SurfaceFrameRateState {
+    var desiredMode: FrameRateMatchMode = FrameRateMatchMode.SEAMLESS
+    var desiredFps: Float = 0f
+    var appliedMode: FrameRateMatchMode? = null
+    var appliedFps: Float = 0f
+
+    fun sync(view: SurfaceView, force: Boolean = false) {
+        if (!force && appliedMode == desiredMode && appliedFps == desiredFps) return
+        val surface = view.holder.surface
+        when {
+            desiredMode == FrameRateMatchMode.ALWAYS && desiredFps.isFinite() && desiredFps > 0f -> {
+                if (applySurfaceFrameRate(surface, desiredFps, FrameRateMatchMode.ALWAYS)) {
+                    appliedMode = FrameRateMatchMode.ALWAYS
+                    appliedFps = desiredFps
+                }
+            }
+            appliedMode == FrameRateMatchMode.ALWAYS -> {
+                if (applySurfaceFrameRate(surface, 0f, FrameRateMatchMode.OFF)) {
+                    appliedMode = desiredMode
+                    appliedFps = 0f
+                }
+            }
+            else -> {
+                appliedMode = desiredMode
+                appliedFps = 0f
+            }
+        }
+    }
+
+    fun release(view: SurfaceView) {
+        if (appliedMode == FrameRateMatchMode.ALWAYS) {
+            applySurfaceFrameRate(view.holder.surface, 0f, FrameRateMatchMode.OFF)
+        }
+        appliedMode = null
+        appliedFps = 0f
+    }
+}
+
 @Composable
 private fun VideoOutput(pb: PlaybackController, modifier: Modifier, texture: Boolean) {
     val player = pb.player
     val frameReady = pb.renderedFirstFrame
     val sessionId = pb.session?.sessionId
+    val frameRateMode = pb.frameRateMatchMode
+    // Read videoBadges so Compose recomposes when tracks/format change after the first frame.
+    val videoFrameRate = pb.videoBadges.let { pb.videoFrameRate }
+    val lastHoleKey = remember { arrayOf<Any?>(null, false) }
+    val frameRateState = remember { SurfaceFrameRateState() }
     AndroidView<View>(
         factory = { context ->
             if (texture) TextureView(context) else SurfaceView(context).apply {
                 holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) = refreshHole()
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        refreshHole()
+                        frameRateState.sync(this@apply, force = true)
+                    }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = refreshHole()
                     override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
                 })
             }
         },
         modifier = modifier,
-        onRelease = { it.bindPlayer(null) },
+        onRelease = { view ->
+            if (view is SurfaceView) {
+                frameRateState.release(view)
+            }
+            view.bindPlayer(null)
+        },
         update = { view ->
             view.bindPlayer(player)
-            // Refresh the hole even when clean-screen mode hides the controls (#265).
-            if (view is SurfaceView && frameReady && sessionId != null) view.refreshHole()
+            if (view is SurfaceView) {
+                frameRateState.desiredMode = frameRateMode
+                frameRateState.desiredFps = videoFrameRate
+                frameRateState.sync(view)
+            }
+            // Refresh the hole only when session or first-frame readiness changes (#265),
+            // not on unrelated recompositions such as progress ticks.
+            if (view is SurfaceView && frameReady && sessionId != null) {
+                if (lastHoleKey[0] != sessionId || lastHoleKey[1] != frameReady) {
+                    lastHoleKey[0] = sessionId
+                    lastHoleKey[1] = frameReady
+                    view.refreshHole()
+                }
+            } else {
+                lastHoleKey[0] = sessionId
+                lastHoleKey[1] = frameReady
+            }
         },
     )
 }

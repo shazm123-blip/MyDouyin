@@ -878,6 +878,7 @@ class AppViewModel internal constructor(
     var remoteWebUrl by mutableStateOf("")
         private set
     private var bridge: NativeReverseBridge? = null
+    private var eventsJob: Job? = null
 
     // --- remote control ---
     var remote by mutableStateOf<RemoteState>(RemoteState.BrowseRail)
@@ -1249,8 +1250,10 @@ class AppViewModel internal constructor(
                     imageLoader?.shutdown()
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
+                    bridge?.stop()
                     bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
-                    launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
+                    eventsJob?.cancel()
+                    eventsJob = launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
                     initializeBrowsing(c)
                     silentWebDavPull()
@@ -2846,6 +2849,7 @@ class AppViewModel internal constructor(
             if (previous.sessionId != session.sessionId) closeCorePlayAsync(previous.sessionId)
         }
         prefetched[key] = session
+        playback.prefetchMedia(session)
         while (prefetched.size > MAX_PREFETCHED) {
             val iterator = prefetched.entries.iterator()
             if (!iterator.hasNext()) break
@@ -4845,6 +4849,8 @@ class AppViewModel internal constructor(
         playback.close()
         imageLoader?.shutdown()
         imageLoader = null
+        eventsJob?.cancel()
+        eventsJob = null
         bridge?.stop()
         CoreRuntime.stop()
     }

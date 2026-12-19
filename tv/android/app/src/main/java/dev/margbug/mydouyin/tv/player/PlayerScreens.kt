@@ -73,6 +73,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -767,16 +769,40 @@ private fun rememberPlaybackPosition(pb: PlaybackController, sessionId: String):
 private data class PlaybackProgress(val positionMs: Long, val durationMs: Long)
 
 @Composable
-private fun rememberPlaybackProgress(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): PlaybackProgress {
-    var progress by remember(sessionId) { mutableStateOf(PlaybackProgress(pb.positionMs(), pb.durationMs())) }
+private fun rememberPlaybackProgressState(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): State<PlaybackProgress> {
+    val progress = remember(sessionId) { mutableStateOf(PlaybackProgress(pb.positionMs(), pb.durationMs())) }
     LaunchedEffect(sessionId, seekRevision, pb.isPlaying, pb.positionRevision) {
         while (true) {
-            progress = PlaybackProgress(pb.positionMs(), pb.durationMs())
+            progress.value = PlaybackProgress(pb.positionMs(), pb.durationMs())
             if (!pb.isPlaying) break
             delay(250)
         }
     }
     return progress
+}
+
+@Composable
+private fun rememberPlaybackProgress(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): PlaybackProgress =
+    rememberPlaybackProgressState(pb, sessionId, seekRevision).value
+
+@Composable
+private fun PlaybackTimeLabel(
+    progressState: State<PlaybackProgress>?,
+    pointerSeekState: State<Long?>,
+    style: TextStyle,
+    color: Color,
+    prefix: String = "",
+) {
+    val progress = progressState?.value ?: return
+    if (progress.durationMs <= 0L) return
+    val displayPositionMs = pointerSeekState.value ?: progress.positionMs
+    Text(
+        "$prefix${formatTime(displayPositionMs / 1000)} / ${formatTime(progress.durationMs / 1000)}",
+        style = style,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+    )
 }
 
 internal data class AudioStageInfo(
@@ -1124,7 +1150,17 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                 val lit = hover.collectIsHoveredAsState().value || pointerSeekMs != null
                 val accent = LocalAccent.current
                 val fraction = (shown.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f)
-                Canvas(Modifier.fillMaxWidth().height(32.dp).hoverable(hover)) {
+                Canvas(
+                    Modifier.fillMaxWidth().height(32.dp).hoverable(hover)
+                        .semantics {
+                            contentDescription = "播放进度"
+                            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                            setProgress {
+                                pb.seekTo((it.coerceIn(0f, 1f) * dur).toLong())
+                                true
+                            }
+                        },
+                ) {
                     val thick = (if (lit) 6.dp else 4.dp).toPx()
                     val top = center.y - thick / 2
                     val corner = CornerRadius(thick / 2)
@@ -2106,7 +2142,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val card = vm.playbackQueue?.current
     val root = remember { FocusRequester() }
     var cleanScreen by remember { mutableStateOf(false) }
-    var pointerSeekMs by remember(session?.sessionId) { mutableStateOf<Long?>(null) }
+    val pointerSeekState = remember(session?.sessionId) { mutableStateOf<Long?>(null) }
+    val isPointerSeeking by remember(pointerSeekState) { derivedStateOf { pointerSeekState.value != null } }
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
     val docked = state.phase == ShortPhase.ACTION_DOCK
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
@@ -2122,7 +2159,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
             .focusable()
             .playerPointerInput(vm)
-            .playerWheel(vm) { pointerSeekMs != null },
+            .playerWheel(vm) { isPointerSeeking },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val scale = vm.settings.shortVideoScale
@@ -2157,17 +2194,17 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
             val canShowProgress = session != null && !session.isLive
             var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
-            val progress = if (canShowProgress) rememberPlaybackProgress(pb, session.sessionId, seekRevision) else PlaybackProgress(0L, 0L)
-            val durationMs = progress.durationMs
-            val hasProgress = canShowProgress && durationMs > 0L
-            val displayPositionMs = pointerSeekMs ?: progress.positionMs
+            val progressState = if (canShowProgress) rememberPlaybackProgressState(pb, session.sessionId, seekRevision) else null
+            val hasProgress by remember(canShowProgress, progressState) {
+                derivedStateOf { canShowProgress && (progressState?.value?.durationMs ?: 0L) > 0L }
+            }
             fun seekToPosition(targetMs: Long) {
                 pb.seekTo(targetMs)
                 seekRevision++
             }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
             // Hongguo's frame carries its own captions and cast cards, so in centered mode it waits for ← / 菜单 (#886).
-            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || isPointerSeeking)
             val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
             val infoShown = !drawer && !options && !splitHongguo && chrome && !cleanScreen
 
@@ -2197,13 +2234,13 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 modifier = stageModifier,
                 raisedSubtitles = hasProgress && !cleanScreen,
                 tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
-                tvProgress = if (hasProgress && !cleanScreen) {
+                tvProgress = if (hasProgress && !cleanScreen && progressState != null) {
                     TvStageProgress(
-                        positionMs = displayPositionMs,
-                        durationMs = durationMs,
-                        expanded = infoShown || docked || shortUserPaused || pointerSeekMs != null,
-                        dragging = pointerSeekMs != null,
-                        onPointerSeek = { pointerSeekMs = it },
+                        progressState = progressState,
+                        pointerSeekState = pointerSeekState,
+                        expanded = infoShown || docked || shortUserPaused || isPointerSeeking,
+                        dragging = isPointerSeeking,
+                        onPointerSeek = { pointerSeekState.value = it },
                         onSeek = ::seekToPosition,
                     )
                 } else null,
@@ -2254,12 +2291,11 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                                     )
                                 }
                                 if (hasProgress) {
-                                    Text(
-                                        "${formatTime(displayPositionMs / 1000)} / ${formatTime(durationMs / 1000)}",
+                                    PlaybackTimeLabel(
+                                        progressState = progressState,
+                                        pointerSeekState = pointerSeekState,
                                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         color = TvColors.textDim,
-                                        maxLines = 1,
-                                        softWrap = false,
                                     )
                                 }
                             }
@@ -2281,7 +2317,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
 
             FadingPanel(infoShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
                 ShortRightPanelBox(layout, scrim = layout.rightPanelOverlapsStage) {
-                    InfoPanel(vm, session, buttons, positionMs = displayPositionMs, durationMs = if (hasProgress) durationMs else 0L)
+                    InfoPanel(vm, session, buttons, progressState = if (hasProgress) progressState else null, pointerSeekState = pointerSeekState)
                 }
             }
 
@@ -2296,8 +2332,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         vm = vm,
                         buttons = buttons,
                         maxWidth = layout.dockMaxWidth,
-                        positionMs = displayPositionMs,
-                        durationMs = if (hasProgress) durationMs else 0L,
+                        progressState = if (hasProgress) progressState else null,
+                        pointerSeekState = pointerSeekState,
                         onSeek = if (hasProgress) ::seekToPosition else null,
                     ) {
                         cleanScreen = !cleanScreen
@@ -2351,8 +2387,8 @@ private fun ShortRightPanelBox(
 }
 
 private data class TvStageProgress(
-    val positionMs: Long,
-    val durationMs: Long,
+    val progressState: State<PlaybackProgress>,
+    val pointerSeekState: State<Long?>,
     val expanded: Boolean,
     val dragging: Boolean,
     val onPointerSeek: (Long?) -> Unit,
@@ -2364,18 +2400,21 @@ private fun TvShortProgressBar(progress: TvStageProgress, modifier: Modifier = M
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val accent = LocalAccent.current
-    val fraction = (progress.positionMs.toFloat() / progress.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val snap = progress.progressState.value
+    val durationMs = snap.durationMs
+    val positionMs = progress.pointerSeekState.value ?: snap.positionMs
+    val fraction = (positionMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
     val lit = hovered || progress.dragging
     val active = progress.expanded || lit
     Canvas(
         modifier.fillMaxWidth().height(28.dp)
             .hoverable(hover)
-            .pointerInput(progress.durationMs) {
-                if (progress.durationMs <= 0L) return@pointerInput
+            .pointerInput(durationMs) {
+                if (durationMs <= 0L) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     fun toMs(x: Float): Long =
-                        ((x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * progress.durationMs).toLong()
+                        ((x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * durationMs).toLong()
                     var current = toMs(down.position.x)
                     progress.onPointerSeek(current)
                     down.consume()
@@ -2403,7 +2442,7 @@ private fun TvShortProgressBar(progress: TvStageProgress, modifier: Modifier = M
                 contentDescription = "播放进度"
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                 setProgress {
-                    progress.onSeek((it.coerceIn(0f, 1f) * progress.durationMs).toLong())
+                    progress.onSeek((it.coerceIn(0f, 1f) * durationMs).toLong())
                     true
                 }
             },
@@ -2539,13 +2578,13 @@ private fun InfoPanel(
     vm: AppViewModel,
     s: PlaySession?,
     buttons: List<DockButton>,
-    positionMs: Long = 0L,
-    durationMs: Long = 0L,
+    progressState: State<PlaybackProgress>? = null,
+    pointerSeekState: State<Long?> = remember { mutableStateOf(null) },
 ) {
     val card = vm.playbackQueue?.current
     val canOpenCreator = canOpenCreatorPage(s, card)
     val avatarUrl = authorAvatarForPlayer(vm, s, card)
-    val hasProgress = s != null && !s.isLive && durationMs > 0L
+    val hasProgress = s != null && !s.isLive && (progressState?.value?.durationMs ?: 0L) > 0L
     Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
         ShortInfo(
             s,
@@ -2560,8 +2599,9 @@ private fun InfoPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "${formatTime(positionMs / 1000)} / ${formatTime(durationMs / 1000)}",
+                PlaybackTimeLabel(
+                    progressState = progressState,
+                    pointerSeekState = pointerSeekState,
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                 )
@@ -3565,13 +3605,16 @@ private fun ActionDock(
     vm: AppViewModel,
     buttons: List<DockButton>,
     maxWidth: Dp,
-    positionMs: Long = 0L,
-    durationMs: Long = 0L,
+    progressState: State<PlaybackProgress>? = null,
+    pointerSeekState: State<Long?> = remember { mutableStateOf(null) },
     onSeek: ((Long) -> Unit)? = null,
     toggleClean: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
+    val snap = progressState?.value
+    val durationMs = snap?.durationMs ?: 0L
+    val positionMs = pointerSeekState.value ?: (snap?.positionMs ?: 0L)
     val canSeek = durationMs > 0L && onSeek != null
     val accent = LocalAccent.current
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }

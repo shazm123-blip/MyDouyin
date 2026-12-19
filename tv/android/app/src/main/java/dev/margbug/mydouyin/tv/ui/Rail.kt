@@ -197,7 +197,7 @@ private fun RailItem(
     val isTv = LocalIsTv.current
     var focused by remember { mutableStateOf(false) }
     val dismissDrawer = LocalRailDrawerDismiss.current
-    val touchLabel = if (isTv) Modifier else Modifier.semantics { contentDescription = label }
+    val touchLabel = if (!isTv || !expanded) Modifier.semantics { contentDescription = label } else Modifier
     val itemInk = when {
         focused -> TvColors.focusPillText
         selected -> accent

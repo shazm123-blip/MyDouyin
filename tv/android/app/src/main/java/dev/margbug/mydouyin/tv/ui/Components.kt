@@ -37,7 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -681,8 +684,13 @@ fun PillButton(
                     modifier = Modifier.size(16.dp),
                 )
             }
+            val displayLabel = if (runMarquee) {
+                marqueeText(label, labelStyle, rememberTextMeasurer())
+            } else {
+                label
+            }
             Text(
-                label,
+                displayLabel,
                 style = labelStyle,
                 color = ink,
                 maxLines = 1,
@@ -774,12 +782,14 @@ private fun KeyHintLabel(keys: String, label: String) {
  * A QR code drawn with ZXing; dark modules on white so phones scan it from across the room.
  */
 @Composable
-fun QrCode(content: String, size: Dp, modifier: Modifier = Modifier) {
-    val bitmap = remember(content) {
-        if (content.startsWith("data:image/")) dataImage(content) else qrBitmap(content, 480)
+fun QrCode(content: String, size: Dp, modifier: Modifier = Modifier, contentDescription: String = "登录二维码") {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = content) {
+        value = withContext(Dispatchers.Default) {
+            if (content.startsWith("data:image/")) dataImage(content) else qrBitmap(content, 480)
+        }
     }
     Box(modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp)) {
-        if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
+        bitmap?.let { Image(it, contentDescription, Modifier.fillMaxSize(), filterQuality = FilterQuality.None) }
     }
 }
 

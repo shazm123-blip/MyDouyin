@@ -427,7 +427,7 @@ class CoreClient(
             .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
+            .pingInterval(0, TimeUnit.MILLISECONDS)
             .build()
 
         /** `filter` is one URL-encoded `k=v&...` string (contract §6). */

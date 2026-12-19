@@ -1014,19 +1014,25 @@ private fun SmsInputField(
     accent: Color,
     onValueChange: (String) -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TvColors.ground, RoundedCornerShape(10.dp))
+                .border(
+                    if (focused) TvDims.focusBorder else 1.dp,
+                    if (focused) TvColors.focusRing else TvColors.border,
+                    RoundedCornerShape(10.dp),
+                )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).onFocusChanged { focused = it.isFocused },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.text),
                 cursorBrush = SolidColor(accent),

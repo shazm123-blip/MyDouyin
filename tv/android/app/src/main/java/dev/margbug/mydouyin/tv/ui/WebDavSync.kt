@@ -57,8 +57,8 @@ internal fun WebDavSyncSection(
     var url by rememberSaveable(v.url) { mutableStateOf(v.url) }
     var dir by rememberSaveable(v.dir) { mutableStateOf(v.dir) }
     var user by rememberSaveable(v.user) { mutableStateOf(v.user) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var passphrase by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf("") }
     fun run(action: String) {
         vm.runWebDav(
             action,

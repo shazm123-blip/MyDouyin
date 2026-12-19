@@ -126,7 +126,9 @@ object CoverImages {
     private fun memoryCacheBytes(context: Context): Long {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memoryClassMb = am?.memoryClass ?: 128
-        val lowRam = am?.isLowRamDevice ?: false
+        val memInfo = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(memInfo) }
+        val lowRam = (am?.isLowRamDevice ?: false) || memInfo.totalMem in 1L..(2_200L * 1024L * 1024L)
         return coverMemoryCacheMaxBytes(memoryClassMb, lowRam)
     }
 
@@ -142,23 +144,29 @@ object CoverImages {
 @RequiresApi(28)
 class HeifDecoder(private val source: ImageSource, private val options: Options) : Decoder {
     override suspend fun decode(): DecodeResult {
-        val bytes = source.source().use { it.readByteArray() }
+        val file = source.fileOrNull()?.toFile()
+        val imageSource = if (file != null && file.isFile) {
+            ImageDecoder.createSource(file)
+        } else {
+            val bytes = source.source().use { it.readByteArray() }
+            ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        }
         try {
-            return decodeBitmap(bytes, ImageDecoder.ALLOCATOR_DEFAULT)
+            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_DEFAULT)
         } catch (_: Exception) {
             // Some TV firmwares can only allocate a software bitmap for this cover.
         }
         try {
-            return decodeBitmap(bytes, ImageDecoder.ALLOCATOR_SOFTWARE)
+            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_SOFTWARE)
         } catch (e: Exception) {
             CoverImages.disableHeif(e)
             throw e
         }
     }
 
-    private fun decodeBitmap(bytes: ByteArray, allocator: Int): DecodeResult {
+    private fun decodeBitmap(imageSource: ImageDecoder.Source, allocator: Int): DecodeResult {
         var sampled = false
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        val bitmap = ImageDecoder.decodeBitmap(imageSource) { decoder, info, _ ->
             decoder.allocator = allocator
             decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
             val w = info.size.width
