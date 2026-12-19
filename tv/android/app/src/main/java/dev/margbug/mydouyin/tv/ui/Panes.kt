@@ -91,6 +91,10 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ------------------------------------------------------------------ search
 
@@ -1249,6 +1253,48 @@ private fun StatusDashboardChip(
     }
 }
 
+internal fun cacheUsageText(coreBytes: Long, coverBytes: Long): String {
+    val bytes = coreBytes + coverBytes
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+        else -> String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024))
+    }
+}
+
+@Composable
+private fun CacheUsageRow(vm: AppViewModel) {
+    val loader = vm.imageLoader
+    val client = vm.client
+    val saved = vm.confirmedSettings
+    var usage by remember { mutableStateOf("计算中…") }
+    // The limit shown by the picker is optimistic. Read after the core finishes eviction.
+    LaunchedEffect(loader, client, saved.cacheMiB, saved.adaptiveCache) {
+        usage = try {
+            if (client == null || loader == null) {
+                "暂不可用"
+            } else {
+                val coreBytes = client.cacheUsageBytes()
+                val coverBytes = withContext(Dispatchers.IO) {
+                    loader.diskCache?.size ?: 0L
+                }
+                cacheUsageText(coreBytes, coverBytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "暂不可用"
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("通用缓存占用", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+        Text(usage, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+    }
+}
+
 private fun LazyListScope.generalSettingsItems(
     vm: AppViewModel,
     s: TvSettings,
@@ -1292,6 +1338,7 @@ private fun LazyListScope.generalSettingsItems(
             set { it.copy(cacheMiB = size) }
         }
     }
+    item { CacheUsageRow(vm) }
     item {
         SettingRow("自动分配封面与页面缓存（关闭重置）", onOff(s.adaptiveCache)) {
             set { it.copy(adaptiveCache = !it.adaptiveCache) }

@@ -135,6 +135,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/auth/{mode}/accounts", c.accounts)
 	mode("POST /api/v1/auth/{mode}/accounts/{id}/switch", c.switchAccount)
 	mode("DELETE /api/v1/auth/{mode}/accounts/{id}", c.removeAccount)
+	h("GET /api/v1/cache/usage", c.cacheUsage)
 	h("GET /api/v1/settings", c.getSettings)
 	mode("PUT /api/v1/settings", c.putSettings)
 	h("POST /api/v1/native/proxy", c.nativeProxy)
@@ -1388,6 +1389,13 @@ func dyPicksFilter(tabs []dy.Tab) FilterGroup {
 		opts = append(opts, FilterOption{Value: v, Label: t.Name})
 	}
 	return FilterGroup{Key: "tab", Label: "分类", Options: opts}
+}
+
+// Report only disk space charged to the shared budget. Each client adds
+// its actual native image usage, which may be below the reserved capacity.
+func (c *Core) cacheUsage(*http.Request) (any, error) {
+	used := c.env.thumbnails.Stats().Used + c.env.catalog.disk.Stats().Used
+	return map[string]int64{"usedBytes": used}, nil
 }
 
 // The category catalog includes hidden tabs so the client can show them again.

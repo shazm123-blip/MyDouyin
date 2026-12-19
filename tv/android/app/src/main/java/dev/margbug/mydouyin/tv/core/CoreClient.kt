@@ -333,6 +333,10 @@ class CoreClient(
 
     // --- settings & native ---
 
+    @Serializable
+    private data class CacheUsage(val usedBytes: Long)
+
+    suspend fun cacheUsageBytes(): Long = get<CacheUsage>(v1("cache", "usage")).usedBytes
     suspend fun settings(): TvSettings = get(v1("settings"))
     suspend fun saveSettings(settings: TvSettings): TvSettings = sendWithBody("PUT", v1("settings"), settings)
     suspend fun reportProxy(proxyUrl: String) { post<ProxyUpdate, Unit>(v1("native", "proxy"), ProxyUpdate(proxyUrl)) }

@@ -19,6 +19,7 @@ public struct NativeSettingsView: View {
     #if os(macOS)
     @AppStorage(VideoPlaybackEngine.spatializeStereoKey) private var spatializeStereo = false
     #endif
+    @State private var cacheUsageText = "计算中…"
     @State private var editingCache = false
     @State private var cacheSizeText = ""
     @State private var qrLoginMode: AppleMode?
@@ -317,6 +318,24 @@ public struct NativeSettingsView: View {
         }
     }
 
+    private func refreshCacheUsage() async {
+        guard let client = store.client else {
+            cacheUsageText = "暂不可用"
+            return
+        }
+        let coreBytes = try? await client.cacheUsageBytes()
+        let imageBytes = await ImagePipeline.shared.diskUsageBytes
+        guard !Task.isCancelled, store.client === client else { return }
+        guard let coreBytes else {
+            cacheUsageText = "暂不可用"
+            return
+        }
+        let bytes = coreBytes + imageBytes
+        cacheUsageText = bytes < 1_048_576
+            ? MediaFormatting.byteCount(bytes)
+            : String(format: "%.1f MiB", Double(bytes) / 1_048_576)
+    }
+
     @ViewBuilder
     private var storageAndAboutSections: some View {
         Section("存储与缓存") {
@@ -356,6 +375,10 @@ public struct NativeSettingsView: View {
             } message: {
                 Text("请输入 256 至 8192 之间的整数，单位为 MiB。")
             }
+            LabeledContent("通用缓存占用", value: cacheUsageText)
+                .monospacedDigit()
+                .id(store.client?.endpoint)
+                .task(id: store.coreSettings) { await refreshCacheUsage() }
             Text("包含图片、页面与目录。调低上限会回收旧缓存，保留视频缓存和主动下载。")
                 .font(.footnote).foregroundStyle(.secondary)
             Button("释放图片与内存缓存") {
@@ -363,8 +386,14 @@ public struct NativeSettingsView: View {
                     await ImagePipeline.shared.clearMemory()
                     await CoreRuntime.shared.trim(level: 15)
                     store.showToast("已释放内存缓存")
+                    await refreshCacheUsage()
                 }
             }
+            LabeledContent("番茄离线书籍占用", value: MediaFormatting.byteCount(
+                store.offlineBooks.reduce(0) { $0 + $1.sizeBytes }
+            ))
+            .monospacedDigit()
+            .task { await store.refreshOfflineBooks() }
             Button("清空番茄离线书籍缓存", role: .destructive) {
                 showClearBooksConfirm = true
             }
@@ -376,7 +405,7 @@ public struct NativeSettingsView: View {
                 Button("清空离线书籍缓存", role: .destructive) {
                     Task {
                         await OfflineBookCache.shared.clearAll()
-                        await store.refreshDownloads()
+                        await store.refreshOfflineBooks()
                         store.showToast("已清空番茄离线缓存")
                     }
                 }

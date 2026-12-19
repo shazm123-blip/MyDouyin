@@ -1433,6 +1433,10 @@ public final class AppStore {
         if let items = try? await client.downloads() {
             downloads = items
         }
+        await refreshOfflineBooks()
+    }
+
+    public func refreshOfflineBooks() async {
         offlineBooks = await OfflineBookCache.shared.listBooks()
     }
 

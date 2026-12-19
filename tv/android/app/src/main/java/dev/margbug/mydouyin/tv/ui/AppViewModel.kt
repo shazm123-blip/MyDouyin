@@ -1043,7 +1043,8 @@ class AppViewModel internal constructor(
     // --- playback ---
     private val settingsWrites = Mutex()
     private var settingsRevision = 0L
-    private var confirmedSettings = TvSettings()
+    internal var confirmedSettings by mutableStateOf(TvSettings())
+        private set
     private var currentSettings by mutableStateOf(confirmedSettings)
     var settings: TvSettings
         get() = currentSettings

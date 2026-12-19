@@ -62,6 +62,8 @@ public actor ImagePipeline {
         }
     }
 
+    public var diskUsageBytes: Int64 { Int64(encodedCache.currentDiskUsage) }
+
     public func clearMemory() {
         cache.removeAllObjects()
         for flight in inFlight.values { flight.task.cancel() }

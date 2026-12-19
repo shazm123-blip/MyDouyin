@@ -151,6 +151,29 @@ func TestSavedLoginShowsBeforeModeIsOpened(t *testing.T) {
 	}
 }
 
+func TestCacheUsage(t *testing.T) {
+	c := startCore(t, Config{})
+	check := func(want int64) {
+		t.Helper()
+		var usage map[string]int64
+		status := call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+		if got, ok := usage["usedBytes"]; status != http.StatusOK || !ok || got != want {
+			t.Fatalf("cache usage: status %d, got %v, want %d bytes", status, usage, want)
+		}
+	}
+	check(0)
+	if !c.env.thumbnails.Put(catalogKey("image"), []byte("image")) ||
+		!c.env.catalog.disk.Put(catalogKey("page"), make([]byte, 5000)) {
+		t.Fatal("could not populate disk caches")
+	}
+	// The quota charges whole 4 KiB blocks, including the checksum.
+	check(3 * 4096)
+	if err := c.env.catalog.disk.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	check(4096)
+}
+
 func TestSettingsPatchAndProxyValidation(t *testing.T) {
 	c := startCore(t, Config{})
 	var s Settings

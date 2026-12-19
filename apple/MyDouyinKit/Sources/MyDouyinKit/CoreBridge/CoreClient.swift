@@ -353,6 +353,12 @@ public final class CoreClient: Sendable {
 
     // MARK: - Settings, Proxy & WebDAV
 
+    public func cacheUsageBytes() async throws -> Int64 {
+        struct Usage: Decodable { let usedBytes: Int64 }
+        let usage: Usage = try await get(["cache", "usage"])
+        return usage.usedBytes
+    }
+
     public func settings() async throws -> CoreSettings {
         try await get(["settings"])
     }

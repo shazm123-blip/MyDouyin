@@ -73,6 +73,7 @@ func embeddedBridge() async throws {
     #expect(status == 0)
     let health = try await client.health()
     #expect(health.ok)
+    #expect(try await client.cacheUsageBytes() >= 0)
     let channels = try await client.channels(mode: .fanqie)
     #expect(!channels.isEmpty)
     let history = try await client.history(limit: 1)
