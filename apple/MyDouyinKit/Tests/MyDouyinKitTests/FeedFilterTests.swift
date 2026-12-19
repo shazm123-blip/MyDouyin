@@ -525,12 +525,16 @@ struct FeedFilterTests {
         #expect(window.update(key: "grid", end: 10, total: 30, screen: 10) == (20, false))
     }
 
-    @Test func shortFreshSnapshotKeepsItsRowsWhileObtainingACursor() async throws {
+    @Test(arguments: [1, 18]) func shortOrMissingCoverSnapshotObtainsLivePage(count: Int) async throws {
         let f = try Fixture()
         f.store.updateCatalogSize(CGSize(width: 390, height: 844))
         FeedProtocol.handle = { r in
             if r.query("preview") == "read" {
-                r.finish(payload: #"{"items":[{"source":"hongguo","id":"seen"}],"warmFresh":true}"#)
+                let cover = "cached-cover:" + String(repeating: "0", count: 64)
+                let items = (0..<count).map { i in
+                    #"{"source":"hongguo","id":"\#(i)","cover":"\#(cover)"}"#
+                }.joined(separator: ",")
+                r.finish(payload: #"{"items":[\#(items)],"warmFresh":true}"#)
             } else {
                 f.requests.append(r.query("prefetch"))
                 r.finish(nextCursor: "next", dramaIDs: ["seen", "added"])

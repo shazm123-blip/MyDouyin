@@ -29,3 +29,15 @@ import Testing
         #expect(CoreSettings.cacheOptions.last == 8192)
     }
 }
+
+@Test func restoredWindowRequiresContentBeyondTheSavedCard() {
+    let phone = CGSize(width: 393, height: 852)
+    let ids = (0..<18).map(String.init)
+    let entry = FeedAnchor(saved: Date(), digest: FeedAnchor.hash("14"), index: 14, width: phone.width, offset: 2200)
+    let first = entry.target(in: ids, now: Date()) ?? 0
+    #expect(first == 14)
+    #expect(CatalogWindow.launchTarget(mode: .hongguo, size: phone, screens: 3, anchor: first) == 32)
+    #expect(CatalogWindow.launchTarget(mode: .hongguo, size: phone, screens: 3, anchor: 294) == 300)
+    let books = CatalogWindow.launchTarget(mode: .fanqie, size: phone, screens: 3)
+    #expect(CatalogWindow.launchTarget(mode: .fanqie, size: phone, screens: 3, anchor: first) == books + 14)
+}

@@ -35,3 +35,15 @@ import Testing
     }
     #expect(ImagePipeline.coverCandidates(live, source: "youtube", mediaID: "0SXVsOH_HLw", previous: "").count == 3)
 }
+
+@Test func compressedWindowReusesOnlyRecentSmallCovers() {
+    let warm = ImagePipeline.WarmCovers()
+    let data = Data(repeating: 7, count: 32_768)
+    let start = ContinuousClock.now
+    warm.insert(data, key: "cover", now: start)
+    #expect(warm.value("other") == nil)
+    #expect(warm.value("cover", now: start.advanced(by: .seconds(899))) == data)
+    #expect(warm.value("cover", now: start.advanced(by: .seconds(900))) == nil)
+    warm.insert(Data(count: 512 * 1024 + 1), key: "large")
+    #expect(warm.value("large") == nil)
+}

@@ -12,13 +12,43 @@ public actor ImagePipeline {
         init(_ image: CGImage) { self.image = image }
     }
 
+    // Public native cover prefetch does not write to URLCache. Keep a
+    // small compressed copy so other platforms' decoded images cannot
+    // force a second download when a warmed grid becomes visible.
+    final class WarmCovers: @unchecked Sendable {
+        private final class Entry {
+            let data: Data
+            let saved: ContinuousClock.Instant
+            init(_ data: Data, _ saved: ContinuousClock.Instant) { self.data = data; self.saved = saved }
+        }
+
+        static let budget = 4 * 1024 * 1024
+        private let entries = NSCache<NSString, Entry>()
+        init() {
+            entries.totalCostLimit = Self.budget
+            entries.countLimit = 144
+        }
+
+        func insert(_ data: Data, key: String, now: ContinuousClock.Instant = .now) {
+            guard !data.isEmpty, data.count <= 512 * 1024 else { return }
+            entries.setObject(Entry(data, now), forKey: key as NSString, cost: data.count)
+        }
+
+        func value(_ key: String, now: ContinuousClock.Instant = .now) -> Data? {
+            guard let entry = entries.object(forKey: key as NSString),
+                  entry.saved.duration(to: now) < .seconds(900) else { return nil }
+            return entry.data
+        }
+    }
+
+    private var warmCovers = WarmCovers()
     private let cache: NSCache<NSString, Box> = {
         let c = NSCache<NSString, Box>()
         c.countLimit = 180
         #if os(macOS)
-        c.totalCostLimit = 64 * 1024 * 1024
+        c.totalCostLimit = 64 * 1024 * 1024 - WarmCovers.budget
         #else
-        c.totalCostLimit = 32 * 1024 * 1024
+        c.totalCostLimit = 32 * 1024 * 1024 - WarmCovers.budget
         #endif
         return c
     }()
@@ -66,6 +96,7 @@ public actor ImagePipeline {
 
     public func clearMemory() {
         cache.removeAllObjects()
+        warmCovers = WarmCovers()
         for flight in inFlight.values { flight.task.cancel() }
         inFlight.removeAll()
     }
@@ -100,6 +131,17 @@ public actor ImagePipeline {
         return nil
     }
 
+    // A fresh native snapshot can outlive the cover bytes. Check only
+    // the requested window, without decoding or following any URLs.
+    func hasLocalCovers(_ covers: [String]) -> Bool {
+        !covers.isEmpty && covers.allSatisfy { raw in
+            guard !Task.isCancelled, raw.hasPrefix("cached-cover:") else { return false }
+            let key = String(raw.dropFirst("cached-cover:".count))
+            return Self.isCoverKey(key) &&
+                (warmCovers.value(key) != nil || Self.cachedCover(key: key, cache: encodedCache) != nil)
+        }
+    }
+
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let clampedPx = max(120, min(maxPixelDimension, 1440))
@@ -111,7 +153,7 @@ public actor ImagePipeline {
             // The warmed public cover may still be decoded even if no native
             // disk copy was written. Never fall through to a network fetch.
             if let hit = cache.object(forKey: "\(source)|\(clampedPx)|\(key)" as NSString) { return hit.image }
-            guard let data = Self.cachedCover(key: key, cache: encodedCache) else { return nil }
+            guard let data = warmCovers.value(key) ?? Self.cachedCover(key: key, cache: encodedCache) else { return nil }
             return Self.downsample(data: data, maxPixelDimension: clampedPx)
         }
         guard let targetURL = resolveURL(rawURL: rawURL, source: source) else { return nil }
@@ -133,6 +175,7 @@ public actor ImagePipeline {
 
         let token = local ? endpoint?.token ?? "" : ""
         let encodedCache = self.encodedCache
+        let warm = self.warmCovers
         let session = self.session
 
         // Only tag our own loopback requests. Never forward credentials to a CDN.
@@ -147,15 +190,20 @@ public actor ImagePipeline {
             }
             #if canImport(MyDouyinCore)
             if direct {
-                if let digest = nativeDigest, let data = Self.cachedCover(key: digest, cache: encodedCache),
+                if let digest = nativeDigest,
+                   let data = warm.value(digest) ?? Self.cachedCover(key: digest, cache: encodedCache),
                    let image = Self.downsample(data: data, maxPixelDimension: clampedPx) {
                     return image
                 }
                 guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status), !Task.isCancelled,
                       let image = Self.downsample(data: data, maxPixelDimension: clampedPx) else { return nil }
-                if let digest = nativeDigest, !Task.isCancelled, !prefetch {
-                    Self.storeCover(data, key: digest, cache: encodedCache)
+                if let digest = nativeDigest, !Task.isCancelled {
+                    if !prefetch {
+                        Self.storeCover(data, key: digest, cache: encodedCache)
+                    } else if source == "hongguo" || source == "fanqie" {
+                        warm.insert(data, key: digest)
+                    }
                 }
                 return image
             }

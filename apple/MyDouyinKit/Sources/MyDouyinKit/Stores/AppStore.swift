@@ -261,14 +261,10 @@ public final class AppStore {
         }
         if mode == .fanqie {
             await warmLaunchBooks(client)
-            await fillLaunchWindow(client, mode: mode, channel: "discover", screens: 3)
             await warmBatch(jobs.filter(\.secondary))
             await fillBookCategories(client, enabled: true)
         } else {
             await warmBatch(jobs)
-            if mode == .hongguo {
-                await fillLaunchWindow(client, mode: mode, channel: "recommend", screens: 3)
-            }
         }
         guard await waitForIdle(), self.client === client else { return }
         if mode == .ximalaya,
@@ -291,7 +287,7 @@ public final class AppStore {
         func vacant() -> Bool {
             self.client === client && !Task.isCancelled && revision == recommendationRevision[.youtube] &&
                 feedByModeChannel[key] == nil && feedPreviews[key] == nil && !hasFeedRequest(key) &&
-                feedLRUOrder.count + launchRequests.count < Self.maxCachedFeeds
+                Set(feedLRUOrder).union(launchRequests.keys).count < Self.maxCachedFeeds
         }
         guard AppleMode.youtube.usesAccountSnapshot(channel), vacant(),
               let page = try? await client.recommendations(mode: .youtube, channel: channel, filter: [:],
@@ -316,7 +312,7 @@ public final class AppStore {
             let mode = job.mode, channel = job.channel
             let key = feedKey(mode: mode, channel: channel)
             let page: CoreFeedPage?
-            if job.secondary || feedLRUOrder.count + launchRequests.count >= Self.maxCachedFeeds {
+            if job.secondary || Set(feedLRUOrder).union(launchRequests.keys).count >= Self.maxCachedFeeds {
                 let first = await preparedPage(client, mode, channel, [:])
                 if first == nil, !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return false }
@@ -341,14 +337,19 @@ public final class AppStore {
             guard await waitForIdle(), self.client === client else { return false }
             if let page { await prepareWindow(page, mode: mode, home: mode == .hongguo && channel == "recommend") }
             if mode == .hongguo, channel == "recommend" {
-                await fillLaunchWindow(client, mode: .hongguo, channel: channel, screens: 1)
+                await fillLaunchWindow(client, mode: .hongguo, channel: channel, screens: 3)
             }
             return true
         }
     }
 
-    // Fill by unique cards, not cursor count. Let the other root channels
-    // run between the first visible screen and the two screens ahead.
+    private func launchAnchor(_ page: CoreFeedPage) -> Int {
+        guard let entry = FeedPositionStore(defaults: .standard).read(page.positionKey) else { return 0 }
+        return entry.target(in: page.items.map(\.stableKey), now: Date()) ?? 0
+    }
+
+    // Freeze the restored index before appending. Recomputing a missing
+    // anchor on every short response could chase the tail indefinitely.
     func fillLaunchWindow(_ client: CoreClient, mode: AppleMode, channel: String, screens: Int) async {
         let key = feedKey(mode: mode, channel: channel)
         let revision = recommendationRevision[mode]
@@ -356,8 +357,10 @@ public final class AppStore {
             activeChannelByMode[mode] == nil && self.client === client &&
                 recommendationRevision[mode] == revision && (activeFiltersByFeed[key] ?? [:]).isEmpty
         }
+        guard let initial = feedByModeChannel[key] else { return }
+        let anchor = launchAnchor(initial)
         while unclaimed(), canPrepare(), await waitForIdle(), unclaimed() {
-            let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens)
+            let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens, anchor: anchor)
             guard !hasFeedRequest(key), let page = feedByModeChannel[key],
                   page.hasMore, !page.nextCursor.isEmpty, !page.items.isEmpty, page.items.count < target,
                   let task = startFeedRequest(mode: mode, channel: channel, appendingTo: page, prefetch: true)
@@ -366,7 +369,7 @@ public final class AppStore {
             await task.value
             guard !Task.isCancelled, unclaimed(), let updated = feedByModeChannel[key],
                   updated.items.count > page.items.count, updated.nextCursor != page.nextCursor else { return }
-            let limit = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
+            let limit = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3, anchor: anchor)
             let added = updated.items.prefix(limit).dropFirst(page.items.count)
             await prepareImages(Array(added), mode: mode)
         }
@@ -386,13 +389,14 @@ public final class AppStore {
     private func warmLaunchBooks(_ client: CoreClient) async {
         guard await waitForIdle() else { return }
         await beginLaunchFeed(.fanqie, channel: "discover")?.value
+        if let page = feedByModeChannel["fanqie::discover"] ?? feedPreviews["fanqie::discover"] {
+            await prepareWindow(page, mode: .fanqie, home: true)
+        }
+        await fillLaunchWindow(client, mode: .fanqie, channel: "discover", screens: 3)
         if await waitForIdle(), !hasFeedRequest(feedKey(mode: .fanqie, channel: "category")),
            let result = try? await client.warmBookCategory(), result.warmed, !Task.isCancelled, self.client === client {
             launchCategoryReady = true
             await prepareImages(result.items ?? [], mode: .fanqie, list: true)
-        }
-        if let page = feedByModeChannel["fanqie::discover"] ?? feedPreviews["fanqie::discover"] {
-            await prepareWindow(page, mode: .fanqie, home: true)
         }
     }
 
@@ -451,8 +455,7 @@ public final class AppStore {
     }
 
     private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, home: Bool) async {
-        let ids = page.items.map(\.stableKey)
-        let anchor = FeedPositionStore(defaults: .standard).read(page.positionKey)?.target(in: ids, now: Date()) ?? 0
+        let anchor = launchAnchor(page)
         let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
             : CatalogWindow.count(mode: mode, size: catalogSize)
         await prepareImages(CatalogWindow.cards(page, count: count, anchor: anchor), mode: mode)
@@ -966,7 +969,12 @@ public final class AppStore {
                 // while acquiring a live cursor for the missing screens.
                 if preview.warmFresh, let self, self.launchRequests[key] == id {
                     let home = (mode == .hongguo && channel == "recommend") || (mode == .fanqie && channel == "discover")
-                    if !home || preview.items.count >= CatalogWindow.launchTarget(mode: mode, size: self.catalogSize, screens: 3) { return }
+                    if !home { return }
+                    let anchor = self.launchAnchor(preview)
+                    let target = CatalogWindow.launchTarget(mode: mode, size: self.catalogSize, screens: 3, anchor: anchor)
+                    if preview.items.count >= target, anchor < target,
+                       await ImagePipeline.shared.hasLocalCovers(preview.items[anchor..<target].map(\.cover)),
+                       self.launchRequests[key] == id { return }
                 }
             }
             guard !Task.isCancelled else { return }

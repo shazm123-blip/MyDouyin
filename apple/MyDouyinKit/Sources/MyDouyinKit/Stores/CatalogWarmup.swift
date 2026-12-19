@@ -14,8 +14,8 @@ struct WarmBooks: Decodable, Sendable {
 }
 
 struct CatalogWindow {
-    static func launchTarget(mode: AppleMode, size: CGSize, screens: Int) -> Int {
-        min(300, screens * count(mode: mode, size: size, light: true))
+    static func launchTarget(mode: AppleMode, size: CGSize, screens: Int, anchor: Int = 0) -> Int {
+        min(300, max(0, anchor) + screens * count(mode: mode, size: size, light: true))
     }
 
     static func count(mode: AppleMode, size: CGSize, list: Bool = false, light: Bool = false) -> Int {
