@@ -1100,6 +1100,64 @@ public struct CoreFanqieAudioPlay: Codable, Sendable, Hashable {
     public var paraStartMs: [String: Int64]? = nil
 }
 
+public struct CoreFanqieAudioStreamRequest: Codable, Sendable, Hashable {
+    @Lenient public var sessionId: String = ""
+    public var bookId: String
+    public var itemId: String
+    @Lenient public var toneId: Int64 = 0
+    @Lenient public var taskId: String = ""
+    @Lenient public var isLocalBook: Bool = false
+    @Lenient public var blockReaderSentencePart: Bool = false
+
+    public init(
+        sessionId: String = "",
+        bookId: String,
+        itemId: String,
+        toneId: Int64 = 0,
+        taskId: String = "",
+        isLocalBook: Bool = false,
+        blockReaderSentencePart: Bool = false
+    ) {
+        self.sessionId = sessionId
+        self.bookId = bookId
+        self.itemId = itemId
+        self.toneId = toneId
+        self.taskId = taskId
+        self.isLocalBook = isLocalBook
+        self.blockReaderSentencePart = blockReaderSentencePart
+    }
+}
+
+public struct CoreFanqieAudioStreamSegment: Codable, Sendable, Hashable {
+    @Lenient public var partNo: Int = 0
+    @Lenient public var sentenceIndex: Int = 0
+    @Lenient public var durationMs: Int64 = 0
+    @Lenient public var predictDurationMs: Int64 = 0
+    @Lenient public var streamUrl: String = ""
+    @Lenient public var paraIndex: Int = 0
+    @Lenient public var hasParaIndex: Bool = false
+    @Lenient public var startOffset: Int = 0
+    @Lenient public var endOffset: Int = 0
+    @Lenient public var text: String = ""
+}
+
+public struct CoreFanqieAudioStream: Codable, Sendable, Hashable {
+    @Lenient public var sessionId: String = ""
+    @Lenient public var bookId: String = ""
+    @Lenient public var itemId: String = ""
+    @Lenient public var toneId: Int64 = 0
+    @Lenient public var toneTitle: String = ""
+    public var offAudio: CoreFanqieAudioPlay? = nil
+    @Lenient public var taskId: String = ""
+    @Lenient public var segments: [CoreFanqieAudioStreamSegment] = []
+    @Lenient public var isEnd: Bool = false
+    @Lenient public var status: Int = 0
+    @Lenient public var reqGapMs: Int = 0
+    @Lenient public var predictDurationMs: Int64 = 0
+    @Lenient public var startSentenceIndex: Int = 0
+    @Lenient public var notSupportAudioSync: Bool = false
+}
+
 // MARK: - Coding
 
 public enum CoreJSON {

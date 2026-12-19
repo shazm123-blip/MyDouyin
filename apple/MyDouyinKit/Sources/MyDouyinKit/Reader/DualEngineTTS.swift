@@ -284,6 +284,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         var activeClient: CoreClient?
         var networkTask: Task<Void, Never>?
         var alignmentTask: Task<Void, Never>?
+        var streamPollTask: Task<Void, Never>?
 
         func removeStreamObservers() {
             alignmentTask?.cancel()
@@ -308,6 +309,8 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         func cleanup() {
             networkTask?.cancel()
             networkTask = nil
+            streamPollTask?.cancel()
+            streamPollTask = nil
             removeStreamObservers()
             if let sid = activeOfficialSessionId, let client = activeClient {
                 activeOfficialSessionId = nil
@@ -332,6 +335,19 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     private var isSeekingInitialPosition = false
     private var officialStartedAt: Date?
     private var officialRequestedStartParagraph: Int = 0
+    private var isStreamMode = false
+    private var streamSegments: [CoreFanqieAudioStreamSegment] = []
+    private var streamSeenKeys: Set<String> = []
+    private var streamIndex = 0
+    private var streamIsEnd = false
+    private var streamTaskId = ""
+    private var streamSessionId = ""
+    private var streamToneTitle = ""
+    private var waitingForNextSegment = false
+    private var streamGeneration = 0
+
+    private static let maxInitialEmptyStreamPolls = 12
+    private static let maxInitialWarmupStreamPolls = 120
 
     public override init() {
         super.init()
@@ -404,6 +420,16 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             synthesizer.continueSpeaking()
         } else if let audioPlayer {
             audioPlayer.play()
+        } else if isStreamMode && waitingForNextSegment {
+            if streamSegments.indices.contains(streamIndex), let client = cleanupBox.activeClient {
+                waitingForNextSegment = false
+                playOfficialStreamSegment(client: client)
+            } else if streamIsEnd {
+                waitingForNextSegment = false
+                stop(deactivateSession: false)
+                onChapterFinished?()
+            }
+            return
         } else if let streamPlayer {
             if pendingInitialSeekMs != nil || pendingInitialParagraph != nil || isSeekingInitialPosition {
                 return
@@ -456,6 +482,8 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     }
 
     private func teardownStreamPlayer() {
+        cleanupBox.streamPollTask?.cancel()
+        cleanupBox.streamPollTask = nil
         cleanupBox.removeStreamObservers()
         streamPlayer?.pause()
         streamPlayer?.replaceCurrentItem(with: nil)
@@ -469,6 +497,16 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         isSeekingInitialPosition = false
         officialStartedAt = nil
         officialRequestedStartParagraph = 0
+        isStreamMode = false
+        streamSegments = []
+        streamSeenKeys = []
+        streamIndex = 0
+        streamIsEnd = false
+        streamTaskId = ""
+        streamSessionId = ""
+        streamToneTitle = ""
+        waitingForNextSegment = false
+        streamGeneration += 1
         if let sid = cleanupBox.activeOfficialSessionId, let client = cleanupBox.activeClient {
             cleanupBox.activeOfficialSessionId = nil
             Task { try? await client.closePlay(sessionId: sid) }
@@ -521,6 +559,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
 
     func syncOfficialPlaybackProgress(positionSeconds: Double, durationSeconds: Double) {
         guard isSpeaking,
+              !isStreamMode,
               pendingInitialSeekMs == nil,
               pendingInitialParagraph == nil,
               !isSeekingInitialPosition else { return }
@@ -583,6 +622,27 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
+    static func shouldFallbackToStream(for error: Error) -> Bool {
+        if case CoreClientError.server(let status, let detail) = error {
+            return status == 404 && detail.code == "no_chapter_audio"
+        }
+        return false
+    }
+
+    static func clampedPollGapMs(_ reqGapMs: Int) -> Int {
+        let raw = reqGapMs > 0 ? reqGapMs : 800
+        return min(max(raw, 300), 3000)
+    }
+
+    static func streamSegmentKey(_ segment: CoreFanqieAudioStreamSegment) -> String? {
+        let trimmedURL = segment.streamUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else { return nil }
+        if segment.partNo > 0 || segment.sentenceIndex > 0 {
+            return "p:\(segment.partNo):\(segment.sentenceIndex)"
+        }
+        return "u:\(trimmedURL)"
+    }
+
     private func startOfficialChapterAudio(client: CoreClient, bookId: String, itemId: String, toneId: Int64,
                                            startParagraph: Int = 0,
                                            onFailure: (@MainActor (Int64) -> Void)? = nil) {
@@ -592,239 +652,45 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             do {
                 // Let an in-flight bridge call return its session ID even if a newer
                 // selection cancels this task, so we can release the unused session.
-                let play = try await Task {
-                    do {
-                        return try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: toneId)
-                    } catch CoreClientError.server(let status, _) where status == 404 && toneId != 0 && onFailure == nil {
-                        return try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: 0)
+                let play: CoreFanqieAudioPlay
+                do {
+                    play = try await Task {
+                        try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: toneId)
+                    }.value
+                } catch {
+                    try Task.checkCancellation()
+                    if Self.shouldFallbackToStream(for: error) {
+                        let startedStream = await self.startOfficialStreamAudio(
+                            client: client,
+                            bookId: bookId,
+                            itemId: itemId,
+                            toneId: toneId,
+                            startParagraph: startParagraph,
+                            onFailure: onFailure
+                        )
+                        if startedStream || Task.isCancelled || !self.isSpeaking {
+                            return
+                        }
                     }
-                }.value
-                var adopted = false
-                defer {
-                    if !adopted, !play.sessionId.isEmpty {
-                        Task { try? await client.closePlay(sessionId: play.sessionId) }
+                    if case CoreClientError.server(let status, _) = error,
+                       status == 404, toneId != 0, onFailure == nil {
+                        play = try await Task {
+                            try await client.fanqieAudioPlay(bookId: bookId, itemId: itemId, toneId: 0)
+                        }.value
+                    } else {
+                        throw error
                     }
                 }
-                try Task.checkCancellation()
-                if onFailure != nil, toneId != 0, play.toneId != toneId {
-                    throw URLError(.resourceUnavailable)
-                }
-                guard let url = client.tokenizedURL(play.streamUrl) ?? URL(string: play.streamUrl) else {
-                    throw URLError(.badURL)
-                }
-                let title = play.toneTitle.isEmpty ? "官方音色" : play.toneTitle
-                let resolvedToneId = play.toneId > 0 ? play.toneId : toneId
-                let cachedAligned = await FanqieAlignmentCache.shared.get(
+                try await self.adoptOfficialChapterPlay(
+                    play: play,
+                    client: client,
                     bookId: bookId,
                     itemId: itemId,
-                    toneId: resolvedToneId
+                    toneId: toneId,
+                    startParagraph: startParagraph,
+                    fallbackToneTitle: "",
+                    onFailure: onFailure
                 )
-                let serverParaStartMs = Self.parseParaStartMs(play.paraStartMs)
-                let initialParaStartMs = cachedAligned ?? serverParaStartMs
-                try Task.checkCancellation()
-
-                let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
-                let item = AVPlayerItem(asset: asset)
-                item.preferredForwardBufferDuration = 60
-                let player = AVPlayer(playerItem: item)
-                player.preventsDisplaySleepDuringVideoPlayback = false
-                var switchedPosition: Double?
-                if let old = self.streamPlayer {
-                    let position = Self.tonePosition(seconds: old.currentTime().seconds,
-                                                     oldDuration: old.currentItem?.duration.seconds ?? 0,
-                                                     newDuration: Double(play.durationMs) / 1000)
-                    player.isMuted = old.isMuted
-                    let target = CMTime(seconds: position, preferredTimescale: 600)
-                    guard await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero),
-                          item.status != .failed else { throw URLError(.cannotDecodeContentData) }
-                    try Task.checkCancellation()
-                    switchedPosition = position
-                }
-                self.cleanupBox.networkTask = nil
-                self.teardownStreamPlayer()
-                self.activeUtteranceID = nil
-                if self.synthesizer.isSpeaking || self.synthesizer.isPaused {
-                    self.synthesizer.stopSpeaking(at: .immediate)
-                }
-                self.fallbackNotice = nil
-                self.settings.fanqieToneID = toneId
-                self.cleanupBox.activeOfficialSessionId = play.sessionId.isEmpty ? nil : play.sessionId
-                adopted = true
-                self.activeEngineLabel = "番茄 AI 朗读（\(title)）"
-                self.streamPlayer = player
-                self.officialStartedAt = Date()
-                self.officialRequestedStartParagraph = switchedPosition == nil ? startParagraph : 0
-                self.installOfficialTimeline(durationMs: play.durationMs, paraStartMs: initialParaStartMs)
-
-                if let switchedPosition {
-                    self.syncOfficialPlaybackProgress(
-                        positionSeconds: switchedPosition,
-                        durationSeconds: Double(play.durationMs) / 1000
-                    )
-                } else if startParagraph > 0 {
-                    if play.durationMs > 0, !self.chapterTimeline.isEmpty {
-                        let startMs = self.chapterTimeline.startMs(forParagraph: startParagraph)
-                        self.pendingInitialSeekMs = startMs > 0 ? startMs : nil
-                    } else {
-                        self.pendingInitialParagraph = startParagraph
-                    }
-                } else if !self.chapterTimeline.isEmpty {
-                    self.isSpeakingTitle = self.chapterTimeline.detailedPosition(atMs: 0).isTitle
-                }
-
-                // When no full exact alignment is available yet, decode the chapter's audio
-                // envelope in the background and run Viterbi silence-boundary alignment
-                // (~0.5s on Apple Silicon) to lock highlighting tightly to speech.
-                let spokenParaCount = self.paragraphs.reduce(0) { $0 + (FanqieAudioAligner.hasSpokenContent($1) ? 1 : 0) }
-                let hasDenseExact = cachedAligned != nil
-                    || (self.chapterTimeline.isExact && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
-                if !hasDenseExact, spokenParaCount >= 2 {
-                    let alignURL = url
-                    let alignTitle = self.chapterTitle
-                    let alignParagraphs = self.paragraphs
-                    let alignBookId = bookId
-                    let alignItemId = itemId
-                    let alignSession = client.session
-                    let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
-                    self.cleanupBox.alignmentTask = Task.detached(priority: .userInitiated) { [weak self, weak player] in
-                        for attempt in 0..<2 {
-                            do {
-                                try Task.checkCancellation()
-                                let (tempURL, response) = try await alignSession.download(from: alignURL)
-                                defer { try? FileManager.default.removeItem(at: tempURL) }
-                                try Task.checkCancellation()
-                                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                                    throw URLError(.badServerResponse)
-                                }
-                                let mediaFileURL = FileManager.default.temporaryDirectory
-                                    .appendingPathComponent("fq-align-\(UUID().uuidString).\(alignFileExt)")
-                                try FileManager.default.moveItem(at: tempURL, to: mediaFileURL)
-                                defer { try? FileManager.default.removeItem(at: mediaFileURL) }
-                                guard let aligned = try await FanqieAudioAligner.alignFile(
-                                    fileURL: mediaFileURL,
-                                    chapterTitle: alignTitle,
-                                    paragraphs: alignParagraphs
-                                ) else { return }
-                                try Task.checkCancellation()
-                                await FanqieAlignmentCache.shared.set(
-                                    aligned,
-                                    bookId: alignBookId,
-                                    itemId: alignItemId,
-                                    toneId: resolvedToneId
-                                )
-                                await MainActor.run { [weak self, weak player] in
-                                    guard let self, let player, self.isSpeaking, self.streamPlayer === player else { return }
-                                    let durSec = player.currentItem?.duration.seconds ?? 0
-                                    let durMs = durSec.isFinite && durSec > 0
-                                        ? Int64((durSec * 1000).rounded())
-                                        : self.chapterDurationMs
-                                    self.installOfficialTimeline(
-                                        durationMs: max(self.chapterDurationMs, durMs),
-                                        paraStartMs: aligned
-                                    )
-                                    // If the user started mid-chapter and our initial weighted seek landed
-                                    // noticeably off the requested paragraph, snap cleanly once right after load.
-                                    if self.officialRequestedStartParagraph > 0,
-                                       let startedAt = self.officialStartedAt,
-                                       Date().timeIntervalSince(startedAt) < 6.0,
-                                       !self.isSeekingInitialPosition {
-                                        let wantedPara = self.officialRequestedStartParagraph
-                                        self.officialRequestedStartParagraph = 0
-                                        let exactStartMs = self.chapterTimeline.startMs(forParagraph: wantedPara)
-                                        let currentMs = Int64((max(0, player.currentTime().seconds) * 1000).rounded())
-                                        if exactStartMs > 0 && abs(exactStartMs - currentMs) > 1_800 {
-                                            let target = CMTime(value: exactStartMs, timescale: 1000)
-                                            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] _ in
-                                                Task { @MainActor [weak self, weak player] in
-                                                    guard let self, let player, self.streamPlayer === player else { return }
-                                                    self.syncOfficialPlaybackProgress(
-                                                        positionSeconds: player.currentTime().seconds,
-                                                        durationSeconds: player.currentItem?.duration.seconds ?? 0
-                                                    )
-                                                }
-                                            }
-                                            return
-                                        }
-                                    }
-                                    self.syncOfficialPlaybackProgress(
-                                        positionSeconds: player.currentTime().seconds,
-                                        durationSeconds: durSec
-                                    )
-                                }
-                                return
-                            } catch is CancellationError {
-                                return
-                            } catch {
-                                if attempt == 0 {
-                                    try? await Task.sleep(for: .milliseconds(800))
-                                    continue
-                                }
-                                // Best-effort alignment; keep phonetic+punctuation timeline.
-                            }
-                        }
-                    }
-                }
-
-                let itemID = ObjectIdentifier(item)
-                self.cleanupBox.streamStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self, weak player] observedItem, _ in
-                    let status = observedItem.status
-                    guard status == .failed || status == .readyToPlay else { return }
-                    let observedID = ObjectIdentifier(observedItem)
-                    Task { @MainActor [weak self, weak player, weak observedItem] in
-                        guard let self, self.isSpeaking,
-                              let current = self.streamPlayer?.currentItem,
-                              ObjectIdentifier(current) == observedID else { return }
-                        if status == .failed {
-                            self.fallbackFromOfficial("番茄官方音频流加载失败，已自动回落至 Apple 离线语音")
-                        } else if status == .readyToPlay, let player, let observedItem {
-                            self.handleOfficialStreamReady(player: player, item: observedItem)
-                        }
-                    }
-                }
-                let observer = player.addPeriodicTimeObserver(
-                    forInterval: CMTime(value: 1, timescale: 10),
-                    queue: .main
-                ) { [weak self, weak player] time in
-                    let seconds = time.seconds
-                    Task { @MainActor [weak self, weak player] in
-                        guard let self, let player, self.streamPlayer === player else { return }
-                        let durSec = player.currentItem?.duration.seconds ?? 0
-                        self.syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
-                    }
-                }
-                self.cleanupBox.timeObserverPlayer = player
-                self.cleanupBox.timeObserver = observer
-
-                self.cleanupBox.streamEndObserver = NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemDidPlayToEndTime,
-                    object: item,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isSpeaking,
-                              let current = self.streamPlayer?.currentItem,
-                              ObjectIdentifier(current) == itemID else { return }
-                        self.stop(deactivateSession: false)
-                        self.onChapterFinished?()
-                    }
-                }
-                self.cleanupBox.streamFailedObserver = NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemFailedToPlayToEndTime,
-                    object: item,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isSpeaking,
-                              let current = self.streamPlayer?.currentItem,
-                              ObjectIdentifier(current) == itemID else { return }
-                        self.fallbackFromOfficial("番茄官方音频流中断，已自动回落至 Apple 离线语音")
-                    }
-                }
-
-                if !self.isPaused, self.pendingInitialSeekMs == nil, self.pendingInitialParagraph == nil {
-                    let rate = Float(max(0.75, min(2.5, self.settings.fanqiePlaybackRate)))
-                    player.playImmediately(atRate: rate)
-                }
             } catch {
                 guard !Task.isCancelled, self.isSpeaking else { return }
                 if let onFailure {
@@ -842,6 +708,591 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 }
                 self.fallbackFromOfficial("番茄官方 AI 朗读暂不可用，已自动回落至 Apple 离线语音")
             }
+        }
+    }
+
+    /// Streams chapters that Fanqie has not pre-rendered for whole-chapter audio
+    /// (404 no_chapter_audio). Returns `true` when streaming or `offAudio` took over.
+    private func startOfficialStreamAudio(
+        client: CoreClient,
+        bookId: String,
+        itemId: String,
+        toneId: Int64,
+        startParagraph: Int,
+        onFailure: (@MainActor (Int64) -> Void)?
+    ) async -> Bool {
+        var sessionId = ""
+        var adopted = false
+        defer {
+            if !adopted, !sessionId.isEmpty {
+                let closing = sessionId
+                Task { try? await client.closePlay(sessionId: closing) }
+            }
+        }
+        do {
+            var taskId = ""
+            var isEnd = false
+            var gapMs = 800
+            var toneTitle = ""
+            var resolvedToneId = toneId
+            var segments: [CoreFanqieAudioStreamSegment] = []
+            var seenKeys: Set<String> = []
+            var emptyPolls = 0
+            var totalPolls = 0
+
+            @discardableResult
+            func appendBatch(_ batch: CoreFanqieAudioStream) -> Bool {
+                let prevCount = segments.count
+                let trimmedTask = batch.taskId.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedTask.isEmpty { taskId = trimmedTask }
+                let trimmedTitle = batch.toneTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedTitle.isEmpty { toneTitle = trimmedTitle }
+                if batch.toneId > 0 { resolvedToneId = batch.toneId }
+                gapMs = Self.clampedPollGapMs(batch.reqGapMs)
+                for seg in batch.segments {
+                    guard let key = Self.streamSegmentKey(seg), seenKeys.insert(key).inserted else { continue }
+                    segments.append(seg)
+                }
+                if batch.isEnd { isEnd = true }
+                return segments.count > prevCount
+            }
+
+            let first = try await Task {
+                try await client.fanqieAudioStream(
+                    CoreFanqieAudioStreamRequest(sessionId: "", bookId: bookId, itemId: itemId, toneId: toneId)
+                )
+            }.value
+            sessionId = first.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+            try Task.checkCancellation()
+            guard isSpeaking else { return true }
+
+            if let off = first.offAudio,
+               !off.streamUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var offPlay = off
+                let offSession = off.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+                if offSession.isEmpty {
+                    offPlay.sessionId = sessionId
+                } else if offSession != sessionId {
+                    let oldSession = sessionId
+                    sessionId = offSession
+                    if !oldSession.isEmpty {
+                        Task { try? await client.closePlay(sessionId: oldSession) }
+                    }
+                }
+                adopted = true
+                try await adoptOfficialChapterPlay(
+                    play: offPlay,
+                    client: client,
+                    bookId: bookId,
+                    itemId: itemId,
+                    toneId: toneId,
+                    startParagraph: startParagraph,
+                    fallbackToneTitle: first.toneTitle,
+                    onFailure: onFailure
+                )
+                return true
+            }
+
+            appendBatch(first)
+            if onFailure != nil, toneId != 0, resolvedToneId != toneId {
+                return false
+            }
+
+            func resolveStartIndex() -> Int? {
+                guard !segments.isEmpty else { return nil }
+                guard startParagraph > 0 else { return 0 }
+                var hasAnyPara = false
+                for (i, seg) in segments.enumerated() where seg.hasParaIndex {
+                    hasAnyPara = true
+                    if seg.paraIndex >= startParagraph { return i }
+                }
+                if !hasAnyPara { return 0 }
+                return isEnd ? segments.count - 1 : nil
+            }
+
+            var startIndex = resolveStartIndex()
+            while startIndex == nil, !isEnd, !taskId.isEmpty,
+                  emptyPolls < Self.maxInitialEmptyStreamPolls,
+                  totalPolls < Self.maxInitialWarmupStreamPolls {
+                totalPolls += 1
+                try await Task.sleep(for: .milliseconds(gapMs))
+                try Task.checkCancellation()
+                guard isSpeaking else { return true }
+                let pollSid = sessionId
+                let pollTaskId = taskId
+                let next = try await Task {
+                    try await client.fanqieAudioStream(
+                        CoreFanqieAudioStreamRequest(
+                            sessionId: pollSid,
+                            bookId: bookId,
+                            itemId: itemId,
+                            toneId: toneId,
+                            taskId: pollTaskId
+                        )
+                    )
+                }.value
+                let nextSession = next.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !nextSession.isEmpty, sessionId.isEmpty {
+                    sessionId = nextSession
+                } else if !nextSession.isEmpty, nextSession != sessionId {
+                    Task { try? await client.closePlay(sessionId: nextSession) }
+                }
+                try Task.checkCancellation()
+                guard isSpeaking else { return true }
+                let added = appendBatch(next)
+                emptyPolls = added ? 0 : emptyPolls + 1
+                startIndex = resolveStartIndex()
+            }
+
+            guard let chosenIndex = startIndex, segments.indices.contains(chosenIndex) else {
+                return false
+            }
+
+            cleanupBox.networkTask = nil
+            teardownStreamPlayer()
+            activeUtteranceID = nil
+            if synthesizer.isSpeaking || synthesizer.isPaused {
+                synthesizer.stopSpeaking(at: .immediate)
+            }
+            fallbackNotice = nil
+            settings.fanqieToneID = toneId
+            cleanupBox.activeOfficialSessionId = sessionId.isEmpty ? nil : sessionId
+            adopted = true
+
+            isStreamMode = true
+            streamSegments = segments
+            streamSeenKeys = seenKeys
+            streamIndex = chosenIndex
+            streamIsEnd = isEnd
+            streamTaskId = taskId
+            streamSessionId = sessionId
+            streamToneTitle = toneTitle.isEmpty ? "官方音色" : toneTitle
+            waitingForNextSegment = false
+            activeEngineLabel = "番茄 AI 朗读（流式 · \(streamToneTitle)）"
+            streamGeneration += 1
+            let gen = streamGeneration
+
+            playOfficialStreamSegment(client: client)
+
+            if !streamIsEnd, !streamTaskId.isEmpty {
+                let pollSessionId = streamSessionId
+                let initialTaskId = streamTaskId
+                let initialGap = gapMs
+                cleanupBox.streamPollTask = Task { [weak self] in
+                    await self?.pollOfficialStreamLoop(
+                        gen: gen,
+                        client: client,
+                        sessionId: pollSessionId,
+                        bookId: bookId,
+                        itemId: itemId,
+                        toneId: toneId,
+                        initialTaskId: initialTaskId,
+                        initialGapMs: initialGap
+                    )
+                }
+            }
+            return true
+        } catch is CancellationError {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func pollOfficialStreamLoop(
+        gen: Int,
+        client: CoreClient,
+        sessionId: String,
+        bookId: String,
+        itemId: String,
+        toneId: Int64,
+        initialTaskId: String,
+        initialGapMs: Int
+    ) async {
+        var taskId = initialTaskId
+        var gapMs = Self.clampedPollGapMs(initialGapMs)
+        while isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd {
+            do {
+                try await Task.sleep(for: .milliseconds(gapMs))
+            } catch {
+                return
+            }
+            guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd else { return }
+            do {
+                let batch = try await client.fanqieAudioStream(
+                    CoreFanqieAudioStreamRequest(
+                        sessionId: sessionId,
+                        bookId: bookId,
+                        itemId: itemId,
+                        toneId: toneId,
+                        taskId: taskId
+                    )
+                )
+                guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled else {
+                    if !batch.sessionId.isEmpty, batch.sessionId != sessionId {
+                        Task { try? await client.closePlay(sessionId: batch.sessionId) }
+                    }
+                    return
+                }
+                let nextTask = batch.taskId.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !nextTask.isEmpty {
+                    taskId = nextTask
+                    streamTaskId = nextTask
+                }
+                gapMs = Self.clampedPollGapMs(batch.reqGapMs)
+                for seg in batch.segments {
+                    guard let key = Self.streamSegmentKey(seg), streamSeenKeys.insert(key).inserted else { continue }
+                    streamSegments.append(seg)
+                }
+                if batch.isEnd { streamIsEnd = true }
+                if waitingForNextSegment, !isPaused {
+                    if streamSegments.indices.contains(streamIndex) {
+                        waitingForNextSegment = false
+                        playOfficialStreamSegment(client: client)
+                    } else if streamIsEnd {
+                        waitingForNextSegment = false
+                        stop(deactivateSession: false)
+                        onChapterFinished?()
+                        return
+                    }
+                }
+            } catch {
+                guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled else { return }
+                streamIsEnd = true
+                if waitingForNextSegment, !isPaused {
+                    waitingForNextSegment = false
+                    if streamSegments.indices.contains(streamIndex) {
+                        playOfficialStreamSegment(client: client)
+                    } else {
+                        stop(deactivateSession: false)
+                        onChapterFinished?()
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    private func playOfficialStreamSegment(client: CoreClient) {
+        guard isSpeaking, isStreamMode, streamSegments.indices.contains(streamIndex) else { return }
+        let segment = streamSegments[streamIndex]
+        guard let url = client.tokenizedURL(segment.streamUrl) ?? URL(string: segment.streamUrl) else {
+            advanceOfficialStreamSegment(client: client)
+            return
+        }
+        if segment.hasParaIndex {
+            let clamped = max(0, min(segment.paraIndex, max(0, paragraphs.count - 1)))
+            if clamped != currentParagraphIndex {
+                currentParagraphIndex = clamped
+                currentParagraphProgress = 0
+            }
+            isSpeakingTitle = false
+        }
+        cleanupBox.removeStreamObservers()
+        streamPlayer?.pause()
+        streamPlayer?.replaceCurrentItem(with: nil)
+
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
+        let item = AVPlayerItem(asset: asset)
+        let player = AVPlayer(playerItem: item)
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        streamPlayer = player
+
+        let itemID = ObjectIdentifier(item)
+        cleanupBox.streamStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self, weak player] observedItem, _ in
+            let status = observedItem.status
+            guard status == .failed || status == .readyToPlay else { return }
+            let observedID = ObjectIdentifier(observedItem)
+            Task { @MainActor [weak self, weak player] in
+                guard let self, self.isSpeaking, self.isStreamMode,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == observedID else { return }
+                if status == .failed {
+                    self.fallbackFromOfficial("番茄官方流式音频加载失败，已自动回落至 Apple 离线语音")
+                } else if status == .readyToPlay, let player, !self.isPaused, player.rate == 0 {
+                    let rate = Float(max(0.75, min(2.5, self.settings.fanqiePlaybackRate)))
+                    player.playImmediately(atRate: rate)
+                }
+            }
+        }
+        cleanupBox.streamEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isSpeaking, self.isStreamMode,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
+                self.advanceOfficialStreamSegment(client: client)
+            }
+        }
+        cleanupBox.streamFailedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isSpeaking, self.isStreamMode,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
+                self.fallbackFromOfficial("番茄官方流式音频中断，已自动回落至 Apple 离线语音")
+            }
+        }
+        if !isPaused {
+            let rate = Float(max(0.75, min(2.5, settings.fanqiePlaybackRate)))
+            player.playImmediately(atRate: rate)
+        }
+    }
+
+    private func advanceOfficialStreamSegment(client: CoreClient) {
+        guard isSpeaking, isStreamMode else { return }
+        streamIndex += 1
+        if streamSegments.indices.contains(streamIndex) {
+            playOfficialStreamSegment(client: client)
+        } else if streamIsEnd {
+            stop(deactivateSession: false)
+            onChapterFinished?()
+        } else {
+            waitingForNextSegment = true
+        }
+    }
+
+    private func adoptOfficialChapterPlay(
+        play: CoreFanqieAudioPlay,
+        client: CoreClient,
+        bookId: String,
+        itemId: String,
+        toneId: Int64,
+        startParagraph: Int,
+        fallbackToneTitle: String,
+        onFailure: (@MainActor (Int64) -> Void)?
+    ) async throws {
+        var adopted = false
+        defer {
+            if !adopted, !play.sessionId.isEmpty {
+                Task { try? await client.closePlay(sessionId: play.sessionId) }
+            }
+        }
+        try Task.checkCancellation()
+        if onFailure != nil, toneId != 0, play.toneId != toneId {
+            throw URLError(.resourceUnavailable)
+        }
+        guard let url = client.tokenizedURL(play.streamUrl) ?? URL(string: play.streamUrl) else {
+            throw URLError(.badURL)
+        }
+        let title = play.toneTitle.isEmpty ? (fallbackToneTitle.isEmpty ? "官方音色" : fallbackToneTitle) : play.toneTitle
+        let resolvedToneId = play.toneId > 0 ? play.toneId : toneId
+        let cachedAligned = await FanqieAlignmentCache.shared.get(
+            bookId: bookId,
+            itemId: itemId,
+            toneId: resolvedToneId
+        )
+        let serverParaStartMs = Self.parseParaStartMs(play.paraStartMs)
+        let initialParaStartMs = cachedAligned ?? serverParaStartMs
+        try Task.checkCancellation()
+
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 60
+        let player = AVPlayer(playerItem: item)
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        var switchedPosition: Double?
+        if let old = self.streamPlayer, !self.isStreamMode {
+            let position = Self.tonePosition(seconds: old.currentTime().seconds,
+                                             oldDuration: old.currentItem?.duration.seconds ?? 0,
+                                             newDuration: Double(play.durationMs) / 1000)
+            player.isMuted = old.isMuted
+            let target = CMTime(seconds: position, preferredTimescale: 600)
+            guard await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero),
+                  item.status != .failed else { throw URLError(.cannotDecodeContentData) }
+            try Task.checkCancellation()
+            switchedPosition = position
+        }
+        self.cleanupBox.networkTask = nil
+        self.teardownStreamPlayer()
+        self.activeUtteranceID = nil
+        if self.synthesizer.isSpeaking || self.synthesizer.isPaused {
+            self.synthesizer.stopSpeaking(at: .immediate)
+        }
+        self.fallbackNotice = nil
+        self.settings.fanqieToneID = toneId
+        self.cleanupBox.activeOfficialSessionId = play.sessionId.isEmpty ? nil : play.sessionId
+        adopted = true
+        self.activeEngineLabel = "番茄 AI 朗读（\(title)）"
+        self.streamPlayer = player
+        self.officialStartedAt = Date()
+        self.officialRequestedStartParagraph = switchedPosition == nil ? startParagraph : 0
+        self.installOfficialTimeline(durationMs: play.durationMs, paraStartMs: initialParaStartMs)
+
+        if let switchedPosition {
+            self.syncOfficialPlaybackProgress(
+                positionSeconds: switchedPosition,
+                durationSeconds: Double(play.durationMs) / 1000
+            )
+        } else if startParagraph > 0 {
+            if play.durationMs > 0, !self.chapterTimeline.isEmpty {
+                let startMs = self.chapterTimeline.startMs(forParagraph: startParagraph)
+                self.pendingInitialSeekMs = startMs > 0 ? startMs : nil
+            } else {
+                self.pendingInitialParagraph = startParagraph
+            }
+        } else if !self.chapterTimeline.isEmpty {
+            self.isSpeakingTitle = self.chapterTimeline.detailedPosition(atMs: 0).isTitle
+        }
+
+        // When no full exact alignment is available yet, decode the chapter's audio
+        // envelope in the background and run Viterbi silence-boundary alignment
+        // (~0.5s on Apple Silicon) to lock highlighting tightly to speech.
+        let spokenParaCount = self.paragraphs.reduce(0) { $0 + (FanqieAudioAligner.hasSpokenContent($1) ? 1 : 0) }
+        let hasDenseExact = cachedAligned != nil
+            || (self.chapterTimeline.isExact && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
+        if !hasDenseExact, spokenParaCount >= 2 {
+            let alignURL = url
+            let alignTitle = self.chapterTitle
+            let alignParagraphs = self.paragraphs
+            let alignBookId = bookId
+            let alignItemId = itemId
+            let alignSession = client.session
+            let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
+            self.cleanupBox.alignmentTask = Task.detached(priority: .userInitiated) { [weak self, weak player] in
+                for attempt in 0..<2 {
+                    do {
+                        try Task.checkCancellation()
+                        let (tempURL, response) = try await alignSession.download(from: alignURL)
+                        defer { try? FileManager.default.removeItem(at: tempURL) }
+                        try Task.checkCancellation()
+                        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                            throw URLError(.badServerResponse)
+                        }
+                        let mediaFileURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("fq-align-\(UUID().uuidString).\(alignFileExt)")
+                        try FileManager.default.moveItem(at: tempURL, to: mediaFileURL)
+                        defer { try? FileManager.default.removeItem(at: mediaFileURL) }
+                        guard let aligned = try await FanqieAudioAligner.alignFile(
+                            fileURL: mediaFileURL,
+                            chapterTitle: alignTitle,
+                            paragraphs: alignParagraphs
+                        ) else { return }
+                        try Task.checkCancellation()
+                        await FanqieAlignmentCache.shared.set(
+                            aligned,
+                            bookId: alignBookId,
+                            itemId: alignItemId,
+                            toneId: resolvedToneId
+                        )
+                        await MainActor.run { [weak self, weak player] in
+                            guard let self, let player, self.isSpeaking, self.streamPlayer === player else { return }
+                            let durSec = player.currentItem?.duration.seconds ?? 0
+                            let durMs = durSec.isFinite && durSec > 0
+                                ? Int64((durSec * 1000).rounded())
+                                : self.chapterDurationMs
+                            self.installOfficialTimeline(
+                                durationMs: max(self.chapterDurationMs, durMs),
+                                paraStartMs: aligned
+                            )
+                            // If the user started mid-chapter and our initial weighted seek landed
+                            // noticeably off the requested paragraph, snap cleanly once right after load.
+                            if self.officialRequestedStartParagraph > 0,
+                               let startedAt = self.officialStartedAt,
+                               Date().timeIntervalSince(startedAt) < 6.0,
+                               !self.isSeekingInitialPosition {
+                                let wantedPara = self.officialRequestedStartParagraph
+                                self.officialRequestedStartParagraph = 0
+                                let exactStartMs = self.chapterTimeline.startMs(forParagraph: wantedPara)
+                                let currentMs = Int64((max(0, player.currentTime().seconds) * 1000).rounded())
+                                if exactStartMs > 0 && abs(exactStartMs - currentMs) > 1_800 {
+                                    let target = CMTime(value: exactStartMs, timescale: 1000)
+                                    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] _ in
+                                        Task { @MainActor [weak self, weak player] in
+                                            guard let self, let player, self.streamPlayer === player else { return }
+                                            self.syncOfficialPlaybackProgress(
+                                                positionSeconds: player.currentTime().seconds,
+                                                durationSeconds: player.currentItem?.duration.seconds ?? 0
+                                            )
+                                        }
+                                    }
+                                    return
+                                }
+                            }
+                            self.syncOfficialPlaybackProgress(
+                                positionSeconds: player.currentTime().seconds,
+                                durationSeconds: durSec
+                            )
+                        }
+                        return
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        if attempt == 0 {
+                            try? await Task.sleep(for: .milliseconds(800))
+                            continue
+                        }
+                        // Best-effort alignment; keep phonetic+punctuation timeline.
+                    }
+                }
+            }
+        }
+
+        let itemID = ObjectIdentifier(item)
+        self.cleanupBox.streamStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self, weak player] observedItem, _ in
+            let status = observedItem.status
+            guard status == .failed || status == .readyToPlay else { return }
+            let observedID = ObjectIdentifier(observedItem)
+            Task { @MainActor [weak self, weak player, weak observedItem] in
+                guard let self, self.isSpeaking,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == observedID else { return }
+                if status == .failed {
+                    self.fallbackFromOfficial("番茄官方音频流加载失败，已自动回落至 Apple 离线语音")
+                } else if status == .readyToPlay, let player, let observedItem {
+                    self.handleOfficialStreamReady(player: player, item: observedItem)
+                }
+            }
+        }
+        let observer = player.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 10),
+            queue: .main
+        ) { [weak self, weak player] time in
+            let seconds = time.seconds
+            Task { @MainActor [weak self, weak player] in
+                guard let self, let player, self.streamPlayer === player else { return }
+                let durSec = player.currentItem?.duration.seconds ?? 0
+                self.syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
+            }
+        }
+        self.cleanupBox.timeObserverPlayer = player
+        self.cleanupBox.timeObserver = observer
+
+        self.cleanupBox.streamEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isSpeaking,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
+                self.stop(deactivateSession: false)
+                self.onChapterFinished?()
+            }
+        }
+        self.cleanupBox.streamFailedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isSpeaking,
+                      let current = self.streamPlayer?.currentItem,
+                      ObjectIdentifier(current) == itemID else { return }
+                self.fallbackFromOfficial("番茄官方音频流中断，已自动回落至 Apple 离线语音")
+            }
+        }
+
+        if !self.isPaused, self.pendingInitialSeekMs == nil, self.pendingInitialParagraph == nil {
+            let rate = Float(max(0.75, min(2.5, self.settings.fanqiePlaybackRate)))
+            player.playImmediately(atRate: rate)
         }
     }
 

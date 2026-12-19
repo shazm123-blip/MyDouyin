@@ -231,6 +231,10 @@ public final class CoreClient: Sendable {
         return try await get(["fanqie", "audio", "play"], query: query)
     }
 
+    public func fanqieAudioStream(_ request: CoreFanqieAudioStreamRequest) async throws -> CoreFanqieAudioStream {
+        try await send("POST", ["fanqie", "audio", "stream"], body: request)
+    }
+
     // MARK: - Hongguo Cloud Sync
 
     public func syncHongguo() async throws {

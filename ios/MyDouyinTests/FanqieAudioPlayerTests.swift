@@ -480,6 +480,82 @@ final class FanqieAudioPlayerTests: XCTestCase {
         await waitUntil { backend.closedSessions.contains("sess-whole") }
     }
 
+    func testNoChapterAudioFallsBackToStreamTTSWithoutSystemSpeech() async {
+        let backend = FakeFanqieAudioBackend()
+        backend.playHandler = { _, _, _ in
+            throw CoreClientError.server(
+                status: 404,
+                detail: CoreErrorDetail(code: "no_chapter_audio", message: "这一章暂无该音色的整章音频")
+            )
+        }
+        backend.streamHandler = { req in
+            CoreFanqieAudioStream(
+                sessionId: "sess-stream-fb",
+                bookId: req.bookId,
+                itemId: req.itemId,
+                toneId: req.toneId,
+                toneTitle: "成熟大叔音",
+                segments: [
+                    CoreFanqieAudioStreamSegment(
+                        partNo: 1, sentenceIndex: 1, durationMs: 2500,
+                        streamUrl: "http://127.0.0.1:43211/seg/fb-1",
+                        paraIndex: 0, hasParaIndex: true
+                    ),
+                ],
+                isEnd: true
+            )
+        }
+
+        let streamPlayer = FakeStreamPlayback()
+        let systemPlayer = FakeSystemSpeech()
+        let player = FanqieAudioPlayer(
+            backend: backend,
+            streamPlayer: streamPlayer,
+            systemPlayer: systemPlayer,
+            defaults: makeDefaults()
+        )
+        XCTAssertFalse(player.preferStreamTTS)
+
+        player.start(bookId: "b1", itemId: "c1", paragraphs: ["段一", "段二"], fromParagraph: 0)
+        await waitUntil { player.activeMode == .officialStream(toneTitle: "成熟大叔音") }
+
+        XCTAssertEqual(backend.playCalls.count, 1)
+        XCTAssertEqual(backend.streamRequests.count, 1)
+        XCTAssertEqual(streamPlayer.playedURLs.map(\.absoluteString), ["http://127.0.0.1:43211/seg/fb-1"])
+        XCTAssertTrue(systemPlayer.spokenFrom.isEmpty)
+    }
+
+    func testNoChapterAudioStreamFailureFallsBackToSystemWithoutLooping() async {
+        let backend = FakeFanqieAudioBackend()
+        backend.playHandler = { _, _, _ in
+            throw CoreClientError.server(
+                status: 404,
+                detail: CoreErrorDetail(code: "no_chapter_audio", message: "这一章暂无该音色的整章音频")
+            )
+        }
+        backend.streamHandler = { _ in
+            throw CoreClientError.server(
+                status: 401,
+                detail: CoreErrorDetail(code: "need_login", message: "请先登录番茄小说账号")
+            )
+        }
+
+        let systemPlayer = FakeSystemSpeech()
+        let player = FanqieAudioPlayer(
+            backend: backend,
+            streamPlayer: FakeStreamPlayback(),
+            systemPlayer: systemPlayer,
+            defaults: makeDefaults()
+        )
+
+        player.start(bookId: "b1", itemId: "c1", paragraphs: ["段一"], fromParagraph: 0)
+        await waitUntil { player.activeMode == .system }
+
+        XCTAssertEqual(backend.playCalls.count, 1)
+        XCTAssertEqual(backend.streamRequests.count, 1)
+        XCTAssertEqual(systemPlayer.spokenFrom, [0])
+    }
+
     func testPreferencesPersistAcrossInstances() {
         let defaults = makeDefaults()
         let first = FanqieAudioPlayer(backend: nil, streamPlayer: FakeStreamPlayback(), systemPlayer: FakeSystemSpeech(), defaults: defaults)

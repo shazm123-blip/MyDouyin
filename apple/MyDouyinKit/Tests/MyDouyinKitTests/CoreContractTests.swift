@@ -321,6 +321,528 @@ struct CoreContractTests {
         #expect(engine.isSpeaking && engine.isPaused && engine.currentParagraphIndex == 1)
     }
 
+    @Test("DualEngineTTS falls back to official streamtts on 404 no_chapter_audio before Apple speech")
+    @MainActor
+    func fanqieNoChapterAudioFallsBackToOfficialStream() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let streamError = CoreClientError.server(
+            status: 404,
+            detail: CoreErrorDetail(code: "no_chapter_audio", message: "这一章暂无该音色的整章音频")
+        )
+        let otherNotFound = CoreClientError.server(
+            status: 404,
+            detail: CoreErrorDetail(code: "not_found", message: "book not found")
+        )
+        #expect(DualEngineTTS.shouldFallbackToStream(for: streamError))
+        #expect(!DualEngineTTS.shouldFallbackToStream(for: otherNotFound))
+        #expect(DualEngineTTS.clampedPollGapMs(0) == 800)
+        #expect(DualEngineTTS.clampedPollGapMs(100) == 300)
+        #expect(DualEngineTTS.clampedPollGapMs(9000) == 3000)
+
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 500)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+        let streamPayload = #"{"sessionId":"sess-stream","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音升级版","segments":[{"partNo":1,"sentenceIndex":1,"durationMs":500,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":1,"hasParaIndex":true}],"isEnd":true}"#
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        final class PathRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String] = []
+            func append(_ path: String) { lock.lock(); items.append(path); lock.unlock() }
+            func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let paths = PathRecorder()
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            paths.append(path)
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                return (200, Data(streamPayload.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 74
+        engine.start(
+            paragraphs: ["第一段", "第二段"],
+            fromParagraph: 0,
+            settings: settings,
+            client: client,
+            bookId: "1",
+            itemId: "2"
+        )
+        let deadline = ContinuousClock.now + .seconds(3)
+        while engine.activeEngineLabel != "番茄 AI 朗读（流式 · 成熟大叔音升级版）" && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let requestedPaths = paths.snapshot()
+        #expect(requestedPaths.contains("/api/v1/fanqie/audio/play"))
+        #expect(requestedPaths.contains("/api/v1/fanqie/audio/stream"))
+        #expect(engine.activeEngineLabel == "番茄 AI 朗读（流式 · 成熟大叔音升级版）")
+        #expect(engine.fallbackNotice == nil)
+        #expect(engine.currentParagraphIndex == 1)
+        engine.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(paths.snapshot().contains("/api/v1/play/sess-stream"))
+    }
+
+    @Test("DualEngineTTS resumes buffered stream segment arrived while paused waiting")
+    @MainActor
+    func fanqieStreamResumeAfterWaitingForNextSegment() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 120)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var streamCount = 0
+            private var entered = false
+            private let release = DispatchSemaphore(value: 0)
+            func nextStreamCall() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                streamCount += 1
+                return streamCount
+            }
+            func count() -> Int { lock.lock(); defer { lock.unlock() }; return streamCount }
+            func signalEntered() { lock.lock(); entered = true; lock.unlock() }
+            func hasEntered() -> Bool { lock.lock(); defer { lock.unlock() }; return entered }
+            func openRelease() { release.signal() }
+            func waitRelease(seconds: TimeInterval) { _ = release.wait(timeout: .now() + seconds) }
+        }
+        let gate = Gate()
+        let seg0Payload = #"{"sessionId":"sess-res","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-res","reqGapMs":300,"segments":[{"partNo":1,"sentenceIndex":1,"durationMs":120,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":0,"hasParaIndex":true}],"isEnd":false}"#
+        let seg1Payload = #"{"sessionId":"sess-res","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-res","reqGapMs":300,"segments":[{"partNo":2,"sentenceIndex":1,"durationMs":120,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":1,"hasParaIndex":true}],"isEnd":true}"#
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                let n = gate.nextStreamCall()
+                if n == 1 {
+                    return (200, Data(seg0Payload.utf8))
+                }
+                gate.signalEntered()
+                gate.waitRelease(seconds: 5)
+                return (200, Data(seg1Payload.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var finished = false
+        engine.onChapterFinished = { finished = true }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 74
+        engine.start(paragraphs: ["第一段", "第二段"], fromParagraph: 0, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        // Wait until poll 2 is in flight and segment 0 has had time to finish -> waitingForNextSegment = true.
+        let enteredDeadline = ContinuousClock.now + .seconds(3)
+        while !gate.hasEntered() && ContinuousClock.now < enteredDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gate.hasEntered())
+        try await Task.sleep(for: .milliseconds(250))
+        engine.pause()
+        gate.openRelease()
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(engine.isPaused)
+        #expect(engine.currentParagraphIndex == 0)
+        #expect(!finished)
+
+        engine.resume()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !finished && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(gate.count() == 2)
+        #expect(engine.currentParagraphIndex == 1)
+        #expect(engine.fallbackNotice == nil)
+        #expect(finished)
+    }
+
+    @Test("DualEngineTTS finishes chapter on resume if stream ended while paused waiting")
+    @MainActor
+    func fanqieStreamResumeWhenEndedWhilePausedFinishesChapter() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 120)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var streamCount = 0
+            private var entered = false
+            private let release = DispatchSemaphore(value: 0)
+            func nextStreamCall() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                streamCount += 1
+                return streamCount
+            }
+            func signalEntered() { lock.lock(); entered = true; lock.unlock() }
+            func hasEntered() -> Bool { lock.lock(); defer { lock.unlock() }; return entered }
+            func openRelease() { release.signal() }
+            func waitRelease(seconds: TimeInterval) { _ = release.wait(timeout: .now() + seconds) }
+        }
+        let gate = Gate()
+        let seg0Payload = #"{"sessionId":"sess-end","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-end","reqGapMs":300,"segments":[{"partNo":1,"sentenceIndex":1,"durationMs":120,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":0,"hasParaIndex":true}],"isEnd":false}"#
+        let endPayload = #"{"sessionId":"sess-end","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-end","reqGapMs":300,"segments":[],"isEnd":true}"#
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                if gate.nextStreamCall() == 1 {
+                    return (200, Data(seg0Payload.utf8))
+                }
+                gate.signalEntered()
+                gate.waitRelease(seconds: 5)
+                return (200, Data(endPayload.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var finished = false
+        engine.onChapterFinished = { finished = true }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 74
+        engine.start(paragraphs: ["第一段"], fromParagraph: 0, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let enteredDeadline = ContinuousClock.now + .seconds(3)
+        while !gate.hasEntered() && ContinuousClock.now < enteredDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gate.hasEntered())
+        try await Task.sleep(for: .milliseconds(250))
+        engine.pause()
+        gate.openRelease()
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(engine.isSpeaking && engine.isPaused && !finished)
+        engine.resume()
+        #expect(finished)
+        #expect(!engine.isSpeaking)
+        #expect(engine.fallbackNotice == nil)
+    }
+
+    @Test("DualEngineTTS warmup resets emptyPolls while new segments advance toward startParagraph")
+    @MainActor
+    func fanqieStreamWarmupResetsEmptyPollsWhenNewSegmentsArrive() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 300)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; let v = value; value += 1; return v }
+            func snapshot() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                let idx = counter.next()
+                let isEnd = idx >= 13
+                let payload = #"{"sessionId":"sess-warm","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-warm","reqGapMs":300,"segments":[{"partNo":\#(idx + 1),"sentenceIndex":1,"durationMs":300,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":\#(idx),"hasParaIndex":true}],"isEnd":\#(isEnd)}"#
+                return (200, Data(payload.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 74
+        let paragraphs = (0...13).map { "第\($0)段" }
+        engine.start(paragraphs: paragraphs, fromParagraph: 13, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let deadline = ContinuousClock.now + .seconds(8)
+        while engine.activeEngineLabel != "番茄 AI 朗读（流式 · 成熟大叔音）" && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(counter.snapshot() == 14)
+        #expect(engine.activeEngineLabel == "番茄 AI 朗读（流式 · 成熟大叔音）")
+        #expect(engine.currentParagraphIndex == 13)
+        #expect(engine.fallbackNotice == nil)
+    }
+
+    @Test("DualEngineTTS warmup stops after 12 consecutive empty polls")
+    @MainActor
+    func fanqieStreamWarmupStopsAfterConsecutiveEmptyPolls() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var streamCount = 0
+            func inc() { lock.lock(); streamCount += 1; lock.unlock() }
+            func snapshot() -> Int { lock.lock(); defer { lock.unlock() }; return streamCount }
+        }
+        let counter = Counter()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                counter.inc()
+                return (200, Data(#"{"sessionId":"sess-empty","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-empty","reqGapMs":300,"segments":[],"isEnd":false}"#.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 0
+        engine.start(paragraphs: ["第一段"], fromParagraph: 0, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let deadline = ContinuousClock.now + .seconds(8)
+        while engine.fallbackNotice == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        // 1 initial empty request + 12 consecutive empty warmup polls.
+        #expect(counter.snapshot() == 13)
+        #expect(engine.fallbackNotice != nil)
+    }
+
+    @Test("DualEngineTTS does not auto-finish while paused when stream poll errors")
+    @MainActor
+    func fanqieStreamResumeWhenPollErrorsWhilePaused() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 120)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var streamCount = 0
+            private var entered = false
+            private let release = DispatchSemaphore(value: 0)
+            func nextStreamCall() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                streamCount += 1
+                return streamCount
+            }
+            func signalEntered() { lock.lock(); entered = true; lock.unlock() }
+            func hasEntered() -> Bool { lock.lock(); defer { lock.unlock() }; return entered }
+            func openRelease() { release.signal() }
+            func waitRelease(seconds: TimeInterval) { _ = release.wait(timeout: .now() + seconds) }
+        }
+        let gate = Gate()
+        let seg0Payload = #"{"sessionId":"sess-err","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-err","reqGapMs":300,"segments":[{"partNo":1,"sentenceIndex":1,"durationMs":120,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":0,"hasParaIndex":true}],"isEnd":false}"#
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                if gate.nextStreamCall() == 1 {
+                    return (200, Data(seg0Payload.utf8))
+                }
+                gate.signalEntered()
+                gate.waitRelease(seconds: 5)
+                return (500, Data(#"{"error":{"code":"upstream","message":"boom","action":"retry"}}"#.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var finished = false
+        engine.onChapterFinished = { finished = true }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 74
+        engine.start(paragraphs: ["第一段"], fromParagraph: 0, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let enteredDeadline = ContinuousClock.now + .seconds(3)
+        while !gate.hasEntered() && ContinuousClock.now < enteredDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gate.hasEntered())
+        try await Task.sleep(for: .milliseconds(250))
+        engine.pause()
+        gate.openRelease()
+        try await Task.sleep(for: .milliseconds(150))
+
+        #expect(engine.isSpeaking && engine.isPaused && !finished)
+        #expect(engine.currentParagraphIndex == 0)
+
+        engine.resume()
+        #expect(finished)
+        #expect(!engine.isSpeaking)
+        #expect(engine.fallbackNotice == nil)
+    }
+
+    @Test("DualEngineTTS warmup treats duplicates and invalid URLs as empty polls")
+    @MainActor
+    func fanqieStreamWarmupIgnoresDuplicatesAndInvalidURLsForEmptyPolls() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 200)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; let v = value; value += 1; return v }
+            func snapshot() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        let dupPayload = #"{"sessionId":"sess-dup","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-dup","reqGapMs":300,"segments":[{"partNo":1,"sentenceIndex":1,"durationMs":200,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":0,"hasParaIndex":true}],"isEnd":false}"#
+        let invalidPayload = #"{"sessionId":"sess-dup","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-dup","reqGapMs":300,"segments":[{"partNo":2,"sentenceIndex":1,"durationMs":200,"streamUrl":"   ","paraIndex":2,"hasParaIndex":true}],"isEnd":false}"#
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                let idx = counter.next()
+                if idx == 0 || idx % 2 == 1 {
+                    return (200, Data(dupPayload.utf8))
+                }
+                return (200, Data(invalidPayload.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 0
+        engine.start(paragraphs: ["第0段", "第1段", "第2段"], fromParagraph: 2, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let deadline = ContinuousClock.now + .seconds(8)
+        while engine.fallbackNotice == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        // 1 initial segment + 12 alternating duplicate / blank-URL polls.
+        #expect(counter.snapshot() == 13)
+        #expect(engine.fallbackNotice != nil)
+    }
+
+    @Test("DualEngineTTS warmup resets emptyPolls after interleaved empty batches")
+    @MainActor
+    func fanqieStreamWarmupResetsEmptyPollsAfterInterleavedEmptyBatch() async throws {
+        defer { ContractMockURLProtocol.reset() }
+        let wavURL = try Self.makeSilentWAVURL(durationMs: 300)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; let v = value; value += 1; return v }
+            func snapshot() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        let emptyPayload = #"{"sessionId":"sess-mix","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-mix","reqGapMs":300,"segments":[],"isEnd":false}"#
+        let p0 = #"{"sessionId":"sess-mix","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-mix","reqGapMs":300,"segments":[{"partNo":1,"sentenceIndex":1,"durationMs":300,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":0,"hasParaIndex":true}],"isEnd":false}"#
+        let p1 = #"{"sessionId":"sess-mix","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-mix","reqGapMs":300,"segments":[{"partNo":2,"sentenceIndex":1,"durationMs":300,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":1,"hasParaIndex":true}],"isEnd":false}"#
+        let p2 = #"{"sessionId":"sess-mix","bookId":"1","itemId":"2","toneId":74,"toneTitle":"成熟大叔音","taskId":"task-mix","reqGapMs":300,"segments":[{"partNo":3,"sentenceIndex":1,"durationMs":300,"streamUrl":"\#(wavURL.absoluteString)","paraIndex":2,"hasParaIndex":true}],"isEnd":true}"#
+        ContractMockURLProtocol.respondWith { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/v1/fanqie/audio/play" {
+                return (404, Data(#"{"error":{"code":"no_chapter_audio","message":"这一章暂无该音色的整章音频","action":"none"}}"#.utf8))
+            }
+            if path == "/api/v1/fanqie/audio/stream" {
+                let idx = counter.next()
+                switch idx {
+                case 0: return (200, Data(p0.utf8))
+                case 11: return (200, Data(p1.utf8))
+                case 15: return (200, Data(p2.utf8))
+                default: return (200, Data(emptyPayload.utf8))
+                }
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+
+        let engine = DualEngineTTS()
+        defer { engine.stop() }
+        var settings = ReaderSettings()
+        settings.ttsEngine = .fanqieOfficial
+        settings.fanqieToneID = 0
+        engine.start(paragraphs: ["第0段", "第1段", "第2段"], fromParagraph: 2, settings: settings, client: client, bookId: "1", itemId: "2")
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while engine.activeEngineLabel != "番茄 AI 朗读（流式 · 成熟大叔音）" && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        // 1 initial + 10 empty + 1 new segment (resets counter) + 3 empty + target segment = 16.
+        #expect(counter.snapshot() == 16)
+        #expect(engine.activeEngineLabel == "番茄 AI 朗读（流式 · 成熟大叔音）")
+        #expect(engine.currentParagraphIndex == 2)
+        #expect(engine.fallbackNotice == nil)
+    }
+
+    private static func makeSilentWAVURL(durationMs: Int) throws -> URL {
+        let sampleRate: UInt32 = 8000
+        let sampleCount = max(1, Int(sampleRate) * durationMs / 1000)
+        let dataSize = UInt32(sampleCount * 2)
+        var data = Data(capacity: 44 + Int(dataSize))
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            Swift.withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: Array("RIFF".utf8))
+        appendLE(UInt32(36) + dataSize)
+        data.append(contentsOf: Array("WAVEfmt ".utf8))
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // mono
+        appendLE(sampleRate)
+        appendLE(sampleRate * 2)
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        data.append(contentsOf: Array("data".utf8))
+        appendLE(dataSize)
+        data.append(Data(count: Int(dataSize)))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fq-stream-test-\(UUID().uuidString).wav")
+        try data.write(to: url)
+        return url
+    }
+
     @Test("FanqieAudioTimeline aligns exact paraStartMs and falls back to rune-weighted mapping")
     func fanqieAudioTimelineMapping() {
         let paragraphs = ["第一段短句。", " ", "第二段稍微长一些的内容用于测试。", "第三段结尾。"]
@@ -574,6 +1096,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var statusCode = 200
     private nonisolated(unsafe) static var responseData = Data()
+    private nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data))?
     private nonisolated(unsafe) static var captured: Captured?
 
     static var last: Captured? {
@@ -586,6 +1109,14 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         lock.lock()
         statusCode = status
         responseData = body
+        handler = nil
+        captured = nil
+        lock.unlock()
+    }
+
+    static func respondWith(_ fn: @escaping @Sendable (URLRequest) -> (Int, Data)) {
+        lock.lock()
+        handler = fn
         captured = nil
         lock.unlock()
     }
@@ -594,6 +1125,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         lock.lock()
         statusCode = 200
         responseData = Data()
+        handler = nil
         captured = nil
         lock.unlock()
     }
@@ -605,6 +1137,9 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         let bodyData = readBody(from: request)
         let (code, payload): (Int, Data) = Self.lock.withLock {
             Self.captured = Captured(request: request, body: bodyData)
+            if let handler = Self.handler {
+                return handler(request)
+            }
             return (Self.statusCode, Self.responseData)
         }
         let resp = HTTPURLResponse(

@@ -736,7 +736,8 @@ final class FanqieAudioPlayer {
             bookId: bookId,
             itemId: itemId,
             paragraphs: paragraphs,
-            fromParagraph: fromParagraph
+            fromParagraph: fromParagraph,
+            allowStreamFallback: !preferStreamTTS
         )
     }
 
@@ -747,7 +748,8 @@ final class FanqieAudioPlayer {
         bookId: String,
         itemId: String,
         paragraphs: [String],
-        fromParagraph: Int
+        fromParagraph: Int,
+        allowWholeChapterFallback: Bool = true
     ) async -> Bool {
         let req = CoreFanqieAudioStreamRequest(
             sessionId: "",
@@ -779,6 +781,15 @@ final class FanqieAudioPlayer {
                     return true
                 }
                 closeActiveSession()
+                if !allowWholeChapterFallback {
+                    fallbackToSystem(
+                        token: token,
+                        paragraphs: paragraphs,
+                        fromParagraph: fromParagraph,
+                        notice: "官方朗读暂不可用，已切换系统离线语音"
+                    )
+                    return true
+                }
                 onNotice?("逐句流式合成返回地址无效，已切换整章官方朗读")
                 return false
             }
@@ -794,6 +805,15 @@ final class FanqieAudioPlayer {
 
             if streamSegments.isEmpty && (streamIsEnd || streamTaskId.isEmpty) {
                 closeActiveSession()
+                if !allowWholeChapterFallback {
+                    fallbackToSystem(
+                        token: token,
+                        paragraphs: paragraphs,
+                        fromParagraph: fromParagraph,
+                        notice: "官方朗读暂不可用，已切换系统离线语音"
+                    )
+                    return true
+                }
                 onNotice?("逐句流式合成暂不可用，已切换整章官方朗读")
                 return false
             }
@@ -818,7 +838,8 @@ final class FanqieAudioPlayer {
                         itemId: itemId,
                         taskId: taskId,
                         initialGapMs: initialGap,
-                        paragraphs: paragraphs
+                        paragraphs: paragraphs,
+                        allowWholeChapterFallback: allowWholeChapterFallback
                     )
                 }
             }
@@ -826,6 +847,15 @@ final class FanqieAudioPlayer {
         } catch {
             guard token == generation, !Task.isCancelled else { return true }
             closeActiveSession()
+            if !allowWholeChapterFallback {
+                fallbackToSystem(
+                    token: token,
+                    paragraphs: paragraphs,
+                    fromParagraph: fromParagraph,
+                    notice: "官方朗读暂不可用，已切换系统离线语音"
+                )
+                return true
+            }
             onNotice?(streamFallbackNotice(for: error))
             return false
         }
@@ -839,7 +869,8 @@ final class FanqieAudioPlayer {
         itemId: String,
         taskId: String,
         initialGapMs: Int,
-        paragraphs: [String]
+        paragraphs: [String],
+        allowWholeChapterFallback: Bool = true
     ) async {
         var gapMs = Self.clampedPollGapMs(initialGapMs)
         var currentTaskId = taskId
@@ -883,6 +914,15 @@ final class FanqieAudioPlayer {
                     } else if streamIsEnd {
                         if streamSegments.isEmpty {
                             closeActiveSession()
+                            if !allowWholeChapterFallback {
+                                fallbackToSystem(
+                                    token: token,
+                                    paragraphs: paragraphs,
+                                    fromParagraph: streamStartParagraph,
+                                    notice: "官方朗读暂不可用，已切换系统离线语音"
+                                )
+                                return
+                            }
                             onNotice?("逐句流式合成暂不可用，已切换整章官方朗读")
                             await loadWholeChapterAudio(
                                 token: token,
@@ -890,7 +930,8 @@ final class FanqieAudioPlayer {
                                 bookId: bookId,
                                 itemId: itemId,
                                 paragraphs: paragraphs,
-                                fromParagraph: streamStartParagraph
+                                fromParagraph: streamStartParagraph,
+                                allowStreamFallback: false
                             )
                             return
                         }
@@ -911,6 +952,15 @@ final class FanqieAudioPlayer {
                 streamIsEnd = true
                 if case .loading = activeMode, streamSegments.isEmpty {
                     closeActiveSession()
+                    if !allowWholeChapterFallback {
+                        fallbackToSystem(
+                            token: token,
+                            paragraphs: paragraphs,
+                            fromParagraph: streamStartParagraph,
+                            notice: "官方朗读暂不可用，已切换系统离线语音"
+                        )
+                        return
+                    }
                     onNotice?(streamFallbackNotice(for: error))
                     await loadWholeChapterAudio(
                         token: token,
@@ -918,7 +968,8 @@ final class FanqieAudioPlayer {
                         bookId: bookId,
                         itemId: itemId,
                         paragraphs: paragraphs,
-                        fromParagraph: streamStartParagraph
+                        fromParagraph: streamStartParagraph,
+                        allowStreamFallback: false
                     )
                     return
                 }
@@ -941,7 +992,8 @@ final class FanqieAudioPlayer {
         bookId: String,
         itemId: String,
         paragraphs: [String],
-        fromParagraph: Int
+        fromParagraph: Int,
+        allowStreamFallback: Bool = false
     ) async {
         do {
             let play = try await backend.fanqieAudioPlay(book: bookId, item: itemId, tone: toneId)
@@ -967,6 +1019,22 @@ final class FanqieAudioPlayer {
         } catch {
             guard token == generation, !Task.isCancelled else { return }
             closeActiveSession()
+            if allowStreamFallback,
+               case CoreClientError.server(let status, let detail) = error,
+               status == 404, detail.code == "no_chapter_audio" {
+                let started = await tryStartStreamTTS(
+                    token: token,
+                    backend: backend,
+                    bookId: bookId,
+                    itemId: itemId,
+                    paragraphs: paragraphs,
+                    fromParagraph: fromParagraph,
+                    allowWholeChapterFallback: false
+                )
+                if started || token != generation || Task.isCancelled {
+                    return
+                }
+            }
             fallbackToSystem(
                 token: token,
                 paragraphs: paragraphs,
