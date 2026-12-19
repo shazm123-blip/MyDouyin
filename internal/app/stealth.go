@@ -121,8 +121,26 @@ func (a *app) shownOpacity(w stealthWindow) float64 {
 	return 1 - onOff(a.alwaysOnTop, a.seeThrough, 0)
 }
 
-// stealthStep looks at the pointer, on the main thread.
-func (a *app) stealthStep() {
+// stealthPollDelay adapts the pointer poll interval to the current state so
+// idle stealth sessions wake far less often while edge exit/reveal stay crisp.
+func stealthPollDelay(st *stealth, hold bool, target stealthWindow) time.Duration {
+	if !st.on {
+		return 0
+	}
+	if hold || target == nil || target.IsMinimized() {
+		return 500 * time.Millisecond
+	}
+	if !st.outAt.IsZero() {
+		return stealthTick
+	}
+	if st.hid != nil {
+		return 200 * time.Millisecond
+	}
+	return 250 * time.Millisecond
+}
+
+// stealthStep looks at the pointer, on the main thread, and returns the next poll delay.
+func (a *app) stealthStep() time.Duration {
 	hold := a.bossHidden || a.inTray || a.quitting || a.dl.pickingDir || a.ext.picking || a.dragging || a.pipPress.down
 	var p mygo.Point
 	if a.stealth.on && !hold {
@@ -132,7 +150,9 @@ func (a *app) stealthStep() {
 	if runtime.GOOS == "windows" && a.win != nil {
 		main = a.win
 	}
-	a.stealthApply(a.stealthTarget(), main, p, hold, time.Now())
+	target := a.stealthTarget()
+	a.stealthApply(target, main, p, hold, time.Now())
+	return stealthPollDelay(&a.stealth, hold, target)
 }
 
 // stealthApply runs one stealth state step and syncs playback pause/resume on
@@ -210,16 +230,20 @@ func (a *app) stealthRestorePlayback(keepPaused bool) {
 	}
 }
 
+func (a *app) stopStealth() {
+	if a.stealth.stop != nil {
+		close(a.stealth.stop)
+		a.stealth.stop = nil
+	}
+}
+
 // toggleStealth is the player's 隐身 button and its key: on, the pointer
-// is looked at every stealthTick; off, the window shows as it was.
+// is polled adaptively; off, the window shows as it was.
 func (a *app) toggleStealth() {
 	st := &a.stealth
 	st.on = !st.on
 	if !st.on {
-		if st.stop != nil {
-			close(st.stop)
-			st.stop = nil
-		}
+		a.stopStealth()
 		a.stealthStep()
 		a.toast = "隐身模式已关闭"
 		return
@@ -231,18 +255,33 @@ func (a *app) toggleStealth() {
 	stop := make(chan struct{})
 	st.stop = stop
 	go func() {
-		t := time.NewTicker(stealthTick)
+		t := time.NewTimer(stealthTick)
 		defer t.Stop()
+		nextCh := make(chan time.Duration, 1)
 		for {
 			select {
 			case <-stop:
 				return
 			case <-t.C:
 				mygo.RunOnMain(func() {
+					var next time.Duration
 					if a.stealth.stop == stop { // not one stopped meanwhile
-						a.stealthStep()
+						next = a.stealthStep()
+					}
+					select {
+					case nextCh <- next:
+					default:
 					}
 				})
+				select {
+				case <-stop:
+					return
+				case next := <-nextCh:
+					if next <= 0 {
+						return
+					}
+					t.Reset(next)
+				}
 			}
 		}
 	}()

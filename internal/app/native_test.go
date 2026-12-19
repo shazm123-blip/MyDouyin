@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"douyin/internal/dy"
 	"douyin/internal/media"
@@ -185,5 +186,24 @@ func TestRapidSwipePreloadsUpcomingPosters(t *testing.T) {
 	}
 	if im.m["https://example.test/p3.jpg"] != nil {
 		t.Fatal("poster 3 steps ahead should not be eagerly fetched")
+	}
+}
+
+func TestNativeVideoRedrawDelayStopsWhenPaused(t *testing.T) {
+	t.Parallel()
+	if d, ok := nativeVideoRedrawDelay(false, false, false, 10*time.Second); !ok || d != 16*time.Millisecond {
+		t.Fatalf("not ready: got (%v, %v), want (16ms, true)", d, ok)
+	}
+	if d, ok := nativeVideoRedrawDelay(true, false, true, 10*time.Second); !ok || d != 30*time.Millisecond {
+		t.Fatalf("seeking: got (%v, %v), want (30ms, true)", d, ok)
+	}
+	if d, ok := nativeVideoRedrawDelay(true, true, false, 500*time.Millisecond); !ok || d != 30*time.Millisecond {
+		t.Fatalf("near end: got (%v, %v), want (30ms, true)", d, ok)
+	}
+	if d, ok := nativeVideoRedrawDelay(true, true, false, 10*time.Second); !ok || d != 500*time.Millisecond {
+		t.Fatalf("playing: got (%v, %v), want (500ms, true)", d, ok)
+	}
+	if d, ok := nativeVideoRedrawDelay(true, false, false, 10*time.Second); ok || d != 0 {
+		t.Fatalf("paused steady: got (%v, %v), want (0, false)", d, ok)
 	}
 }

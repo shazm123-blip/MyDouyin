@@ -300,3 +300,36 @@ func TestStealthAutoPauseAndResume(t *testing.T) {
 	}
 	a.inTray = false
 }
+
+func TestStealthPollDelayAdaptive(t *testing.T) {
+	t.Parallel()
+	win := &fakeStealthWin{}
+	st := &stealth{}
+	if got := stealthPollDelay(st, false, win); got != 0 {
+		t.Fatalf("off: %v, want 0", got)
+	}
+	st.on = true
+	if got := stealthPollDelay(st, true, win); got != 500*time.Millisecond {
+		t.Fatalf("held: %v, want 500ms", got)
+	}
+	if got := stealthPollDelay(st, false, nil); got != 500*time.Millisecond {
+		t.Fatalf("nil target: %v, want 500ms", got)
+	}
+	win.minimized = true
+	if got := stealthPollDelay(st, false, win); got != 500*time.Millisecond {
+		t.Fatalf("minimized: %v, want 500ms", got)
+	}
+	win.minimized = false
+	if got := stealthPollDelay(st, false, win); got != 250*time.Millisecond {
+		t.Fatalf("visible inside: %v, want 250ms", got)
+	}
+	st.outAt = time.Now()
+	if got := stealthPollDelay(st, false, win); got != stealthTick {
+		t.Fatalf("pending hide: %v, want %v", got, stealthTick)
+	}
+	st.outAt = time.Time{}
+	st.hid = win
+	if got := stealthPollDelay(st, false, win); got != 200*time.Millisecond {
+		t.Fatalf("hidden: %v, want 200ms", got)
+	}
+}

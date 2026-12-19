@@ -592,6 +592,7 @@ type app struct {
 	quitting     bool
 	shutdownDone bool
 	stopReleases func()
+	watchCancel  context.CancelFunc
 	uiScale      float32         // 界面大小, one of uiScales; 0 for 100% (#37)
 	uiFont       string          // 界面字体, "" for default, preset value, or custom family list (#498)
 	uiFontDraft  string          // draft text in 设置 → 外观与窗口's 自定义字体 input
@@ -5470,7 +5471,8 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 }
 
 // minimizedTick is how often a minimized window follows its video.
-const minimizedTick = 250 * time.Millisecond
+// Kept under stream.go's 1s lastUpdate gap so stall detection never resets.
+const minimizedTick = 500 * time.Millisecond
 
 // followWhileMinimized follows active playback while w is minimized or
 // unfocused (occluded behind another app), as its stage does each frame,
@@ -6296,6 +6298,11 @@ func (a *app) shutdownBeforeDestroy() {
 	a.destroyTray()
 	a.syncNowPlaying() // quitting: the media keys go back to other apps
 	a.followAway(false)
+	a.stopStealth()
+	if a.watchCancel != nil {
+		a.watchCancel()
+		a.watchCancel = nil
+	}
 	if a.stopReleases != nil {
 		a.stopReleases()
 	}
@@ -6472,7 +6479,9 @@ func Run() error {
 		setCrashLog(logDir())
 		syncLinuxWindowButtons()
 		if f := stallFile(); f != "" {
-			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
+			wctx, wcancel := context.WithCancel(context.Background())
+			a.watchCancel = wcancel
+			go watchMainThread(wctx, func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
 		}
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     tl(a.windowTitle()),

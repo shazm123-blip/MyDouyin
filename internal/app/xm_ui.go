@@ -1520,6 +1520,8 @@ func (a *app) otherModeAudioPlaying() bool {
 	return false
 }
 
+const xmBgTickInterval = time.Second
+
 // xmSyncBgLoop runs a lightweight background tick while Ximalaya plays outside
 // modeXimalaya so progress checkpoints, listen-time metering, auto-next, and
 // conflict detection against other modes' video players keep working (#463).
@@ -1535,7 +1537,7 @@ func (a *app) xmSyncBgLoop() {
 		stop := make(chan struct{})
 		pl.bgStop = stop
 		go func() {
-			t := time.NewTicker(minimizedTick)
+			t := time.NewTicker(xmBgTickInterval)
 			defer t.Stop()
 			for {
 				select {

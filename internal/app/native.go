@@ -244,15 +244,30 @@ func (s *nativeSurface) videoFit(c *ui.Context, p videoPlayer, fit ui.Fit, viewp
 		stream.bitmap = nil
 	})
 	// AVPlayerLayer advances independently. UI wakes for seeking/readiness, the
-	// progress clock, or real danmaku; it no longer redraws every decoded frame.
-	delay := 500 * time.Millisecond
-	if !videoPictureReady(stream) {
-		delay = 16 * time.Millisecond
-	} else if stream.live.Seeking() || stream.Playing() && stream.live.UntilEnd() < time.Second {
-		delay = 30 * time.Millisecond
+	// progress clock, or real danmaku; it stops waking altogether while paused.
+	var seeking bool
+	var untilEnd time.Duration
+	if stream.live != nil {
+		seeking = stream.live.Seeking()
+		untilEnd = stream.live.UntilEnd()
 	}
-	c.After(delay)
+	if delay, ok := nativeVideoRedrawDelay(videoPictureReady(stream), stream.Playing(), seeking, untilEnd); ok {
+		c.After(delay)
+	}
 	return box
+}
+
+func nativeVideoRedrawDelay(ready, playing, seeking bool, untilEnd time.Duration) (time.Duration, bool) {
+	if !ready {
+		return 16 * time.Millisecond, true
+	}
+	if seeking || (playing && untilEnd < time.Second) {
+		return 30 * time.Millisecond, true
+	}
+	if playing {
+		return 500 * time.Millisecond, true
+	}
+	return 0, false
 }
 
 func videoIntersection(a, b ui.Rect) ui.Rect {
