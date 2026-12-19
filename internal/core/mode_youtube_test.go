@@ -516,6 +516,38 @@ func TestAndroidYouTubeWebMWithSeparateAudio(t *testing.T) {
 	}
 }
 
+func TestIOSYouTubeWebMRetains4KWithIndexedOrRawAudio(t *testing.T) {
+	// Eight-byte init followed by a v0 sidx with one 2-second segment.
+	audio := make([]byte, 65536)
+	copy(audio, "\x00\x00\x00\x08moov\x00\x00\x00\x2csidx")
+	audio[8+19], audio[8+31], audio[8+35], audio[8+39] = 1, 1, 64, 2
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/audio" {
+			w.Header().Set("Content-Type", "audio/mp4")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(audio))
+			return
+		}
+		w.Header().Set("Content-Type", "video/webm")
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(strings.Repeat("v", 65536)))
+	}))
+	defer server.Close()
+	e := &env{settings: &settingsStore{}, applePlayback: true}
+	m := &ytMode{e: e, svc: &fakeYT{}, indexedWebMAudio: true}
+	for _, index := range []string{"8-51", "8-20"} {
+		ws := &yt.WatchSession{Formats: []yt.Format{
+			{Itag: 315, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", Width: 3840, Height: 2160, FPS: 60, URL: server.URL + "/video"},
+			{Itag: 140, IsAudio: true, Codecs: "mp4a.40.2", MimeType: "audio/mp4", URL: server.URL + "/audio", InitRange: "0-7", IndexRange: index},
+		}}
+		scope := newScope(e)
+		defer scope.release()
+		s, err := m.playDirectSession(context.Background(), scope, PlayRequest{}, "test", ws, ws, nil)
+		if err != nil || s.StreamType != "webm-vp9" || len(s.Qualities) != 1 || s.Qualities[0].ID != "2160" ||
+			!s.Qualities[0].Active || s.AudioURL == "" || strings.HasSuffix(s.AudioURL, ".m3u8") != (index == "8-51") {
+			t.Fatalf("index %s: session %+v, err %v", index, s, err)
+		}
+	}
+}
+
 func TestAndroidYouTubeHDRAndDolby51AudioSession(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/video") {

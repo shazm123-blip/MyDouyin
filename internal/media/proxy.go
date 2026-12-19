@@ -515,7 +515,7 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 	switch {
 	case r.plan != nil && r.plan.hevcDiag.Len() > 0:
 		diag = r.plan.hevcDiag.String()
-	case r.dash != nil && r.dash.video.hevcDiag != "":
+	case r.dash != nil && r.dash.video != nil && r.dash.video.hevcDiag != "":
 		diag = r.dash.video.hevcDiag
 	}
 	line := fmt.Sprintf("MF playback failure:%s decoder_input_subtype=unobserved (IMFMediaEngine) error=%s", diag, message)

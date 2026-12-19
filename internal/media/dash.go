@@ -51,6 +51,7 @@ type DASHTrack struct {
 type DASHSource struct {
 	Video          DASHTrack
 	Audio          *DASHTrack
+	AudioOnly      bool // serve the indexed audio playlist alongside a separate WebM video
 	Duration       time.Duration
 	ForceMuxedFMP4 bool // forces single-stream muxed fMP4 HLS (used by cross-platform tests)
 	// Accel, when set, fetches the tracks' bytes over parallel connections
@@ -163,6 +164,22 @@ const (
 func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, headers map[string]string, onBytes func(int)) (*dashPlan, error) {
 	if src == nil {
 		return nil, errors.New("media: nil DASH source")
+	}
+	if src.AudioOnly {
+		if src.Audio == nil || len(src.Video.URLs) != 0 {
+			return nil, errors.New("media: expected a single DASH audio track")
+		}
+		audio, err := newDASHTrackState(*src.Audio)
+		if err != nil {
+			return nil, fmt.Errorf("media: invalid DASH audio track: %w", err)
+		}
+		p := &dashPlan{client: client, headers: headers, audio: audio, onBytes: onBytes}
+		if err := p.initTrack(ctx, audio, false); err != nil {
+			return nil, fmt.Errorf("media: load DASH audio index: %w", err)
+		}
+		p.audioM3U8 = buildFMP4MediaPlaylist(audio, "audio.m4s")
+		p.masterM3U8 = p.audioM3U8
+		return p, nil
 	}
 	vState, err := newDASHTrackState(src.Video)
 	if err != nil {
@@ -618,15 +635,15 @@ func (p *dashPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Req
 	switch p.mode {
 	case dashModeSplitFMP4:
 		switch {
-		case leaf == "video.m3u8":
+		case leaf == "video.m3u8" && p.video != nil:
 			serveM3U8(w, r, p.videoM3U8)
 		case leaf == "audio.m3u8" && p.audio != nil:
 			serveM3U8(w, r, p.audioM3U8)
-		case leaf == "video.m4s":
+		case leaf == "video.m4s" && p.video != nil:
 			p.serveM4S(ctx, w, r, p.video, "video/iso.segment")
 		case leaf == "audio.m4s" && p.audio != nil:
 			p.serveM4S(ctx, w, r, p.audio, "audio/mp4")
-		case leaf == dashVideoFile:
+		case leaf == dashVideoFile && p.video != nil:
 			p.serveTrackFile(ctx, w, r, p.video, "video/mp4")
 		case leaf == dashAudioFile && p.audio != nil:
 			p.serveTrackFile(ctx, w, r, p.audio, "audio/mp4")

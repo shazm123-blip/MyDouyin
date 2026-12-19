@@ -865,6 +865,35 @@ func hlsByteRanges(t *testing.T, m3u8 string) (initRange [2]int64, segs [][2]int
 	return initRange, segs
 }
 
+func TestDASHAudioOnlyForWebM(t *testing.T) {
+	t.Parallel()
+	_, audio, _, _, initRange, indexRange := buildSynthDASHFiles()
+	cdn := newDASHTestCDN(t, map[string][]byte{"/audio": audio})
+	base := registerTestDASH(t, cdn, &DASHSource{
+		AudioOnly:      true,
+		Audio:          &DASHTrack{URLs: []string{cdn.URL + "/audio"}, InitRange: initRange, IndexRange: indexRange},
+		ForceMuxedFMP4: true, // Apple requests muxed playback even for a single track.
+	})
+	code, playlist := httpGetRange(t, base+"stream.m3u8", "")
+	init, segments := hlsByteRanges(t, string(playlist))
+	if code != http.StatusOK || !strings.Contains(string(playlist), `URI="audio.m4s"`) ||
+		len(segments) != 1 || init[1] == 0 || strings.Contains(string(playlist), "video") {
+		t.Fatalf("unexpected audio playlist: %d %s", code, playlist)
+	}
+	for _, r := range append([][2]int64{init}, segments...) {
+		rng := fmt.Sprintf("%d-%d", r[0], r[0]+r[1]-1)
+		code, data := httpGetRange(t, base+"audio.m4s", rng)
+		if code != http.StatusPartialContent || !bytes.Equal(data, audio[r[0]:r[0]+r[1]]) {
+			t.Fatalf("audio range %s: status %d, %d bytes", rng, code, len(data))
+		}
+	}
+	for _, leaf := range []string{"video.m3u8", "video.m4s", dashVideoFile} {
+		if code, _ := httpGetRange(t, base+leaf, ""); code != http.StatusNotFound {
+			t.Fatalf("unexpected video route %s: %d", leaf, code)
+		}
+	}
+}
+
 func TestDASHFindsRangesInShortFile(t *testing.T) {
 	t.Parallel()
 	vFile, aFile, vInitR, _, _, _ := buildSynthDASHFiles()

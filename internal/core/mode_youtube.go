@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ type ytMode struct {
 	stream func(*PlayScope, context.Context, string, media.StreamOptions, bool) (string, error)
 
 	allowAV1, preferH264 bool
+	indexedWebMAudio     bool
 
 	mu       sync.Mutex
 	devCodes map[string]string // QR session → device code
@@ -86,7 +88,8 @@ func newYTMode(e *env) (adapter, error) {
 	return &ytMode{
 		e: e, svc: svc, sign: newYTSigner(e, svc), stream: (*PlayScope).Stream,
 		allowAV1: av1, preferH264: !av1,
-		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
+		indexedWebMAudio: e.applePlayback && runtime.GOOS == "ios",
+		devCodes:         map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
 	}, nil
 }
 
@@ -875,8 +878,21 @@ func (m *ytMode) playDirectSession(
 		if err != nil {
 			return PlaySession{}, m.err(err)
 		}
-		opts.RangeChunk = 256 << 10
+		if m.indexedWebMAudio {
+			// AVPlayer drives the WebM clock. Give it a seekable audio
+			// playlist instead of making it probe the whole fragmented MP4.
+			opts.RangeChunk = 0
+			opts.DASH = &media.DASHSource{AudioOnly: true, Audio: ytDASHTrackPtr(af), Duration: opts.MediaDuration}
+		} else {
+			opts.RangeChunk = 256 << 10
+		}
 		audio, err := scope.Stream(ctx, af.URL, opts, true)
+		if err != nil && opts.DASH != nil && ctx.Err() == nil {
+			// A missing/invalid sidx should not cost the original video quality.
+			opts.DASH = nil
+			opts.RangeChunk = 256 << 10
+			audio, err = scope.Stream(ctx, af.URL, opts, true)
+		}
 		if err != nil {
 			return PlaySession{}, m.err(err)
 		}

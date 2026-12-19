@@ -2010,6 +2010,17 @@ struct WebMVideoSurface: PlatformWebMView {
                 engine.webVideoState(sessionID: id, ready: false, failed: true)
                 return view
             }
+            #if os(iOS)
+            let loader = WebMSource.script
+            #else
+            let loader = """
+                function attachWebM(video,url) {
+                  video.src=url;
+                  video.play().catch(e=>{if(e.name!='AbortError')failed=true});
+                  return t=>t;
+                }
+                """
+            #endif
             view.loadHTMLString("""
                 <meta name="viewport" content="width=device-width,initial-scale=1">
                 <style>body{margin:0;background:black}video{width:100%;height:100%;object-fit:contain}</style>
@@ -2017,14 +2028,15 @@ struct WebMVideoSurface: PlatformWebMView {
                 <script>
                 const v=document.querySelector('video');
                 v.muted=true;
-                v.src=\(String(decoding: encoded, as: UTF8.self));
+                \(loader)
+                const feed=attachWebM(v, \(String(decoding: encoded, as: UTF8.self)));
                 let failed=false;
-                v.play().catch(e=>{if(e.name!='AbortError')failed=true});
                 window.syncFrame=(t,rate,fill,paused)=>{
+                  t=feed(t);
                   if(v.error || failed) return -1;
                   v.style.objectFit=fill?'cover':'contain';
                   if(paused) v.pause();
-                  if(v.readyState<1 || v.seeking) return 0;
+                  if(t===null || v.readyState<1 || v.seeking) return 0;
                   let delta=t-v.currentTime;
                   if(Math.abs(delta)>0.45){v.currentTime=t;return 0;}
                   if(paused) return 1;
