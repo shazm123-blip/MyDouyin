@@ -86,9 +86,10 @@ import Testing
     #expect(work.next()?.cover == "b")
 }
 
-@Test @MainActor func connectedCatalogDoesNotRequireAPhysicalInterface() {
+@Test @MainActor func catalogWindowRemainsEnabledInLowDataMode() {
     typealias Policy = AppStore.CatalogNetworkPolicy
     #expect(Policy(connected: false, constrained: false) == .offline)
-    #expect(Policy(connected: true, constrained: true) == .constrained)
+    #expect(Policy(connected: false, constrained: true) == .offline)
+    #expect(Policy(connected: true, constrained: true) == .ready)
     #expect(Policy(connected: true, constrained: false) == .ready)
 }

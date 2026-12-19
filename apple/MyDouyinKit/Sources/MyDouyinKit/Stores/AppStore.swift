@@ -151,13 +151,13 @@ public final class AppStore {
                                              previewOnly: false, prefetch: true)
     }
 
-    // Some tunnels expose only a virtual interface. Reachability and
-    // Low Data Mode govern preloading regardless of the interface type.
+    // The user controls catalog preloading in the app. Neither the
+    // interface type nor Low Data Mode changes the browsing window.
     enum CatalogNetworkPolicy: Equatable {
-        case offline, constrained, ready
+        case offline, ready
 
-        init(connected: Bool, constrained: Bool) {
-            self = !connected ? .offline : constrained ? .constrained : .ready
+        init(connected: Bool, constrained _: Bool) {
+            self = connected ? .ready : .offline
         }
 
         init(_ path: NWPath) {
@@ -225,11 +225,7 @@ public final class AppStore {
     private var catalogPauseReason: String? {
         if !preferences.warmCatalogsOnLaunch { return "已关闭" }
         if inBackground { return "后台暂停" }
-        switch CatalogNetworkPolicy(browsingNetwork.currentPath) {
-        case .offline: return "网络不可用"
-        case .constrained: return "低数据模式下暂停"
-        case .ready: break
-        }
+        if CatalogNetworkPolicy(browsingNetwork.currentPath) == .offline { return "网络不可用" }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return "低电量模式下暂停" }
         if activeReaderCard != nil { return "阅读时暂停" }
         if activeVideoSession != nil || audioEngine.isPlaying || ttsEngine.isSpeaking { return "播放时暂停" }
@@ -245,7 +241,7 @@ public final class AppStore {
         if ContinuousClock.now < quietUntil || feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
             return "前台请求优先"
         }
-        return "启动批次进行中"
+        return browsingNetwork.currentPath.isConstrained ? "进行中（低数据模式）" : "启动批次进行中"
     }
 
     private func canPrepare() -> Bool {

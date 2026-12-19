@@ -371,7 +371,7 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.warmCatalogsOnLaunch },
                 set: { store.preferences.warmCatalogsOnLaunch = $0 }
             ))
-            Text("优先准备常用页面，再加载各平台首页、两屏封面和番茄分类书目。蜂窝网络也会预加载，低电量或低数据模式下暂停。")
+            Text("启动时准备各平台页面，浏览时预加载前方两屏，快滑时临时增至三屏。蜂窝网络和低数据模式下也会使用流量。低电量模式下暂停。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("自动分配封面与页面缓存", isOn: Binding(
                 get: { store.coreSettings.adaptiveCache },
