@@ -1,0 +1,4 @@
+profile,boot_ms,hg_first_ms,hg_full_ms,fq_first_ms,fq_full_ms,queue_ms,rx_bytes,tx_bytes,local_check_extra_bytes,channels,books,bili_youtube_thumbnails,bili_sections,hongguo_sections,fanqie_sections,ximalaya_sections,decoded_calls
+mac4,483.11,723.69,4309.22,699.61,4075.03,95135.14,203419720,1067072,0,31/31,37/37,126/126,28/43,44/44,0/0,117/118,697/697
+mobile3,1355.0,1606.52,4491.91,1560.62,4631.27,106016.52,111294996,871567,0,31/31,79/79,42/42,28/43,14/14,74/74,117/118,392/392
+mobile-final,498.89,749.53,4333.14,821.99,3917.17,106724.72,124719779,980120,0,31/31,79/79,42/42,28/43,42/42,74/74,117/118,394/394
