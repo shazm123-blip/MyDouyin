@@ -1038,3 +1038,109 @@ func TestEndToEndCompanionPairingExportHistoryAndForget(t *testing.T) {
 		t.Fatal("expected Ping after DELETE /admin/api/devices/{id} to fail with 401")
 	}
 }
+
+func TestAdminSessionRevocationRateLimitCSRFAndReloadLog(t *testing.T) {
+	dataDir := t.TempDir()
+	// First start generates token on disk.
+	s1, err := New(Config{
+		DataDir:       dataDir,
+		EphemeralPort: true,
+		AdminAddr:     "127.0.0.1:0",
+		Logger:        log.New(io.Discard, "", 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Start(); err != nil {
+		t.Fatal(err)
+	}
+	tok := s1.AdminToken()
+	_ = s1.Close()
+
+	// Second start loads existing token and must NOT log the plaintext token.
+	var logBuf bytes.Buffer
+	srv, err := New(Config{
+		DataDir:       dataDir,
+		EphemeralPort: true,
+		AdminAddr:     "127.0.0.1:0",
+		Logger:        log.New(&logBuf, "", 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if strings.Contains(logBuf.String(), tok) {
+		t.Fatalf("reload log leaked plaintext admin token: %q", logBuf.String())
+	}
+
+	// Cross-site POST is rejected by CrossOriginProtection.
+	resp, _ := doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/login", map[string]string{
+		"Content-Type":   "application/json",
+		"Sec-Fetch-Site": "cross-site",
+		"Origin":         "https://evil.example",
+	}, map[string]string{"token": tok})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site login status = %d, want 403", resp.StatusCode)
+	}
+
+	// Bogus X-Admin-Token must not bypass csrfOnly.
+	resp, _ = doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/login", map[string]string{
+		"X-Admin-Token": "wrong",
+		"Content-Type":  "text/plain",
+	}, "{}")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bogus X-Admin-Token CSRF bypass status = %d, want 403", resp.StatusCode)
+	}
+
+	// Valid login issues an opaque session cookie != adminToken, revocable on logout.
+	resp, _ = doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/login", map[string]string{
+		"Content-Type": "application/json",
+	}, map[string]string{"token": tok})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want 200", resp.StatusCode)
+	}
+	var sessCookie *http.Cookie
+	for _, ck := range resp.Cookies() {
+		if ck.Name == AdminCookieName {
+			sessCookie = ck
+		}
+	}
+	if sessCookie == nil || sessCookie.Value == "" || sessCookie.Value == tok {
+		t.Fatalf("cookie must be non-empty opaque session id != adminToken, got %+v", sessCookie)
+	}
+	cookieHdr := map[string]string{"Cookie": sessCookie.Name + "=" + sessCookie.Value}
+	resp, _ = doAdminReq(t, nil, http.MethodGet, srv.AdminURL()+"/admin/api/status", cookieHdr, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status with session cookie = %d, want 200", resp.StatusCode)
+	}
+	resp, _ = doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/logout", map[string]string{
+		"Cookie":       sessCookie.Name + "=" + sessCookie.Value,
+		"Content-Type": "application/json",
+	}, "{}")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logout status = %d, want 200", resp.StatusCode)
+	}
+	resp, _ = doAdminReq(t, nil, http.MethodGet, srv.AdminURL()+"/admin/api/status", cookieHdr, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status after logout with old cookie = %d, want 401", resp.StatusCode)
+	}
+
+	// Rate limiter returns 429 after 10 failed logins from the same IP.
+	for i := 0; i < adminLoginMaxFailures; i++ {
+		resp, _ = doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/login", map[string]string{
+			"Content-Type": "application/json",
+		}, map[string]string{"token": "wrong"})
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i+1, resp.StatusCode)
+		}
+	}
+	resp, _ = doAdminReq(t, nil, http.MethodPost, srv.AdminURL()+"/admin/api/login", map[string]string{
+		"Content-Type": "application/json",
+	}, map[string]string{"token": "wrong"})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("rate-limited login status = %d, want 429", resp.StatusCode)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -16,7 +17,139 @@ import (
 	"douyin/internal/releasecheck"
 )
 
-const maxAdminBodyBytes = 1 << 20 // 1 MiB
+const (
+	maxAdminBodyBytes     = 1 << 20 // 1 MiB
+	maxAdminSessions      = 64
+	adminSessionTTL       = 30 * 24 * time.Hour
+	adminLoginMaxFailures = 10
+	adminLoginWindow      = 5 * time.Minute
+	maxLoginLimiterIPs    = 1024
+)
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func (s *Server) isLoginRateLimited(ip string, now time.Time) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginFails == nil {
+		return false
+	}
+	cutoff := now.Add(-adminLoginWindow)
+	var kept []time.Time
+	for _, ts := range s.loginFails[ip] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.loginFails, ip)
+		return false
+	}
+	s.loginFails[ip] = kept
+	return len(kept) >= adminLoginMaxFailures
+}
+
+func (s *Server) recordLoginFailure(ip string, now time.Time) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginFails == nil {
+		s.loginFails = map[string][]time.Time{}
+	}
+	cutoff := now.Add(-adminLoginWindow)
+	if len(s.loginFails) >= maxLoginLimiterIPs {
+		for k, times := range s.loginFails {
+			fresh := false
+			for _, ts := range times {
+				if ts.After(cutoff) {
+					fresh = true
+					break
+				}
+			}
+			if !fresh {
+				delete(s.loginFails, k)
+			}
+		}
+		if _, exists := s.loginFails[ip]; !exists && len(s.loginFails) >= maxLoginLimiterIPs {
+			for k := range s.loginFails {
+				delete(s.loginFails, k)
+				break
+			}
+		}
+	}
+	var kept []time.Time
+	for _, ts := range s.loginFails[ip] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	s.loginFails[ip] = append(kept, now)
+}
+
+func (s *Server) clearLoginFailures(ip string) {
+	s.loginMu.Lock()
+	delete(s.loginFails, ip)
+	s.loginMu.Unlock()
+}
+
+func (s *Server) createAdminSession(id string, now time.Time) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if s.adminSessions == nil {
+		s.adminSessions = map[string]time.Time{}
+	}
+	for k, exp := range s.adminSessions {
+		if !now.Before(exp) {
+			delete(s.adminSessions, k)
+		}
+	}
+	for len(s.adminSessions) >= maxAdminSessions {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range s.adminSessions {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, exp
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.adminSessions, oldestKey)
+	}
+	s.adminSessions[id] = now.Add(adminSessionTTL)
+}
+
+func (s *Server) validAdminSession(id string) bool {
+	if id == "" {
+		return false
+	}
+	now := time.Now()
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	exp, ok := s.adminSessions[id]
+	if !ok {
+		return false
+	}
+	if !now.Before(exp) {
+		delete(s.adminSessions, id)
+		return false
+	}
+	return true
+}
+
+func (s *Server) revokeAdminSession(id string) {
+	if id == "" {
+		return
+	}
+	s.sessionMu.Lock()
+	delete(s.adminSessions, id)
+	s.sessionMu.Unlock()
+}
 
 type apiError struct {
 	status int
@@ -119,6 +252,7 @@ func (s *Server) AdminHandler() http.Handler {
 		webHandler = http.HandlerFunc(s.serveFallbackHTML)
 	}
 
+	protectedAPI := http.NewCrossOriginProtection().Handler(apiMux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if xtreamPath(p) || strings.HasPrefix(p, "/iptv/") || p == "/healthz" || p == "/admin" || strings.HasPrefix(p, "/admin/") {
@@ -129,6 +263,10 @@ func (s *Server) AdminHandler() http.Handler {
 			_, pattern := apiMux.Handler(r)
 			if pattern == "" {
 				writeAdminError(w, http.StatusNotFound, "接口不存在")
+				return
+			}
+			if p == "/admin" || strings.HasPrefix(p, "/admin/") {
+				protectedAPI.ServeHTTP(w, r)
 				return
 			}
 			apiMux.ServeHTTP(w, r)
@@ -151,7 +289,7 @@ func (s *Server) checkRequestAuth(r *http.Request) (authenticated, viaHeader boo
 		}
 	}
 	if ck, err := r.Cookie(AdminCookieName); err == nil && ck != nil {
-		if s.matchToken(strings.TrimSpace(ck.Value)) {
+		if s.validAdminSession(strings.TrimSpace(ck.Value)) {
 			return true, false
 		}
 	}
@@ -183,7 +321,7 @@ func (s *Server) csrfOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if isStateChangingMethod(r.Method) {
 			_, viaHeader := s.checkRequestAuth(r)
-			if !viaHeader && strings.TrimSpace(r.Header.Get("X-Admin-Token")) == "" && !hasJSONContentType(r) {
+			if !viaHeader && !hasJSONContentType(r) {
 				writeAdminError(w, http.StatusForbidden, "拒绝跨站请求：请携带 Content-Type: application/json")
 				return
 			}
@@ -229,6 +367,12 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	now := time.Now()
+	if s.isLoginRateLimited(ip, now) {
+		writeAdminError(w, http.StatusTooManyRequests, "尝试次数过多，请稍后再试")
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -237,22 +381,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.matchToken(strings.TrimSpace(body.Token)) {
+		s.recordLoginFailure(ip, now)
 		writeAdminError(w, http.StatusUnauthorized, "管理口令错误")
 		return
 	}
+	s.clearLoginFailures(ip)
+	sessionID := cryptoRandHex(32)
+	s.createAdminSession(sessionID, now)
 	http.SetCookie(w, &http.Cookie{
 		Name:     AdminCookieName,
-		Value:    s.adminToken,
+		Value:    sessionID,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		MaxAge:   30 * 24 * 3600,
+		MaxAge:   int(adminSessionTTL.Seconds()),
 		Secure:   isHTTPSRequest(r),
 	})
 	writeAdminJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if ck, err := r.Cookie(AdminCookieName); err == nil && ck != nil {
+		s.revokeAdminSession(strings.TrimSpace(ck.Value))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     AdminCookieName,
 		Value:    "",

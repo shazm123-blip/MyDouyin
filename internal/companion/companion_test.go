@@ -75,6 +75,42 @@ func TestWebEvalPreservesSessionAttributes(t *testing.T) {
 	}
 }
 
+func TestWebEvalRejectsDisallowedOriginsOpsAndOversizedJS(t *testing.T) {
+	called := false
+	_, c := startPair(t, Handlers{WebEval: func(_ context.Context, req WebEvalRequest) (WebEvalResult, error) {
+		called = true
+		return WebEvalResult{Value: []byte(`true`)}, nil
+	}})
+	bad := []WebEvalRequest{
+		{Platform: "douyin", Op: OpLoad, URL: "https://evil.com/phish"},
+		{Platform: "douyin", Op: OpLoad, URL: "javascript:alert(1)"},
+		{Platform: "douyin", Op: OpLoad, URL: "http://127.0.0.1:43221/admin"},
+		{Platform: "douyin", Op: OpLoad, URL: "https://www.tiktok.com/explore"},
+		{Platform: "tiktok", Op: OpLoad, URL: "https://www.douyin.com/"},
+		{Platform: "douyin", Op: OpLoad, URL: ""},
+		{Platform: "douyin", Op: OpLoad, URL: "http://www.douyin.com/"},
+		{Platform: "douyin", Op: OpLoad, URL: "https://user:pass@www.douyin.com/"},
+		{Platform: "douyin", Op: "shell", JS: "1"},
+		{Platform: "douyin", Op: OpEval, URL: "https://evil.com/", JS: "1"},
+		{Platform: "douyin", Op: OpEval, URL: "https://www.douyin.com/", JS: ""},
+		{Platform: "douyin", Op: OpEval, URL: "https://www.douyin.com/", JS: strings.Repeat("a", maxWebEvalJSBytes+1)},
+	}
+	for _, req := range bad {
+		if _, err := c.WebEval(t.Context(), req); err == nil {
+			t.Errorf("expected error for WebEvalRequest %+v", req)
+		}
+	}
+	if called {
+		t.Fatal("handler was invoked for rejected WebEval request")
+	}
+	if _, err := c.WebEval(t.Context(), WebEvalRequest{Platform: "douyin", Op: OpLoad, URL: "https://www.douyin.com/?recommend=1"}); err != nil {
+		t.Fatalf("valid douyin OpLoad failed: %v", err)
+	}
+	if _, err := c.WebEval(t.Context(), WebEvalRequest{Platform: "tiktok", Op: OpEval, URL: "https://www.tiktok.com/explore", JS: "1+1"}); err != nil {
+		t.Fatalf("valid tiktok OpEval failed: %v", err)
+	}
+}
+
 func TestSignedRequestsRejectStrangersAndReplays(t *testing.T) {
 	s, c := startPair(t, Handlers{})
 	base := "http://127.0.0.1:" + strconv.Itoa(s.Port())

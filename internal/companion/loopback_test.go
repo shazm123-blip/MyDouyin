@@ -120,3 +120,69 @@ func TestLoopbackRelayGrantsPortWhenClientAcceptsGzip(t *testing.T) {
 		t.Fatalf("segment relay status = %d, want 200", code)
 	}
 }
+
+func TestLoopbackRelayDeniesPrivilegedOwnAndDeniedPorts(t *testing.T) {
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "admin-secret")
+	}))
+	defer admin.Close()
+	adminURL, _ := url.Parse(admin.URL)
+	var adminPort int
+	for _, ch := range adminURL.Port() {
+		adminPort = adminPort*10 + int(ch-'0')
+	}
+
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"admin":"`+admin.URL+`/admin","priv":"http://127.0.0.1:22/"}`)
+	}))
+	defer engine.Close()
+
+	s, c := startPair(t, Handlers{EngineURL: func(context.Context) (string, error) { return engine.URL, nil }})
+	s.DenyLoopbackPort(adminPort)
+
+	// Trigger grant scan through engine call.
+	resp, err := http.Get(c.EngineURL() + "/spider/call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	for _, port := range []string{"22", "80", adminURL.Port(), urlPort(s.Port())} {
+		r, err := http.Get(c.EngineURL() + "/" + LoopbackSegment + "/" + port + "/probe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("relay to denied port %s = %d (%q), want 403", port, r.StatusCode, string(body))
+		}
+	}
+
+	// Verify per-device grant cap evicts oldest entries.
+	for p := 20000; p < 20000+maxLoopbackGrantsPerDevice+10; p++ {
+		s.grantPort("dev1", urlPort(p))
+	}
+	s.mu.Lock()
+	got := len(s.grants["dev1"])
+	s.mu.Unlock()
+	if got > maxLoopbackGrantsPerDevice {
+		t.Fatalf("grants len = %d, want <= %d", got, maxLoopbackGrantsPerDevice)
+	}
+}
+
+func urlPort(port int) string {
+	if port == 0 {
+		return "0"
+	}
+	var buf [12]byte
+	i := len(buf)
+	for port > 0 {
+		i--
+		buf[i] = byte('0' + port%10)
+		port /= 10
+	}
+	return string(buf[i:])
+}

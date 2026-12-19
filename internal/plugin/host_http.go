@@ -1,10 +1,13 @@
 package plugin
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -13,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MoeForge/moejs/webapi"
@@ -413,6 +417,100 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
+func isPrivateOrLocalIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return true
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	return isPrivateOrLocalIP(ip)
+}
+
+type pluginDialGuardKey struct{}
+
+type pluginDialGuard struct {
+	blockPrivate bool
+	viaProxy     atomic.Bool
+}
+
+func withPluginPublicDialGuard(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pluginDialGuardKey{}, &pluginDialGuard{blockPrivate: true})
+}
+
+func pluginDialGuardFrom(ctx context.Context) *pluginDialGuard {
+	g, _ := ctx.Value(pluginDialGuardKey{}).(*pluginDialGuard)
+	return g
+}
+
+var pluginBaseDialer = &net.Dialer{
+	Timeout:   15 * time.Second,
+	KeepAlive: 30 * time.Second,
+}
+
+func pluginDialPublicOnly(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if isPrivateOrLocalHost(host) {
+		return nil, errors.New("plugin: blocked private or loopback target")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return pluginBaseDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("plugin: no addresses resolved for %s", host)
+	}
+	for _, ip := range ips {
+		if isPrivateOrLocalIP(ip) {
+			return nil, errors.New("plugin: blocked private or loopback target")
+		}
+	}
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := pluginBaseDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func pluginDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if g := pluginDialGuardFrom(ctx); g != nil && g.blockPrivate && !g.viaProxy.Load() {
+		return pluginDialPublicOnly(ctx, network, addr)
+	}
+	return pluginBaseDialer.DialContext(ctx, network, addr)
+}
+
+func stripSensitiveCrossHostHeaders(next *http.Request, via []*http.Request) {
+	if len(via) == 0 {
+		return
+	}
+	prev := via[len(via)-1]
+	if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Hostname(), prev.URL.Hostname()) {
+		next.Header.Del("Authorization")
+		next.Header.Del("Cookie")
+		next.Header.Del("Proxy-Authorization")
+	}
+}
+
 type brotliReadCloser struct {
 	br   *brotli.Reader
 	body io.Closer
@@ -467,7 +565,9 @@ func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*p
 		return nil, err
 	}
 	h.tr = netproxy.NewTransport(h.proxyFor)
+	h.tr.DialContext = pluginDialContext
 	h.mediaTr = netproxy.NewTransport(h.proxyFor)
+	h.mediaTr.DialContext = pluginDialContext
 	h.mediaTr.ForceAttemptHTTP2 = false
 	h.mediaTr.MaxIdleConnsPerHost = 32
 	h.mediaTr.MaxConnsPerHost = 32
@@ -477,9 +577,36 @@ func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*p
 	h.client = &http.Client{
 		Transport: &pluginRoundTripper{host: h},
 		Timeout:   2 * time.Minute,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("plugin: stopped after 10 redirects")
+			}
+			if err := h.allowRequest(next); err != nil {
+				return err
+			}
+			_, _, baseHost, _ := h.snapshotConfig()
+			if next.URL != nil && !isPrivateOrLocalHost(baseHost) && isPrivateOrLocalHost(next.URL.Hostname()) {
+				return errors.New("plugin: blocked redirect to private or loopback host")
+			}
+			stripSensitiveCrossHostHeaders(next, via)
+			return nil
+		},
 	}
 	h.mediaClient = &http.Client{
-		Transport: h.mediaTr,
+		Transport: &pluginMediaRoundTripper{host: h},
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("plugin: stopped after 10 redirects")
+			}
+			if next.URL == nil || (next.URL.Scheme != "http" && next.URL.Scheme != "https") {
+				return errors.New("plugin: blocked non-http media redirect")
+			}
+			if len(via) > 0 && via[0].URL != nil && !isPrivateOrLocalHost(via[0].URL.Hostname()) && isPrivateOrLocalHost(next.URL.Hostname()) {
+				return errors.New("plugin: blocked media redirect to private or loopback host")
+			}
+			stripSensitiveCrossHostHeaders(next, via)
+			return nil
+		},
 	}
 	return h, nil
 }
@@ -507,16 +634,29 @@ func (h *pluginNetHost) applyConfig(cfg RuntimeConfig) error {
 
 	allowed := make([]string, 0, len(h.manifest.Network.AllowedHosts)+1)
 	for _, ah := range h.manifest.Network.AllowedHosts {
-		if t := strings.TrimSpace(ah); t != "" {
-			allowed = append(allowed, t)
+		t := strings.ToLower(strings.TrimSpace(ah))
+		if t == "" || t == "*" {
+			continue
 		}
+		checkHost := strings.TrimPrefix(t, "*.")
+		if isPrivateOrLocalHost(checkHost) && !strings.EqualFold(checkHost, baseHost) {
+			continue
+		}
+		allowed = append(allowed, t)
 	}
 	if baseHost != "" && !slices.ContainsFunc(allowed, func(s string) bool {
-		return strings.EqualFold(s, baseHost) || s == "*"
+		return strings.EqualFold(s, baseHost)
 	}) {
 		allowed = append(allowed, baseHost)
 	}
-	allowFn := webapi.AllowHosts(allowed...)
+	var allowFn func(*http.Request) error
+	if len(allowed) > 0 {
+		allowFn = webapi.AllowHosts(allowed...)
+	} else if len(h.manifest.Network.AllowedHosts) > 0 {
+		allowFn = func(*http.Request) error {
+			return errors.New("plugin: no permitted network hosts")
+		}
+	}
 
 	h.sessions.reconfigure(cfg.ProfileDir)
 
@@ -579,9 +719,15 @@ func (h *pluginNetHost) proxyFor(req *http.Request) (*url.URL, error) {
 	h.mu.RUnlock()
 
 	if direct || isLoopbackHost(req.URL.Hostname()) {
+		if g := pluginDialGuardFrom(req.Context()); g != nil {
+			g.viaProxy.Store(false)
+		}
 		return nil, nil
 	}
 	if override != nil {
+		if g := pluginDialGuardFrom(req.Context()); g != nil {
+			g.viaProxy.Store(true)
+		}
 		return override, nil
 	}
 	envCfg := httpproxy.FromEnvironment()
@@ -594,7 +740,22 @@ func (h *pluginNetHost) proxyFor(req *http.Request) (*url.URL, error) {
 			*slot = sys.String()
 		}
 	}
-	return envCfg.ProxyFunc()(req.URL)
+	u, err := envCfg.ProxyFunc()(req.URL)
+	if g := pluginDialGuardFrom(req.Context()); g != nil {
+		g.viaProxy.Store(u != nil)
+	}
+	return u, err
+}
+
+type pluginMediaRoundTripper struct {
+	host *pluginNetHost
+}
+
+func (rt *pluginMediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && !isPrivateOrLocalHost(req.URL.Hostname()) {
+		req = req.Clone(withPluginPublicDialGuard(req.Context()))
+	}
+	return rt.host.mediaTr.RoundTrip(req)
 }
 
 type pluginRoundTripper struct {
@@ -624,6 +785,9 @@ func (rt *pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 			outReq = req.Clone(req.Context())
 		}
 		outReq.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	}
+	if outReq.URL != nil && !isPrivateOrLocalHost(baseHost) && pluginDialGuardFrom(outReq.Context()) == nil {
+		outReq = outReq.Clone(withPluginPublicDialGuard(outReq.Context()))
 	}
 
 	resp, err := rt.host.tr.RoundTrip(outReq)

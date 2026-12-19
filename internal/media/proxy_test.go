@@ -2203,3 +2203,98 @@ func TestSeparateTrackBoundedRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRequestHeadersBlocksCrossHostHostHeader(t *testing.T) {
+	route := &proxyRoute{
+		sourceHost: "cdn.example.com",
+		headers: map[string]string{
+			"Host":          "origin.example.com",
+			"Authorization": "Bearer secret",
+			"Cookie":        "sid=secret",
+			"Referer":       "https://cdn.example.com/",
+		},
+	}
+	sameReq, _ := http.NewRequest(http.MethodGet, "https://cdn.example.com/a.ts", nil)
+	route.applyRequestHeaders(sameReq)
+	if sameReq.Host != "origin.example.com" {
+		t.Fatalf("same-host Host = %q, want origin.example.com", sameReq.Host)
+	}
+	if sameReq.Header.Get("Authorization") == "" || sameReq.Header.Get("Cookie") == "" {
+		t.Fatalf("same-host stripped auth/cookie headers: %+v", sameReq.Header)
+	}
+	crossReq, _ := http.NewRequest(http.MethodGet, "https://other.example.net/b.ts", nil)
+	route.applyRequestHeaders(crossReq)
+	if crossReq.Host != "other.example.net" {
+		t.Fatalf("cross-host Host leaked: %q, want other.example.net", crossReq.Host)
+	}
+	if crossReq.Header.Get("Authorization") != "" || crossReq.Header.Get("Cookie") != "" {
+		t.Fatalf("cross-host leaked sensitive headers: %+v", crossReq.Header)
+	}
+	if crossReq.Header.Get("Referer") != "https://cdn.example.com/" {
+		t.Fatalf("cross-host Referer = %q", crossReq.Header.Get("Referer"))
+	}
+}
+
+func TestPublicDialGuardBlocksLoopbackAndPrivateIPs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "internal-secret")
+	}))
+	defer srv.Close()
+	req, _ := http.NewRequestWithContext(withPublicDialGuard(context.Background()), http.MethodGet, srv.URL, nil)
+	if resp, err := fetch(localProxy.client, req); err == nil {
+		resp.Body.Close()
+		t.Fatal("public dial guard allowed direct request to loopback server")
+	}
+}
+
+func TestHeadRestCancelDoesNotRaceClose(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	total := 2 << 20
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", total))
+		w.WriteHeader(http.StatusOK)
+		chunk := bytes.Repeat([]byte("A"), 64<<10)
+		for i := 0; i < 4; i++ {
+			_, _ = w.Write(chunk)
+		}
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	u, closeRoute, err := ExposeCoreProxy(context.Background(), srv.URL+"/clip.mp4", StreamOptions{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRoute()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		cancel()
+	}()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+}

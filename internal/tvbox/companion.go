@@ -706,9 +706,11 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 	}
 	cmd := exec.Command(javaPath, args...)
 	cmd.Dir = dir
-	if home != "" {
-		cmd.Env = append(os.Environ(), "HOME="+home)
+	tmpDir := filepath.Join(dir, "tmp")
+	if dir == "" || os.MkdirAll(tmpDir, 0o700) != nil {
+		tmpDir = ""
 	}
+	cmd.Env = sanitizedCompanionEnv(os.Environ(), home, tmpDir)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -807,6 +809,71 @@ func javaSecurityOverrides() string {
 	}
 	path, _ := writeJavaSecurity(os.TempDir()) // unwritten, the engine starts as before
 	return path
+}
+
+var companionEnvAllowlist = map[string]bool{
+	"PATH":                   true,
+	"HOME":                   true,
+	"USER":                   true,
+	"LOGNAME":                true,
+	"LANG":                   true,
+	"LC_ALL":                 true,
+	"LC_CTYPE":               true,
+	"TZ":                     true,
+	"JAVA_HOME":              true,
+	"XDG_CACHE_HOME":         true,
+	"XDG_CONFIG_HOME":        true,
+	"XDG_DATA_HOME":          true,
+	"XDG_RUNTIME_DIR":        true,
+	"TMPDIR":                 true,
+	"TEMP":                   true,
+	"TMP":                    true,
+	"SYSTEMROOT":             true,
+	"WINDIR":                 true,
+	"COMSPEC":                true,
+	"PATHEXT":                true,
+	"USERPROFILE":            true,
+	"HOMEDRIVE":              true,
+	"HOMEPATH":               true,
+	"APPDATA":                true,
+	"LOCALAPPDATA":           true,
+	"PROGRAMDATA":            true,
+	"NUMBER_OF_PROCESSORS":   true,
+	"PROCESSOR_ARCHITECTURE": true,
+	"OS":                     true,
+}
+
+// sanitizedCompanionEnv strips host secrets and unrelated env vars before
+// executing the third-party TVBox T3 JAR JVM subprocess.
+func sanitizedCompanionEnv(environ []string, homeOverride, tmpDir string) []string {
+	out := make([]string, 0, len(environ)+4)
+	for _, kv := range environ {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if !companionEnvAllowlist[upper] {
+			continue
+		}
+		if homeOverride != "" && upper == "HOME" {
+			continue
+		}
+		if tmpDir != "" && (upper == "TMPDIR" || (runtime.GOOS == "windows" && (upper == "TEMP" || upper == "TMP"))) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if homeOverride != "" {
+		out = append(out, "HOME="+homeOverride)
+	}
+	if tmpDir != "" {
+		out = append(out, "TMPDIR="+tmpDir)
+		if runtime.GOOS == "windows" {
+			out = append(out, "TEMP="+tmpDir, "TMP="+tmpDir)
+		}
+	}
+	return out
 }
 
 // engineHome returns the home to give the engine JVM when the inherited one

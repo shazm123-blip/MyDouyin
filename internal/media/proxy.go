@@ -395,7 +395,7 @@ func (r *proxyRoute) setSource(u string) {
 // originSource once to re-roll a healthy CDN edge and re-pins the new target.
 func (r *proxyRoute) fetchRoot(ctx context.Context, method string, extra http.Header) (*http.Response, error) {
 	send := func(target string, dropValidators bool) (*http.Response, error) {
-		upReq, err := http.NewRequestWithContext(ctx, method, target, nil)
+		upReq, err := http.NewRequestWithContext(contextWithRouteGuard(ctx, r.sourcePrivate), method, target, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -536,6 +536,31 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 
 var serverNotFoundLogged atomic.Bool
 
+type headStream struct {
+	io.Reader
+	body   io.Closer
+	cancel context.CancelFunc
+}
+
+func (h *headStream) Close() error {
+	if h.cancel != nil {
+		h.cancel()
+	}
+	return h.body.Close()
+}
+
+func (h *headStream) Cancel() {
+	if h.cancel != nil {
+		h.cancel()
+	}
+}
+
+func cancelHeadStream(r io.ReadCloser) {
+	if c, ok := r.(interface{ Cancel() }); ok {
+		c.Cancel()
+	}
+}
+
 func (r *proxyRoute) takeHeadRest() io.ReadCloser {
 	return r.resumeHead(-1)
 }
@@ -548,6 +573,12 @@ type continuedBody struct {
 func (b *continuedBody) Close() error {
 	b.cancel()
 	return b.ReadCloser.Close()
+}
+
+func (b *continuedBody) Cancel() {
+	if b.cancel != nil {
+		b.cancel()
+	}
 }
 
 // Keep a slow CDN response across adjacent Media Foundation range requests.
@@ -636,17 +667,90 @@ func mediaCipherSuites() []uint16 {
 	return out
 }
 
+type dialGuardKey struct{}
+
+type dialGuard struct {
+	blockPrivate bool
+	viaProxy     atomic.Bool
+}
+
+func withPublicDialGuard(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dialGuardKey{}, &dialGuard{blockPrivate: true})
+}
+
+func contextWithRouteGuard(ctx context.Context, private bool) context.Context {
+	if private {
+		return ctx
+	}
+	return withPublicDialGuard(ctx)
+}
+
+func dialGuardFrom(ctx context.Context) *dialGuard {
+	g, _ := ctx.Value(dialGuardKey{}).(*dialGuard)
+	return g
+}
+
+func isPrivateOrLocalIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func dialPublicOnly(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if isPrivateOrLocalHost(host) {
+		return nil, errors.New("media: blocked private or loopback target")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("media: no addresses resolved for %s", host)
+	}
+	for _, ip := range ips {
+		if isPrivateOrLocalIP(ip) {
+			return nil, errors.New("media: blocked private or loopback target")
+		}
+	}
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+var localProxyDialer = &net.Dialer{
+	Timeout:   15 * time.Second,
+	KeepAlive: 30 * time.Second,
+}
+
 var localProxy = &streamProxy{
 	routes: make(map[string]*proxyRoute),
 	client: &http.Client{
 		Transport: &http.Transport{
 			Proxy: func(r *http.Request) (*url.URL, error) {
-				return netproxy.EnvProxy(r.URL)
+				u, err := netproxy.EnvProxy(r.URL)
+				if g := dialGuardFrom(r.Context()); g != nil {
+					g.viaProxy.Store(u != nil)
+				}
+				return u, err
 			},
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if g := dialGuardFrom(ctx); g != nil && g.blockPrivate && !g.viaProxy.Load() {
+					return dialPublicOnly(ctx, localProxyDialer, network, addr)
+				}
+				return localProxyDialer.DialContext(ctx, network, addr)
+			},
 			ForceAttemptHTTP2: true,
 			TLSClientConfig: &tls.Config{
 				CipherSuites: mediaCipherSuites(),
@@ -845,6 +949,17 @@ func fetch(client *http.Client, req *http.Request) (*http.Response, error) {
 					return errors.New("stopped after 10 redirects")
 				}
 				prev := via[len(via)-1]
+				if g := dialGuardFrom(next.Context()); g != nil && g.blockPrivate {
+					if next.URL == nil || (next.URL.Scheme != "http" && next.URL.Scheme != "https") || isPrivateOrLocalHost(next.URL.Hostname()) {
+						return errors.New("media: blocked redirect to private or non-http target")
+					}
+				}
+				if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Hostname(), prev.URL.Hostname()) {
+					next.Header.Del("Authorization")
+					next.Header.Del("Cookie")
+					next.Header.Del("Proxy-Authorization")
+					next.Host = ""
+				}
 				if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Host, prev.URL.Host) {
 					host := strings.ToLower(next.URL.Host)
 					hopMu.Lock()
@@ -2012,19 +2127,24 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			stopProbe    func()
 			detach       func() bool
 			resp         *http.Response
+			respCancel   context.CancelFunc
 			wantManifest bool
 			lastErr      error
 		)
 		for _, cand := range cands {
 			candExt := urlExt(cand, fallbackExt)
 			candWantManifest := candExt == ".m3u8" || candExt == ".mpd"
+			candPrivate := sourcePrivate
+			if u, perr := url.Parse(cand); perr == nil {
+				candPrivate = isPrivateOrLocalHost(u.Hostname())
+			}
 			pCtx, pDL, pStop := withIdleDeadline(ctx, vodPreflightIdle, vodPreflightMax)
 			probeClient := wrapClientWithProgress(client, pDL.bump, func(int) {
 				pDL.bump()
 			})
 			// The request lives with the route, so that a VOD's body can outlast
 			// the preflight (headRest); until detached, the probe's deadline ends it.
-			rCtx, rCancel := context.WithCancel(routeCtx)
+			rCtx, rCancel := context.WithCancel(contextWithRouteGuard(routeCtx, candPrivate))
 			rDetach := context.AfterFunc(pCtx, rCancel)
 			req, rerr := http.NewRequestWithContext(rCtx, http.MethodGet, cand, nil)
 			if rerr != nil {
@@ -2107,6 +2227,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			probeCtx, probeDL, stopProbe = pCtx, pDL, pStop
 			detach = rDetach
 			resp = r
+			respCancel = rCancel
 			break
 		}
 		if resp == nil {
@@ -2115,10 +2236,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		}
 		defer stopProbe()
 		br := bufio.NewReaderSize(resp.Body, 64<<10)
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{br, resp.Body}
+		resp.Body = &headStream{Reader: br, body: resp.Body, cancel: respCancel}
 		peek64, _ := br.Peek(64)
 		if !route.passthrough {
 			// An FLV, live or not, whatever its address says, which only
@@ -2214,25 +2332,21 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			trimmed := strings.TrimSpace(strings.TrimPrefix(string(body), "\xef\xbb\xbf"))
 			if !strings.HasPrefix(trimmed, "#EXTM3U") {
 				if nextURL := singleLineHTTPURL(trimmed); nextURL != "" {
-					req2, err2 := http.NewRequestWithContext(probeCtx, http.MethodGet, nextURL, nil)
-					if err2 == nil {
-						for k, v := range hdrs {
-							if strings.EqualFold(k, "Host") {
-								req2.Host = v
-								continue
-							}
-							req2.Header.Set(k, v)
-						}
-						if resp2, err2 := fetch(client, req2); err2 == nil {
-							if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
-								if body2, rerr2 := io.ReadAll(io.LimitReader(resp2.Body, maxPlaylistBytes+1)); rerr2 == nil && len(body2) <= maxPlaylistBytes {
-									body = body2
-									trimmed = strings.TrimSpace(strings.TrimPrefix(string(body2), "\xef\xbb\xbf"))
-									playlistURL = resp2.Request.URL
-									route.setSource(resp2.Request.URL.String())
+					if u2, uerr := playlistURL.Parse(nextURL); uerr == nil && route.allowSubTarget(u2) {
+						req2, err2 := http.NewRequestWithContext(contextWithRouteGuard(probeCtx, route.sourcePrivate), http.MethodGet, u2.String(), nil)
+						if err2 == nil {
+							route.applyRequestHeaders(req2)
+							if resp2, err2 := fetch(client, req2); err2 == nil {
+								if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
+									if body2, rerr2 := io.ReadAll(io.LimitReader(resp2.Body, maxPlaylistBytes+1)); rerr2 == nil && len(body2) <= maxPlaylistBytes {
+										body = body2
+										trimmed = strings.TrimSpace(strings.TrimPrefix(string(body2), "\xef\xbb\xbf"))
+										playlistURL = resp2.Request.URL
+										route.setSource(resp2.Request.URL.String())
+									}
 								}
+								resp2.Body.Close()
 							}
-							resp2.Body.Close()
 						}
 					}
 				}
@@ -2685,7 +2799,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if remuxPlan != nil {
 		// Fetch the upstream MPEG-TS segment (or declared #EXT-X-BYTERANGE slice) and remux into fMP4 (moof+mdat).
-		upReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
+		upReq, err := http.NewRequestWithContext(contextWithRouteGuard(reqCtx, route.sourcePrivate), http.MethodGet, target, nil)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -2794,7 +2908,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp, err = route.fetchRoot(reqCtx, method, extra)
 	} else {
 		var upReq *http.Request
-		upReq, err = http.NewRequestWithContext(reqCtx, method, target, nil)
+		upReq, err = http.NewRequestWithContext(contextWithRouteGuard(reqCtx, route.sourcePrivate), method, target, nil)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -3247,7 +3361,7 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	pos := headLen
 	if rest := route.takeHeadRest(); rest != nil {
 		restState, tailFirst = "used", time.Since(t0)
-		stopRest := context.AfterFunc(r.Context(), func() { rest.Close() })
+		stopRest := context.AfterFunc(r.Context(), func() { cancelHeadStream(rest) })
 		n, _ := io.CopyN(out, &progressReader{r: rest, onBytes: route.noteBytes}, end-pos+1)
 		stopRest()
 		rest.Close()
@@ -3379,14 +3493,12 @@ func (p *streamProxy) serveVODCached(
 		if pos == headLen || route.slowMP4 {
 			if rest := route.resumeHead(pos); rest != nil {
 				*restState, *tailFirst = "used", time.Since(t0)
-				stop := context.AfterFunc(r.Context(), func() { rest.Close() })
+				stop := context.AfterFunc(r.Context(), func() { cancelHeadStream(rest) })
 				complete, writeErr := streamAndCache(rest, &pos, end, fromRest)
-				if stop() {
-					if complete && route.slowMP4 {
-						route.keepHead(rest, pos)
-					} else {
-						rest.Close()
-					}
+				if stop() && complete && route.slowMP4 {
+					route.keepHead(rest, pos)
+				} else {
+					rest.Close()
 				}
 				if writeErr || pos > end || r.Context().Err() != nil {
 					return true
@@ -3628,6 +3740,10 @@ func (r *proxyRoute) applyHeaders(dst http.Header, target *url.URL) {
 
 func (r *proxyRoute) applyRequestHeaders(req *http.Request) {
 	r.applyHeaders(req.Header, req.URL)
+	sameHost := req.URL != nil && r.sourceHost != "" && strings.EqualFold(req.URL.Hostname(), r.sourceHost)
+	if !sameHost {
+		return
+	}
 	for k, v := range r.headers {
 		if strings.EqualFold(k, "Host") {
 			req.Host = v

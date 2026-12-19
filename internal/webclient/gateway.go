@@ -10,6 +10,7 @@ import (
 	"embed"
 	"encoding/json"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,14 +28,27 @@ var Version = "dev"
 var assets embed.FS
 
 const (
-	cookieName = "mydouyin_web"
-	lifetime   = 30 * 24 * time.Hour
+	cookieName          = "mydouyin_web"
+	lifetime            = 30 * 24 * time.Hour
+	maxWebSessions      = 64
+	webLoginMaxFailures = 10
+	webLoginWindow      = 5 * time.Minute
+	maxWebLimiterIPs    = 1024
 )
 
 type sessions struct {
-	password string
-	mu       sync.Mutex
-	expires  map[string]time.Time
+	password   string
+	mu         sync.Mutex
+	expires    map[string]time.Time
+	loginFails map[string][]time.Time
+}
+
+func webClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 
 // New publishes the local HTTP and media servers returned by core.Start on
@@ -140,6 +154,27 @@ func (s *sessions) allowed(r *http.Request) bool {
 }
 
 func (s *sessions) login(w http.ResponseWriter, r *http.Request) {
+	ip := webClientIP(r)
+	now := time.Now()
+	cutoff := now.Add(-webLoginWindow)
+	s.mu.Lock()
+	var kept []time.Time
+	for _, ts := range s.loginFails[ip] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 && s.loginFails != nil {
+		delete(s.loginFails, ip)
+	} else if len(kept) > 0 {
+		s.loginFails[ip] = kept
+	}
+	limited := len(kept) >= webLoginMaxFailures
+	s.mu.Unlock()
+	if limited {
+		http.Error(w, "尝试次数过多，请稍后再试", http.StatusTooManyRequests)
+		return
+	}
 	var body struct{ Password string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		http.Error(w, "登录请求格式错误", http.StatusBadRequest)
@@ -147,17 +182,60 @@ func (s *sessions) login(w http.ResponseWriter, r *http.Request) {
 	}
 	want, got := sha256.Sum256([]byte(s.password)), sha256.Sum256([]byte(body.Password))
 	if subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
+		s.mu.Lock()
+		if s.loginFails == nil {
+			s.loginFails = make(map[string][]time.Time)
+		}
+		if len(s.loginFails) >= maxWebLimiterIPs {
+			for k, times := range s.loginFails {
+				fresh := false
+				for _, ts := range times {
+					if ts.After(cutoff) {
+						fresh = true
+						break
+					}
+				}
+				if !fresh {
+					delete(s.loginFails, k)
+				}
+			}
+			if _, exists := s.loginFails[ip]; !exists && len(s.loginFails) >= maxWebLimiterIPs {
+				for k := range s.loginFails {
+					delete(s.loginFails, k)
+					break
+				}
+			}
+		}
+		s.loginFails[ip] = append(s.loginFails[ip], now)
+		s.mu.Unlock()
 		http.Error(w, "访问口令错误", http.StatusUnauthorized)
 		return
 	}
+	s.mu.Lock()
+	delete(s.loginFails, ip)
 	if s.password != "" {
-		id, now := rand.Text(), time.Now()
-		s.mu.Lock()
+		id := rand.Text()
 		maps.DeleteFunc(s.expires, func(_ string, expiry time.Time) bool { return !now.Before(expiry) })
+		for len(s.expires) >= maxWebSessions {
+			var oldestKey string
+			var oldestExp time.Time
+			for k, exp := range s.expires {
+				if oldestKey == "" || exp.Before(oldestExp) {
+					oldestKey, oldestExp = k, exp
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(s.expires, oldestKey)
+		}
 		s.expires[id] = now.Add(lifetime)
 		s.mu.Unlock()
 		setSession(w, r, id, int(lifetime.Seconds()))
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
+	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -17,6 +17,8 @@ import (
 const (
 	maxBundleFileBytes    = 8 << 20  // 8 MiB per file inside a plugin bundle
 	maxBundleArchiveBytes = 24 << 20 // 24 MiB max archive size
+	maxBundleTotalBytes   = 32 << 20 // 32 MiB max cumulative extracted size
+	maxBundleFiles        = 512      // max files per plugin bundle
 )
 
 // BundleFromPath reads a plugin Bundle from a directory path, a direct path to
@@ -58,6 +60,7 @@ func bundleFromDir(dir string) (Bundle, error) {
 	}
 
 	files := map[string][]byte{}
+	var totalBytes int64
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -80,8 +83,14 @@ func bundleFromDir(dir string) (Bundle, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("plugin: symlink %q is not allowed", rel)
+		}
 		if rel == "manifest.json" {
 			return nil
+		}
+		if len(files) >= maxBundleFiles {
+			return fmt.Errorf("plugin: bundle exceeds %d files", maxBundleFiles)
 		}
 		fi, err := d.Info()
 		if err != nil {
@@ -89,6 +98,10 @@ func bundleFromDir(dir string) (Bundle, error) {
 		}
 		if fi.Size() > maxBundleFileBytes {
 			return fmt.Errorf("plugin: file %q exceeds %d bytes", rel, maxBundleFileBytes)
+		}
+		totalBytes += fi.Size()
+		if totalBytes > maxBundleTotalBytes {
+			return fmt.Errorf("plugin: bundle exceeds %d total bytes", maxBundleTotalBytes)
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -138,6 +151,7 @@ func bundleFromZipBytesSubdir(data []byte, subdir string) (Bundle, error) {
 	subdir = strings.Trim(filepath.ToSlash(strings.TrimSpace(subdir)), "/")
 	rawEntries := map[string][]byte{}
 	var manifestKeys []string
+	var totalBytes int64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -146,20 +160,38 @@ func bundleFromZipBytesSubdir(data []byte, subdir string) (Bundle, error) {
 		if clean == "." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/.") || strings.HasPrefix(clean, ".") || strings.HasPrefix(clean, "__MACOSX/") {
 			continue
 		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return Bundle{}, fmt.Errorf("plugin: archive symlink %q is not allowed", clean)
+		}
+		if len(rawEntries) >= maxBundleFiles {
+			return Bundle{}, fmt.Errorf("plugin: archive exceeds %d files", maxBundleFiles)
+		}
 		if f.UncompressedSize64 > maxBundleFileBytes {
 			return Bundle{}, fmt.Errorf("plugin: archive file %q exceeds %d bytes", clean, maxBundleFileBytes)
+		}
+		remaining := int64(maxBundleTotalBytes) - totalBytes
+		if remaining <= 0 {
+			return Bundle{}, fmt.Errorf("plugin: archive exceeds %d total bytes", maxBundleTotalBytes)
+		}
+		readCap := int64(maxBundleFileBytes)
+		if remaining < readCap {
+			readCap = remaining
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return Bundle{}, err
 		}
-		buf, rerr := io.ReadAll(io.LimitReader(rc, maxBundleFileBytes+1))
+		buf, rerr := io.ReadAll(io.LimitReader(rc, readCap+1))
 		rc.Close()
 		if rerr != nil {
 			return Bundle{}, rerr
 		}
 		if len(buf) > maxBundleFileBytes {
 			return Bundle{}, fmt.Errorf("plugin: archive file %q exceeds %d bytes", clean, maxBundleFileBytes)
+		}
+		totalBytes += int64(len(buf))
+		if totalBytes > maxBundleTotalBytes {
+			return Bundle{}, fmt.Errorf("plugin: archive exceeds %d total bytes", maxBundleTotalBytes)
 		}
 		rawEntries[clean] = buf
 		if path.Base(clean) == "manifest.json" {

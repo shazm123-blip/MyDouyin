@@ -64,7 +64,7 @@ type settings struct {
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
-	BiliSubtitles         bool          `json:"biliSubtitles,omitempty"` // B 站默认显示字幕（默认关闭）
+	BiliSubtitles         bool          `json:"biliSubtitles,omitempty"`    // B 站默认显示字幕（默认关闭）
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
 	VolumeBoost           bool          `json:"volumeBoost,omitempty"` // 超 100% 音量增益 (#922)
@@ -579,7 +579,7 @@ func quarantineCorruptSettings(file string, raw []byte) {
 		return
 	}
 	dst := fmt.Sprintf("%s.corrupt-%s", file, time.Now().Format("20060102-150405"))
-	if err := writeFileAtomicSynced(dst, raw, 0o644); err != nil {
+	if err := writeFileAtomicSynced(dst, raw, 0o600); err != nil {
 		log.Printf("settings: quarantine corrupt %s failed: %v", file, err)
 	}
 }
@@ -608,13 +608,13 @@ func (a *app) loadSettings(file string) {
 			if parseSettingsJSON(b, &s) {
 				unknown = extractUnknownSettingsFields(b)
 				if bakBytes, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(bakBytes) {
-					_ = writeFileAtomicSynced(bakPath, b, 0o644)
+					_ = writeFileAtomicSynced(bakPath, b, 0o600)
 				}
 			} else {
 				quarantineCorruptSettings(file, b)
 				if bakBytes, ok := tryLoadBackup(); ok {
 					log.Printf("settings: %s is corrupt; recovered from backup %s", file, bakPath)
-					_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+					_ = writeFileAtomicSynced(file, bakBytes, 0o600)
 				} else {
 					log.Printf("settings: %s is corrupt and no valid backup exists; using defaults", file)
 				}
@@ -622,7 +622,7 @@ func (a *app) loadSettings(file string) {
 		case errors.Is(err, os.ErrNotExist):
 			if bakBytes, ok := tryLoadBackup(); ok {
 				log.Printf("settings: %s missing; recovered from backup %s", file, bakPath)
-				_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+				_ = writeFileAtomicSynced(file, bakBytes, 0o600)
 			}
 		default:
 			if _, ok := tryLoadBackup(); ok {
@@ -1366,17 +1366,17 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 	bakPath := settingsBackupPath(path)
 	if len(prevValid) > 0 {
 		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !bytes.Equal(curBak, prevValid) {
-			if err := writeFileAtomicSynced(bakPath, prevValid, 0o644); err != nil {
+			if err := writeFileAtomicSynced(bakPath, prevValid, 0o600); err != nil {
 				log.Printf("settings: backup %s failed: %v", bakPath, err)
 			}
 		}
 	}
-	if err := writeFileAtomicSynced(path, b, 0o644); err != nil {
+	if err := writeFileAtomicSynced(path, b, 0o600); err != nil {
 		return err
 	}
 	if len(prevValid) == 0 {
 		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(curBak) {
-			if err := writeFileAtomicSynced(bakPath, b, 0o644); err != nil {
+			if err := writeFileAtomicSynced(bakPath, b, 0o600); err != nil {
 				log.Printf("settings: initial backup %s failed: %v", bakPath, err)
 			}
 		}

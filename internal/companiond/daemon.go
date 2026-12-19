@@ -138,6 +138,11 @@ type Server struct {
 	pairMu        sync.Mutex
 	pairCode      string
 	pairExpiresAt time.Time
+
+	sessionMu     sync.Mutex
+	adminSessions map[string]time.Time
+	loginMu       sync.Mutex
+	loginFails    map[string][]time.Time
 	pairCreatedAt time.Time
 }
 
@@ -282,6 +287,9 @@ func (s *Server) Start() error {
 		return fmt.Errorf("companiond: listen admin %s: %w", adminAddr, err)
 	}
 	s.adminLn = ln
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok && addr.Port > 0 {
+		s.comp.DenyLoopbackPort(addr.Port)
+	}
 	s.adminSrv = &http.Server{
 		Handler:           s.AdminHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -295,7 +303,7 @@ func (s *Server) Start() error {
 	if s.tokenGenerated {
 		s.log.Printf("companiond: generated new admin token (saved to %s): %s", filepath.Join(s.dataDir, adminTokenFileName), s.adminToken)
 	} else if strings.TrimSpace(s.cfg.AdminToken) == "" {
-		s.log.Printf("companiond: loaded admin token from %s: %s", filepath.Join(s.dataDir, adminTokenFileName), s.adminToken)
+		s.log.Printf("companiond: loaded admin token from %s", filepath.Join(s.dataDir, adminTokenFileName))
 	}
 	s.log.Printf("companiond: companion sync listening on :%d (UDP discovery :%d), admin WebUI/API listening on http://%s",
 		s.comp.Port(), companion.DiscoveryPort, s.AdminAddr())

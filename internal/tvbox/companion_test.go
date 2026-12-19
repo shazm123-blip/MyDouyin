@@ -983,6 +983,55 @@ func TestCompanionEngineHome(t *testing.T) {
 	}
 }
 
+func TestCompanionEnvIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake java is a shell script")
+	}
+	fake := newFakeCompanion(t)
+	engine := t.TempDir()
+	writeFile(t, filepath.Join(engine, companionJar), "jar")
+	envLog := filepath.Join(t.TempDir(), "env.txt")
+	body := fmt.Sprintf(
+		"printf 'HOME=%%s\\nPATH=%%s\\nTMPDIR=%%s\\nMYDOUYIN_ADMIN_TOKEN=%%s\\nOPENAI_API_KEY=%%s\\nAWS_SECRET_ACCESS_KEY=%%s\\n' "+
+			"\"$HOME\" \"$PATH\" \"$TMPDIR\" \"$MYDOUYIN_ADMIN_TOKEN\" \"$OPENAI_API_KEY\" \"$AWS_SECRET_ACCESS_KEY\" > '%s'\n"+
+			"echo '[COMPANION_READY] PORT=%d'\ncat >/dev/null\n",
+		envLog, fake.port,
+	)
+	java, _ := fakeJava(t, fake.port, body)
+	t.Setenv("MYDOUYIN_ADMIN_TOKEN", "secret-admin")
+	t.Setenv("OPENAI_API_KEY", "sk-secret")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+	c := newCompanionClient(t, Config{})
+	c.ConfigureCompanion(engine, java, "")
+	if _, err := c.StartCompanion(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	raw, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			got[k] = v
+		}
+	}
+	for _, secret := range []string{"MYDOUYIN_ADMIN_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY"} {
+		if got[secret] != "" {
+			t.Fatalf("secret %s leaked into T3 JVM env: %q", secret, got[secret])
+		}
+	}
+	if got["HOME"] == "" || got["PATH"] == "" {
+		t.Fatalf("required runtime env missing: HOME=%q PATH=%q", got["HOME"], got["PATH"])
+	}
+	wantTmp := filepath.Join(engine, "tmp")
+	if got["TMPDIR"] != wantTmp {
+		t.Fatalf("TMPDIR = %q, want %q", got["TMPDIR"], wantTmp)
+	}
+}
+
 func TestCompanionIdleReclaim(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping slow timeout test in short mode")

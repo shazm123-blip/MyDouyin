@@ -33,6 +33,14 @@ const loopbackGrantTTL = 12 * time.Hour
 // maxGrantScan is how much of a textual response is scanned for ports.
 const maxGrantScan = 8 << 20
 
+// maxLoopbackGrantsPerDevice bounds how many loopback ports one paired device
+// may hold open simultaneously.
+const maxLoopbackGrantsPerDevice = 64
+
+// minLoopbackRelayPort blocks privileged system ports (< 1024) from being
+// granted or relayed via _loopback.
+const minLoopbackRelayPort = 1024
+
 // loopbackURLRe finds loopback http URLs in a body, also with JSON-escaped
 // slashes, as the engine nests spider JSON in strings: the port is group 1.
 var loopbackURLRe = regexp.MustCompile(`(?i)http:(?:\\*/){2}(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})`)
@@ -54,22 +62,87 @@ func parsePort(s string) (int, bool) {
 	return n, true
 }
 
+// DenyLoopbackPort prevents the _loopback relay from granting or forwarding
+// requests to port (for example, companiond's admin HTTP listener).
+func (s *Server) DenyLoopbackPort(port int) {
+	if port < 1 || port > 65535 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deniedPorts == nil {
+		s.deniedPorts = map[int]struct{}{}
+	}
+	s.deniedPorts[port] = struct{}{}
+	for _, m := range s.grants {
+		delete(m, port)
+	}
+}
+
+func (s *Server) isDeniedPortLocked(port int) bool {
+	if port < minLoopbackRelayPort || port > 65535 {
+		return true
+	}
+	if s.ln != nil {
+		if addr, ok := s.ln.Addr().(*net.TCPAddr); ok && addr.Port == port {
+			return true
+		}
+	}
+	_, denied := s.deniedPorts[port]
+	return denied
+}
+
+func (s *Server) isDeniedPort(port int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.isDeniedPortLocked(port)
+}
+
 func (s *Server) grantPort(device, port string) {
 	n, ok := parsePort(port)
 	if !ok {
 		return
 	}
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.grants[device] == nil {
-		s.grants[device] = map[int]time.Time{}
+	if s.isDeniedPortLocked(n) {
+		return
 	}
-	s.grants[device][n] = time.Now().Add(loopbackGrantTTL)
+	grants := s.grants[device]
+	if grants == nil {
+		grants = map[int]time.Time{}
+		s.grants[device] = grants
+	}
+	if _, exists := grants[n]; !exists {
+		for p, exp := range grants {
+			if !now.Before(exp) {
+				delete(grants, p)
+			}
+		}
+		for len(grants) >= maxLoopbackGrantsPerDevice {
+			var oldestPort int
+			var oldestExp time.Time
+			for p, exp := range grants {
+				if oldestPort == 0 || exp.Before(oldestExp) {
+					oldestPort, oldestExp = p, exp
+				}
+			}
+			if oldestPort == 0 {
+				break
+			}
+			delete(grants, oldestPort)
+		}
+	}
+	grants[n] = now.Add(loopbackGrantTTL)
 }
 
 func (s *Server) granted(device string, port int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.isDeniedPortLocked(port) {
+		return false
+	}
 	return time.Now().Before(s.grants[device][port])
 }
 
@@ -157,7 +230,7 @@ func (s *Server) loopback(w http.ResponseWriter, r *http.Request, device string)
 		http.Error(w, "bad loopback path", http.StatusBadRequest)
 		return
 	}
-	if !s.granted(device, port) {
+	if s.isDeniedPort(port) || !s.granted(device, port) {
 		http.Error(w, "电脑本机的这个端口不是安卓源引擎给出的播放地址", http.StatusForbidden)
 		return
 	}

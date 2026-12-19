@@ -379,11 +379,14 @@ func (a *app) companionYT(ctx context.Context, req companion.YTPrepareRequest) (
 // companionWebEval runs a TV's script on this machine's Douyin or TikTok
 // page, signed in as here.
 func (a *app) companionWebEval(ctx context.Context, req companion.WebEvalRequest) (companion.WebEvalResult, error) {
+	var out companion.WebEvalResult
+	if err := companion.ValidateWebEvalRequest(req); err != nil {
+		return out, err
+	}
 	var w dy.Web = &a.web
 	if req.Platform == "tiktok" {
 		w = &a.ttWeb
 	}
-	var out companion.WebEvalResult
 	switch req.Op {
 	case companion.OpEval:
 		v, err := w.Eval(ctx, req.JS)

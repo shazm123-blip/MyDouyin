@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,14 +78,15 @@ type Server struct {
 	cfg ServerConfig
 	h   Handlers
 
-	mu       sync.Mutex
-	state    serverState
-	code     string
-	codeExp  time.Time
-	codeMiss int
-	nonces   map[string]time.Time
-	streams  map[string]map[chan Event]context.CancelFunc // device id -> its open event streams
-	grants   map[string]map[int]time.Time                 // device id -> loopback port the engine handed it -> expiry
+	mu          sync.Mutex
+	state       serverState
+	code        string
+	codeExp     time.Time
+	codeMiss    int
+	nonces      map[string]time.Time
+	streams     map[string]map[chan Event]context.CancelFunc // device id -> its open event streams
+	grants      map[string]map[int]time.Time                 // device id -> loopback port the engine handed it -> expiry
+	deniedPorts map[int]struct{}                             // local service ports that loopback relay may never expose
 
 	ln   net.Listener
 	srv  *http.Server
@@ -93,7 +95,14 @@ type Server struct {
 
 // NewServer loads the pairings in cfg.StateDir.
 func NewServer(cfg ServerConfig, h Handlers) *Server {
-	s := &Server{cfg: cfg, h: h, nonces: map[string]time.Time{}, streams: map[string]map[chan Event]context.CancelFunc{}, grants: map[string]map[int]time.Time{}}
+	s := &Server{
+		cfg:         cfg,
+		h:           h,
+		nonces:      map[string]time.Time{},
+		streams:     map[string]map[chan Event]context.CancelFunc{},
+		grants:      map[string]map[int]time.Time{},
+		deniedPorts: map[int]struct{}{},
+	}
 	if b, err := os.ReadFile(s.statePath()); err == nil {
 		_ = json.Unmarshal(b, &s.state)
 	}
@@ -477,6 +486,61 @@ func (s *Server) ytPrepare(r *http.Request, _ Device, body []byte) (any, error) 
 	return s.h.YTPrepare(r.Context(), req)
 }
 
+const maxWebEvalJSBytes = 64 << 10
+
+func hostMatchesDomain(host, domain string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == domain || strings.HasSuffix(h, "."+domain)
+}
+
+func platformAllowsHost(platform, host string) bool {
+	if host == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	switch platform {
+	case "douyin":
+		return hostMatchesDomain(host, "douyin.com") || hostMatchesDomain(host, "iesdouyin.com")
+	case "tiktok":
+		return hostMatchesDomain(host, "tiktok.com")
+	default:
+		return false
+	}
+}
+
+// ValidateWebEvalRequest enforces platform origin allowlists, valid ops, and JS
+// payload bounds on WebEval requests from paired devices.
+func ValidateWebEvalRequest(req WebEvalRequest) error {
+	if req.Platform != "douyin" && req.Platform != "tiktok" {
+		return fmt.Errorf("未知平台 %q", req.Platform)
+	}
+	switch req.Op {
+	case OpEval, OpLoad, OpCookies:
+	default:
+		return fmt.Errorf("未知操作 %q", req.Op)
+	}
+	if req.Op == OpLoad && strings.TrimSpace(req.URL) == "" {
+		return errors.New("缺少页面地址")
+	}
+	if raw := strings.TrimSpace(req.URL); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil || !platformAllowsHost(req.Platform, u.Hostname()) {
+			return fmt.Errorf("不允许访问的地址 %q", raw)
+		}
+	}
+	if req.Op == OpEval {
+		if strings.TrimSpace(req.JS) == "" {
+			return errors.New("缺少脚本内容")
+		}
+		if len(req.JS) > maxWebEvalJSBytes {
+			return fmt.Errorf("脚本超过大小上限（%d 字节）", maxWebEvalJSBytes)
+		}
+	}
+	return nil
+}
+
 func (s *Server) webEval(r *http.Request, _ Device, body []byte) (any, error) {
 	if s.h.WebEval == nil {
 		return nil, errors.New("电脑端不提供网页签名")
@@ -485,8 +549,8 @@ func (s *Server) webEval(r *http.Request, _ Device, body []byte) (any, error) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
 	}
-	if req.Platform != "douyin" && req.Platform != "tiktok" {
-		return nil, fmt.Errorf("未知平台 %q", req.Platform)
+	if err := ValidateWebEvalRequest(req); err != nil {
+		return nil, err
 	}
 	return s.h.WebEval(r.Context(), req)
 }

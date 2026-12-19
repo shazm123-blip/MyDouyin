@@ -160,10 +160,34 @@ func (s *scriptInstance) kvGet(key string) (string, bool) {
 	return val, ok
 }
 
-func (s *scriptInstance) kvSet(key, val string) {
+const (
+	maxPluginKVKeys       = 256
+	maxPluginKVValueBytes = 64 << 10
+	maxPluginKVTotalBytes = 1 << 20
+)
+
+func (s *scriptInstance) kvSet(key, val string) error {
+	if len(val) > maxPluginKVValueBytes {
+		return fmt.Errorf("plugin: kv value exceeds %d bytes", maxPluginKVValueBytes)
+	}
 	s.kvMu.Lock()
+	defer s.kvMu.Unlock()
+	_, exists := s.kv[key]
+	if !exists && len(s.kv) >= maxPluginKVKeys {
+		return fmt.Errorf("plugin: kv store exceeds %d keys", maxPluginKVKeys)
+	}
+	total := len(key) + len(val)
+	for k, v := range s.kv {
+		if k == key {
+			continue
+		}
+		total += len(k) + len(v)
+	}
+	if total > maxPluginKVTotalBytes {
+		return fmt.Errorf("plugin: kv store exceeds %d bytes", maxPluginKVTotalBytes)
+	}
 	s.kv[key] = val
-	s.kvMu.Unlock()
+	return nil
 }
 
 func (s *scriptInstance) kvDelete(key string) {
@@ -379,7 +403,9 @@ func (s *scriptInstance) hostGlobals() map[string]any {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			s.kvSet(strings.Clone(key), strings.Clone(val))
+			if err := s.kvSet(strings.Clone(key), strings.Clone(val)); err != nil {
+				return moejs.Undefined(), err
+			}
 			return moejs.Undefined(), nil
 		}),
 		"getCookieHeader": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {

@@ -329,3 +329,20 @@ func TestWebSockets(t *testing.T) {
 		}
 	}
 }
+
+func TestWebLoginRateLimitAndSessionCap(t *testing.T) {
+	base := server(t, webclient.New(core.Info{}, "demo"))
+
+	// Cap active sessions at 64: oldest session is evicted after login #65.
+	firstCookie := login(t, base)
+	for i := 0; i < 64; i++ {
+		_ = login(t, base)
+	}
+	request(t, "GET", base+"/session", "", firstCookie, 401)
+
+	// Rate limit returns 429 after 10 failed logins from the same IP.
+	for i := 0; i < 10; i++ {
+		request(t, "POST", base+"/login", `{"password":"wrong"}`, nil, 401)
+	}
+	request(t, "POST", base+"/login", `{"password":"wrong"}`, nil, 429)
+}
