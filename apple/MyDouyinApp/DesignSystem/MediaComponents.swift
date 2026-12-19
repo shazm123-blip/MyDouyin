@@ -24,13 +24,11 @@ public struct AsyncCoverImage: View {
     }
 
     private var cropAlignment: Alignment {
-        #if os(macOS)
         // YouTube often pads a 16:9 thumbnail to 4:3. Trim both bars equally
         // while keeping the top of portrait artwork and explicit alignments.
         if source == AppleMode.youtube.rawValue, alignment == .top, let image, image.width > image.height {
             return .center
         }
-        #endif
         return alignment
     }
 
