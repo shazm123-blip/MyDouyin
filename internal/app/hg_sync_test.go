@@ -235,10 +235,26 @@ func TestHGTrackFiltersByWatchedToTheEnd(t *testing.T) {
 	tt.Frame()
 	shows([]string{"已看完 (3)", "手机看完"}, nil)
 
-	_ = hist.RecordProgress(phone, hg.Episode{ID: "c59", Index: 59, Duration: time.Minute}, 2*time.Second)
+	// A routine checkpoint must not override the account's later episode.
+	earlierEp := hg.Episode{ID: "c59", Index: 59, Duration: time.Minute}
+	if err := hist.RecordProgress(phone, earlierEp, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	a.hg.trackRev++
 	tt.Frame()
-	shows([]string{"已看完 (2)"}, []string{"手机看完"})
+	shows([]string{"已看完 (3)", "手机看完"}, nil)
+	// Explicitly picking the previous episode must change the filter.
+	a.hgOpenPlayer(phone, []hg.Episode{earlierEp, {ID: "c60", Index: 60, Duration: time.Minute}}, 0)
+	waitUntil(t, a, tt, "previous episode playing", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	if e, _ := hgMergedProgress(a.hg, phone.ID); e.RewoundAt.IsZero() || e.EpisodeIndex != 59 {
+		t.Fatalf("selection did not rewind: %+v", e)
+	}
+	a.hgStopPlayer()
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+	shows([]string{"已看完 (2)", "未看完 (4)"}, []string{"手机看完"})
+	click("未看完 (4)")
+	shows([]string{"手机看完"}, []string{"看完了"})
 }
 
 // #348: a 最近观看 card the account keeps too (its progress synced, so no
@@ -302,6 +318,9 @@ func TestHGRemoveHistoryTheAccountKeeps(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("暂无观看历史") || !reopened.IsFavorited("9102") || !tt.HasText("我的追剧 (1)") {
 		t.Fatalf("removing a followed series' card: fav=%v texts=%q", reopened.IsFavorited("9102"), tt.Texts())
+	}
+	if rows := hgMergedFavorites(a.hg); len(rows) != 1 || rows[0].EpisodeIndex != 0 || rows[0].HasWatched("f2", 2) {
+		t.Fatalf("old cloud record restored watched markers on the shelf: %+v", rows)
 	}
 
 	_ = reopened.RecordProgress(hg.Series{ID: "9101", Title: "误点刷剧", EpisodeCount: 40}, hg.Episode{ID: "m3", Index: 3}, 4*time.Second)

@@ -835,7 +835,7 @@ func TestHGCloudHistoryKeepsSeriesWhenSingleVideosFail(t *testing.T) {
 	}
 }
 
-func TestHGMergedProgressResumesNewerRecord(t *testing.T) {
+func TestHGMergedProgressResumesFurthestRecord(t *testing.T) {
 	t.Parallel()
 	a, tt := newHGTestApp(t, &stubHGService{})
 	a.switchMode(modeHongguo)
@@ -861,8 +861,12 @@ func TestHGMergedProgressResumesNewerRecord(t *testing.T) {
 	}
 
 	h.auth.setCloudHistory([]hg.CloudProgress{{Series: series, EpisodeID: "epg", EpisodeIndex: 7, Position: 90 * time.Second, UpdatedAt: local.UpdatedAt}})
-	if e, _ := hgMergedProgress(h, series.ID); hgResumeEpisodeIndex(eps, e) != 2 {
-		t.Fatal("tie did not keep this device's record")
+	if e, _ := hgMergedProgress(h, series.ID); hgResumeEpisodeIndex(eps, e) != 6 {
+		t.Fatal("equal timestamps should keep the further episode")
+	}
+	h.auth.setCloudHistory([]hg.CloudProgress{{Series: series, EpisodeID: "epb", EpisodeIndex: 2, UpdatedAt: local.UpdatedAt.Add(time.Hour)}})
+	if e, _ := hgMergedProgress(h, series.ID); hgResumeEpisodeIndex(eps, e) != 2 || e.Position != 40*time.Second {
+		t.Fatalf("newer but earlier account record moved this device back: %+v", e)
 	}
 
 	h.auth.setCloudHistory([]hg.CloudProgress{{Series: hg.Series{ID: "7300000000000000010"}, EpisodeID: "unknown", EpisodeIndex: 0, Position: time.Minute, UpdatedAt: time.Now().Add(time.Hour)}})

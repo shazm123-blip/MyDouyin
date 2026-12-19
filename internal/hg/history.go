@@ -86,11 +86,12 @@ func (s *HistoryStore) MergeCloudHistory(items []CloudProgress) int {
 		}
 		if hasLocal {
 			before := local
+			completed := local.MarkCloudCompletion(p)
 			mergeSeriesMeta(&local, p.Series)
 			if local.EpisodeCount == 0 && p.EpisodeCount > 0 {
 				local.EpisodeCount = p.EpisodeCount
 			}
-			if local.AlbumID != before.AlbumID || local.Title != before.Title || local.CoverURL != before.CoverURL || local.EpisodeCount != before.EpisodeCount {
+			if completed || local.AlbumID != before.AlbumID || local.Title != before.Title || local.CoverURL != before.CoverURL || local.EpisodeCount != before.EpisodeCount {
 				s.entries[id] = local
 				changed++
 			}
@@ -193,6 +194,17 @@ func (e *WatchEntry) recordLocally() {
 			e.Done[e.EpisodeIndex] = true
 		}
 	}
+}
+
+// MarkCloudCompletion retains evidence about an earlier episode even when
+// that cloud record cannot move the resume point. Never infer completion
+// from simply opening an episode or clear a local rewatch position.
+func (e *WatchEntry) MarkCloudCompletion(p CloudProgress) bool {
+	if p.EpisodeIndex <= 0 || !PlayedThrough(p.Position, p.Duration) || e.HasWatched(p.EpisodeID, p.EpisodeIndex) {
+		return false
+	}
+	e.MarkCloudProgress(p.EpisodeIndex, p.Position, p.Duration)
+	return true
 }
 
 // MarkCloudProgress takes in the account's record that the series is at
@@ -541,6 +553,7 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 		entry.Duration = 0
 		entry.Position = 0
 		entry.Finished = false
+		entry.RewoundAt = time.Time{}
 		entry.Done, entry.Watched, entry.WatchedThrough = nil, nil, 0
 		entry.Positions = map[string]time.Duration{}
 		s.entries[seriesID] = entry

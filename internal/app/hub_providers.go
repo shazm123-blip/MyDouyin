@@ -229,6 +229,7 @@ func hgHubItem(e hg.WatchEntry) hub.Item {
 		Duration:  e.Duration,
 		Progress:  e.Position,
 		WatchedAt: e.UpdatedAt,
+		RewoundAt: e.RewoundAt,
 	}
 }
 

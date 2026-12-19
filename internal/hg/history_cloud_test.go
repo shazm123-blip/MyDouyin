@@ -339,3 +339,50 @@ func TestHistoryStoreToggleFavoriteDoesNotBlockCloudProgressAndZeroCloudTimeAdva
 		t.Fatalf("after zero-timestamp ep 325 merge = %+v", got)
 	}
 }
+
+func TestBehindCloudCompletionDoesNotMoveResume(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	store, err := NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Series{ID: "drama", EpisodeCount: 9}
+	if err = store.RecordProgress(s, Episode{ID: "ep6", Index: 6}, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	p := CloudProgress{Series: s, EpisodeID: "ep5", EpisodeIndex: 5, Position: 58 * time.Second, Duration: time.Minute, UpdatedAt: time.Now().Add(time.Hour)}
+	if n := store.MergeCloudHistory([]CloudProgress{p}); n != 1 {
+		t.Fatalf("expected one new completion, got %d", n)
+	}
+	if n := store.MergeCloudHistory([]CloudProgress{p}); n != 0 {
+		t.Fatalf("duplicate completion changed %d entries", n)
+	}
+	if err = store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewHistoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := store.Get(s.ID)
+	if e.EpisodeIndex != 6 || e.Position != 10*time.Second || !e.HasWatched("ep5", 5) || e.HasWatched("ep4", 4) {
+		t.Fatalf("incorrect watched or resume state: %+v", e)
+	}
+}
+
+func TestRemoveFollowedHistoryClearsRewind(t *testing.T) {
+	store, _ := NewHistoryStore("")
+	s := Series{ID: "followed", EpisodeCount: 2}
+	if _, err := store.ToggleFavorite(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Rewind(s, Episode{ID: "first", Index: 1}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveHistory(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := store.Get(s.ID); !ok || !e.Favorited || !e.RewoundAt.IsZero() || e.EpisodeIndex != 0 {
+		t.Fatalf("removed history kept rewind or lost favorite: %+v", e)
+	}
+}

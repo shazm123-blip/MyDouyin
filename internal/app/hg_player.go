@@ -160,6 +160,7 @@ type hgPlayer struct {
 	seeking         bool
 	seekWait        seekWait
 	savedAt         time.Time
+	rewindOnOpen    bool // commit an earlier episode choice only after playback opens
 	openedUnchanged bool
 	openedEpID      string
 	openedEpIdx     int
@@ -892,7 +893,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 				}
 			}
 			hp.fromStart = false
-			a.hgPlayEpisode(idx)
+			a.hgStartEpisode(idx, false)
 		})
 	}()
 }
@@ -918,10 +919,12 @@ func (h *hgApp) setPlayerEpisodes(hp *hgPlayer, eps []hg.Episode) {
 	}
 }
 
-// hgPlayEpisode checkpoints the outgoing episode, releases its media player,
-// and resolves + starts playback of episodes[idx] (reusing a fresh 75% prefetch
-// cache entry when available).
+// hgPlayEpisode handles explicit selection from the episode list or controls.
 func (a *app) hgPlayEpisode(idx int) {
+	a.hgStartEpisode(idx, true)
+}
+
+func (a *app) hgStartEpisode(idx int, selected bool) {
 	h := a.hg
 	if h == nil || h.player == nil {
 		return
@@ -969,7 +972,9 @@ func (a *app) hgPlayEpisode(idx int) {
 	}
 
 	ep := hp.episodes[idx]
-	resume := h.savedPosition(hp.series.ID, ep)
+	entry, _ := hgMergedProgress(h, hp.series.ID)
+	resume := entry.ResumePosition(ep)
+	hp.rewindOnOpen = selected && ep.Index > 0 && ep.Index < entry.EpisodeIndex
 
 	hp.pb = hg.Playback{}
 	hp.errInfo = hg.ErrorInfo{}
@@ -1612,19 +1617,20 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 					ep.Duration = dur
 				}
 				local, hasLocal := h.hist.Get(hp.series.ID)
-				if hasLocal && !local.Finished && hgSameLocalEpisode(local, ep) && (startPos-local.Position).Abs() < time.Second {
+				if !hp.rewindOnOpen && hasLocal && !local.Finished && hgSameLocalEpisode(local, ep) && (startPos-local.Position).Abs() < time.Second {
 					hp.openedUnchanged = true
 					hp.openedEpID = ep.ID
 					hp.openedEpIdx = ep.Index
 					hp.openedPos = startPos
 					hp.savedAt = time.Now()
 				} else {
-					_ = h.hist.RecordProgressAsync(hp.series, ep, startPos)
+					h.recordPlayback(hp.series, ep, startPos, hp.rewindOnOpen)
 					h.trackRev++
 					hp.savedAt = time.Now()
 					a.hgRecordWatch(hp.series, ep, startPos, dur)
 				}
 			}
+			hp.rewindOnOpen = false
 		})
 	}()
 }
@@ -1669,6 +1675,18 @@ func hgSameLocalEpisode(local hg.WatchEntry, ep hg.Episode) bool {
 
 // hgCheckpoint saves the current episode playback position to HistoryStore.
 func (a *app) hgCheckpoint(force bool) {
+	a.hgSaveCheckpoint(force, false)
+}
+
+func (h *hgApp) recordPlayback(series hg.Series, ep hg.Episode, pos time.Duration, rewind bool) {
+	if rewind {
+		_ = h.hist.Rewind(series, ep, pos)
+	} else {
+		_ = h.hist.RecordProgressAsync(series, ep, pos)
+	}
+}
+
+func (a *app) hgSaveCheckpoint(force, rewind bool) {
 	h := a.hg
 	if h == nil || h.player == nil || h.hist == nil {
 		return
@@ -1686,7 +1704,10 @@ func (a *app) hgCheckpoint(force bool) {
 		return
 	}
 	pos := hp.currentPos()
-	if hp.openedUnchanged && hp.openedEpID == ep.ID && hp.openedEpIdx == ep.Index && (pos-hp.openedPos).Abs() < time.Second {
+	if rewind {
+		// An asynchronous player may still report the pre-seek position.
+		pos = hp.seekTarget
+	} else if hp.openedUnchanged && hp.openedEpID == ep.ID && hp.openedEpIdx == ep.Index && (pos-hp.openedPos).Abs() < time.Second {
 		return
 	}
 	hp.openedUnchanged = false
@@ -1696,7 +1717,7 @@ func (a *app) hgCheckpoint(force bool) {
 	}
 	hp.resume = pos
 	hp.savedAt = now
-	_ = h.hist.RecordProgressAsync(hp.series, ep, pos)
+	h.recordPlayback(hp.series, ep, pos, rewind)
 	h.trackRev++
 	a.hgRecordWatch(hp.series, ep, pos, dur)
 	a.hgSyncProgress(hp.series, ep, pos, dur, force)
@@ -1898,7 +1919,8 @@ func (a *app) hgSeek(hp *hgPlayer, target time.Duration) {
 		return
 	}
 	dur := hp.duration()
-	if at := hp.currentPos(); a.hg != nil && seekRunsOut(hp.paused, at, target, dur) {
+	at := hp.currentPos()
+	if a.hg != nil && seekRunsOut(hp.paused, at, target, dur) {
 		if !hp.finished {
 			a.hgFinish(hp, at, dur)
 		}
@@ -1911,7 +1933,7 @@ func (a *app) hgSeek(hp *hgPlayer, target time.Duration) {
 	}
 	hp.jump(target)
 	hp.dm.seek(target)
-	a.hgCheckpoint(true)
+	a.hgSaveCheckpoint(true, target < at)
 }
 
 // A switch can claim the model before the UI receives the prefetch callback.
@@ -2079,7 +2101,9 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 		nextIdx := hp.epIdx + 1
 		a.post(func() {
 			if a.hg == h && h.player == hp && hp.epIdx+1 == nextIdx {
-				a.hgPlayEpisodeSeamless(nextIdx)
+				a.slide = nil
+				hp.lastNav = time.Time{}
+				a.hgStartEpisode(nextIdx, false)
 			}
 		})
 	} else {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 )
 
 // The episode drawer marks 看过 the episodes played through: to the end, or
@@ -71,5 +73,60 @@ func TestHGEpisodeDrawerMarksPlayedThrough(t *testing.T) {
 	tt.Frame()
 	if got := marked(); !slices.Equal(got, []int{1, 2}) {
 		t.Fatalf("after the account opened 4: 看过 on %v, want [1 2]", got)
+	}
+}
+
+func TestHGManualRewind(t *testing.T) {
+	var failed atomic.Bool
+	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
+		if id == "first" && !failed.Swap(true) {
+			return hg.Playback{}, fmt.Errorf("episode unavailable")
+		}
+		return hg.Playback{EpisodeID: id, Duration: time.Minute, Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + id + ".mp4"}}}, nil
+	}}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, time.Minute)
+	a.hub, _ = hub.OpenLog("")
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	h := a.hg
+	s := hg.Series{ID: "rewind", EpisodeCount: 2}
+	eps := []hg.Episode{{ID: "first", Index: 1, Duration: time.Minute}, {ID: "last", Index: 2, Duration: time.Minute}}
+	cloud := hg.CloudProgress{Series: s, EpisodeID: "last", EpisodeIndex: 2, Duration: time.Minute, Position: 45 * time.Second, UpdatedAt: time.Now().Add(-time.Minute)}
+	h.auth.setCloudHistory([]hg.CloudProgress{cloud})
+	a.hgOpenPlayer(s, eps, 1)
+	opened := func() bool { return h.player.pl.vp != nil && !h.player.loading }
+	waitUntil(t, a, tt, "last episode playing", opened)
+	if e, _ := h.hist.Get(s.ID); !e.RewoundAt.IsZero() || e.Position != 45*time.Second {
+		t.Fatalf("resume changed progress: %+v", e)
+	}
+	check := func(index int, pos time.Duration) {
+		t.Helper()
+		e, _ := hgMergedProgress(h, s.ID)
+		if e.EpisodeIndex != index || e.Position != pos || e.RewoundAt.IsZero() {
+			t.Fatalf("merged after rewind: %+v", e)
+		}
+		item, ok := a.hub.Get(hub.Hongguo, s.ID)
+		if !ok || item.Episode != index || item.Progress != pos || !item.RewoundAt.Equal(e.RewoundAt) || !hgHubItem(e).RewoundAt.Equal(e.RewoundAt) {
+			t.Fatalf("timeline lost rewind: %+v vs %+v", item, e)
+		}
+	}
+	a.hgSeek(h.player, 10*time.Second)
+	check(2, 10*time.Second)
+	a.hgSeek(h.player, 0)
+	check(2, 0)
+	a.hgPlayEpisodeSeamless(0)
+	waitUntil(t, a, tt, "first episode failed to open", func() bool {
+		return !h.player.loading && h.player.errInfo.Kind != hg.ErrKindNone
+	})
+	check(2, 0)
+	a.hgRetryPlayback()
+	waitUntil(t, a, tt, "first episode playing", opened)
+	check(1, 0)
+	a.hgStopPlayer()
+	check(1, 0)
+	cloud.UpdatedAt = time.Now().Add(time.Minute)
+	h.auth.setCloudHistory([]hg.CloudProgress{cloud})
+	if e, _ := hgMergedProgress(h, s.ID); e.EpisodeIndex != 2 || e.Position != 45*time.Second {
+		t.Fatalf("fresh progress after rewind ignored: %+v", e)
 	}
 }

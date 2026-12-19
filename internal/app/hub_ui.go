@@ -138,11 +138,16 @@ func (a *app) hgRecordWatch(series hg.Series, ep hg.Episode, pos, dur time.Durat
 	if dur <= 0 {
 		dur = ep.Duration
 	}
-	a.recordItem(hub.Item{
+	it := hub.Item{
 		Source: hub.Hongguo, ID: series.ID, Episode: ep.Index,
 		Title: series.Title, Cover: series.CoverURL,
 		Duration: dur, Progress: pos,
-	})
+	}
+	if a.hg != nil && a.hg.hist != nil {
+		entry, _ := a.hg.hist.Get(series.ID)
+		it.RewoundAt = entry.RewoundAt
+	}
+	a.recordItem(it)
 }
 
 // hubEverywhereRow is the dropdown row that searches every source for the

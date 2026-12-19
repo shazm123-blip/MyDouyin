@@ -539,9 +539,8 @@ func (a *app) hgAutoSyncTick(c *ui.Context) {
 	}
 }
 
-// hgMergedProgress is where a series resumes: the newer of this device's
-// record and the account's, using progress-aware merge so a stale lower
-// progress timestamp does not regress a further-ahead local position (#506).
+// Resume at the furthest point unless this device explicitly rewound.
+// A completed episode on the other device still counts as watched.
 func hgMergedProgress(h *hgApp, seriesID string) (hg.WatchEntry, bool) {
 	var local hg.WatchEntry
 	hasLocal := false
@@ -549,7 +548,20 @@ func hgMergedProgress(h *hgApp, seriesID string) (hg.WatchEntry, bool) {
 		local, hasLocal = h.hist.Get(seriesID)
 	}
 	cloud, hasCloud := h.auth.histBy[seriesID]
-	if !hasCloud || !hg.ShouldPreferCloudProgress(local, hasLocal, cloud) {
+	if !hasCloud {
+		return local, hasLocal
+	}
+	// Match 最近观看 when a followed drama remains on the shelf after its
+	// history was removed. Only a later watch may restore its progress.
+	if h.hist != nil {
+		if gone, hidden := h.hist.HiddenAt(seriesID); hidden && !cloud.UpdatedAt.After(gone) {
+			return local, hasLocal
+		}
+	}
+	if !hg.ShouldPreferCloudProgress(local, hasLocal, cloud) {
+		if hasLocal {
+			local.MarkCloudCompletion(cloud)
+		}
 		return local, hasLocal
 	}
 	return hgApplyCloudProgress(local, cloud), true
@@ -898,7 +910,7 @@ func (a *app) hgFanqieVideoFavorites() []fq.CloudVideoFavorite {
 }
 
 // hgMergedHistory is 最近观看: this device's history and, signed in, the
-// account's, one card a series at its newer record. An account record no
+// account's, one card per series at its merged position. An account record no
 // newer than the series' removal here stays out (#348).
 func hgMergedHistory(h *hgApp) []hgTrackEntry {
 	return hgMergeHistory(h.hist, h.auth.cloudHistory())
@@ -930,6 +942,8 @@ func hgMergeHistory(hist *hg.HistoryStore, cloud []hg.CloudProgress) []hgTrackEn
 		if ok {
 			if hg.ShouldPreferCloudProgress(out[i].WatchEntry, true, p) {
 				out[i].WatchEntry = hgApplyCloudProgress(out[i].WatchEntry, p)
+			} else {
+				out[i].MarkCloudCompletion(p)
 			}
 			if out[i].EpisodeCount == 0 {
 				out[i].EpisodeCount = p.EpisodeCount
