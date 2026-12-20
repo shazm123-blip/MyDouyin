@@ -46,17 +46,17 @@ type Config struct {
 	ApplePlayback      bool               `json:"applePlayback,omitempty"`
 	AppleAV1           bool               `json:"appleAV1,omitempty"`
 
-	DeviceID        string           `json:"deviceId"`
-	DeviceName      string           `json:"deviceName"`
-	AppVersion      string           `json:"appVersion"`
-	SystemProxy     string           `json:"systemProxy"`
-	EnableRemoteWeb bool             `json:"enableRemoteWeb"`
-	APIPort         int              `json:"apiPort"`
-	RemotePort      int              `json:"remotePort"`
-	EnabledModes    []Mode           `json:"enabledModes,omitempty"`
-	DisablePlugins  bool             `json:"disablePlugins,omitempty"`
-	DisableWebView  bool             `json:"disableWebView,omitempty"`
-	PreserveEnv     bool             `json:"preserveEnv,omitempty"`
+	DeviceID        string          `json:"deviceId"`
+	DeviceName      string          `json:"deviceName"`
+	AppVersion      string          `json:"appVersion"`
+	SystemProxy     string          `json:"systemProxy"`
+	EnableRemoteWeb bool            `json:"enableRemoteWeb"`
+	APIPort         int             `json:"apiPort"`
+	RemotePort      int             `json:"remotePort"`
+	EnabledModes    []Mode          `json:"enabledModes,omitempty"`
+	DisablePlugins  bool            `json:"disablePlugins,omitempty"`
+	DisableWebView  bool            `json:"disableWebView,omitempty"`
+	PreserveEnv     bool            `json:"preserveEnv,omitempty"`
 	ConfigDir       string          `json:"-"`
 	Plugins         *pluginRegistry `json:"-"`
 }
@@ -96,7 +96,7 @@ type Core struct {
 	api        *http.Server
 	apiHandler atomic.Pointer[http.Handler]
 	apiLn      net.Listener
-	remote *http.Server
+	remote     *http.Server
 	// remotePort is the phone remote's port on every interface.
 	remotePort string
 	// remoteKey is the phone remote's secret, in the URL its QR code holds.
