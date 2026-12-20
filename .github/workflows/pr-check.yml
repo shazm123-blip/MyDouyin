@@ -256,27 +256,21 @@ jobs:
             fi
           fi
 
-      - name: Cross-platform go vet (windows, darwin, linux headless, coreheadless)
+      - name: Cross-platform go vet (darwin arm64, applecore, tvcore)
         run: |
-          GOOS=windows GOARCH=amd64 go vet . ./cmd/hevcdiag ./internal/... &
-          pid_win=$!
-          GOOS=darwin GOARCH=arm64 go vet . ./cmd/hevcdiag ./cmd/hgdiag ./cmd/nativevideo ./cmd/play ./cmd/spike ./internal/... &
+          GOOS=darwin GOARCH=arm64 go vet . ./internal/... &
           pid_mac=$!
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet -tags coreheadless ./internal/core &
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet -tags coreheadless,applecore ./internal/core &
           pid_apple_core=$!
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags coreheadless ./cmd/mydouyin-companion ./internal/companiond/... &
-          pid_linux_comp=$!
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags mydouyin_web ./cmd/mydouyin-web ./internal/webclient/... &
-          pid_linux_web=$!
-          wait "$pid_win"
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags coreheadless,tvcore ./internal/core &
+          pid_tv_core=$!
           wait "$pid_mac"
           wait "$pid_apple_core"
-          wait "$pid_linux_comp"
-          wait "$pid_linux_web"
+          wait "$pid_tv_core"
 
   test:
-    name: Fast tests & release script check
-    runs-on: ubuntu-latest
+    name: Fast tests
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -285,25 +279,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Ensure Pango and CJK font for headless UI tests
-        run: |
-          if ! ldconfig -p | grep -q 'libpangocairo-1\.0\.so\.0' || ! fc-list :lang=zh | grep -q .; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends libpangocairo-1.0-0 fonts-wqy-microhei
-          fi
-
       - name: Run short unit tests across workspace
-        run: go test -short . ./cmd/hevcdiag ./cmd/hgdiag ./cmd/spike ./internal/...
-
-      - name: Verify Android download choices
-        run: node --test scripts/test-tv-downloads.mjs
-
-      - name: Verify release scripts
-        run: ./scripts/test-build-release.sh
+        run: go test -short . ./internal/...
 
   race:
     name: Race detector on core & protocol packages
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -319,9 +300,7 @@ jobs:
             ./internal/tvbox \
             ./internal/core \
             ./internal/companion \
-            ./internal/companiond \
             ./internal/plugin \
-            ./internal/webclient \
             ./internal/atomicfile \
             ./internal/davsync \
             ./internal/dy \

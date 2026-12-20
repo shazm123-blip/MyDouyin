@@ -1,8 +1,0 @@
-xcuserdata/
-*.xcscmblueprint
-*.xccheckout
-*.moved-aside
-DerivedData/
-.build/
-.DS_Store
-Frameworks/*.xcframework
