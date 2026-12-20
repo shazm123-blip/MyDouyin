@@ -7,28 +7,28 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"io"
+	"math"
 	"sort"
 	"strings"
 )
 
 // UMP part IDs from YouTube's video_streaming.UMPPartId specification.
 const (
-	umpPartMediaHeader             = 20
-	umpPartMedia                   = 21
-	umpPartMediaEnd                = 22
-	umpPartLiveMetadata            = 31
-	umpPartNextRequestPolicy       = 35
-	umpPartFormatInitMetadata      = 42
-	umpPartSabrRedirect            = 43
-	umpPartSabrError               = 44
-	umpPartSabrSeek                = 45
-	umpPartReloadPlayerResponse    = 46
-	umpPartSabrContextUpdate       = 57
-	umpPartStreamProtectionStatus  = 58
-	umpPartSabrContextSendingPol   = 59
-	umpPartCuepointList            = 69
+	umpPartMediaHeader            = 20
+	umpPartMedia                  = 21
+	umpPartMediaEnd               = 22
+	umpPartLiveMetadata           = 31
+	umpPartNextRequestPolicy      = 35
+	umpPartFormatInitMetadata     = 42
+	umpPartSabrRedirect           = 43
+	umpPartSabrError              = 44
+	umpPartSabrSeek               = 45
+	umpPartReloadPlayerResponse   = 46
+	umpPartSabrContextUpdate      = 57
+	umpPartStreamProtectionStatus = 58
+	umpPartSabrContextSendingPol  = 59
+	umpPartCuepointList           = 69
 )
 
 // sabrAdBreak is a server-stitched ad slot a CUEPOINT_LIST announces. Sent

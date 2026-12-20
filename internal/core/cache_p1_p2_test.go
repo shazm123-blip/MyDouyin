@@ -148,7 +148,7 @@ func TestSharedFeedCloneIsolatesNestedMutations(t *testing.T) {
 		ID:        "hero",
 		Title:     "hero-title",
 		WatchedAt: &now,
-		Extra:     map[string]any{
+		Extra: map[string]any{
 			"nested":  map[string]any{"k": "v"},
 			"nums":    []any{int64(9223372036854775806)},
 			"seasons": []map[string]any{{"id": "s1"}},

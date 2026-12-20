@@ -171,7 +171,7 @@ public struct DownloadsView: View {
 
     private func downloadRow(_ item: CoreDownloadItem) -> some View {
         HStack(spacing: 12) {
-            AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 200)
+            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 200)
                 .frame(width: 72, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 

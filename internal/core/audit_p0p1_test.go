@@ -126,10 +126,10 @@ func BenchmarkValidRasterFullDecodeBaseline(b *testing.B) {
 
 func BenchmarkCatalogHashBytesVsCatalogKey(b *testing.B) {
 	card := MediaCard{
-		ID:       "BV1xx411c7mD",
-		Source:   ModeBili,
-		Title:    "Performance Benchmark Sample Video Title 性能基准测试标题",
-		Author:   "TestCreator",
+		ID:          "BV1xx411c7mD",
+		Source:      ModeBili,
+		Title:       "Performance Benchmark Sample Video Title 性能基准测试标题",
+		Author:      "TestCreator",
 		Cover:       "https://i0.hdslb.com/bfs/archive/abcdef1234567890.jpg",
 		DurationSec: 615,
 	}

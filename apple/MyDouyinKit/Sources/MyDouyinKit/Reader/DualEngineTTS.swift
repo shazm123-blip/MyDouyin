@@ -482,10 +482,6 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
-    public static func availableChineseVoices() -> [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix("zh") }
-    }
-
     private func teardownStreamPlayer() {
         cleanupBox.streamPollTask?.cancel()
         cleanupBox.streamPollTask = nil

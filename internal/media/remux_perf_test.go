@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package media
 
 import (

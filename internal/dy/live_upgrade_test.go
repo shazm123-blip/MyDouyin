@@ -21,10 +21,10 @@ import (
 
 func TestLiveRoomStripsLoggedInCookiesAndRetriesEmptyBody(t *testing.T) {
 	var (
-		mu          sync.Mutex
-		enterReqs   []*http.Request
-		ttwidMints  atomic.Int32
-		enterCalls  atomic.Int32
+		mu         sync.Mutex
+		enterReqs  []*http.Request
+		ttwidMints atomic.Int32
+		enterCalls atomic.Int32
 	)
 
 	roomPayload := `{

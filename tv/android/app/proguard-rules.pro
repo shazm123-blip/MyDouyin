@@ -4,8 +4,9 @@
 # Downloaded DEX plugins link against these exact class and method names.
 -keep class com.github.catvod.** { *; }
 
-# Strip verbose/debug logging calls in release builds.
+# Strip verbose/debug/info logging calls in release builds.
 -assumenosideeffects class android.util.Log {
     public static int v(...);
     public static int d(...);
+    public static int i(...);
 }

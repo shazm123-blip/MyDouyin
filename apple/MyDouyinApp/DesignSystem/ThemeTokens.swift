@@ -65,8 +65,6 @@ public extension Color {
     static let badgeHdrGold = Color(hex: 0xF5B742)
     /// Luminous cyan-azure drawn from the MyMedia glass icon rim (11.9:1 on pure black).
     static let badgeTechBlue = Color(hex: 0x38D4F5)
-    /// Global app brand accent from Assets.xcassets/AccentColor (Light #005EC4, Dark #148CFF + High Contrast).
-    static let appBrandAccent = Color.accentColor
 
     /// WCAG AA (>= 6.1:1) foreground ink for filled `Color.accentColor` pills in light, dark, and high-contrast modes.
     static func accentPillForeground(for scheme: ColorScheme) -> Color {

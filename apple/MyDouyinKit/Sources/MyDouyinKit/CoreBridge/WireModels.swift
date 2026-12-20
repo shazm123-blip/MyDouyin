@@ -460,30 +460,6 @@ public struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient public var total: Int64 = 0
 }
 
-public struct CoreCommentPostRequest: Encodable, Sendable, Hashable {
-    public var id: String
-    public var text: String
-    public var replyId: String?
-    public var replyToReplyId: String?
-
-    public init(id: String, text: String, replyId: String? = nil, replyToReplyId: String? = nil) {
-        self.id = id
-        self.text = text
-        self.replyId = replyId
-        self.replyToReplyId = replyToReplyId
-    }
-}
-
-public struct CoreCommentLikeRequest: Encodable, Sendable, Hashable {
-    public var id: String
-    public var commentId: String
-    public var like: Bool
-}
-
-public struct CoreCommentLikeResult: Codable, Sendable, Hashable {
-    @Lenient public var liked: Bool = false
-}
-
 // MARK: - Search
 
 public struct CoreSearchSection: Codable, Sendable, Hashable, Identifiable {

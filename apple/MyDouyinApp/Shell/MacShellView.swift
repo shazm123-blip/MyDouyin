@@ -101,7 +101,7 @@ public struct MacShellView: View {
                             } label: {
                                 Label("同步 WebDAV", systemImage: "arrow.triangle.2.circlepath")
                             }
-                            .help("立即同步 WebDAV（⇧⌘S）")
+                            .help("立即同步 WebDAV（⌥⇧⌘S）")
                         }
                     }
                 }

@@ -66,6 +66,7 @@ public struct AsyncCoverImage: View {
                         .font(.title3)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityHidden(true)
                 }
             }
             .clipped()

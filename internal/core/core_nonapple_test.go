@@ -322,3 +322,73 @@ func TestCompanionPairSyncAndHandoff(t *testing.T) {
 		t.Fatalf("status = %v", st)
 	}
 }
+
+func TestPickLANIP(t *testing.T) {
+	type lanIface = companion.LANInterface
+	const up = net.FlagUp | net.FlagBroadcast
+	iface := func(name string, flags net.Flags, ips ...string) lanIface {
+		i := lanIface{Interface: net.Interface{Name: name, Flags: flags}}
+		for _, ip := range ips {
+			i.IPv4 = append(i.IPv4, &net.IPNet{IP: net.ParseIP(ip)})
+		}
+		return i
+	}
+	for _, tc := range []struct {
+		name   string
+		route  string
+		ifaces []lanIface
+		want   string
+	}{
+		{"benchmark tunnel route", "198.18.0.1", []lanIface{
+			iface("tun0", net.FlagUp|net.FlagPointToPoint, "198.18.0.1"),
+			iface("wlan0", up, "192.168.1.50"),
+		}, "192.168.1.50"},
+		{"private tunnel route", "172.19.0.1", []lanIface{
+			iface("utun4", net.FlagUp|net.FlagPointToPoint, "172.19.0.1"),
+			iface("en0", up, "192.168.3.10"),
+		}, "192.168.3.10"},
+		{"private route on second LAN", "10.0.0.5", []lanIface{
+			iface("en0", up, "192.168.1.10"),
+			iface("en1", up, "10.0.0.5"),
+		}, "10.0.0.5"},
+		{"unassigned route", "10.0.0.99", []lanIface{
+			iface("enp2s0", up, "10.0.0.5"),
+			iface("wlp3s0", up, "192.168.1.10"),
+		}, "192.168.1.10"},
+		{"private before CGNAT route", "100.64.0.5", []lanIface{
+			iface("eth0", up, "100.64.0.5", "172.16.2.3"),
+		}, "172.16.2.3"},
+		{"CGNAT before public route", "203.0.113.5", []lanIface{
+			iface("eth0", up, "203.0.113.5", "100.127.255.254"),
+		}, "100.127.255.254"},
+		{"other unicast without a route", "", []lanIface{
+			iface("Local Area Connection", up, "203.0.113.5"),
+		}, "203.0.113.5"},
+		{"only link-local and benchmark addresses", "198.18.0.1", []lanIface{
+			iface("eth0", up, "169.254.3.4", "198.18.0.1", "198.19.255.254"),
+		}, "127.0.0.1"},
+		{"no unicast IPv4", "", []lanIface{
+			iface("eth0", up, "0.0.0.0", "127.0.0.2", "224.0.0.1", "255.255.255.255", "fd00::1"),
+		}, "127.0.0.1"},
+		{"real bridge is the only LAN", "192.168.2.20", []lanIface{
+			iface("bridge0", up, "192.168.2.20"),
+			iface("utun3", net.FlagUp|net.FlagPointToPoint, "172.19.0.1"),
+		}, "192.168.2.20"},
+		{"real LAN before routed bridge", "10.1.0.2", []lanIface{
+			iface("bridge100", up, "10.1.0.2"),
+			iface("en0", up, "192.168.1.8"),
+		}, "192.168.1.8"},
+		{"no eligible interface", "", []lanIface{
+			iface("eth0", net.FlagBroadcast, "10.0.0.1"),
+			iface("vpn0", net.FlagUp|net.FlagPointToPoint, "10.0.0.2"),
+			iface("pseudo0", net.FlagUp|net.FlagLoopback, "10.0.0.3"),
+			iface("TAP-Windows", up, "10.0.0.4"),
+		}, "127.0.0.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pickLANIP(net.ParseIP(tc.route), tc.ifaces); got != tc.want {
+				t.Errorf("pickLANIP(%q) = %s, want %s", tc.route, got, tc.want)
+			}
+		})
+	}
+}

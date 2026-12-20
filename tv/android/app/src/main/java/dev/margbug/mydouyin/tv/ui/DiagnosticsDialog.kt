@@ -9,6 +9,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -184,7 +186,8 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
             Modifier.fillMaxWidth(if (isTv) .86f else .94f).fillMaxHeight(.86f)
                 .background(TvColors.surface, RoundedCornerShape(18.dp))
                 .border(1.dp, TvColors.border, RoundedCornerShape(18.dp))
-                .padding(if (isTv) 24.dp else 14.dp),
+                .padding(if (isTv) 24.dp else 14.dp)
+                .then(if (isTv) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("诊断信息", style = MaterialTheme.typography.titleLarge, color = TvColors.text)

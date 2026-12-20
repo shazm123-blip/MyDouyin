@@ -14,8 +14,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"douyin/internal/companion"
 )
 
 // AccountsName is the sealed accounts file, beside the settings backup.
@@ -42,8 +40,12 @@ var (
 
 // File is one account file: its path under the config dir
 // (os.UserConfigDir()), as Douyin/bilibili-session.json, and its bytes. The
-// desktop and the core lay them out alike, as the companion sends them.
-type File = companion.File
+// File is one exported account/config file keyed by slash path relative to the
+// desktop's os.UserConfigDir() ("Douyin/...", "TikTok/...").
+type File struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+}
 
 // Accounts is what a sealed file holds: the logins of the device that last
 // uploaded, merged over those already there.

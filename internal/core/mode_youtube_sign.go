@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"douyin/internal/companion"
 	"douyin/internal/yt"
 )
 
@@ -44,7 +43,7 @@ func (s *ytSigner) prepare(ctx context.Context, ws *yt.WatchSession) (string, []
 	if o := s.e.companion(); o != nil {
 		req := YTPrepare{VideoID: ws.VideoID, ServerABRURL: ws.ServerABRURL, PlayerJSURL: ws.PlayerJSURL}
 		if ws.BgChallenge != nil {
-			req.BgChallenge, req.YTCfgRaw = (*companion.YTBgChallenge)(ws.BgChallenge), ws.YTCfgRaw
+			req.BgChallenge, req.YTCfgRaw = (*YTBgChallenge)(ws.BgChallenge), ws.YTCfgRaw
 		}
 		r, err := o.YTPrepare(ctx, req)
 		if err == nil {

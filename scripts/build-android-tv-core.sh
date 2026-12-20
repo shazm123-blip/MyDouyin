@@ -116,7 +116,9 @@ build() {
 	# Android 6.0+ (API 23+) supports packed dynamic relocations (DT_ANDROID_REL/RELA),
 	# shrinking the ~2.5 MiB .rela.dyn table in Go c-shared DSOs; API 22 keeps classic RELA.
 	local extld="-Wl,-z,max-page-size=16384"
-	if (( API >= 23 )); then
+	if (( API >= 28 )); then
+		extld+=",--pack-dyn-relocs=android+relr"
+	elif (( API >= 23 )); then
 		extld+=",--pack-dyn-relocs=android"
 	fi
 	CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$cc" \

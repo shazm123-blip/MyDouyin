@@ -60,6 +60,12 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
+      configs:
+        Release:
+          STRIP_STYLE: all
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-exported_symbol,_main"
     info:
       path: MyDouyinApp/App/Info-macOS.plist
       properties:
@@ -111,6 +117,12 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         GENERATE_INFOPLIST_FILE: NO
+      configs:
+        Release:
+          STRIP_STYLE: all
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-exported_symbol,_main"
     info:
       path: MyDouyinApp/App/Info-iOS.plist
       properties:

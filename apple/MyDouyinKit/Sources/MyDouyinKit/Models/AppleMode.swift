@@ -60,14 +60,6 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         }
     }
 
-    public var isVerticalMedia: Bool {
-        self == .hongguo
-    }
-
-    public var supportsOfflineDownload: Bool {
-        self == .bili || self == .fanqie
-    }
-
     /// Preferred aspect ratio for grid cards when the server omits an explicit aspect.
     public var defaultAspectRatio: Double {
         switch self {

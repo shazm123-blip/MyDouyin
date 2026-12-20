@@ -2,6 +2,7 @@ package netproxy
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -107,5 +108,45 @@ func TestSharedClientsHaveBoundedTransports(t *testing.T) {
 	}
 	if tr.TLSHandshakeTimeout <= 0 || tr.ResponseHeaderTimeout <= 0 {
 		t.Fatalf("missing transport timeouts: TLS=%v Header=%v", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
+	}
+}
+
+func TestProxyConfigNoProxyRules(t *testing.T) {
+	fn := ProxyConfig{
+		HTTPProxy:  "http://10.0.0.1:8080",
+		HTTPSProxy: "10.0.0.1:8443",
+		NoProxy:    ".corp.local, 192.168.0.0/16, example.org:8080, 10.2.3.4",
+	}.ProxyFunc()
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"https://www.youtube.com/watch", "10.0.0.1:8443"},
+		{"http://api.example.com/v1", "10.0.0.1:8080"},
+		{"http://localhost:8111/api", ""},
+		{"http://127.0.0.1:8111/api", ""},
+		{"https://a.corp.local/x", ""},
+		{"https://corp.local/x", ""},
+		{"http://192.168.1.50/nas", ""},
+		{"http://example.org:8080/a", ""},
+		{"http://example.org:9090/a", "10.0.0.1:8080"},
+		{"http://10.2.3.4/a", ""},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := fn(u)
+		if err != nil {
+			t.Fatalf("%s: unexpected err %v", tc.raw, err)
+		}
+		gotHost := ""
+		if got != nil {
+			gotHost = got.Host
+		}
+		if gotHost != tc.want {
+			t.Fatalf("%s: got proxy %q, want %q", tc.raw, gotHost, tc.want)
+		}
 	}
 }

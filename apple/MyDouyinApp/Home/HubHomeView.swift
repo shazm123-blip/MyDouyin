@@ -548,7 +548,7 @@ public struct HubHomeView: View {
                         Task { await store.openCardForPlayback(card) }
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, maxPixels: 200)
+                            AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 200)
                                 .frame(width: 44, height: 60)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
@@ -576,7 +576,7 @@ public struct HubHomeView: View {
                         Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 240)
+                            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 240)
                                 .frame(width: 72, height: 48)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {

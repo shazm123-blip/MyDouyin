@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 
 	"douyin/internal/assetcache"
-	"douyin/internal/companion"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 )
@@ -71,10 +70,26 @@ type WebResult struct {
 	Cookies []webCookie
 }
 
+// YTBgChallenge mirrors companion.YTBgChallenge / yt.BgChallenge without
+// pulling internal/companion into applecore builds.
+type YTBgChallenge struct {
+	Program        string `json:"program"`
+	GlobalName     string `json:"globalName"`
+	InterpreterURL string `json:"interpreterUrl,omitempty"`
+	InterpreterJS  string `json:"interpreterJs,omitempty"`
+}
+
 // YTPrepare asks for YouTube's playback signing: with ServerABRURL and
 // PlayerJSURL the n parameter solved, with VideoID a poToken minted, with
 // OrigN alone n solved.
-type YTPrepare companion.YTPrepareRequest
+type YTPrepare struct {
+	VideoID      string         `json:"videoId"`
+	ServerABRURL string         `json:"serverAbrUrl"`
+	PlayerJSURL  string         `json:"playerJsUrl"`
+	OrigN        string         `json:"origN"`
+	BgChallenge  *YTBgChallenge `json:"bgChallenge,omitempty"`
+	YTCfgRaw     string         `json:"ytCfgRaw,omitempty"`
+}
 
 type YTPrepared struct {
 	SolvedURL string `json:"solvedUrl"`

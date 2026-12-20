@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/net/http/httpproxy"
 )
 
 // Parse validates an optional proxy setting: "" clears the override; otherwise
@@ -65,6 +64,156 @@ func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
 	return EnvProxy(req.URL)
 }
 
+// ProxyConfig mirrors the subset of proxy environment settings needed by the
+// core without pulling golang.org/x/net/http/httpproxy (and its idna/norm/bidi
+// tables) into embedded Apple/Android binaries.
+type ProxyConfig struct {
+	HTTPProxy  string
+	HTTPSProxy string
+	NoProxy    string
+	CGI        bool
+}
+
+// ProxyFunc compiles c into a URL-to-proxy lookup function.
+func (c ProxyConfig) ProxyFunc() func(*url.URL) (*url.URL, error) {
+	httpURL, httpErr := parseProxyAddr(c.HTTPProxy)
+	httpsURL, httpsErr := parseProxyAddr(c.HTTPSProxy)
+	matchers := parseNoProxyRules(c.NoProxy)
+	return func(reqURL *url.URL) (*url.URL, error) {
+		if reqURL == nil {
+			return nil, nil
+		}
+		if !useProxyForHost(reqURL, matchers) {
+			return nil, nil
+		}
+		switch strings.ToLower(reqURL.Scheme) {
+		case "https":
+			if httpsErr != nil {
+				return nil, httpsErr
+			}
+			if httpsURL != nil {
+				return httpsURL, nil
+			}
+			if httpErr != nil {
+				return nil, httpErr
+			}
+			return httpURL, nil
+		case "http":
+			if c.CGI {
+				return nil, nil
+			}
+			if httpErr != nil {
+				return nil, httpErr
+			}
+			return httpURL, nil
+		default:
+			if httpErr != nil {
+				return nil, httpErr
+			}
+			return httpURL, nil
+		}
+	}
+}
+
+func parseProxyAddr(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		if u2, err2 := url.Parse("http://" + raw); err2 == nil && u2.Host != "" {
+			return u2, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy address %q: %w", raw, err)
+		}
+		return nil, fmt.Errorf("invalid proxy address %q", raw)
+	}
+	return u, nil
+}
+
+type noProxyRule struct {
+	all    bool
+	prefix netip.Prefix
+	ip     netip.Addr
+	domain string
+	port   string
+}
+
+func parseNoProxyRules(raw string) []noProxyRule {
+	var rules []noProxyRule
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.ToLower(strings.TrimSpace(part))
+		if p == "" {
+			continue
+		}
+		if p == "*" {
+			return []noProxyRule{{all: true}}
+		}
+		if pref, err := netip.ParsePrefix(p); err == nil {
+			rules = append(rules, noProxyRule{prefix: pref})
+			continue
+		}
+		host, port := p, ""
+		if h, pt, err := net.SplitHostPort(p); err == nil {
+			host, port = h, pt
+		} else {
+			host = strings.TrimPrefix(strings.TrimSuffix(p, "]"), "[")
+		}
+		if addr, err := netip.ParseAddr(host); err == nil {
+			rules = append(rules, noProxyRule{ip: addr.Unmap(), port: port})
+			continue
+		}
+		host = strings.TrimPrefix(host, ".")
+		if host != "" {
+			rules = append(rules, noProxyRule{domain: host, port: port})
+		}
+	}
+	return rules
+}
+
+func useProxyForHost(u *url.URL, rules []noProxyRule) bool {
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	addr, isIP := netip.ParseAddr(host)
+	if isIP == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() {
+			return false
+		}
+	}
+	for _, r := range rules {
+		if r.all {
+			return false
+		}
+		if r.port != "" && r.port != port {
+			continue
+		}
+		if r.prefix.IsValid() && isIP == nil && r.prefix.Contains(addr) {
+			return false
+		}
+		if r.ip.IsValid() && isIP == nil && r.ip == addr {
+			return false
+		}
+		if r.domain != "" && (host == r.domain || strings.HasSuffix(host, "."+r.domain)) {
+			return false
+		}
+	}
+	return true
+}
+
 type envProxyKey struct {
 	httpProxy  string
 	httpsProxy string
@@ -73,7 +222,7 @@ type envProxyKey struct {
 
 type envProxyCache struct {
 	key envProxyKey
-	cfg httpproxy.Config
+	cfg ProxyConfig
 	fn  func(*url.URL) (*url.URL, error)
 }
 
@@ -88,7 +237,7 @@ func currentEnvProxyCache() *envProxyCache {
 	if cur := cachedEnvProxy.Load(); cur != nil && cur.key == key {
 		return cur
 	}
-	cfg := httpproxy.Config{
+	cfg := ProxyConfig{
 		HTTPProxy:  key.httpProxy,
 		HTTPSProxy: key.httpsProxy,
 		NoProxy:    key.noProxy,
@@ -110,14 +259,14 @@ func firstEnv(a, b string) string {
 	return os.Getenv(b)
 }
 
-// EnvProxy resolves the environment proxy for u using a cached httpproxy matcher
+// EnvProxy resolves the environment proxy for u using a cached proxy matcher
 // invalidated automatically if proxy env vars change.
 func EnvProxy(u *url.URL) (*url.URL, error) {
 	return currentEnvProxyCache().fn(u)
 }
 
 // EnvConfig returns a copy of the cached environment proxy config.
-func EnvConfig() httpproxy.Config {
+func EnvConfig() ProxyConfig {
 	return currentEnvProxyCache().cfg
 }
 

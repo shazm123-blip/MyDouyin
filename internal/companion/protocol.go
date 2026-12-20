@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"douyin/internal/davsync"
 	"time"
 
 	"douyin/internal/hub"
@@ -103,10 +105,7 @@ type Export struct {
 	Files []File `json:"files"`
 }
 
-type File struct {
-	Path string `json:"path"`
-	Data []byte `json:"data"`
-}
+type File = davsync.File
 
 // HistorySync is POST /companion/v1/history/sync both ways: the TV's items
 // in, the merged timeline out.

@@ -205,23 +205,6 @@ public final class CoreClient: Sendable {
         return try await get(["modes", mode.rawValue, "comments"], query: query)
     }
 
-    public func postComment(mode: AppleMode, id: String, text: String, replyId: String? = nil, replyToReplyId: String? = nil) async throws -> CoreComment {
-        try await send("POST", ["modes", mode.rawValue, "comments"], body: CoreCommentPostRequest(
-            id: id,
-            text: text,
-            replyId: replyId,
-            replyToReplyId: replyToReplyId
-        ))
-    }
-
-    public func likeComment(mode: AppleMode, id: String, commentId: String, like: Bool) async throws -> CoreCommentLikeResult {
-        try await send("POST", ["modes", mode.rawValue, "comments", "like"], body: CoreCommentLikeRequest(
-            id: id,
-            commentId: commentId,
-            like: like
-        ))
-    }
-
     // MARK: - Search
 
     public func search(query: String, mode: AppleMode?, cursor: String = "", prefetch: Bool = false) async throws -> CoreSearchResponse {
@@ -310,12 +293,6 @@ public final class CoreClient: Sendable {
         try await send("POST", ["fanqie", "audio", "stream"], body: request)
     }
 
-    // MARK: - Hongguo Cloud Sync
-
-    public func syncHongguo() async throws {
-        let _: CoreOK = try await send("POST", ["hongguo", "sync"], body: [String: String]())
-    }
-
     // MARK: - Downloads
 
     public func downloads() async throws -> [CoreDownloadItem] {
@@ -381,14 +358,6 @@ public final class CoreClient: Sendable {
         try await (get(["auth", mode.rawValue, "accounts"]) as CoreAccountsResponse).accounts
     }
 
-    public func switchAccount(mode: AppleMode, accountId: String) async throws {
-        let _: CoreAccountsResponse = try await send("POST", ["auth", mode.rawValue, "accounts", accountId, "switch"], body: [String: String]())
-    }
-
-    public func removeAccount(mode: AppleMode, accountId: String) async throws {
-        try await send("DELETE", ["auth", mode.rawValue, "accounts", accountId])
-    }
-
     // MARK: - Settings, Proxy & WebDAV
 
     public struct CacheUsage: Decodable, Sendable {
@@ -431,10 +400,6 @@ public final class CoreClient: Sendable {
 
     public func updateSettings(_ patch: [String: JSONValue]) async throws -> CoreSettings {
         try await send("PUT", ["settings"], body: patch)
-    }
-
-    public func pushSystemProxy(_ proxyURL: String) async throws {
-        let _: CoreOK = try await send("POST", ["native", "proxy"], body: ["proxyUrl": proxyURL])
     }
 
     public func webdav() async throws -> CoreWebDAVView {

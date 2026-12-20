@@ -41,6 +41,8 @@ struct MyDouyinLiveActivityWidget: Widget {
                             .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
                             .frame(width: 34, height: 34)
                             .background(accentColor(context), in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel(actionAccessibilityLabel(for: context))
                 }
@@ -300,6 +302,8 @@ private struct LockScreenLiveActivityView: View {
                         .foregroundStyle(isDark ? Color(red: 0.07, green: 0.07, blue: 0.08) : .white)
                         .frame(width: 34, height: 34)
                         .background(tint, in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(context.state.isPlaying ? "暂停播放" : "继续播放")
             }

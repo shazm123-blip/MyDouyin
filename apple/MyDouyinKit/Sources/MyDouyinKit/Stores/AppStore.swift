@@ -1357,13 +1357,6 @@ public final class AppStore {
         await waitForFeed(startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh))
     }
 
-    // Reuse the normal continuation task. A second queue could spend a single-use
-    // cursor twice when the end marker appears during a background refill.
-    public func prepareHongguoContinuation(channel: String, cursor: String, visible: Set<String>) {
-        guard allowsDramaPrefetch else { return }
-        _ = startHongguoRefill(channel: channel, cursor: cursor, visible: visible)
-    }
-
     func startHongguoRefill(channel: String, cursor: String, visible: Set<String>) -> Task<Void, Never>? {
         let key = feedKey(mode: .hongguo, channel: channel)
         guard channel == "discover" || channel == "recommend",

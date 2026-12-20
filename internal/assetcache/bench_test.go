@@ -112,7 +112,7 @@ func BenchmarkEvictionTrim10K(b *testing.B) {
 	for range b.N {
 		b.StopTimer()
 		dir := b.TempDir()
-		fill := int(limit*9/10/4096)
+		fill := int(limit * 9 / 10 / 4096)
 		seedDirect(b, dir, fill, payloadSize, limit, true)
 		s := New(dir, benchPolicy(limit))
 		_ = s.Stats()

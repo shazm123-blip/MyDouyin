@@ -347,6 +347,9 @@ object RemoteMachine {
                 when (key) {
                     RemoteKey.BACK, RemoteKey.DOWN -> Transition(state.copy(phase = LongPhase.Playing))
                     RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                    RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                    RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                     RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS ->
                         Transition(state, if (input.repeat == 0) listOf(Effect.VideoStep(-1)) else emptyList())
                     RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
@@ -363,11 +366,20 @@ object RemoteMachine {
                 else -> Transition(state)
             }
             LongPhase.BottomDrawer -> onDown(state, input) {
-                if (key == RemoteKey.BACK || key == RemoteKey.MENU) Transition(state.copy(phase = LongPhase.Playing)) else pass(state)
+                when (key) {
+                    RemoteKey.BACK, RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.Playing))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                    RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                    RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
+                    else -> pass(state)
+                }
             }
             LongPhase.ChannelList -> onDown(state, input) {
                 when (key) {
                     RemoteKey.BACK -> Transition(state.copy(phase = LongPhase.Playing))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                    RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                    RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                     RemoteKey.CHANNEL_UP -> Transition(state, listOf(Effect.ChannelStep(-1)))
                     RemoteKey.CHANNEL_DOWN -> Transition(state, listOf(Effect.ChannelStep(+1)))
                     else -> pass(state)
@@ -416,11 +428,20 @@ object RemoteMachine {
                 when (key) {
                     RemoteKey.BACK -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
                     RemoteKey.MENU -> Transition(state.copy(phase = ShortPhase.ACTION_DOCK))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                    RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                    RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                     else -> pass(state)
                 }
             }
             ShortPhase.OPTIONS -> onDown(state, input) {
-                if (key == RemoteKey.BACK || key == RemoteKey.MENU) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
+                when (key) {
+                    RemoteKey.BACK, RemoteKey.MENU -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
+                    RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                    RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                    RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
+                    else -> pass(state)
+                }
             }
             // → closes the dock on release: closing on press handed the release to the feed, where a
             // released → opens the side drawer (#267).
@@ -428,7 +449,13 @@ object RemoteMachine {
                 key == RemoteKey.RIGHT ->
                     if (input.phase == KeyPhase.UP) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else Transition(state)
                 else -> onDown(state, input) {
-                    if (key == RemoteKey.BACK || key == RemoteKey.MENU) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
+                    when (key) {
+                        RemoteKey.BACK, RemoteKey.MENU -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
+                        RemoteKey.PLAY_PAUSE -> Transition(state, if (input.repeat == 0) listOf(Effect.TogglePlayPause) else emptyList())
+                        RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
+                        RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
+                        else -> pass(state)
+                    }
                 }
             }
         }

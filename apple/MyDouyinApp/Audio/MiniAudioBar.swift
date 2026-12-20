@@ -36,7 +36,7 @@ public struct MiniAudioBar: View {
                 Button(action: onExpand) {
                     HStack(spacing: 10) {
                         if !isCompact && !typeSize.isAccessibilitySize {
-                            AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 140)
+                            AsyncCoverImage(url: session.cover, source: session.source, mediaID: session.id, maxPixels: 140)
                                 .frame(width: 36, height: 36)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
@@ -174,7 +174,7 @@ public struct MenuBarAudioPopover: View {
         VStack(alignment: .leading, spacing: 14) {
             if let session = store.audioEngine.session {
                 HStack(spacing: 12) {
-                    AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 160)
+                    AsyncCoverImage(url: session.cover, source: session.source, mediaID: session.id, maxPixels: 160)
                         .frame(width: 52, height: 52)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {

@@ -5,11 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/url"
 	"strconv"
 	"strings"
-
-	"golang.org/x/net/html"
 )
 
 // PostRef uses strings because dynamic IDs exceed JSON's safe integer range.
@@ -243,59 +242,208 @@ func (b *PostBody) image(raw string, width, height int) {
 	b.Blocks = append(b.Blocks, block)
 }
 
-// Older columns have only HTML in content. Extract the visible parts, never
-// execute markup or load embedded frames.
+// Older columns have only HTML in content. Extract the visible parts without
+// pulling golang.org/x/net/html into embedded mobile/TV builds; never execute
+// markup or load embedded frames.
 func (b *PostBody) articleHTML(content string) {
-	doc, err := html.Parse(strings.NewReader(content))
-	if err != nil {
-		return
-	}
 	var runs []PostRun
+	kindStack := []string{"paragraph"}
+	linkStack := []string{""}
+	skipTag := ""
+	skipDepth := 0
+
+	curKind := func() string { return kindStack[len(kindStack)-1] }
+	curLink := func() string { return linkStack[len(linkStack)-1] }
 	flush := func(kind string) {
 		b.text(kind, runs)
 		runs = nil
 	}
-	var walk func(*html.Node, string, string)
-	walk = func(n *html.Node, kind, link string) {
-		if n.Type == html.TextNode {
-			runs = append(runs, PostRun{Text: n.Data, URL: link})
-			return
+
+	isSkipTag := func(tag string) bool {
+		switch tag {
+		case "head", "script", "style", "iframe", "noscript":
+			return true
 		}
-		if n.Type == html.ElementNode {
-			attr := func(key string) string {
-				for _, a := range n.Attr {
-					if a.Key == key {
-						return a.Val
-					}
+		return false
+	}
+	isBlockTag := func(tag string) bool {
+		switch tag {
+		case "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "div", "p", "li", "figure", "figcaption":
+			return true
+		}
+		return false
+	}
+
+	i := 0
+	for i < len(content) {
+		lt := strings.IndexByte(content[i:], '<')
+		if lt < 0 {
+			if skipDepth == 0 {
+				if txt := html.UnescapeString(content[i:]); txt != "" {
+					runs = append(runs, PostRun{Text: txt, URL: curLink()})
 				}
-				return ""
 			}
-			switch n.Data {
-			case "head", "script", "style", "iframe", "noscript":
-				return
-			case "a":
-				link = postURL(attr("href"))
-			case "br":
-				runs = append(runs, PostRun{Text: "\n"})
-			case "img":
-				flush(kind)
-				w, _ := strconv.Atoi(attr("width"))
-				h, _ := strconv.Atoi(attr("height"))
-				b.image(cmp.Or(attr("data-src"), attr("src")), w, h)
-			case "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "div", "p", "li", "figure", "figcaption":
-				flush(kind)
-				if n.Data[0] == 'h' {
-					kind = "heading"
-				} else if n.Data == "blockquote" {
-					kind = "quote"
-				}
-				defer flush(kind)
+			break
+		}
+		if lt > 0 && skipDepth == 0 {
+			if txt := html.UnescapeString(content[i : i+lt]); txt != "" {
+				runs = append(runs, PostRun{Text: txt, URL: curLink()})
 			}
 		}
-		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			walk(child, kind, link)
+		i += lt
+		if strings.HasPrefix(content[i:], "<!--") {
+			if end := strings.Index(content[i+4:], "-->"); end >= 0 {
+				i += 4 + end + 3
+				continue
+			}
+			break
+		}
+		gt := findTagEnd(content, i+1)
+		if gt < 0 {
+			break
+		}
+		rawTag := strings.TrimSpace(content[i+1 : gt])
+		i = gt + 1
+		if rawTag == "" || rawTag[0] == '!' || rawTag[0] == '?' {
+			continue
+		}
+		closing := rawTag[0] == '/'
+		if closing {
+			rawTag = strings.TrimSpace(rawTag[1:])
+		}
+		selfClosing := !closing && strings.HasSuffix(rawTag, "/")
+		if selfClosing {
+			rawTag = strings.TrimSpace(rawTag[:len(rawTag)-1])
+		}
+		nameEnd := strings.IndexAny(rawTag, " \t\r\n/")
+		var tagName, attrPart string
+		if nameEnd < 0 {
+			tagName = strings.ToLower(rawTag)
+		} else {
+			tagName = strings.ToLower(rawTag[:nameEnd])
+			attrPart = rawTag[nameEnd+1:]
+		}
+		if skipDepth > 0 {
+			if closing && tagName == skipTag {
+				skipDepth--
+				if skipDepth == 0 {
+					skipTag = ""
+				}
+			} else if !closing && !selfClosing && tagName == skipTag {
+				skipDepth++
+			}
+			continue
+		}
+		if !closing && isSkipTag(tagName) {
+			if !selfClosing {
+				skipTag = tagName
+				skipDepth = 1
+			}
+			continue
+		}
+		if closing {
+			if tagName == "a" && len(linkStack) > 1 {
+				linkStack = linkStack[:len(linkStack)-1]
+			} else if isBlockTag(tagName) && len(kindStack) > 1 {
+				flush(curKind())
+				kindStack = kindStack[:len(kindStack)-1]
+			}
+			continue
+		}
+		switch tagName {
+		case "a":
+			if !selfClosing {
+				linkStack = append(linkStack, postURL(parseHTMLAttr(attrPart, "href")))
+			}
+		case "br":
+			runs = append(runs, PostRun{Text: "\n"})
+		case "img":
+			flush(curKind())
+			w, _ := strconv.Atoi(parseHTMLAttr(attrPart, "width"))
+			h, _ := strconv.Atoi(parseHTMLAttr(attrPart, "height"))
+			b.image(cmp.Or(parseHTMLAttr(attrPart, "data-src"), parseHTMLAttr(attrPart, "src")), w, h)
+		default:
+			if isBlockTag(tagName) {
+				flush(curKind())
+				nextKind := curKind()
+				if tagName[0] == 'h' {
+					nextKind = "heading"
+				} else if tagName == "blockquote" {
+					nextKind = "quote"
+				}
+				if !selfClosing {
+					kindStack = append(kindStack, nextKind)
+				}
+			}
 		}
 	}
-	walk(doc, "paragraph", "")
-	flush("paragraph")
+	flush(curKind())
+}
+
+func findTagEnd(s string, start int) int {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+		} else if c == '>' {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseHTMLAttr(attrs, key string) string {
+	i := 0
+	for i < len(attrs) {
+		for i < len(attrs) && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+		if i >= len(attrs) {
+			break
+		}
+		nameStart := i
+		for i < len(attrs) && attrs[i] != '=' && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
+			i++
+		}
+		name := strings.ToLower(attrs[nameStart:i])
+		for i < len(attrs) && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+		val := ""
+		if i < len(attrs) && attrs[i] == '=' {
+			i++
+			for i < len(attrs) && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+				i++
+			}
+			if i < len(attrs) && (attrs[i] == '"' || attrs[i] == '\'') {
+				q := attrs[i]
+				i++
+				vStart := i
+				for i < len(attrs) && attrs[i] != q {
+					i++
+				}
+				val = attrs[vStart:i]
+				if i < len(attrs) {
+					i++
+				}
+			} else {
+				vStart := i
+				for i < len(attrs) && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
+					i++
+				}
+				val = attrs[vStart:i]
+			}
+		}
+		if name == key {
+			return html.UnescapeString(val)
+		}
+	}
+	return ""
 }

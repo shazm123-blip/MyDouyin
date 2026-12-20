@@ -59,6 +59,8 @@ var (
 	errImageBlocked  = errBadRequest("图片地址指向本机或内网，已拒绝")
 )
 
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
 // imageAddrOK is the address policy of GET /api/v1/image. Covers live on
 // public CDNs; lan admits loopback and private ranges, which TVBox needs for
 // its local engine and NAS libraries. Link-local (cloud metadata), multicast

@@ -352,7 +352,7 @@ public struct NativeSettingsView: View {
                     } else {
                         if mode == .fanqie || mode == .hongguo || (st?.canSms ?? false) {
                             Button("短信登录") { smsLoginMode = mode }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.bordered)
                         }
                         if mode == .hongguo {
                             Button("扫码登录") { qrLoginMode = mode }
@@ -436,6 +436,9 @@ public struct NativeSettingsView: View {
             }
             .alert("自定义通用缓存", isPresented: $editingCache) {
                 TextField("256–8192 MB", text: $cacheSizeText)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
                 Button("取消", role: .cancel) {}
                 Button("保存") {
                     if let size = Int(cacheSizeText) { Task { await store.setCacheLimit(size) } }
@@ -673,6 +676,11 @@ private struct ProxyConfigEditor: View {
     var body: some View {
         Group {
             TextField("留空跟随系统代理（例如 http://127.0.0.1:7890）", text: $proxyText)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
             Button {
                 Task {
                     guard !isApplying, let client = store.client else { return }

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,7 +23,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"douyin/internal/companion"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
@@ -319,70 +317,6 @@ func (c *Core) remoteWebURL() string {
 		return ""
 	}
 	return "http://" + net.JoinHostPort(lanIP(), c.remotePort) + "/remote?k=" + c.remoteKey
-}
-
-// lanIP finds the IPv4 address to advertise in the phone remote's QR code.
-func lanIP() string {
-	return pickLANIP(companion.RouteIPv4(), companion.LocalInterfaces())
-}
-
-func virtualRemoteInterface(name string) bool {
-	name = strings.ToLower(name)
-	if strings.TrimRight(name, "0123456789") == "lo" { // lo, lo0, etc.
-		return true
-	}
-	for _, prefix := range []string{
-		"tun", "utun", "tap", "wg", "wintun", "wireguard", "tailscale", "ppp", "zt",
-		"docker", "veth", "bridge", "loopback", "clash", "mihomo", "surge", "sing-box", "singbox",
-	} {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-var (
-	benchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
-	homeLANPrefix   = netip.MustParsePrefix("192.168.0.0/16")
-	cgnatPrefix     = netip.MustParsePrefix("100.64.0.0/10")
-)
-
-func pickLANIP(routeIP net.IP, ifaces []companion.LANInterface) string {
-	best, bestRank := "127.0.0.1", -1
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
-			continue
-		}
-		virtual := virtualRemoteInterface(iface.Name)
-		for _, n := range iface.IPv4 {
-			ip, ok := netip.AddrFromSlice(n.IP.To4())
-			if !ok || !ip.IsGlobalUnicast() || benchmarkPrefix.Contains(ip) {
-				continue
-			}
-			onRoute := ip.IsPrivate() && n.IP.Equal(routeIP)
-			if virtual && !onRoute {
-				continue
-			}
-			rank := 1
-			switch {
-			case virtual:
-				rank = 0
-			case onRoute:
-				return ip.String()
-			case homeLANPrefix.Contains(ip):
-				rank = 4
-			case ip.IsPrivate():
-				rank = 3
-			case cgnatPrefix.Contains(ip):
-				rank = 2
-			}
-			if rank > bestRank {
-				best, bestRank = ip.String(), rank
-			}
-		}
-	}
-	return best
 }
 
 // Info is the running core's addresses and token.

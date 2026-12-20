@@ -755,7 +755,6 @@ public struct VideoPlayerView: View {
             }
             .preferredColorScheme(.dark)
             .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
             .presentationDragIndicator(.visible)
         }
         .onAppear {
@@ -1624,7 +1623,7 @@ public struct VideoPlayerView: View {
                         Task { await store.openCardForPlayback(item) }
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncCoverImage(url: item.cover, source: item.source, maxPixels: 180)
+                            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.id, maxPixels: 180)
                                 .frame(width: 48, height: 64)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 4) {

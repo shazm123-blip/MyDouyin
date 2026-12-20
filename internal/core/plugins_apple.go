@@ -27,11 +27,11 @@ func initCorePlugins(Config, string, string, []Mode, string) (*pluginRegistry, b
 	return nil, false, nil
 }
 
-func (c *Core) closePlugins()           {}
-func (c *Core) reloadPlugins()          {}
-func (c *Core) setPluginsProxy(string)  {}
-func (c *Core) syncPluginModes()        {}
-func isPluginAdapter(adapter) bool      { return false }
+func (c *Core) closePlugins()                    {}
+func (c *Core) reloadPlugins()                   {}
+func (c *Core) setPluginsProxy(string)           {}
+func (c *Core) syncPluginModes()                 {}
+func isPluginAdapter(adapter) bool               { return false }
 func pluginModeInfo(pluginManifestInfo) ModeInfo { return ModeInfo{} }
 
 func (c *Core) modeIcon(w http.ResponseWriter, r *http.Request) {

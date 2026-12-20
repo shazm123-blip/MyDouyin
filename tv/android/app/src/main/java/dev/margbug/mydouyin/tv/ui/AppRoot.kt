@@ -233,16 +233,17 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     }
 
     val browseVisible = base is RemoteState.Browse || base is RemoteState.ModePicker
+    val overlayBlocked = sleepExpired || vm.diagnosticsOpen
     if (browseVisible) {
         holder.SaveableStateProvider("browse") {
-            BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired)
+            BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || overlayBlocked)
         }
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
-    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
+    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || overlayBlocked) }
     if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") {
         key(vm.creator?.source, vm.creator?.authorId) {
-            CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired)
+            CreatorScreen(vm, blocked = remote is RemoteState.Modal || overlayBlocked)
         }
     }
     if (base is RemoteState.LongPlayer) {
