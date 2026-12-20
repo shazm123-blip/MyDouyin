@@ -12,13 +12,34 @@ final class BookLayout {
     private(set) var starts: [Int] = []
     private(set) var paragraphRanges: [NSRange] = []
     private(set) var highlightedParagraph: Int?
+    private(set) var ttsBadge: String?
+    let chapterTitle: String
+    let safeSize: CGSize
+    let safeInsets: EdgeInsets
     let inset: CGFloat
+    let footerHorizontalInset: CGFloat
     let paper: UIColor
+    let backPaper: UIColor
+    let secondaryInk: UIColor
     let isDark: Bool
 
-    init(chapter: CoreReadChapter, size: CGSize, settings: ReaderSettings, theme: ReaderPaperTheme, scale: CGFloat) {
+    init(
+        chapter: CoreReadChapter,
+        bookTitle: String,
+        size: CGSize,
+        safeAreaInsets: EdgeInsets,
+        settings: ReaderSettings,
+        theme: ReaderPaperTheme,
+        scale: CGFloat
+    ) {
+        chapterTitle = chapter.title.isEmpty ? bookTitle : chapter.title
+        safeSize = size
+        safeInsets = safeAreaInsets
         inset = min(settings.horizontalMargin, size.width / 4)
+        footerHorizontalInset = max(20, settings.horizontalMargin)
         paper = UIColor(theme.backgroundColor)
+        backPaper = Self.backPaperColor(for: theme)
+        secondaryInk = UIColor(theme.secondaryColor)
         isDark = theme.isDark
         let width = floor(size.width - inset * 2)
         let height = floor(size.height - 68)
@@ -75,6 +96,18 @@ final class BookLayout {
         }
     }
 
+    private static func backPaperColor(for theme: ReaderPaperTheme) -> UIColor {
+        if theme.isDark {
+            return UIColor.black.withAlphaComponent(0.84)
+        }
+        let base = UIColor(theme.backgroundColor)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if base.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return UIColor(red: r * 0.94, green: g * 0.94, blue: b * 0.94, alpha: 1.0)
+        }
+        return base
+    }
+
     @discardableResult
     func highlight(paragraph: Int?, color: UIColor) -> Bool {
         guard highlightedParagraph != paragraph else { return false }
@@ -88,6 +121,13 @@ final class BookLayout {
             }
         }
         storage.endEditing()
+        return true
+    }
+
+    @discardableResult
+    func updateTTSBadge(_ badge: String?) -> Bool {
+        guard ttsBadge != badge else { return false }
+        ttsBadge = badge
         return true
     }
 
@@ -105,18 +145,73 @@ final class BookLayout {
         return starts.lastIndex(where: { $0 <= offset }) ?? 0
     }
 
-    func draw(_ index: Int) {
+    func draw(_ index: Int, in bounds: CGRect) {
         let container = manager.textContainers[index]
         let glyphRange = manager.glyphRange(for: container)
-        manager.drawBackground(forGlyphRange: glyphRange, at: CGPoint(x: inset, y: 20))
-        manager.drawGlyphs(forGlyphRange: glyphRange, at: CGPoint(x: inset, y: 20))
+        let textOrigin = CGPoint(x: safeInsets.leading + inset, y: safeInsets.top + 20)
+        manager.drawBackground(forGlyphRange: glyphRange, at: textOrigin)
+        manager.drawGlyphs(forGlyphRange: glyphRange, at: textOrigin)
+        drawFooter(index, in: bounds)
+    }
+
+    private func drawFooter(_ index: Int, in bounds: CGRect) {
+        let leftX = safeInsets.leading + footerHorizontalInset
+        let rightX = bounds.width - safeInsets.trailing - footerHorizontalInset
+        guard rightX > leftX else { return }
+
+        let pageFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let titleFont = UIFont.preferredFont(forTextStyle: .caption2)
+        let lineHeight = max(pageFont.lineHeight, titleFont.lineHeight)
+        let footerY = bounds.height - safeInsets.bottom - 10 - lineHeight
+
+        let pageText = "\(index + 1) / \(pages.count) 页" as NSString
+        let pageAttrs: [NSAttributedString.Key: Any] = [
+            .font: pageFont,
+            .foregroundColor: secondaryInk
+        ]
+        let pageSize = pageText.size(withAttributes: pageAttrs)
+        let pageX = rightX - pageSize.width
+        pageText.draw(at: CGPoint(x: pageX, y: footerY + (lineHeight - pageSize.height) / 2), withAttributes: pageAttrs)
+
+        var rightCursor = pageX - 10
+        if let badge = ttsBadge, !badge.isEmpty {
+            let badgeFont = UIFont.systemFont(ofSize: titleFont.pointSize, weight: .medium)
+            let badgeAttrs: [NSAttributedString.Key: Any] = [
+                .font: badgeFont,
+                .foregroundColor: UIColor.systemOrange
+            ]
+            let label = "♪ \(badge)" as NSString
+            let badgeSize = label.size(withAttributes: badgeAttrs)
+            let badgeX = rightCursor - badgeSize.width
+            if badgeX > leftX + 40 {
+                label.draw(at: CGPoint(x: badgeX, y: footerY + (lineHeight - badgeSize.height) / 2), withAttributes: badgeAttrs)
+                rightCursor = badgeX - 10
+            }
+        }
+
+        let titleWidth = max(0, rightCursor - leftX)
+        if titleWidth > 0, !chapterTitle.isEmpty {
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingTail
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: titleFont,
+                .foregroundColor: secondaryInk,
+                .paragraphStyle: para
+            ]
+            let titleRect = CGRect(
+                x: leftX,
+                y: footerY + (lineHeight - titleFont.lineHeight) / 2,
+                width: titleWidth,
+                height: titleFont.lineHeight
+            )
+            (chapterTitle as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs, context: nil)
+        }
     }
 }
 
 private final class LeafView: UIView {
     let layout: BookLayout
     let index: Int
-
     let isBack: Bool
 
     init(layout: BookLayout, index: Int, isBack: Bool) {
@@ -124,8 +219,8 @@ private final class LeafView: UIView {
         self.layout = layout
         self.index = index
         super.init(frame: .zero)
-        isOpaque = !isBack
-        backgroundColor = isBack ? UIColor.black.withAlphaComponent(0.84) : layout.paper
+        isOpaque = !(isBack && layout.isDark)
+        backgroundColor = isBack ? layout.backPaper : layout.paper
         isAccessibilityElement = !isBack
         accessibilityLabel = isBack ? nil : layout.pages[index].text
         accessibilityTraits = .staticText
@@ -134,14 +229,14 @@ private final class LeafView: UIView {
     required init?(coder: NSCoder) { nil }
     override func draw(_ rect: CGRect) {
         guard isBack, let context = UIGraphicsGetCurrentContext() else {
-            layout.draw(index)
+            layout.draw(index, in: bounds)
             return
         }
         context.saveGState()
         context.translateBy(x: bounds.width, y: 0)
         context.scaleBy(x: -1, y: 1)
         context.setAlpha(0.14)
-        layout.draw(index)
+        layout.draw(index, in: bounds)
         context.restoreGState()
     }
 }
@@ -151,6 +246,7 @@ struct BookPager: UIViewControllerRepresentable {
     let mode: ReaderPageTurnMode
     @Binding var index: Int
     let highlightedParagraph: Int?
+    let ttsBadge: String?
     let toggle: () -> Void
     let boundary: (Bool) -> Void
 
@@ -165,11 +261,17 @@ struct BookPager: UIViewControllerRepresentable {
                                          navigationOrientation: .horizontal)
         let coordinator = context.coordinator
         layout.highlight(paragraph: highlightedParagraph, color: highlightColor)
-        // UIKit composites single-sided curls over white, even on OLED paper.
-        if mode == .curl { pager.isDoubleSided = layout.isDark }
+        layout.updateTTSBadge(ttsBadge)
+        // Render paper-matched reverse sides on every theme instead of UIKit's default white curl backing.
+        if mode == .curl { pager.isDoubleSided = true }
         pager.delegate = coordinator
         pager.dataSource = coordinator
         pager.view.backgroundColor = layout.paper
+        for subview in pager.view.subviews {
+            if let scroll = subview as? UIScrollView {
+                scroll.contentInsetAdjustmentBehavior = .never
+            }
+        }
         pager.setViewControllers([coordinator.leaf(index)], direction: .forward, animated: false)
         for gesture in pager.gestureRecognizers where gesture is UITapGestureRecognizer || mode == .instant || mode == .cover {
             gesture.isEnabled = false
@@ -187,7 +289,9 @@ struct BookPager: UIViewControllerRepresentable {
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
-        if layout.highlight(paragraph: highlightedParagraph, color: highlightColor) {
+        let highlightChanged = layout.highlight(paragraph: highlightedParagraph, color: highlightColor)
+        let badgeChanged = layout.updateTTSBadge(ttsBadge)
+        if highlightChanged || badgeChanged {
             for controller in pager.viewControllers ?? [] {
                 controller.view.setNeedsDisplay()
             }

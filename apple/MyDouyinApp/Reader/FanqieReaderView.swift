@@ -44,6 +44,7 @@ public struct FanqieReaderView: View {
     @State private var isAutoReading = false
     @State private var isLoading = true
     @State private var containerSize: CGSize = .zero
+    @State private var safeAreaInsets: EdgeInsets = .init()
 
     public init(book: CoreMediaCard, onClose: @escaping () -> Void) {
         self.book = book
@@ -83,6 +84,42 @@ public struct FanqieReaderView: View {
                           speaking: store.ttsEngine.isSpeaking, toggleSpeech: { toggleTTS(from: paragraph) })
     }
 
+    private var rendersInlinePageFooter: Bool {
+        guard let chapter, !(chapter.locked && chapter.paragraphs.isEmpty),
+              settings.pageTurnMode != .verticalScroll else { return false }
+        #if os(iOS)
+        if let layout, !paginatedAsDual, layout.pages.indices.contains(pagePosition.index) {
+            return true
+        }
+        #endif
+        return !pages.isEmpty
+    }
+
+    private func readerFooterRow(chapter: CoreReadChapter?) -> some View {
+        HStack {
+            Text(chapter?.title ?? book.title)
+                .font(.caption2)
+                .foregroundStyle(theme.secondaryColor)
+                .lineLimit(1)
+            Spacer()
+            if store.ttsEngine.isSpeaking {
+                Label(store.ttsEngine.activeEngineLabel, systemImage: "waveform")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.orange)
+            }
+            if settings.pageTurnMode != .verticalScroll && !pages.isEmpty {
+                Text("\(spread.pageNumbers) / \(pages.count) 页")
+                    .font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryColor)
+            } else if let ch = chapter, ch.total > 0 {
+                Text("第 \(ch.index + 1)/\(ch.total) 章")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(theme.secondaryColor)
+            }
+        }
+        .padding(.horizontal, max(20, settings.horizontalMargin))
+        .padding(.bottom, 10)
+    }
+
     public var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -108,7 +145,9 @@ public struct FanqieReaderView: View {
                             let mode: ReaderPageTurnMode = reduceMotion ? .instant : settings.pageTurnMode
                             BookPager(layout: layout, mode: mode, index: $pagePosition.index,
                                       highlightedParagraph: activeTTSParagraph,
+                                      ttsBadge: store.ttsEngine.isSpeaking ? store.ttsEngine.activeEngineLabel : nil,
                                       toggle: { showHUD.toggle() }, boundary: { turnPage(forward: $0) })
+                                .ignoresSafeArea()
                                 .id(ObjectIdentifier(layout))
                                 .id(mode)
                                 .modifier(pageActions())
@@ -127,33 +166,14 @@ public struct FanqieReaderView: View {
                     }
                 }
 
-                // Minimal persistent footer (chapter + progress)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Text(chapter?.title ?? book.title)
-                            .font(.caption2)
-                            .foregroundStyle(theme.secondaryColor)
-                            .lineLimit(1)
+                // Minimal persistent footer only when pages do not carry their own full-screen footer
+                if !rendersInlinePageFooter {
+                    VStack {
                         Spacer()
-                        if store.ttsEngine.isSpeaking {
-                            Label(store.ttsEngine.activeEngineLabel, systemImage: "waveform")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.orange)
-                        }
-                        if settings.pageTurnMode != .verticalScroll && !pages.isEmpty {
-                            Text("\(spread.pageNumbers) / \(pages.count) 页")
-                                .font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryColor)
-                        } else if let ch = chapter, ch.total > 0 {
-                            Text("第 \(ch.index + 1)/\(ch.total) 章")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(theme.secondaryColor)
-                        }
+                        readerFooterRow(chapter: chapter)
                     }
-                    .padding(.horizontal, max(20, settings.horizontalMargin))
-                    .padding(.bottom, 10)
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
 
                 if showTip && !showHUD && chapter != nil && !isLoading && (settings.pageTurnMode == .verticalScroll || !pages.isEmpty) {
                     VStack {
@@ -185,6 +205,7 @@ public struct FanqieReaderView: View {
             }
             .onChange(of: geo.size, initial: true) { _, newSize in
                 containerSize = newSize
+                safeAreaInsets = geo.safeAreaInsets
                 resizeTask?.cancel()
                 if pages.isEmpty {
                     repaginate(for: newSize)
@@ -194,6 +215,11 @@ public struct FanqieReaderView: View {
                         repaginate(for: newSize)
                     }
                 }
+            }
+            .onChange(of: geo.safeAreaInsets) { _, newInsets in
+                guard safeAreaInsets != newInsets else { return }
+                safeAreaInsets = newInsets
+                repaginate(for: containerSize)
             }
             .onChange(of: store.preferences.reader) { old, new in
                 guard old.pageTurnMode != new.pageTurnMode || old.columnMode != new.columnMode ||
@@ -323,24 +349,34 @@ public struct FanqieReaderView: View {
         let rightIndex = leftIndex + 1
 
         return ZStack {
-            HStack(spacing: Self.columnSpacing) {
-                if leftIndex < pages.count {
-                    pageTextView(pages[leftIndex])
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-                if paginatedAsDual {
-                    Divider().frame(width: 1).background(theme.secondaryColor.opacity(0.25))
-                    if rightIndex < pages.count {
-                        pageTextView(pages[rightIndex])
+            VStack(spacing: 0) {
+                HStack(spacing: Self.columnSpacing) {
+                    if leftIndex < pages.count {
+                        pageTextView(pages[leftIndex])
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else {
-                        Spacer().frame(maxWidth: .infinity)
+                    }
+                    if paginatedAsDual {
+                        Divider().frame(width: 1).background(theme.secondaryColor.opacity(0.25))
+                        if rightIndex < pages.count {
+                            pageTextView(pages[rightIndex])
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
+                        }
                     }
                 }
+                .padding(.horizontal, settings.horizontalMargin)
+                .padding(.top, safeAreaInsets.top + 28)
+                .padding(.bottom, 10)
+
+                readerFooterRow(chapter: chapter)
+                    .padding(.bottom, safeAreaInsets.bottom)
             }
-            .padding(.horizontal, settings.horizontalMargin)
-            .padding(.top, 28)
-            .padding(.bottom, 38)
+            .padding(.leading, safeAreaInsets.leading)
+            .padding(.trailing, safeAreaInsets.trailing)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.backgroundColor)
+            .ignoresSafeArea()
             .id("\(chapter.itemId)-\(leftIndex)-\(paginatedAsDual)")
             .transition(pageTransition)
 
@@ -890,7 +926,15 @@ public struct FanqieReaderView: View {
         paginatedAsDual = dual
         #if os(iOS)
         if !dual {
-            let next = BookLayout(chapter: chapter, size: size, settings: settings, theme: theme, scale: min(2, scale))
+            let next = BookLayout(
+                chapter: chapter,
+                bookTitle: book.title,
+                size: size,
+                safeAreaInsets: safeAreaInsets,
+                settings: settings,
+                theme: theme,
+                scale: min(2, scale)
+            )
             layout = next
             pages = next.pages
             pagePosition.reflow(from: anchor) { next.pageIndex(forParagraph: $0, progress: $1) }
