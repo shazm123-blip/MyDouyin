@@ -84,10 +84,6 @@ for size in [16, 32, 64, 128, 256, 512, 1024] {
     try export("\(apple)/AppIcon-mac-\(size).png", size: size, inset: 0.09)
 }
 try export("resources/icon.png", size: 1024, inset: 0.09)
-try export("internal/app/tray.png", size: 32)
-try export("internal/webclient/static/icon.png", size: 128)
-try export("internal/companiond/webui/icon.png", size: 128)
-try export("docs/mymedia-icon.png", size: 256)
 for (density, size) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
     try export("\(android)/mipmap-\(density)/ic_launcher.png", size: size)
 }
