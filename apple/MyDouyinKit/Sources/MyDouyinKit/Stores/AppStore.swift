@@ -44,6 +44,16 @@ public final class AppStore {
     // Keep the controls available while a new filter has no results yet.
     public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
     private var feedRequests: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    // A paged window can lose its head. Never use that window as a new visit's first page.
+    private struct HeadKey: Hashable {
+        let feed: String
+        let filter: [String: String]
+    }
+    private var heads: [(HeadKey, CoreFeedPage)] = []
+    private var protectedRequests: Set<UUID> = []
+    public private(set) var feedVisits: [String: UUID] = [:]
+    public private(set) var accountEpoch = UUID()
+    public private(set) var subscriptionID = ""
     public var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
 
     // Fanqie TTS continuation state (survives dismissing FanqieReaderView)
@@ -116,8 +126,9 @@ public final class AppStore {
 
     func replaceClient(_ newClient: CoreClient?) {
         guard client !== newClient else { return }
-        for request in feedRequests.values { request.task.cancel() }
-        feedRequests.removeAll()
+        let filters = activeFiltersByFeed
+        clearFeedCache()
+        activeFiltersByFeed = filters
         client = newClient
     }
 
@@ -347,9 +358,72 @@ public final class AppStore {
         }
     }
 
-    public func selectChannel(mode: AppleMode, channelID: String) async {
-        activeChannelByMode[mode] = channelID
-        await ensureFeedLoaded(mode: mode, channel: channelID)
+    private func clearFeedCache() {
+        for key in Set(feedLRUOrder).union(feedRequests.keys) { evictFeed(key) }
+        heads.removeAll()
+        protectedRequests.removeAll()
+        feedVisits.removeAll()
+        subscriptionID = ""
+        accountEpoch = UUID()
+    }
+
+    public func cachedHead(feed: String, filters: [String: String]) -> CoreFeedPage? {
+        heads.last { $0.0 == HeadKey(feed: feed, filter: filters) }?.1
+    }
+
+    public func saveHead(_ page: CoreFeedPage, feed: String, filters: [String: String]) {
+        let key = HeadKey(feed: feed, filter: filters)
+        heads.removeAll { $0.0 == key }
+        heads.append((key, page))
+        if heads.count > Self.maxCachedFeeds * 2 { heads.removeFirst() }
+    }
+
+    /// Only explicit navigation enters here. Returning from a player or detail reuses the live window.
+    public func enterMode(_ mode: AppleMode, reselect: Bool = false) {
+        guard let first = channelsByMode[mode]?.first else { return }
+        let channel = reselect ? activeChannelByMode[mode] ?? first.id : first.id
+        activate(mode: mode, channel: channel, repeated: reselect)
+    }
+
+    public func selectChannel(mode: AppleMode, channelID: String) {
+        activate(mode: mode, channel: channelID, repeated: activeChannelByMode[mode] == channelID)
+    }
+
+    private func activate(mode: AppleMode, channel: String, repeated: Bool) {
+        activeChannelByMode[mode] = channel
+        if mode == .youtube {
+            if !repeated { subscriptionID = "" }
+            if channel == "subs" && !subscriptionID.isEmpty {
+                selectSubscription(subscriptionID)
+                return
+            }
+        }
+        enterFeed(mode: mode, channel: channel, keepFilters: repeated)
+    }
+
+    @discardableResult
+    public func selectSubscription(_ id: String) -> Task<Void, Never>? {
+        if !id.isEmpty { didBrowse(feedKey(mode: .youtube, channel: "subs")) }
+        subscriptionID = id
+        return enterFeed(mode: .youtube, channel: id.isEmpty ? "subs" : "author:\(id)")
+    }
+
+    @discardableResult
+    public func enterFeed(mode: AppleMode, channel: String, keepFilters: Bool = false) -> Task<Void, Never>? {
+        let key = feedKey(mode: mode, channel: channel)
+        if !keepFilters { activeFiltersByFeed[key] = [:] }
+        let head = cachedHead(feed: key, filters: activeFiltersByFeed[key] ?? [:])
+        feedVisits[key] = UUID()
+        feedByModeChannel[key] = head
+        if let head { filterGroupsByFeed[key] = head.filters }
+        else if !keepFilters { filterGroupsByFeed[key] = nil }
+        return startFeedRequest(mode: mode, channel: channel)
+    }
+
+    public func didBrowse(_ key: String) {
+        if let request = feedRequests[key], feedByModeChannel[key] != nil {
+            protectedRequests.insert(request.id)
+        }
     }
 
     public func feedKey(mode: AppleMode, channel: String) -> String {
@@ -364,10 +438,8 @@ public final class AppStore {
         filters[key] = value.isEmpty ? nil : value
         if filters != (activeFiltersByFeed[fKey] ?? [:]) {
             activeFiltersByFeed[fKey] = filters
-            // A failed refresh must never leave an old cursor usable with the new filters.
-            feedByModeChannel[fKey] = nil
         }
-        return startFeedRequest(mode: mode, channel: channel)
+        return enterFeed(mode: mode, channel: channel, keepFilters: true)
     }
 
     public func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
@@ -411,7 +483,7 @@ public final class AppStore {
         let key = feedKey(mode: mode, channel: channel)
         let filters = activeFiltersByFeed[key] ?? [:]
         let id = UUID()
-        if feedLRUOrder.contains(key) { touchFeedLRU(key) }
+        touchFeedLRU(key)
         feedRequests[key]?.task.cancel()
         if current == nil { browseErrors[key] = nil }
         loadMoreErrors[key] = nil
@@ -419,6 +491,7 @@ public final class AppStore {
         let task = Task { [weak self] in
             defer {
                 // A cancelled request may finish while its replacement is still loading.
+                self?.protectedRequests.remove(id)
                 if self?.feedRequests[key]?.id == id { self?.feedRequests[key] = nil }
             }
             guard !Task.isCancelled else { return }
@@ -437,6 +510,10 @@ public final class AppStore {
                   current == nil || self.feedByModeChannel[key]?.nextCursor == current?.nextCursor else { return }
             switch result {
             case .success(let page):
+                if current == nil {
+                    self.saveHead(page, feed: key, filters: filters)
+                    if self.protectedRequests.contains(id) { return }
+                }
                 self.feedByModeChannel[key] = page
                 self.filterGroupsByFeed[key] = page.filters
                 self.touchFeedLRU(key)
@@ -444,6 +521,7 @@ public final class AppStore {
                 self.loadMoreErrors[key] = error.localizedDescription
                 self.showToast(error.localizedDescription)
             case .failure(let error):
+                if self.protectedRequests.contains(id) { return }
                 self.browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
                     ? "无法连接本机服务，请重新连接。" : error.localizedDescription
             }
@@ -484,6 +562,9 @@ public final class AppStore {
 
     private func evictFeed(_ key: String) {
         feedRequests.removeValue(forKey: key)?.task.cancel()
+        // The short first-page cache is bounded separately from the larger paginated windows.
+        feedVisits[key] = nil
+        activeFiltersByFeed[key] = nil
         feedByModeChannel[key] = nil
         filterGroupsByFeed[key] = nil
         browseErrors[key] = nil
@@ -494,13 +575,26 @@ public final class AppStore {
     private func touchFeedLRU(_ key: String) {
         feedLRUOrder.removeAll { $0 == key }
         feedLRUOrder.append(key)
-        while feedLRUOrder.count > Self.maxCachedFeeds, let oldest = feedLRUOrder.first {
-            evictFeed(oldest)
+        if feedLRUOrder.count > Self.maxCachedFeeds {
+            let pinned = visibleFeedKeys
+            if let oldest = feedLRUOrder.first(where: { $0 != key && !pinned.contains($0) }) {
+                evictFeed(oldest)
+            }
         }
     }
 
-    private func evictInactiveFeeds() {
-        let activeKeys = Set(activeChannelByMode.map { feedKey(mode: $0.key, channel: $0.value) })
+    // A subscription screen needs both the parent channel rail and the selected author's grid.
+    private var visibleFeedKeys: Set<String> {
+        var keys = Set(activeChannelByMode.map { feedKey(mode: $0.key, channel: $0.value) })
+        if activeChannelByMode[.youtube] == "subs" && !subscriptionID.isEmpty {
+            keys.insert(feedKey(mode: .youtube, channel: "author:" + subscriptionID))
+        }
+        return keys
+    }
+
+    func evictInactiveFeeds() {
+        let activeKeys = visibleFeedKeys
+        heads.removeAll { !activeKeys.contains($0.0.feed) }
         for key in Set(feedLRUOrder).union(feedRequests.keys).subtracting(activeKeys) {
             evictFeed(key)
         }
@@ -1184,6 +1278,7 @@ public final class AppStore {
                 lastSyncNotice = "已加密上传 \(res.logins) 份登录与同步数据"
             } else {
                 let res = try await client.restoreWebDAV()
+                clearFeedCache()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
                 await refreshAuthAndSettings()
                 await refreshHistory()
@@ -1197,6 +1292,7 @@ public final class AppStore {
     private func silentWebDAVRestoreIfConfigured() async {
         guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
         if let res = try? await client.restoreWebDAV() {
+            clearFeedCache()
             lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
             await refreshAuthAndSettings()
             await refreshHistory()
@@ -1352,6 +1448,7 @@ public final class AppStore {
                 upsertDownload(item)
             }
         case CoreEvent.authUpdated:
+            clearFeedCache()
             accountRevision = UUID()
             await refreshAuthAndSettings()
         case CoreEvent.toast:

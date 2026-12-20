@@ -7,10 +7,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -27,6 +32,7 @@ import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.DanmakuInfo
 import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.Episode
+import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
@@ -523,6 +529,145 @@ class TvSingleModeSearchAndContextMenuTest {
             "douyin:hist-1" in deletedHistoryQueries
         }
         assertEquals(RemoteState.BrowseContent, vm.remote)
+    }
+
+    @Test
+    fun cachedHeadAndPendingUpdateKeepTheirOwnCursors() {
+        val first = FeedPage(items = listOf(MediaCard(Mode.BILI, "first")), nextCursor = "old", hasMore = true)
+        val fresh = first.copy(items = listOf(MediaCard(Mode.BILI, "fresh")), nextCursor = "new")
+        val trimmed = FeedState().refreshed(first).copy(load = Load.Ready(first.copy(items = emptyList())))
+        val entry = trimmed.entering(emptyMap(), 1)
+        assertEquals(first, entry.load.valueOrNull)
+        assertTrue(entry.refreshing)
+        assertEquals(fresh, entry.refreshed(fresh).load.valueOrNull)
+        val held = entry.copy(interacted = true).refreshed(fresh)
+        assertEquals(first, held.load.valueOrNull)
+        assertEquals(fresh, held.entering(emptyMap(), 2).load.valueOrNull)
+        val filtered = held.entering(mapOf("sort" to "hot"), 3)
+        assertEquals(Load.Loading, filtered.load)
+        assertEquals(fresh, filtered.refreshed(first).entering(emptyMap(), 4).load.valueOrNull)
+    }
+
+    @Test
+    fun activeChannelTapKeepsFilterButSwitchAndGlobalSearchResetTheirState() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds["bili/popular"]?.load is Load.Ready
+        }
+        composeRule.runOnIdle {
+            val popular = vm.currentChannel()!!
+            vm.setFilter("sort", "hot")
+            val visit = vm.channelVisit
+            vm.selectChannel(popular)
+            assertTrue(vm.channelVisit != visit)
+            assertEquals("hot", vm.feeds["bili/popular"]?.filter?.get("sort"))
+            vm.stepChannel(1)
+            vm.selectChannel(popular)
+            assertTrue(vm.feeds["bili/popular"]!!.filter.isEmpty())
+            vm.stepChannel(1)
+            vm.openGlobalSearch()
+            vm.setSearchText("星球")
+            vm.selectMode(Mode.BILI)
+            assertEquals("popular", vm.channelId)
+            vm.openGlobalSearch()
+            assertEquals("", vm.search.text)
+            assertNull(vm.search.submission)
+        }
+    }
+
+    @Test
+    fun scopedSearchRestoresGridButGlobalNavigationDoesNotReuseItsOffset() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds["bili/popular"]?.load is Load.Ready
+        }
+        val rows = List(60) { MediaCard(Mode.BILI, "item-$it", title = "作品 $it") }
+        vm.feeds["bili/popular"] = FeedState().refreshed(FeedPage(items = rows))
+        vm.intent(UiIntent.EnterContent)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        pumpFrames()
+        val vertical = SemanticsProperties.VerticalScrollAxisRange
+        val grid = composeRule.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(vertical))
+        fun offset() = grid.fetchSemanticsNode().config[vertical].value()
+        grid.performScrollToIndex(30)
+        pumpFrames()
+        val before = offset()
+        assertTrue(before > 0f)
+        composeRule.runOnIdle { vm.openModeSearch() }
+        pumpFrames()
+        composeRule.runOnIdle { assertTrue(vm.exitModeSearch()) }
+        pumpFrames()
+        assertEquals(before, offset(), 0.01f)
+        assertNull(vm.restoreFocusKey)
+        assertFalse(vm.returningToFeed)
+        composeRule.onNodeWithText(modeSearchButtonLabel(vm.modeInfo())).assertIsFocused()
+
+        // From a card's context menu, return to that card when it is still visible.
+        val cards = composeRule.onAllNodes(hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(vertical)))
+        cards[4].performSemanticsAction(SemanticsActions.RequestFocus)
+        pumpFrames()
+        val focusedOffset = offset()
+        val focusKey = (vm.focusedTarget as FocusedTarget.Card).focusKey
+        composeRule.runOnIdle { vm.openModeSearch() }
+        pumpFrames()
+        composeRule.runOnIdle { assertTrue(vm.exitModeSearch()) }
+        pumpFrames()
+        assertEquals(focusKey, (vm.focusedTarget as FocusedTarget.Card).focusKey)
+        assertEquals(focusedOffset, offset(), 0.01f)
+
+        composeRule.runOnIdle { vm.openGlobalSearch() }
+        pumpFrames()
+        composeRule.runOnIdle { vm.selectMode(Mode.BILI) }
+        pumpFrames()
+        assertEquals(0f, offset(), 0f)
+    }
+
+    @Test
+    fun cachedGridStartsAtTopOnSwitchAndReselection() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds["bili/popular"]?.load is Load.Ready
+        }
+        val rows = List(60) { MediaCard(Mode.BILI, "row-$it", title = "视频 $it") }
+        val head = FeedPage(items = rows)
+        // Keep all requests pending so this measures the cached layout, before the server can fix it.
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.await(10, TimeUnit.SECONDS)
+                return MockResponse().setBody("{}")
+            }
+        }
+        try {
+            vm.feeds["bili/popular"] = FeedState().refreshed(head)
+            vm.feeds["bili/anime"] = FeedState().refreshed(head)
+            vm.intent(UiIntent.EnterContent)
+            composeRule.setContent {
+                CompositionLocalProvider(LocalIsTv provides true) {
+                    Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+                }
+            }
+            pumpFrames()
+            val vertical = SemanticsProperties.VerticalScrollAxisRange
+            val grid = composeRule.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(vertical))
+            fun offset() = grid.fetchSemanticsNode().config[vertical].value()
+            for (channel in listOf("番剧", "热门", "热门")) {
+                grid.performScrollToIndex(30)
+                assertTrue(offset() > 0f)
+                composeRule.onNodeWithText(channel).performSemanticsAction(SemanticsActions.OnClick)
+                assertEquals(if (channel == "番剧") "anime" else "popular", vm.channelId)
+                assertEquals(0f, offset(), 0f)
+            }
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test

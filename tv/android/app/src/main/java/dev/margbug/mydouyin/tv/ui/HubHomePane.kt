@@ -161,7 +161,7 @@ fun HubHomePane(vm: AppViewModel) {
         val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.50f)) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().focusRestorer().focusGroup(),
+                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, null).focusRestorer().focusGroup(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {

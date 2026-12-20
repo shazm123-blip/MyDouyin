@@ -124,7 +124,7 @@ private fun WideDetailScreen(
     val play = remember { FocusRequester() }
     val ground = TvColors.ground
     val scoreGold = MyDouyinColors.current.scoreGold
-    val listState = remember(ui.card.source.id, ui.card.id) { androidx.compose.foundation.lazy.LazyListState() }
+    val listState = androidx.compose.runtime.key(vm.detailVisit) { rememberLazyListState() }
     Box(
         Modifier
             .fillMaxSize()

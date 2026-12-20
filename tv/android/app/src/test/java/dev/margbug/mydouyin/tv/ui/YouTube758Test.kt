@@ -223,12 +223,16 @@ class YouTube758UiTest {
         openYouTube()
         val shelf = Shelf("VLWL", "稍后观看", Aspect.LANDSCAPE, ytCards.take(2))
         compose.runOnIdle {
-            vm.feeds[vm.feedKey(Mode.YOUTUBE, "library")] = FeedState(Load.Ready(FeedPage(shelves = listOf(shelf))))
+            vm.feeds[vm.feedKey(Mode.YOUTUBE, "library")] = FeedState().refreshed(FeedPage(shelves = listOf(shelf))).copy(refreshing = true)
         }
         assertTrue(vm.isYouTubeWatchLater(shelf.items))
         assertFalse(vm.isYouTubeWatchLater(ytCards))
         compose.runOnIdle { vm.removeFromWatchLater(ytCards[0]) }
         await { vm.feeds[vm.feedKey(Mode.YOUTUBE, "library")]?.load?.valueOrNull?.shelves?.single()?.items?.size == 1 }
+        val updated = vm.feeds.getValue(vm.feedKey(Mode.YOUTUBE, "library"))
+        assertFalse(updated.refreshing)
+        val reentered = updated.entering(emptyMap(), 42)
+        assertEquals(listOf("vid1"), reentered.load.valueOrNull?.shelves?.single()?.items?.map { it.id })
         val sentReq = CoreJson.decodeFromString(InteractRequest.serializer(), sent("POST", "/api/v1/play/interact").single())
         assertEquals(InteractRequest(Mode.YOUTUBE, "vid0", InteractAction.COLLECT, false, ""), sentReq)
         assertEquals("已从稍后观看移除「${ytCards[0].title}」", vm.toast?.message)

@@ -41,13 +41,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -96,7 +100,7 @@ private val RowPivot = PivotSpec(0.2f)
 
 /** What a channel shows depends on its kind (contract §5 ChannelTab). */
 @Composable
-fun ChannelPane(vm: AppViewModel, tab: ChannelTab, feedHolder: SaveableStateHolder) {
+fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
     val info = vm.modeInfo()
     val searchable = modeSupportsSearch(vm.mode, info)
     Column(Modifier.fillMaxSize()) {
@@ -112,7 +116,7 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab, feedHolder: SaveableStateHold
         }
         Box(Modifier.weight(1f).fillMaxSize().clipToBounds()) {
             // Switching channels must not dispose the focused tab along with its feed.
-            feedHolder.SaveableStateProvider(vm.feedKey(vm.mode, tab.id)) {
+            key(vm.mode, tab.id, vm.channelVisit) {
                 when {
                     tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
                     tab.kind == ChannelKind.DISK -> DiskPane(vm)
@@ -189,7 +193,19 @@ internal fun ModeSearchBar(
         if (vm.mode == Mode.HONGGUO) HongguoLayoutButton(vm)
         if (vm.mode == Mode.YOUTUBE) YouTubeLayoutButton(vm)
         if (searchable) {
+            val searchFocus = remember { FocusRequester() }
+            LaunchedEffect(vm.returningToFeed) {
+                if (vm.returningToFeed) {
+                    // A visible card gets first chance to reclaim focus from its context menu.
+                    withFrameNanos { }
+                    if (vm.returningToFeed) {
+                        if (isTv) searchFocus.requestFocus()
+                        vm.restoreFocusKey = null
+                    }
+                }
+            }
             PillButton(
+                modifier = Modifier.focusRequester(searchFocus),
                 text = modeSearchButtonLabel(info),
                 onClick = { vm.openModeSearch() },
                 leadingIcon = TvIcons.Search,
@@ -219,6 +235,32 @@ internal fun YouTubeLayoutButton(vm: AppViewModel, modifier: Modifier = Modifier
     )
 }
 
+internal fun Modifier.trackBrowseInput(vm: AppViewModel, feed: String?) = pointerInput(vm, feed) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type == PointerEventType.Press || event.type == PointerEventType.Scroll) {
+                vm.markBrowsing(feed)
+            }
+        }
+    }
+}
+
+/** Cold visits have no cached cards. Reserve the content area without mounting focus targets. */
+@Composable
+private fun FeedPlaceholder() {
+    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("加载中…", color = TvColors.textDim, style = MaterialTheme.typography.labelMedium)
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                repeat(4) {
+                    Spacer(Modifier.weight(1f).aspectRatio(16f / 9f).background(TvColors.surfaceHigh, RoundedCornerShape(10.dp)))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
     val key = vm.feedKey(vm.mode, tab.id)
@@ -229,19 +271,22 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
     val swipe = vm.mode == Mode.HONGGUO && tab.id == "recommend"
     val grid = !subscriptions && !swipe && (tab.kind == ChannelKind.GRID ||
         tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE || page?.shelves.isNullOrEmpty())
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().trackBrowseInput(vm, key)) {
         if (grid) {
             GridFilters(page?.filters ?: state.pendingFilters, state.filter, filtersExpanded,
                 toggleFilters = { filtersExpanded = !filtersExpanded }, onSelect = vm::setFilter)
         }
         when (val load = state.load) {
-            Load.Loading -> StatusMessage("加载中…")
+            Load.Loading -> FeedPlaceholder()
             is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
-            is Load.Ready -> when {
-                subscriptions -> YouTubeSubscriptionsPane(vm, key, tab, load.value, state)
-                swipe -> HongguoSwipeStagePane(vm, key, tab, load.value, state)
-                grid -> GridFeed(vm, key, tab, load.value, state)
-                else -> ShelvesFeed(vm, key, load.value)
+            is Load.Ready -> if (subscriptions) {
+                YouTubeSubscriptionsPane(vm, key, tab, load.value, state)
+            } else key(state.visit) {
+                when {
+                    swipe -> HongguoSwipeStagePane(vm, key, tab, load.value, state)
+                    grid -> GridFeed(vm, key, tab, load.value, state)
+                    else -> ShelvesFeed(vm, key, load.value)
+                }
             }
         }
     }
@@ -520,7 +565,7 @@ private fun GridFeed(
             )
         }
         if (items.isEmpty()) {
-            if (page.hasMore && state.loadMoreError == null) {
+            if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
             }
             val empty = gridEmptyState(mode, tab.id, state.filter, false)
@@ -535,15 +580,15 @@ private fun GridFeed(
             val grid = rememberLazyGridState()
             LaunchedEffect(vm.restoreFocusKey, items) {
                 items.restoredIndex("$key/grid", vm.restoreFocusKey)?.let { index ->
-                    if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+                    if (!vm.returningToFeed && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                 }
             }
             // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
-            if (page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
+            if (!state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
             }
             // Always watch scroll position (works for D-Pad, touch, mouse wheel, and air mouse alike).
-            if (page.hasMore && state.loadMoreError == null) {
+            if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
                     snapshotFlow {
                         val layout = grid.layoutInfo
@@ -656,23 +701,19 @@ private fun YouTubeSubscriptionsPane(
     val channels = remember(subsPage.shelves) {
         subsPage.shelves.firstOrNull { it.id == "yt_channels" }?.items.orEmpty()
     }
-    var selectedChannelId by rememberSaveable(key) { mutableStateOf("") }
+    val selectedChannelId = vm.subscriptionId
+    var enterGrid by remember(key) { mutableStateOf(false) }
     var focusedChannelId by remember(key) { mutableStateOf<String?>(null) }
     val activeChannelFocus = remember(key) { FocusRequester() }
     val rightGridFocus = remember(key) { FocusRequester() }
     val channelListState = rememberLazyListState()
 
     // Debounce focus-follow so pressing ↑/↓ down the channel rail previews channels smoothly.
-    LaunchedEffect(focusedChannelId) {
+    LaunchedEffect(focusedChannelId, selectedChannelId) {
         val target = focusedChannelId ?: return@LaunchedEffect
         if (target == selectedChannelId) return@LaunchedEffect
         delay(260)
-        selectedChannelId = target
-    }
-    LaunchedEffect(selectedChannelId) {
-        if (selectedChannelId.isNotEmpty()) {
-            vm.ensureFeed(Mode.YOUTUBE, "author:$selectedChannelId")
-        }
+        vm.selectSubscription(target)
     }
 
     val selectedChannel = remember(channels, selectedChannelId) {
@@ -711,12 +752,15 @@ private fun YouTubeSubscriptionsPane(
                     onFocus = { focused ->
                         if (focused) {
                             vm.onNonCardContentFocused()
+                            if (!isSelected) enterGrid = false
                             focusedChannelId = ""
+                        } else if (focusedChannelId == "") {
+                            focusedChannelId = null
                         }
                     },
                     onClick = {
-                        selectedChannelId = ""
-                        runCatching { rightGridFocus.requestFocus() }
+                        if (!isSelected) vm.selectSubscription("")
+                        enterGrid = true
                     },
                 )
             }
@@ -737,13 +781,15 @@ private fun YouTubeSubscriptionsPane(
                     onFocus = { focused ->
                         if (focused) {
                             vm.onNonCardContentFocused()
+                            if (!isSelected) enterGrid = false
                             focusedChannelId = chId
+                        } else if (focusedChannelId == chId) {
+                            focusedChannelId = null
                         }
                     },
                     onClick = {
-                        selectedChannelId = chId
-                        vm.ensureFeed(Mode.YOUTUBE, "author:$chId")
-                        runCatching { rightGridFocus.requestFocus() }
+                        if (!isSelected) vm.selectSubscription(chId)
+                        enterGrid = true
                     },
                 )
             }
@@ -799,17 +845,16 @@ private fun YouTubeSubscriptionsPane(
                     }
                     PillButton(
                         text = "进入频道主页",
-                        onClick = { vm.openCreator(selectedChannel) },
+                        onClick = { vm.markBrowsing(activeFeedKey); vm.openCreator(selectedChannel) },
                         onFocus = { if (it) vm.onNonCardContentFocused() },
                     )
                 }
             }
 
             when (val load = activeState?.load ?: Load.Loading) {
-                Load.Loading -> StatusMessage("加载中…")
+                Load.Loading -> FeedPlaceholder()
                 is Load.Failed -> ErrorPane(vm, load.error) {
-                    if (selectedChannelId.isEmpty()) vm.reloadFeed()
-                    else vm.ensureFeed(Mode.YOUTUBE, activeFeedChannel)
+                    vm.reloadFeed()
                 }
                 is Load.Ready -> {
                     val activePage = load.value
@@ -823,18 +868,25 @@ private fun YouTubeSubscriptionsPane(
                         val columns = if (youtubeList) 1 else 3
                         val spacing = if (isTv) 18.dp else 12.dp
                         val inset = if (youtubeList) 12.dp else 8.dp
-                        val grid = rememberLazyGridState()
-                        LaunchedEffect(vm.restoreFocusKey, items) {
-                            items.restoredIndex("$activeFeedKey/subs", vm.restoreFocusKey)?.let { index ->
-                                if (grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+                        val grid = key(activeFeedKey, st.visit) { rememberLazyGridState() }
+                        LaunchedEffect(enterGrid, activeFeedKey) {
+                            if (enterGrid && focusedChannelId == selectedChannelId) {
+                                vm.markBrowsing(activeFeedKey)
+                                runCatching { rightGridFocus.requestFocus() }
+                                enterGrid = false
                             }
                         }
-                        if (activePage.hasMore && st.loadMoreError == null && items.size < columns * 3) {
+                        LaunchedEffect(vm.restoreFocusKey, items) {
+                            items.restoredIndex("$activeFeedKey/subs", vm.restoreFocusKey)?.let { index ->
+                                if (!vm.returningToFeed && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
+                            }
+                        }
+                        if (!st.refreshing && activePage.hasMore && st.loadMoreError == null && items.size < columns * 3) {
                             LaunchedEffect(activeFeedKey, activePage.nextCursor, columns) {
                                 vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
                             }
                         }
-                        if (activePage.hasMore && st.loadMoreError == null) {
+                        if (!st.refreshing && activePage.hasMore && st.loadMoreError == null) {
                             LaunchedEffect(grid, activeFeedKey, activePage.nextCursor, columns, items.size) {
                                 snapshotFlow {
                                     val layout = grid.layoutInfo
@@ -850,7 +902,7 @@ private fun YouTubeSubscriptionsPane(
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(columns),
                                 state = grid,
-                                modifier = Modifier.fillMaxSize().focusRestorer(rightGridFocus),
+                                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, activeFeedKey).focusRestorer(rightGridFocus),
                                 contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp, start = inset, end = inset),
                                 horizontalArrangement = Arrangement.spacedBy(spacing),
                                 verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp),
@@ -999,7 +1051,7 @@ private fun HongguoSwipeStagePane(
     state: FeedState,
 ) {
     val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
-    if (page.hasMore && state.loadMoreError == null && items.size < 12) {
+    if (!state.refreshing && page.hasMore && state.loadMoreError == null && items.size < 12) {
         LaunchedEffect(key, page.nextCursor) { vm.loadMore(Mode.HONGGUO, tab.id) }
     }
     if (items.isEmpty()) {
@@ -1013,10 +1065,10 @@ private fun HongguoSwipeStagePane(
     val rowState = rememberLazyListState()
     LaunchedEffect(vm.restoreFocusKey, items) {
         items.restoredIndex("$key/swipe", vm.restoreFocusKey)?.let { index ->
-            if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
+            if (!vm.returningToFeed && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
         }
     }
-    if (page.hasMore && state.loadMoreError == null) {
+    if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
         LaunchedEffect(rowState, key, page.nextCursor, items.size) {
             snapshotFlow {
                 nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, items.size)

@@ -14,6 +14,7 @@ public struct GlobalSearchView: View {
     @State private var hotQueries: [String] = []
     @State private var isSearching: Bool = false
     @State private var hasSearched: Bool = false
+    @State private var searchVisit = UUID()
     @State private var submittedQuery = ""
     @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
@@ -74,6 +75,7 @@ public struct GlobalSearchView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
+            .id(searchVisit)
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle("全局搜索")
@@ -293,7 +295,9 @@ public struct GlobalSearchView: View {
     }
 
     private func triggerSearch() {
+        searchVisit = UUID()
         submittedQuery = query
+        sections = []
         cancelSearch()
         searchTask = Task { await performSearch() }
     }

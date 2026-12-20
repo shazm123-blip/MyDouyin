@@ -159,7 +159,41 @@ data class FeedState(
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
     val pendingFilters: List<FilterGroup> = emptyList(),
-)
+    // Bounded by the feed LRU. The active window can trim its first page independently.
+    val head: FeedPage? = null,
+    val defaultHead: FeedPage? = null,
+    val visit: Long = 0,
+    val interacted: Boolean = false,
+) {
+    fun entering(filters: Map<String, String>, nextVisit: Long): FeedState {
+        val cached = when {
+            filters == filter -> head
+            filters.isEmpty() -> defaultHead
+            else -> null
+        }
+        return FeedState(
+            load = cached?.let { Load.Ready(it) } ?: Load.Loading,
+            filter = filters, refreshing = cached != null,
+            pendingFilters = load.valueOrNull?.filters ?: pendingFilters,
+            head = cached, defaultHead = defaultHead, visit = nextVisit,
+        )
+    }
+
+    /** Keep the visible page and both entry snapshots consistent after a confirmed mutation.
+     * A refresh started before the mutation must not publish its stale response afterwards. */
+    fun editPages(edit: (FeedPage) -> FeedPage): FeedState = copy(
+        load = load.valueOrNull?.let { Load.Ready(edit(it)) } ?: load,
+        head = head?.let(edit),
+        defaultHead = defaultHead?.let(edit),
+        refreshing = false,
+    )
+
+    fun refreshed(page: FeedPage) = copy(
+        load = if (interacted && load is Load.Ready) load else Load.Ready(page),
+        head = page, defaultHead = if (filter.isEmpty()) page else defaultHead,
+        refreshing = false, pendingFilters = emptyList(),
+    )
+}
 
 data class CommentsState(
     val sessionKey: String = "",
@@ -260,7 +294,9 @@ data class CreatorUi(
     val followedOverride: Boolean? = null,
     val followBusy: Boolean = false,
 ) {
-    val channel: String get() = "author:$authorId"
+    // The YouTube subscription preview uses the same endpoint. Its live window must
+    // survive opening the full creator sheet and returning from it.
+    val channel: String get() = if (source == Mode.YOUTUBE) "creator:author:$authorId" else "author:$authorId"
 }
 
 /** Reading position anchor within a chapter: paragraph index + character offset in normalized paragraph text. */
@@ -1013,7 +1049,18 @@ class AppViewModel internal constructor(
      * Key of the card to refocus when it is composed again ([FOCUS_FIRST]: the first card of the
      * page, for a page that is still loading). Cleared by the card that takes focus or by any key.
      */
-    var restoreFocusKey by mutableStateOf<String?>(null)
+    private var pendingFocusKey by mutableStateOf<String?>(null)
+    var restoreFocusKey: String?
+        get() = pendingFocusKey
+        set(value) {
+            pendingFocusKey = value
+            returningToFeed = false
+        }
+
+    // Restore focus within the saved viewport. An old off-screen card must not move it.
+    internal var returningToFeed by mutableStateOf(false)
+        private set
+
     var detail by mutableStateOf<DetailUi?>(null)
         private set
     private var postJob: Job? = null
@@ -1376,6 +1423,16 @@ class AppViewModel internal constructor(
     }
 
     fun onKey(input: KeyInput): Boolean {
+        if (input.phase == KeyPhase.DOWN) {
+            val target = focusedTarget as? FocusedTarget.Card
+            if (target != null) markBrowsing(target.feedKey)
+            if (remote == RemoteState.BrowseContent && input.key == RemoteKey.DOWN && (page == Page.HUB || page == Page.HISTORY)) {
+                markBrowsing(null)
+            }
+            if (remote == RemoteState.BrowseContent && input.key == RemoteKey.DOWN && page == Page.FEED) {
+                channelId?.let { markBrowsing(feedKey(mode, it)) }
+            }
+        }
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (sleepTimer.state.isExpired) {
             if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
@@ -1498,7 +1555,7 @@ class AppViewModel internal constructor(
                         refreshHongguoHistory()
                         detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
                     } else {
-                        refreshHistory()
+                        requestHistory(newVisit = false)
                     }
                 }
                 playbackQueue = null
@@ -1681,7 +1738,30 @@ class AppViewModel internal constructor(
         }
     }
 
+    private val knownChannels = mutableMapOf<Mode, List<ChannelTab>>()
+    private var nextVisit = 0L
+    var detailVisit by mutableStateOf(0L)
+        private set
+    var rootVisit by mutableStateOf(0L)
+        private set
+    var channelVisit by mutableStateOf(0L)
+        private set
+    var subscriptionId by mutableStateOf("")
+        private set
+
+    private fun resetBrowseTarget() {
+        heroJob?.cancel()
+        hero = null
+        restoreFocusKey = null
+        lastFocusKey = null
+        returnCard = null
+        if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
+    }
+
     fun selectMode(m: Mode) {
+        val repeated = m == mode && page == Page.FEED
+        resetBrowseTarget()
+        if (!repeated) rootVisit = ++nextVisit
         groupMemory = groupMemory.remember(m)
         if (m != mode) {
             searchJob?.cancel()
@@ -1693,11 +1773,13 @@ class AppViewModel internal constructor(
         if (page == Page.SEARCH) search = search.leavePane()
         if (m != mode || channels !is Load.Ready) {
             mode = m
-            hero = null
             channelId = null
-            loadChannels(m)
+            channelsJob?.cancel()
+            val cached = knownChannels[m]
+            if (cached == null) loadChannels(m) else channels = Load.Ready(cached)
         }
-        if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
+        val target = if (repeated) currentChannel() else channels.valueOrNull?.firstOrNull()
+        if (target != null) selectChannel(target, resetFilters = !repeated)
         page = Page.FEED
         bridge?.notifyActiveMode(m)
     }
@@ -1705,19 +1787,29 @@ class AppViewModel internal constructor(
     private fun loadChannels(m: Mode) {
         val c = client ?: return
         channelsJob?.cancel()
+        knownChannels.remove(m)
         channels = Load.Loading
         channelsJob = viewModelScope.launch {
             val result = runCatching { c.channels(m) }
             ensureActive()
             channels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val list = channels.valueOrNull.orEmpty()
+            if (list.isNotEmpty()) knownChannels[m] = list
             if (channelId == null || list.none { it.id == channelId }) list.firstOrNull()?.let { selectChannel(it, showFeed = false) }
         }
     }
 
     fun currentChannel(): ChannelTab? = channels.valueOrNull?.firstOrNull { it.id == channelId }
 
-    fun selectChannel(tab: ChannelTab, showFeed: Boolean = true) {
+    fun selectChannel(tab: ChannelTab, showFeed: Boolean = true, resetFilters: Boolean = false) {
+        val repeated = !resetFilters && showFeed && page == Page.FEED && channelId == tab.id
+        if (showFeed || page == Page.FEED) resetBrowseTarget()
+        // Keep the subscription rail mounted on reselect. Only the right pane gets a new visit.
+        if (!repeated || mode != Mode.YOUTUBE || tab.id != "subs") channelVisit = ++nextVisit
+        if (!repeated) {
+            subscriptionId = ""
+            disk = null
+        }
         channelId = tab.id
         if (showFeed) {
             searchReturnPage = null
@@ -1725,17 +1817,27 @@ class AppViewModel internal constructor(
             search = search.leavePane()
             page = Page.FEED
         }
-        if (focusedTarget is FocusedTarget.Card) focusedTarget = FocusedTarget.ContentOther
-        hero = null
+        val filter = if (repeated) feeds[feedKey(mode, tab.id)]?.filter.orEmpty() else emptyMap()
         when (tab.kind) {
             ChannelKind.SOURCES -> refreshSources()
             ChannelKind.DISK -> refreshSources()
-            ChannelKind.LIVE -> if (mode == Mode.TVBOX) refreshLiveGroups() else ensureFeed(mode, tab.id)
-            else -> ensureFeed(mode, tab.id)
+            ChannelKind.LIVE -> if (mode == Mode.TVBOX) refreshLiveGroups() else loadFeed(mode, tab.id, filter)
+            else -> if (mode == Mode.YOUTUBE && tab.id == "subs" && subscriptionId.isNotEmpty()) {
+                selectSubscription(subscriptionId)
+            } else loadFeed(mode, tab.id, filter)
         }
     }
 
+    fun selectSubscription(id: String) {
+        resetBrowseTarget()
+        if (id.isNotEmpty()) markBrowsing(feedKey(Mode.YOUTUBE, "subs"))
+        subscriptionId = id
+        loadFeed(Mode.YOUTUBE, if (id.isEmpty()) "subs" else "author:$id", emptyMap())
+    }
+
     fun showPage(p: Page) {
+        resetBrowseTarget()
+        rootVisit = ++nextVisit
         if (p != Page.SEARCH) {
             searchReturnPage = null
             searchReturnFocusKey = null
@@ -1783,29 +1885,10 @@ class AppViewModel internal constructor(
 
     fun reloadFeed() {
         val ch = channelId ?: return
-        val st = feeds[feedKey(mode, ch)]
-        if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: emptyMap())
-    }
-
-    /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
-    private fun refreshFeed(m: Mode, channel: String) {
-        val c = client ?: return
-        val key = feedKey(m, channel)
-        val st = feeds[key] ?: return
-        if (st.refreshing) return
-        // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
-        feeds[key] = st.copy(refreshing = true, loadingMore = false)
-        viewModelScope.launch {
-            val r = runCatching { c.feed(m, channel, "", st.filter) }
-            val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
-            feeds[key] = r.fold(
-                { FeedState(Load.Ready(it), now.filter) },
-                {
-                    showError(it)
-                    now.copy(refreshing = false)
-                },
-            )
-        }
+        resetBrowseTarget()
+        if (mode == Mode.YOUTUBE && ch == "subs" && subscriptionId.isNotEmpty()) {
+            selectSubscription(subscriptionId)
+        } else loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter.orEmpty())
     }
 
     /** Whether the current top tab is re-fetching behind the page on screen. */
@@ -1828,29 +1911,43 @@ class AppViewModel internal constructor(
             // Each category advertises different years, regions, styles and sort IDs.
             emptyMap()
         } else old
+        resetBrowseTarget()
         loadFeed(mode, ch, base + (key to value))
     }
 
     private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>) {
         val c = client ?: return
         val key = feedKey(m, channel)
-        // Keep the filter controls mounted while replacing the grid beneath them.
-        val previous = feeds[key]
-        val filters = previous?.load?.valueOrNull?.filters ?: previous?.pendingFilters.orEmpty()
-        val pending = FeedState(Load.Loading, filter, pendingFilters = filters)
-        if (feeds[key] == pending) return
+        val pending = (feeds[key] ?: FeedState()).entering(filter, ++nextVisit)
         feeds[key] = pending
         touchFeedLru(key)
         viewModelScope.launch {
-            val r = runCatching { c.feed(m, channel, "", filter) }
-            if (feeds[key] === pending) {
-                feeds[key] = r.fold(
-                    { FeedState(Load.Ready(it), filter) },
-                    { pending.copy(load = Load.Failed(errorOf(it))) },
-                )
+            val result = runCatching { c.feed(m, channel.removePrefix("creator:"), "", filter) }
+            ensureActive()
+            // A → B → A may leave several first-page requests racing for the same channel.
+            val current = feeds[key]?.takeIf { it.visit == pending.visit } ?: return@launch
+            if (current.load is Load.Ready && !current.refreshing) return@launch
+            feeds[key] = result.fold(current::refreshed) { error ->
+                if (current.load is Load.Ready) {
+                    if (mode == m && channelId == channel && !current.interacted) showError(error)
+                    current.copy(refreshing = false)
+                } else current.copy(load = Load.Failed(errorOf(error)))
             }
         }
     }
+
+    internal fun markBrowsing(key: String?) {
+        if (key == null) {
+            if (page == Page.HUB || page == Page.HISTORY) historyInteracted = true
+            return
+        }
+        val state = feeds[key] ?: return
+        if (state.refreshing && !state.interacted) feeds[key] = state.copy(interacted = true)
+    }
+
+    private val subscriptionFeedKey: String?
+        get() = if (mode == Mode.YOUTUBE && channelId == "subs" && subscriptionId.isNotEmpty())
+            feedKey(mode, "author:$subscriptionId") else null
 
     private fun touchFeedLru(key: String) {
         feedAccessOrder.remove(key)
@@ -1861,7 +1958,7 @@ class AppViewModel internal constructor(
         val iter = feedAccessOrder.iterator()
         while (feeds.size > MAX_CACHED_FEEDS && iter.hasNext()) {
             val candidate = iter.next()
-            if (candidate == key || candidate == activeKey || candidate == playingKey) continue
+            if (candidate == key || candidate == activeKey || candidate == playingKey || candidate == subscriptionFeedKey) continue
             feeds.remove(candidate)
             iter.remove()
         }
@@ -1900,7 +1997,7 @@ class AppViewModel internal constructor(
             // Skip up to 2 empty-delta pages (e.g. heavy dedup) when the server still offers a new cursor.
             for (attempt in 0 until 3) {
                 visited.add(cursor)
-                val res = runCatching { c.feed(m, channel, cursor, st.filter) }
+                val res = runCatching { c.feed(m, channel.removePrefix("creator:"), cursor, st.filter) }
                 val next = res.getOrNull()
                 if (next == null) {
                     fetchErr = res.exceptionOrNull()
@@ -1915,10 +2012,11 @@ class AppViewModel internal constructor(
             }
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
-            // A dislike can remove cards while this one-use cursor is in flight.
+            // A local edit can remove cards while this one-use cursor is in flight.
+            if (current.visit != pending.visit) return@launch
             if (current !== pending) {
-                if (key !in douyinRecommendations || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
-                // The original snapshot excluded disliked cards. Also exclude any newly present rows.
+                if (!current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
+                // Keep the removals and exclude any newly present rows.
                 additions = base.items.cardWindow().fresh(additions)
             }
             if (fetched == null) {
@@ -1943,6 +2041,8 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateMode(m: Mode) {
+        knownChannels.remove(m)
+        if (m == Mode.YOUTUBE) subscriptionId = ""
         feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
         if (m == Mode.FANQIE) {
             feeds.remove(feedKey(Mode.HONGGUO, "track"))
@@ -1954,6 +2054,8 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateAllModes() {
+        knownChannels.clear()
+        subscriptionId = ""
         feeds.clear()
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
@@ -1965,6 +2067,7 @@ class AppViewModel internal constructor(
         list: List<MediaCard> = listOf(card),
         feedKey: String? = null,
     ) {
+        if (lastFocusKey != null && lastFocusKey != focusKey) markBrowsing(feedKey)
         restoreFocusKey = null
         lastFocusKey = focusKey
         focusedTarget = FocusedTarget.Card(
@@ -2008,6 +2111,7 @@ class AppViewModel internal constructor(
             showToast("这部短剧还未上线")
             return
         }
+        markBrowsing(feedKey)
         restoreFocusKey = lastFocusKey
         returnCard = feedKey?.let { it to card.pageId() }
         when (openActionFor(card)) {
@@ -2040,6 +2144,7 @@ class AppViewModel internal constructor(
             showToast("这部短剧还未上线")
             return
         }
+        markBrowsing(feedKey)
         restoreFocusKey = lastFocusKey
         returnCard = feedKey?.let { it to card.pageId() }
         val cards = list.filterNot { it.reservationOnly() || it.isUserCard || it.isDynamicPostCard }.ifEmpty { listOf(card) }
@@ -2055,6 +2160,7 @@ class AppViewModel internal constructor(
         private set
 
     fun openDetail(card: MediaCard) {
+        detailVisit = ++nextVisit
         detail = DetailUi(card)
         intent(UiIntent.OpenDetail)
         fetchDetail(card)
@@ -2143,7 +2249,7 @@ class AppViewModel internal constructor(
         )
         creator = ui
         intent(UiIntent.OpenCreator)
-        ensureFeed(source, ui.channel)
+        loadFeed(source, ui.channel, emptyMap())
     }
 
     /** Plays [card] immediately from a context menu action, bypassing the detail sheet when possible. */
@@ -3222,7 +3328,9 @@ class AppViewModel internal constructor(
             val page = state.load.valueOrNull ?: continue
             val items = page.items.filterNot { it.id == card.id }
             if (items.size == page.items.size) continue
-            val updated = state.copy(load = Load.Ready(page.copy(items = items)))
+            val updated = state.editPages { snapshot ->
+                snapshot.copy(items = snapshot.items.filterNot { it.id == card.id })
+            }
             removed[key] = state to updated
             feeds[key] = updated
         }
@@ -3233,7 +3341,7 @@ class AppViewModel internal constructor(
             val actions = result.getOrElse { error ->
                 removed.forEach { (key, states) ->
                     val (original, updated) = states
-                    if (feeds[key] === updated) feeds[key] = original
+                    if (feeds[key] === updated) feeds[key] = original.copy(refreshing = false)
                 }
                 showError(error)
                 return@launch
@@ -3443,11 +3551,9 @@ class AppViewModel internal constructor(
     fun openGlobalSearch() {
         searchReturnPage = null
         searchReturnFocusKey = null
-        if (search.lockedMode != null) {
-            searchJob?.cancel()
-            suggestJob?.cancel()
-            search = SearchUi(text = search.text, layout = search.layout)
-        }
+        searchJob?.cancel()
+        suggestJob?.cancel()
+        search = SearchUi(layout = search.layout, suggest = SuggestResponse(recent = search.suggest.recent))
         showPage(Page.SEARCH)
     }
 
@@ -3466,7 +3572,7 @@ class AppViewModel internal constructor(
         searchJob?.cancel()
         suggestJob?.cancel()
         val restoreKey = if (returnPage == Page.FEED || returnPage == Page.HISTORY) {
-            (focusedTarget as? FocusedTarget.Card)?.takeIf { it.fromPage == returnPage }?.focusKey ?: lastFocusKey
+            (focusedTarget as? FocusedTarget.Card)?.takeIf { it.fromPage == returnPage }?.focusKey
         } else {
             null
         }
@@ -3493,8 +3599,15 @@ class AppViewModel internal constructor(
         searchReturnFocusKey = null
         search = search.leavePane()
         page = dest
-        restoreFocusKey = restore ?: FOCUS_FIRST
-        _focus.tryEmit(Effect.FocusContent)
+        val tab = currentChannel()
+        // Account changes may invalidate the origin while scoped search covers it.
+        val missingFeed = dest == Page.FEED && tab != null &&
+            tab.kind != ChannelKind.DISK && tab.kind != ChannelKind.SOURCES &&
+            !(mode == Mode.TVBOX && tab.kind == ChannelKind.LIVE) && feeds[feedKey(mode, tab.id)] == null
+        if (missingFeed && tab != null) ensureFeed(mode, tab.id)
+        restoreFocusKey = if (missingFeed) FOCUS_FIRST else restore
+        returningToFeed = dest == Page.FEED && !missingFeed
+        if (!returningToFeed) _focus.tryEmit(Effect.FocusContent)
         return true
     }
 
@@ -3560,6 +3673,8 @@ class AppViewModel internal constructor(
         }
         suggestJob?.cancel()
         searchJob?.cancel()
+        restoreFocusKey = null
+        lastFocusKey = null
         search = search.copy(text = submission.query, submission = submission, picking = null, editingResults = false)
         searchJob = viewModelScope.launch {
             val result = runCatching { c.search(submission.query, submission.mode) }
@@ -3629,21 +3744,38 @@ class AppViewModel internal constructor(
     // ---------------------------------------------------------------- history
 
     private var historyJob: Job? = null
+    private var historyInteracted = false
+    private var stagedHistory: List<MediaCard>? = null
 
     // Keep a usable snapshot visible while refreshing. A failed first read has no snapshot.
     var historyRefresh by mutableStateOf<Load<Unit>>(Load.Ready(Unit))
         private set
 
-    fun refreshHistory() {
+    fun refreshHistory() = requestHistory(newVisit = true)
+
+    private fun requestHistory(newVisit: Boolean) {
         val c = client ?: return
         historyJob?.cancel()
+        if (newVisit || (page != Page.HUB && page != Page.HISTORY)) {
+            historyInteracted = false
+            stagedHistory?.let { history = Load.Ready(it) }
+            stagedHistory = null
+        }
         if (history.valueOrNull.isNullOrEmpty()) history = Load.Loading
         historyRefresh = Load.Loading
         historyJob = viewModelScope.launch {
             val result = runCatching { c.history() }
             ensureActive()
             result.onSuccess {
-                history = Load.Ready(it)
+                val visible = history.valueOrNull
+                if (historyInteracted && !visible.isNullOrEmpty() && (page == Page.HUB || page == Page.HISTORY)) {
+                    stagedHistory = it
+                    val latest = it.associateBy { card -> card.pageId() }
+                    history = Load.Ready(visible.map { card -> latest[card.pageId()] ?: card })
+                } else {
+                    stagedHistory = null
+                    history = Load.Ready(it)
+                }
                 historyRefresh = Load.Ready(Unit)
             }.onFailure {
                 val failure = Load.Failed(errorOf(it))
@@ -3654,10 +3786,19 @@ class AppViewModel internal constructor(
     }
 
     private fun refreshHongguoHistory() {
-        refreshHistory()
+        requestHistory(newVisit = false)
         if (page == Page.FEED && mode == Mode.HONGGUO && channelId == "track") {
             val key = feedKey(Mode.HONGGUO, "track")
-            loadFeed(Mode.HONGGUO, "track", feeds[key]?.filter ?: emptyMap())
+            // Refresh the next visit's head without destroying the current return position.
+            val existing = feeds[key]
+            if (existing?.load is Load.Ready) {
+                val c = client ?: return
+                viewModelScope.launch {
+                    val page = runCatching { c.feed(Mode.HONGGUO, "track", "", existing.filter) }.getOrNull() ?: return@launch
+                    val current = feeds[key]?.takeIf { it.visit == existing.visit && !it.loadingMore && !it.refreshing } ?: return@launch
+                    feeds[key] = current.copy(head = page, defaultHead = if (existing.filter.isEmpty()) page else current.defaultHead)
+                }
+            } else ensureFeed(Mode.HONGGUO, "track")
         }
     }
 
@@ -3690,17 +3831,11 @@ class AppViewModel internal constructor(
                 .onSuccess {
                     val key = feedKey(Mode.HONGGUO, "track")
                     feeds[key]?.let { st ->
-                        val ready = st.load.valueOrNull
-                        if (ready != null && st.filter["track"] == "reservations") {
-                            feeds[key] = st.copy(
-                                load = Load.Ready(
-                                    ready.copy(
-                                        items = ready.items.filterNot {
-                                            it.id == card.id || it.hongguoSubscribeItemId == itemId
-                                        },
-                                    ),
-                                ),
-                            )
+                        feeds[key] = st.editPages { snapshot ->
+                            snapshot.copy(items = snapshot.items.filterNot {
+                                it.isHongguoReservation && (it.id == card.id ||
+                                    (itemId.isNotEmpty() && it.hongguoSubscribeItemId == itemId))
+                            })
                         }
                     }
                     showToast(if (online) "已从「已上线」移除「${card.title}」" else "已取消预约「${card.title}」")
@@ -3721,11 +3856,13 @@ class AppViewModel internal constructor(
                 .onSuccess {
                     val key = feedKey(Mode.YOUTUBE, "library")
                     feeds[key]?.let { st ->
-                        val page = st.load.valueOrNull ?: return@let
-                        val shelves = page.shelves.map { sh ->
-                            if (sh.id == YOUTUBE_WATCH_LATER) sh.copy(items = sh.items.filterNot { it.id == card.id }) else sh
+                        feeds[key] = st.editPages { snapshot ->
+                            snapshot.copy(shelves = snapshot.shelves.map { shelf ->
+                                if (shelf.id == YOUTUBE_WATCH_LATER) {
+                                    shelf.copy(items = shelf.items.filterNot { it.id == card.id })
+                                } else shelf
+                            })
                         }
-                        feeds[key] = st.copy(load = Load.Ready(page.copy(shelves = shelves)))
                     }
                     showToast("已从稍后观看移除「${card.title}」")
                 }
@@ -3738,6 +3875,7 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             runCatching { c.deleteHistory(card.source, card.id) }
                 .onSuccess {
+                    stagedHistory = null
                     history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == card.source && it.id == card.id }) } ?: history
                     // The menu restores its card while DELETE is pending. Only replace that
                     // target if the user is still there and the TV lane has disappeared.
@@ -3756,11 +3894,9 @@ class AppViewModel internal constructor(
                     if (card.source == Mode.HONGGUO) {
                         val key = feedKey(Mode.HONGGUO, "track")
                         feeds[key]?.let { st ->
-                            val ready = st.load.valueOrNull
-                            if (ready != null && st.filter["track"] == "recent") {
-                                feeds[key] = st.copy(
-                                    load = Load.Ready(ready.copy(items = ready.items.filterNot { it.id == card.id })),
-                                )
+                            if (st.filter["track"] == "recent") {
+                                feeds[key] = st.editPages { it.copy(items = it.items.filterNot { row -> row.id == card.id }) }
+                                    .copy(defaultHead = st.defaultHead)
                             }
                         }
                     }
@@ -3919,6 +4055,7 @@ class AppViewModel internal constructor(
             refreshSources()
         }
         if (prev.hiddenDouyinChannels != saved.hiddenDouyinChannels) {
+            knownChannels.remove(Mode.DOUYIN)
             saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
             // Reloading moves off a tab just hidden, to the first one shown.
             if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
@@ -4845,12 +4982,12 @@ class AppViewModel internal constructor(
         return true
     }
 
-    private fun listDisk() {
+    internal fun listDisk() {
         val d = disk ?: return
         val c = client ?: return
         viewModelScope.launch {
             val r = runCatching { c.diskList(d.sourceId, d.path.last()) }
-            if (disk?.path == d.path) disk = disk?.copy(entries = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
+            if (disk === d) disk = disk?.copy(entries = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
         }
     }
 
@@ -4925,7 +5062,7 @@ class AppViewModel internal constructor(
                 playingFeedKey = playbackQueue?.feedKey,
                 evictInactiveChannels = plan.evictInactiveChannels,
             )
-            evict.forEach { k ->
+            evict.filterNot { it == subscriptionFeedKey }.forEach { k ->
                 feeds.remove(k)
                 feedAccessOrder.remove(k)
             }

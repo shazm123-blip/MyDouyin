@@ -5,6 +5,7 @@ import SwiftUI
 struct FanqieStoreView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dynamicTypeSize) private var textSize
+    let refreshID: UUID?
     let open: (CoreMediaCard) -> Void
 
     private enum Section: String, CaseIterable {
@@ -17,7 +18,7 @@ struct FanqieStoreView: View {
     @State private var mall = Mall.discover
     @State private var gender = "-1"
     @State private var category: CoreFilterOption?
-    @State private var categories: [CoreFilterOption] = []
+    private var categories: [CoreFilterOption] { page.filters.first?.options ?? [] }
     @State private var status = -1
     @State private var words = -1
     @State private var order = 0
@@ -29,11 +30,46 @@ struct FanqieStoreView: View {
     @State private var query = ""
     @State private var search = ""
     @State private var searching = false
-    @State private var page = CoreFeedPage()
+    @State private var visiblePage = CoreFeedPage()
+    @State private var visit = UUID()
+    @State private var interacted = false
+    @State private var failedAppend = false
+    private struct Visit: Hashable {
+        let request: Request
+        let id: UUID
+        let refreshID: UUID?
+        let account: UUID
+    }
+    private var currentVisit: Visit {
+        Visit(request: request, id: visit, refreshID: refreshID, account: store.accountEpoch)
+    }
+    private var page: CoreFeedPage {
+        loadedVisit == currentVisit ? visiblePage : cachedPage(request)
+    }
+
+    private func cachedPage(_ request: Request) -> CoreFeedPage {
+        guard request.search.isEmpty else { return CoreFeedPage() }
+        return store.cachedHead(feed: "bookstore:" + request.channel, filters: request.filter) ?? CoreFeedPage()
+    }
+
+    private func selectSection(_ target: Section) {
+        if section == target {
+            visit = UUID()
+            return
+        }
+        section = target
+        mall = .discover
+        category = nil
+        gender = "-1"
+        board = ""
+        boardName = "总榜"
+        newBooks = false
+        comics = false
+    }
     @State private var loading = false
     @State private var failure: String?
     @State private var ticket = UUID()
-    @State private var loadedRequest: Request?
+    @State private var loadedVisit: Visit?
 
     private struct Request: Hashable {
         let channel: String
@@ -73,7 +109,7 @@ struct FanqieStoreView: View {
     var body: some View {
         VStack(spacing: 0) {
             if search.isEmpty {
-                Picker("阅读", selection: $section) {
+                Picker("阅读", selection: Binding(get: { section }, set: selectSection)) {
                     ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -97,23 +133,26 @@ struct FanqieStoreView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .disabled(loading)
                         }
-                    } else if !loading && failure == nil {
+                    } else if loadedVisit == currentVisit && !loading && failure == nil {
                         ContentUnavailableView(emptyTitle, systemImage: "books.vertical",
                                                description: Text(emptyHint))
                     }
-                    if let failure {
+                    if loadedVisit == currentVisit, let failure {
                         ContentUnavailableView {
                             Label("加载失败", systemImage: "exclamationmark.circle")
                         } description: { Text(failure) } actions: {
-                            Button("重试") { Task { await load(more: !page.items.isEmpty && page.hasMore) } }
+                            Button("重试") { Task { await load(more: failedAppend) } }
                         }
-                    } else if loading {
+                    } else if loading || loadedVisit != currentVisit {
                         ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14).padding(.bottom, 36)
             }
-            .id(request)
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { interacted = true }
+            }
+            .id(currentVisit)
             .refreshable { await load() }
         }
         .navigationTitle("番茄小说")
@@ -129,15 +168,11 @@ struct FanqieStoreView: View {
                     prompt: "搜书名、作者")
         .onSubmit(of: .search) {
             let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if term == search { Task { await load() } } else { search = term }
+            if term == search { visit = UUID() } else { search = term }
         }
         .onChange(of: query) { _, text in if text.isEmpty { search = "" } }
-        .task(id: request) {
-            if loadedRequest != request || section == .history || section == .shelf { await load() }
-        }
-        .onChange(of: store.client != nil) { _, ready in if ready { Task { await load() } } }
-        .onChange(of: store.activeReaderCard == nil) { _, closed in
-            if closed && (section == .history || section == .shelf) { Task { await load() } }
+        .task(id: currentVisit) {
+            if loadedVisit != currentVisit { await load() }
         }
     }
 
@@ -146,7 +181,7 @@ struct FanqieStoreView: View {
         case .mall:
             HStack(spacing: 24) {
                 ForEach(Mall.allCases, id: \.self) { item in
-                    Button { mall = item } label: {
+                    Button { if mall == item { visit = UUID() } else { mall = item } } label: {
                         Text(item.rawValue).font(.headline)
                             .foregroundStyle(mall == item ? Color.primary : Color.secondary)
                             .frame(minHeight: 44)
@@ -252,7 +287,7 @@ struct FanqieStoreView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 150 : 98), spacing: 14)],
                       alignment: .leading, spacing: 20) {
                 ForEach(page.items, id: \.stableKey) { book in
-                    Button { open(book) } label: {
+                    Button { interacted = true; open(book) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             cover(book)
                             Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
@@ -271,7 +306,7 @@ struct FanqieStoreView: View {
                             .foregroundStyle(index < 3 ? Color.orange : Color.secondary)
                             .frame(minWidth: 26)
                     }
-                    Button { open(book) } label: {
+                    Button { interacted = true; open(book) } label: {
                         HStack(spacing: 14) {
                             cover(book).frame(width: 72)
                             VStack(alignment: .leading, spacing: 6) {
@@ -317,17 +352,24 @@ struct FanqieStoreView: View {
     private func load(more: Bool = false) async {
         guard let client = store.client else { return }
         let current = request
+        let target = currentVisit
+        if more && (target != loadedVisit || loading || !visiblePage.hasMore) { return }
         let id = UUID()
         ticket = id
         loading = true
         failure = nil
         let cursor = more ? page.nextCursor : ""
         if !more {
-            loadedRequest = nil
-            page = CoreFeedPage()
-            if directory { categories = [] }
+            interacted = false
+            visiblePage = cachedPage(current)
+            loadedVisit = target
         }
-        defer { if ticket == id { loading = false } }
+        defer {
+            if ticket == id {
+                loading = false
+                if Task.isCancelled && !more && visiblePage.items.isEmpty { loadedVisit = nil }
+            }
+        }
         do {
             var result = CoreFeedPage()
             if !current.search.isEmpty {
@@ -340,17 +382,27 @@ struct FanqieStoreView: View {
             } else {
                 result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter)
             }
-            guard ticket == id, request == current, !Task.isCancelled else { return }
-            if directory { categories = result.filters.first?.options ?? [] }
-            if current.channel == "charts" && board.isEmpty { charts = result.filters }
-            loadedRequest = current
-            var seen = Set(page.items.map(\.stableKey))
-            let fresh = result.items.filter { seen.insert($0.stableKey).inserted }
-            page.items += fresh
-            page.nextCursor = result.nextCursor
-            page.hasMore = result.hasMore && !fresh.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
+            guard ticket == id, currentVisit == target, !Task.isCancelled else { return }
+            var seen = more ? Set(visiblePage.items.map(\.stableKey)) : Set<String>()
+            result.items = result.items.filter { seen.insert($0.stableKey).inserted }
+            result.hasMore = result.hasMore && !result.items.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
+            if more {
+                visiblePage.items += result.items
+                visiblePage.nextCursor = result.nextCursor
+                visiblePage.hasMore = result.hasMore
+            } else {
+                if current.search.isEmpty {
+                    store.saveHead(result, feed: "bookstore:" + current.channel, filters: current.filter)
+                }
+                if interacted && (!visiblePage.items.isEmpty || !visiblePage.filters.isEmpty) { return }
+                if current.channel == "charts" && board.isEmpty { charts = result.filters }
+                visiblePage = result
+            }
         } catch {
-            if ticket == id && !Task.isCancelled { failure = error.localizedDescription }
+            if ticket == id && currentVisit == target && !Task.isCancelled {
+                failedAppend = more
+                failure = error.localizedDescription
+            }
         }
     }
 }

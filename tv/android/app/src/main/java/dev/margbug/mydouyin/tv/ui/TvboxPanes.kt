@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -569,6 +570,17 @@ private fun SourceRow(group: SourceGroup, sources: TvboxSources, vm: AppViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DiskPane(vm: AppViewModel) {
+    val folders = rememberSaveableStateHolder()
+    val depth = vm.disk?.path?.size ?: 0
+    folders.SaveableStateProvider(depth) {
+        DiskFolder(vm) { folders.removeState(depth + 1) }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
+    var restore by rememberSaveable { mutableStateOf<String?>(null) }
     val d = vm.disk
     if (d == null) {
         val disks = vm.sources.valueOrNull?.disks.orEmpty()
@@ -583,7 +595,12 @@ fun DiskPane(vm: AppViewModel) {
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = if (LocalIsTv.current) 120.dp else 24.dp),
                 ) {
                     itemsIndexed(disks, key = { i, disk -> "${disk.id}:$i" }) { _, disk ->
-                        ListRow("🗄", disk.name.ifEmpty { disk.id }, disk.url) { vm.openDisk(disk.id, disk.name) }
+                        ListRow("🗄", disk.name.ifEmpty { disk.id }, disk.url,
+                            restore = restore == disk.id, restored = { restore = null }) {
+                            enteringChild()
+                            restore = disk.id
+                            vm.openDisk(disk.id, disk.name)
+                        }
                     }
                 }
             }
@@ -596,7 +613,7 @@ fun DiskPane(vm: AppViewModel) {
         if (LocalIsTv.current) KeyHint("返回", upLabel) else PillButton(upLabel, { vm.diskUp() }, leading = "‹")
         when (val e = d.entries) {
             Load.Loading -> StatusMessage("加载中…")
-            is Load.Failed -> ErrorPane(vm, e.error) { vm.openDisk(d.sourceId, d.sourceName) }
+            is Load.Failed -> ErrorPane(vm, e.error) { vm.listDisk() }
             is Load.Ready -> if (e.value.isEmpty()) {
                 StatusMessage("空文件夹")
             } else {
@@ -612,7 +629,12 @@ fun DiskPane(vm: AppViewModel) {
                                 entry.name,
                                 if (entry.isDir) "" else formatSize(entry.size),
                                 enabled = entry.isDir || entry.isVideo,
-                            ) { vm.diskEnter(entry) }
+                                restore = restore == entry.path, restored = { restore = null },
+                            ) {
+                                if (entry.isDir) enteringChild()
+                                restore = entry.path
+                                vm.diskEnter(entry)
+                            }
                         }
                     }
                 }
@@ -622,12 +644,23 @@ fun DiskPane(vm: AppViewModel) {
 }
 
 @Composable
-private fun ListRow(icon: String, title: String, meta: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ListRow(
+    icon: String, title: String, meta: String, enabled: Boolean = true,
+    restore: Boolean, restored: () -> Unit, onClick: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    // Request only on mount after returning, never while leaving the folder.
+    LaunchedEffect(Unit) {
+        if (restore) {
+            runCatching { focus.requestFocus() }
+            restored()
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     val titleStyle = MaterialTheme.typography.bodyLarge
     TvSurface(
         onClick = { if (enabled) onClick() },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus),
         shape = RoundedCornerShape(10.dp),
         onFocus = { focused = it },
         focusScale = 1.0f,

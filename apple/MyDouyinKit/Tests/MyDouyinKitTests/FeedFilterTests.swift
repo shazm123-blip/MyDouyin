@@ -22,13 +22,15 @@ private final class FeedProtocol: URLProtocol, @unchecked Sendable {
         return components?.queryItems?.first { $0.name == key }?.value ?? ""
     }
 
-    func finish(status: Int = 200) {
+    func finish(status: Int = 200, prefix: String = "") {
         guard !lock.withLock({ stopped }), let url = request.url else { return }
         let filter = query("filter")
         let cursor = query("cursor")
-        let item = filter + "/" + cursor
+        let item = prefix + filter + "/" + cursor
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-        let body = """
+        let body = url.lastPathComponent == "channels"
+            ? #"{"channels":[{"id":"home"},{"id":"popular"},{"id":"subs"}]}"#
+            : """
         {"items":[{"source":"bili","id":"\(item)"}],
          "filters":[{"key":"sort","label":"\(filter)","options":[{"value":"A"},{"value":"B"}]}],
          "nextCursor":"\(cursor.isEmpty ? "next" : "")","hasMore":\(cursor.isEmpty)}
@@ -200,5 +202,86 @@ struct FeedFilterTests {
         #expect(f.requests == ["sort=B&year=2025/"])
         await f.store.setFeedFilter(mode: .bili, channel: "home", key: "year", value: "")
         f.expectB()
+    }
+
+    @Test func freshVisitStartsAtCachedHeadAndDefersReplacementAfterInteraction() async throws {
+        let f = try Fixture()
+        await f.store.ensureFeedLoaded(mode: .bili, channel: "home")
+        await f.store.loadMoreFeed(mode: .bili, channel: "home")
+        #expect(f.store.feedByModeChannel[f.key]?.items.count == 2)
+        f.holdNext = true
+        let task = try #require(f.store.enterFeed(mode: .bili, channel: "home"))
+        let visit = f.store.feedVisits[f.key]
+        #expect(f.store.feedByModeChannel[f.key]?.items.count == 1)
+        try await f.waitForRequest()
+        f.store.didBrowse(f.key)
+        f.held?.finish(prefix: "new")
+        await task.value
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "/")
+        await f.store.loadMoreFeed(mode: .bili, channel: "home")
+        #expect(f.store.feedByModeChannel[f.key]?.items.map(\.id) == ["/", "/next"])
+        f.failNext = true
+        let next = try #require(f.store.enterFeed(mode: .bili, channel: "home"))
+        #expect(f.store.feedVisits[f.key] != visit)
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "new/")
+        await next.value
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "new/")
+        #expect(f.store.browseErrors[f.key] != nil)
+    }
+
+    @Test func explicitSwitchClearsFiltersButRepeatTapRetainsThem() async throws {
+        let f = try Fixture()
+        f.store.selectChannel(mode: .bili, channelID: "home")
+        await f.choose("B")
+        let first = f.store.feedVisits[f.key]
+        f.store.selectChannel(mode: .bili, channelID: "home")
+        #expect(first != f.store.feedVisits[f.key])
+        #expect(f.store.activeFiltersByFeed[f.key] == ["sort": "B"])
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "sort=B/")
+        f.store.selectChannel(mode: .bili, channelID: "other")
+        f.store.selectChannel(mode: .bili, channelID: "home")
+        #expect(f.store.activeFiltersByFeed[f.key] == [:])
+        #expect(f.store.feedByModeChannel[f.key] == nil)
+        f.store.replaceClient(nil)
+        #expect(f.store.cachedHead(feed: f.key, filters: ["sort": "B"]) == nil)
+    }
+
+    @Test func enteringPlatformResetsToFirstChannelEvenWhenThatChannelHadFilters() async throws {
+        let f = try Fixture()
+        await f.store.ensureChannelsLoaded(for: .bili)
+        await f.choose("B")
+        f.store.enterMode(.bili, reselect: true)
+        #expect(f.store.activeFiltersByFeed[f.key] == ["sort": "B"])
+        f.store.selectChannel(mode: .bili, channelID: "popular")
+        f.store.enterMode(.bili)
+        #expect(f.store.activeChannelByMode[.bili] == "home")
+        #expect(f.store.activeFiltersByFeed[f.key] == [:])
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "/")
+        #expect(f.store.loadingFeedKeys.contains(f.key))
+        f.store.replaceClient(nil)
+    }
+
+    @Test func subscriptionRailAndCurrentGridSurviveEvictionAndBackgroundTrim() async throws {
+        let f = try Fixture()
+        await f.store.ensureChannelsLoaded(for: .youtube)
+        f.store.selectChannel(mode: .youtube, channelID: "subs")
+        await f.store.selectSubscription("")?.value
+        for author in 1...18 {
+            await f.store.selectSubscription(String(author))?.value
+        }
+        #expect(f.store.feedByModeChannel.count <= 8)
+        #expect(f.store.feedByModeChannel["youtube::author:1"] == nil)
+        let selected = "youtube::author:18"
+        let old = f.store.feedVisits[selected]
+        f.store.evictInactiveFeeds()
+        #expect(Set(f.store.feedByModeChannel.keys) == ["youtube::subs", selected])
+        f.store.enterMode(.youtube, reselect: true)
+        #expect(f.store.subscriptionID == "18")
+        #expect(f.store.feedVisits[selected] != old)
+        #expect(f.store.loadingFeedKeys.contains(selected))
+        f.store.enterMode(.youtube)
+        #expect(f.store.subscriptionID.isEmpty)
+        #expect(f.store.activeChannelByMode[.youtube] == "home")
+        f.store.replaceClient(nil)
     }
 }

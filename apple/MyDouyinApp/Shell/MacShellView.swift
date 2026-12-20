@@ -13,7 +13,21 @@ public struct MacShellView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var selection: AppDestination? = .home
+    @State private var rootVisit = UUID()
     @State private var detailPath: [CoreMediaCard] = []
+
+    private func navigate(_ target: AppDestination?) {
+        guard let target else { return }
+        if case .mode(let mode) = target {
+            store.enterMode(mode, reselect: selection == target && detailPath.isEmpty)
+        }
+        if target == .home { Task { await store.refreshHistory() } }
+        if target != selection || !detailPath.isEmpty || target == .home || target == .search || target == .downloads {
+            rootVisit = UUID()
+        }
+        detailPath.removeAll()
+        selection = target
+    }
 
     public init() {}
 
@@ -24,7 +38,7 @@ public struct MacShellView: View {
     public var body: some View {
         ZStack {
             NavigationSplitView {
-                List(selection: $selection) {
+                List(selection: Binding(get: { selection }, set: navigate)) {
                     Section {
                         Label("继续看与读听", systemImage: "play.house.fill")
                             .tag(AppDestination.home)
@@ -76,6 +90,7 @@ public struct MacShellView: View {
                             .navigationBarBackButtonHidden(hasFullWindowOverlay)
                         }
                 }
+                .id(rootVisit)
                 .toolbar {
                     if !hasFullWindowOverlay {
                         ToolbarItemGroup(placement: .automatic) {
@@ -103,9 +118,7 @@ public struct MacShellView: View {
             .opacity(hasFullWindowOverlay ? 0 : 1)
             .accessibilityHidden(hasFullWindowOverlay)
             .allowsHitTesting(!hasFullWindowOverlay)
-            .onChange(of: selection) { _, _ in
-                detailPath.removeAll()
-            }
+
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {
@@ -151,9 +164,9 @@ public struct MacShellView: View {
         switch selection ?? .home {
         case .home:
             HubHomeView(
-                onSelectMode: { selection = .mode($0) },
+                onSelectMode: { navigate(.mode($0)) },
                 onOpenDetail: { detailPath.append($0) },
-                onOpenDownloads: { selection = .downloads },
+                onOpenDownloads: { navigate(.downloads) },
                 onOpenSettings: { openSettings() }
             )
         case .search:

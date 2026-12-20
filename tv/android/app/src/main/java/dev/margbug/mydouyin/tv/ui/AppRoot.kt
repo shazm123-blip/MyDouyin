@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -234,7 +235,11 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
-    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
+    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") {
+        key(vm.creator?.source, vm.creator?.authorId) {
+            CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired)
+        }
+    }
     if (base is RemoteState.LongPlayer) {
         MyDouyinTvTheme(
             accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
@@ -316,7 +321,11 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
                 .onFocusChanged { if (it.hasFocus) vm.intent(UiIntent.FocusedContent) }
                 .focusGroup(),
         ) {
-            ContentPane(vm)
+            key(vm.rootVisit) {
+                // A scoped search is pushed on top of its origin. Keep only these two levels.
+                val pages = rememberSaveableStateHolder()
+                pages.SaveableStateProvider(vm.page.name) { ContentPane(vm) }
+            }
         }
         Rail(vm, railFocus, contentFocus)
     }
@@ -324,7 +333,6 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
 
 @Composable
 private fun ContentPane(vm: AppViewModel) {
-    val feedHolder = rememberSaveableStateHolder()
     when (vm.page) {
         Page.HUB -> HubHomePane(vm)
         Page.SEARCH -> SearchPane(vm)
@@ -339,7 +347,7 @@ private fun ContentPane(vm: AppViewModel) {
                 if (tab == null) {
                     StatusMessage(if (ch.value.isEmpty()) "这个模式还没有频道" else "选择一个频道")
                 } else {
-                    ChannelPane(vm, tab, feedHolder)
+                    ChannelPane(vm, tab)
                 }
             }
         }

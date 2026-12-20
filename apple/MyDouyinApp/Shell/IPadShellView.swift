@@ -27,6 +27,45 @@ public struct IPadShellView: View {
         case search
     }
 
+    @State private var bookRefresh = UUID()
+    @State private var visits: [MobileTab: UUID] = [:]
+
+    private func navigate(_ tab: MobileTab, video: AppleMode? = nil) {
+        let repeatTap = selectedTab == tab
+        // Replace the stack before presenting the destination. Popping its old path on screen
+        // would briefly expose the previous detail alongside the new first page.
+        let returningFromDetail: Bool
+        switch tab {
+        case .home: returningFromDetail = !homePath.isEmpty
+        case .videoHub: returningFromDetail = !videoHubPath.isEmpty
+        case .mode(let mode): returningFromDetail = !(modePaths[mode]?.isEmpty ?? true)
+        case .downloads, .search: returningFromDetail = false
+        }
+        let reselectRoot = repeatTap && !returningFromDetail
+        switch tab {
+        case .home:
+            homePath.removeAll()
+            Task { await store.refreshHistory() }
+        case .videoHub:
+            let mode = video ?? selectedVideoSubMode
+            store.enterMode(mode, reselect: reselectRoot && mode == selectedVideoSubMode)
+            selectedVideoSubMode = mode
+            videoHubPath.removeAll()
+        case .mode(let mode):
+            if mode == .fanqie {
+                if reselectRoot { bookRefresh = UUID() }
+            } else {
+                store.enterMode(mode, reselect: reselectRoot)
+            }
+            modePaths[mode] = []
+        case .downloads, .search: break
+        }
+        if !reselectRoot || tab == .home || tab == .search || tab == .downloads {
+            visits[tab] = UUID()
+        }
+        selectedTab = tab
+    }
+
     public init() {}
 
     public var body: some View {
@@ -108,18 +147,15 @@ public struct IPadShellView: View {
 
     @ViewBuilder
     private func tabContent(hasActiveAudio: Bool) -> some View {
-        let baseTabView = TabView(selection: $selectedTab) {
+        let baseTabView = TabView(selection: Binding(get: { selectedTab }, set: { navigate($0) })) {
             Tab("首页", systemImage: "house.fill", value: MobileTab.home) {
                 NavigationStack(path: $homePath) {
                     HubHomeView(
                         onSelectMode: { mode in
                             if sizeClass == .compact && mode.isVideoMode {
-                                videoHubPath.removeAll()
-                                selectedVideoSubMode = mode
-                                selectedTab = .videoHub
+                                navigate(.videoHub, video: mode)
                             } else {
-                                modePaths[mode] = []
-                                selectedTab = .mode(mode)
+                                navigate(.mode(mode))
                             }
                         },
                         onOpenDetail: { card in homePath.append(card) },
@@ -148,12 +184,13 @@ public struct IPadShellView: View {
                         }
                     }
                 }
+                .id(visits[.home])
             }
 
             Tab("影视", systemImage: "film.stack.fill", value: MobileTab.videoHub) {
                 NavigationStack(path: $videoHubPath) {
                     VStack(spacing: 0) {
-                        Picker("视频平台", selection: $selectedVideoSubMode) {
+                        Picker("视频平台", selection: Binding(get: { selectedVideoSubMode }, set: { navigate(.videoHub, video: $0) })) {
                             Text("哔哩哔哩").tag(AppleMode.bili)
                             Text("YouTube").tag(AppleMode.youtube)
                             Text("红果短剧").tag(AppleMode.hongguo)
@@ -165,6 +202,7 @@ public struct IPadShellView: View {
                         ModeBrowseView(mode: selectedVideoSubMode, onOpenDetail: { card in
                             videoHubPath.append(card)
                         })
+                        .id(selectedVideoSubMode)
                     }
                     .navigationDestination(for: CoreMediaCard.self) { card in
                         MediaDetailView(card: card) { related in
@@ -172,18 +210,19 @@ public struct IPadShellView: View {
                         }
                     }
                 }
+                .id(visits[.videoHub])
             }
 
             Tab("阅读", systemImage: "book.closed.fill", value: MobileTab.mode(.fanqie)) {
-                ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie))
+                ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie), bookRefresh: bookRefresh).id(visits[.mode(.fanqie)])
             }
 
             Tab("听书", systemImage: "headphones", value: MobileTab.mode(.ximalaya)) {
-                ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya))
+                ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya)).id(visits[.mode(.ximalaya)])
             }
 
             Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search) {
-                SearchNavigationContainer()
+                SearchNavigationContainer().id(visits[.search])
             }
 
             // Sidebar-only expanded platform & library sections on iPadOS Regular
@@ -191,20 +230,20 @@ public struct IPadShellView: View {
             if sizeClass != .compact {
                 TabSection("平台") {
                     Tab("哔哩哔哩", systemImage: AppleMode.bili.sfSymbol, value: MobileTab.mode(.bili)) {
-                        ModeNavigationContainer(mode: .bili, path: modePath(.bili))
+                        ModeNavigationContainer(mode: .bili, path: modePath(.bili)).id(visits[.mode(.bili)])
                     }
                     Tab("YouTube", systemImage: AppleMode.youtube.sfSymbol, value: MobileTab.mode(.youtube)) {
-                        ModeNavigationContainer(mode: .youtube, path: modePath(.youtube))
+                        ModeNavigationContainer(mode: .youtube, path: modePath(.youtube)).id(visits[.mode(.youtube)])
                     }
                     Tab("红果短剧", systemImage: AppleMode.hongguo.sfSymbol, value: MobileTab.mode(.hongguo)) {
-                        ModeNavigationContainer(mode: .hongguo, path: modePath(.hongguo))
+                        ModeNavigationContainer(mode: .hongguo, path: modePath(.hongguo)).id(visits[.mode(.hongguo)])
                     }
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
 
                 TabSection("媒体库") {
                     Tab("离线缓存", systemImage: "arrow.down.circle.fill", value: MobileTab.downloads) {
-                        NavigationStack { DownloadsView() }
+                        NavigationStack { DownloadsView() }.id(visits[.downloads])
                     }
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
@@ -245,12 +284,13 @@ public struct IPadShellView: View {
 private struct ModeNavigationContainer: View {
     let mode: AppleMode
     @Binding var path: [CoreMediaCard]
+    var bookRefresh: UUID? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
                 if mode == .fanqie {
-                    FanqieStoreView { path.append($0) }
+                    FanqieStoreView(refreshID: bookRefresh) { path.append($0) }
                 } else {
                     ModeBrowseView(mode: mode) { path.append($0) }
                 }

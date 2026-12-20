@@ -12,7 +12,7 @@ public struct ModeBrowseView: View {
     public let onOpenDetail: (CoreMediaCard) -> Void
     public var onOpenNewWindow: ((CoreMediaCard) -> Void)? = nil
 
-    @State private var selectedYouTubeChannelID: String = ""
+    private var selectedYouTubeChannelID: String { store.subscriptionID }
     @State private var youtubeChannelFilterText: String = ""
     @State private var showYouTubeChannelSidebar: Bool = true
     @State private var showAllYouTubeChannelsSheet: Bool = false
@@ -27,10 +27,17 @@ public struct ModeBrowseView: View {
         self.onOpenNewWindow = onOpenNewWindow
     }
 
+    private struct FeedViewID: Hashable {
+        let key: String
+        let visit: UUID?
+    }
+
+    @State private var visibleFooter: FeedViewID?
+
     private struct BrowseTaskID: Equatable {
         let mode: AppleMode
         let client: ObjectIdentifier?
-        var channel = ""
+        let epoch: UUID
     }
 
     private var isCompactLayout: Bool {
@@ -103,24 +110,27 @@ public struct ModeBrowseView: View {
             ForEach(items, id: \.stableKey) { card in
                 MediaCardView(
                     card: card,
-                    onSelect: { onOpenDetail(card) },
+                    onSelect: { store.didBrowse(effectiveFeedKey); onOpenDetail(card) },
                     onPlayDirect: {
+                        store.didBrowse(effectiveFeedKey)
                         Task { await store.openCardForPlayback(card) }
                     },
-                    onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
+                    onOpenNewWindow: onOpenNewWindow.map { handler in { store.didBrowse(effectiveFeedKey); handler(card) } }
                 )
             }
         }
+    }
+
+    private func selectSubscription(_ id: String) {
+        store.selectSubscription(id)
     }
 
     private func refresh() async {
         if store.browseErrors[effectiveFeedKey] != nil || store.client == nil { await store.checkConnection() }
         if channels.isEmpty {
             await store.ensureChannelsLoaded(for: mode)
-        } else if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
-            await store.ensureFeedLoaded(mode: .youtube, channel: effectiveChannelID, forceRefresh: true)
         } else {
-            await store.ensureFeedLoaded(mode: mode, channel: activeChannelID, forceRefresh: true)
+            await store.enterFeed(mode: mode, channel: effectiveChannelID, keepFilters: true)?.value
         }
     }
 
@@ -131,7 +141,7 @@ public struct ModeBrowseView: View {
                 Divider()
             }
             if !isYouTubeSubscriptions, let filters = store.filterGroupsByFeed[feedKey], !filters.isEmpty {
-                filterBar(filters)
+                filterBar(filters).id(feedKey)
                 Divider()
             }
 
@@ -170,17 +180,10 @@ public struct ModeBrowseView: View {
                 }
             }
         }
-        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init))) {
+        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init), epoch: store.accountEpoch)) {
             await store.ensureChannelsLoaded(for: mode)
-        }
-        .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init), channel: effectiveChannelID)) {
             if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
-                await store.ensureFeedLoaded(mode: .youtube, channel: "author:\(selectedYouTubeChannelID)")
-            }
-        }
-        .onChange(of: activeChannelID) { _, newValue in
-            if newValue != "subs" {
-                selectedYouTubeChannelID = ""
+                await store.ensureFeedLoaded(mode: mode, channel: effectiveChannelID)
             }
         }
         .sheet(isPresented: $showAllYouTubeChannelsSheet) {
@@ -196,6 +199,7 @@ public struct ModeBrowseView: View {
         loading: Bool,
         excludeYouTubeChannelShelf: Bool = false
     ) -> some View {
+        let viewID = FeedViewID(key: fKey, visit: store.feedVisits[fKey])
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if let page {
@@ -254,9 +258,16 @@ public struct ModeBrowseView: View {
                                 Spacer()
                             }
                             .padding(.vertical, 12)
-                            .onAppear {
-                                if page.hasMore && !loading && store.loadMoreErrors[fKey] == nil {
-                                    Task { await store.loadMoreFeed(mode: mode, channel: channelID) }
+                            .onScrollVisibilityChange(threshold: 0.1) { visible in
+                                if visible { visibleFooter = viewID }
+                                else if visibleFooter == viewID { visibleFooter = nil }
+                            }
+                            .onChange(of: visibleFooter == viewID && !loading, initial: true) { _, ready in
+                                if ready && page.hasMore && store.loadMoreErrors[fKey] == nil {
+                                    Task {
+                                        guard store.feedVisits[fKey] == viewID.visit else { return }
+                                        await store.loadMoreFeed(mode: mode, channel: channelID)
+                                    }
                                 }
                             }
                         }
@@ -298,6 +309,10 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 20)
         }
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting || phase == .tracking { store.didBrowse(fKey) }
+        }
+        .id(viewID)
         .safeAreaInset(edge: .top) {
             if page != nil, let message = store.browseErrors[fKey] {
                 HStack {
@@ -361,7 +376,7 @@ public struct ModeBrowseView: View {
                             }
                             Spacer()
                             Button("全部订阅") {
-                                selectedYouTubeChannelID = ""
+                                selectSubscription("")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -430,7 +445,7 @@ public struct ModeBrowseView: View {
                         isAll: true,
                         selected: selectedYouTubeChannelID.isEmpty
                     ) {
-                        selectedYouTubeChannelID = ""
+                        selectSubscription("")
                     }
                     ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
                         let isSelected = selectedYouTubeChannelID == ch.authorId
@@ -445,7 +460,7 @@ public struct ModeBrowseView: View {
                             isAll: false,
                             selected: isSelected
                         ) {
-                            selectedYouTubeChannelID = ch.authorId
+                            selectSubscription(ch.authorId)
                         }
                     }
                 }
@@ -525,7 +540,7 @@ public struct ModeBrowseView: View {
                         isAll: true,
                         selected: selectedYouTubeChannelID.isEmpty
                     ) {
-                        selectedYouTubeChannelID = ""
+                        selectSubscription("")
                     }
                     ForEach(subscribedYouTubeChannels.prefix(24), id: \.stableKey) { ch in
                         compactChannelAvatar(
@@ -537,7 +552,7 @@ public struct ModeBrowseView: View {
                             isAll: false,
                             selected: selectedYouTubeChannelID == ch.authorId
                         ) {
-                            selectedYouTubeChannelID = ch.authorId
+                            selectSubscription(ch.authorId)
                         }
                     }
                 }
@@ -620,7 +635,7 @@ public struct ModeBrowseView: View {
         NavigationStack {
             List {
                 Button {
-                    selectedYouTubeChannelID = ""
+                    selectSubscription("")
                     showAllYouTubeChannelsSheet = false
                 } label: {
                     HStack(spacing: 12) {
@@ -639,7 +654,7 @@ public struct ModeBrowseView: View {
                     let isSelected = selectedYouTubeChannelID == ch.authorId
                     let hasNew = ch.extra["hasNew"]?.boolValue == true
                     Button {
-                        selectedYouTubeChannelID = ch.authorId
+                        selectSubscription(ch.authorId)
                         showAllYouTubeChannelsSheet = false
                     } label: {
                         HStack(spacing: 12) {
@@ -705,6 +720,7 @@ public struct ModeBrowseView: View {
                 }
                 HStack(spacing: 10) {
                     Button {
+                        store.didBrowse(effectiveFeedKey)
                         Task { await store.openCardForPlayback(drama) }
                     } label: {
                         Label("立即开刷", systemImage: "play.fill")
@@ -713,6 +729,7 @@ public struct ModeBrowseView: View {
                     .controlSize(.small)
 
                     Button("查看详情") {
+                        store.didBrowse(effectiveFeedKey)
                         onOpenDetail(drama)
                     }
                     .buttonStyle(.bordered)
@@ -731,7 +748,7 @@ public struct ModeBrowseView: View {
                 ForEach(channels) { ch in
                     let active = ch.id == activeChannelID
                     Button {
-                        Task { await store.selectChannel(mode: mode, channelID: ch.id) }
+                        store.selectChannel(mode: mode, channelID: ch.id)
                     } label: {
                         Text(ch.title)
                             .font(.subheadline.weight(active ? .semibold : .regular))
@@ -818,16 +835,20 @@ public struct ModeBrowseView: View {
                         MediaCardView(
                             card: card,
                             aspectRatio: ratio,
-                            onSelect: { onOpenDetail(card) },
+                            onSelect: { store.didBrowse(effectiveFeedKey); onOpenDetail(card) },
                             onPlayDirect: {
+                                store.didBrowse(effectiveFeedKey)
                                 Task { await store.openCardForPlayback(card) }
                             },
-                            onOpenNewWindow: onOpenNewWindow.map { handler in { handler(card) } }
+                            onOpenNewWindow: onOpenNewWindow.map { handler in { store.didBrowse(effectiveFeedKey); handler(card) } }
                         )
                         .frame(width: cardWidth)
                     }
                 }
                 .padding(.vertical, 2)
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .tracking { store.didBrowse(effectiveFeedKey) }
             }
         }
     }

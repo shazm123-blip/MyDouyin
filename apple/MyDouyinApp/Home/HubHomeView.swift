@@ -29,6 +29,28 @@ public struct HubHomeView: View {
     @State private var expanded = false
     #endif
 
+    // Playback reports can reorder the store while this screen is under a detail or player.
+    // Freeze only this visit's ordering, keeping progress and explicit removals live.
+    @State private var historyOrder: [String]?
+    private var displayedHistory: [CoreMediaCard] {
+        guard let historyOrder else { return store.history }
+        let latest = Dictionary(store.history.map { ($0.stableKey, $0) }, uniquingKeysWith: { first, _ in first })
+        return historyOrder.compactMap { latest[$0] }
+    }
+
+    private func keepHistoryOrder() {
+        if historyOrder == nil && !store.history.isEmpty { historyOrder = store.history.map(\.stableKey) }
+    }
+
+    private func trackScroll(_ previous: ScrollPhase, _ phase: ScrollPhase) {
+        if phase == .tracking || phase == .interacting { keepHistoryOrder() }
+    }
+
+    private func openDetail(_ card: CoreMediaCard) {
+        keepHistoryOrder()
+        onOpenDetail(card)
+    }
+
     public var body: some View {
         #if os(iOS)
         if sizeClass == .compact {
@@ -45,7 +67,7 @@ public struct HubHomeView: View {
     private var phoneHome: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
-                if let first = store.history.first {
+                if let first = displayedHistory.first {
                     spotlight(first)
                         .id(first.stableKey)
                 }
@@ -73,17 +95,17 @@ public struct HubHomeView: View {
                         }
                     }
                 }
-                if store.history.count > 1 {
+                if displayedHistory.count > 1 {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
                             Text("最近打开").font(.title2.bold())
                             Spacer()
-                            if store.history.count > 4 {
+                            if displayedHistory.count > 4 {
                                 Button(expanded ? "收起" : "查看全部") { expanded.toggle() }
                                     .font(.subheadline)
                             }
                         }
-                        ForEach(store.history.dropFirst().prefix(expanded ? store.history.count : 3), id: \.stableKey) { card in
+                        ForEach(displayedHistory.dropFirst().prefix(expanded ? displayedHistory.count : 3), id: \.stableKey) { card in
                             recentRow(card)
                         }
                     }
@@ -103,7 +125,7 @@ public struct HubHomeView: View {
                         .overlay(alignment: .top) { Rectangle().fill(Color.appHairline).frame(height: 0.5) }
                     }.buttonStyle(.plain)
                 }
-                if store.history.isEmpty {
+                if displayedHistory.isEmpty {
                     ContentUnavailableView("最近打开", systemImage: "clock",
                                            description: Text("观看、阅读或收听后，可以在这里继续。"))
                 }
@@ -112,12 +134,14 @@ public struct HubHomeView: View {
             .padding(.top, 12)
             .padding(.bottom, 32)
         }
+        .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await store.refreshHistory() }
+        .refreshable { historyOrder = nil; await store.refreshHistory() }
     }
 
     private func resume(_ card: CoreMediaCard) {
+        keepHistoryOrder()
         Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
     }
 
@@ -141,12 +165,12 @@ public struct HubHomeView: View {
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) :
             AnyLayout(HStackLayout(alignment: .center, spacing: 16))
         return layout {
-            Button { onOpenDetail(card) } label: {
+            Button { openDetail(card) } label: {
                 homeCover(card, width: mode.defaultAspectRatio > 1 ? 120 : 98, featured: true)
             }
             .accessibilityLabel("查看详情")
             VStack(alignment: .leading, spacing: 8) {
-                Button { onOpenDetail(card) } label: {
+                Button { openDetail(card) } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(card.title)
                             .font(.title3.bold())
@@ -194,7 +218,7 @@ public struct HubHomeView: View {
 
     private func historyMenu(_ card: CoreMediaCard) -> some View {
         Menu {
-            Button { onOpenDetail(card) } label: { Label("查看详情", systemImage: "info.circle") }
+            Button { openDetail(card) } label: { Label("查看详情", systemImage: "info.circle") }
             Button(role: .destructive) {
                 Task { await store.removeHistoryItem(card) }
             } label: { Label("从历史记录移除", systemImage: "trash") }
@@ -228,26 +252,27 @@ public struct HubHomeView: View {
     private var wideHome: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if let hero = store.history.first {
+                if let hero = displayedHistory.first {
                     heroContinueCard(hero)
                 } else {
                     welcomeCard
                 }
 
-                if store.history.count > 1 {
+                if displayedHistory.count > 1 {
                     let cardSpacing: CGFloat = 16
                     VStack(alignment: .leading, spacing: 12) {
                         Text("继续观看与阅读")
                             .font(.title3.weight(.semibold))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: cardSpacing) {
-                                ForEach(store.history.dropFirst().prefix(20), id: \.stableKey) { card in
+                                ForEach(displayedHistory.dropFirst().prefix(20), id: \.stableKey) { card in
                                     MediaCardView(
                                         card: card,
                                         aspectRatio: 16.0 / 9.0,
                                         showModeBadge: true,
-                                        onSelect: { onOpenDetail(card) },
+                                        onSelect: { openDetail(card) },
                                         onPlayDirect: {
+                                            keepHistoryOrder()
                                             Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                                         },
                                         onRemoveHistory: {
@@ -264,6 +289,7 @@ public struct HubHomeView: View {
                             }
                             .padding(.vertical, 2)
                         }
+                        .onScrollPhaseChange(trackScroll)
                     }
                 }
 
@@ -290,6 +316,7 @@ public struct HubHomeView: View {
             .padding(.vertical, 20)
         }
         .background(Color.appCanvasGrouped)
+        .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
     }
 
@@ -340,6 +367,7 @@ public struct HubHomeView: View {
 
                 buttonLayout {
                     Button {
+                        keepHistoryOrder()
                         Task { await store.openCardForPlayback(card) }
                     } label: {
                         Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
@@ -352,7 +380,7 @@ public struct HubHomeView: View {
                     .clipShape(Capsule())
 
                     Button {
-                        onOpenDetail(card)
+                        openDetail(card)
                     } label: {
                         Text(mode == .fanqie ? "书籍详情" : "详情 / 选集")
                             .font(.subheadline.weight(.medium))
@@ -510,6 +538,7 @@ public struct HubHomeView: View {
                     ForEach(store.offlineBooks.prefix(8)) { book in
                         Button {
                             let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
+                            keepHistoryOrder()
                             Task { await store.openCardForPlayback(card) }
                         } label: {
                             HStack(spacing: 10) {
@@ -536,6 +565,7 @@ public struct HubHomeView: View {
                     ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
                         Button {
                             let card = CoreMediaCard(source: item.source, id: item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                            keepHistoryOrder()
                             Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                         } label: {
                             HStack(spacing: 10) {

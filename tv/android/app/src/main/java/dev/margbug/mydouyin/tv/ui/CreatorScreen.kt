@@ -104,17 +104,17 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
             } else {
                 tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 14.dp).coerceAtLeast(3)
             }
-            val grid = rememberLazyGridState()
+            val grid = androidx.compose.runtime.key(state.visit) { rememberLazyGridState() }
             LaunchedEffect(vm.restoreFocusKey, items) {
                 items.restoredIndex("$key/creator", vm.restoreFocusKey)?.let { index ->
                     val target = index + 1 // creator header
                     if (grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.scrollToItem(target)
                 }
             }
-            if (page != null && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
+            if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
                 LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
             }
-            if (page != null && page.hasMore && state.loadMoreError == null) {
+            if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
                     snapshotFlow {
                         val layout = grid.layoutInfo
@@ -131,7 +131,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = grid,
-                    modifier = Modifier.fillMaxSize().focusRestorer(),
+                    modifier = Modifier.fillMaxSize().trackBrowseInput(vm, key).focusRestorer(),
                     contentPadding = PaddingValues(
                         start = if (isTv) 10.dp else 4.dp,
                         end = if (isTv) 10.dp else 4.dp,
