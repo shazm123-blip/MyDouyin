@@ -13,7 +13,6 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ConcurrentHashMap
 
 /** Parsed Google TV Watch Next deep link (`mydouyin://play?source=...&id=...&ep=...`). */
 data class WatchNextLaunch(
@@ -33,7 +32,32 @@ object WatchNextManager {
     private const val MIN_SERIES_WATCHED_SEC = 10
     private const val MIN_REMAINING_SEC = 120
     private const val FINISHED_RATIO = 0.92
-    private val programIdCache = ConcurrentHashMap<String, Long>()
+    internal const val MAX_PROGRAM_ID_CACHE = 256
+    private val programIdCacheLock = Any()
+    private val programIdCache = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > MAX_PROGRAM_ID_CACHE
+    }
+
+    internal fun getCachedProgramId(contentId: String): Long? = synchronized(programIdCacheLock) {
+        programIdCache[contentId]
+    }
+
+    internal fun putCachedProgramId(contentId: String, id: Long) = synchronized(programIdCacheLock) {
+        programIdCache[contentId] = id
+    }
+
+    internal fun removeCachedProgramId(contentId: String) = synchronized(programIdCacheLock) {
+        programIdCache.remove(contentId)
+    }
+
+    internal fun cachedProgramIdCount(): Int = synchronized(programIdCacheLock) {
+        programIdCache.size
+    }
+
+    internal fun clearProgramIdCache() = synchronized(programIdCacheLock) {
+        programIdCache.clear()
+    }
 
     /**
      * Unwraps Go core's ephemeral `http://127.0.0.1:<port>/api/v1/image?url=...&token=...`
@@ -113,13 +137,13 @@ object WatchNextManager {
         val contentId = "${report.source.id}:${report.id}"
         runCatching {
             val resolver = context.contentResolver
-            val existingId = programIdCache[contentId]
-                ?: findProgramId(context, contentId)?.also { programIdCache[contentId] = it }
+            val existingId = getCachedProgramId(contentId)
+                ?: findProgramId(context, contentId)?.also { putCachedProgramId(contentId, it) }
             val totalEps = report.card?.totalEpisodes ?: 0
             if (!shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)) {
                 if (existingId != null) {
                     resolver.delete(TvContract.buildWatchNextProgramUri(existingId), null, null)
-                    programIdCache.remove(contentId)
+                    removeCachedProgramId(contentId)
                 }
                 return
             }
@@ -148,18 +172,18 @@ object WatchNextManager {
             if (existingId != null) {
                 val updated = resolver.update(TvContract.buildWatchNextProgramUri(existingId), values, null, null)
                 if (updated <= 0) {
-                    programIdCache.remove(contentId)
+                    removeCachedProgramId(contentId)
                     resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
-                        runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
+                        runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { putCachedProgramId(contentId, it) }
                     }
                 }
             } else {
                 resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
-                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { programIdCache[contentId] = it }
+                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { putCachedProgramId(contentId, it) }
                 }
             }
         }.onFailure {
-            programIdCache.remove(contentId)
+            removeCachedProgramId(contentId)
             Log.d(TAG, "Watch Next sync skipped: ${it.javaClass.simpleName}")
         }
     }

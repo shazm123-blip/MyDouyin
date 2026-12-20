@@ -826,6 +826,9 @@ func (b *biliMode) detail(ctx context.Context, bvid string) (bili.VideoDetail, e
 	}
 	b.details.put(bvid, d)
 	b.mu.Lock()
+	if len(b.refs) > 4096 {
+		clear(b.refs)
+	}
 	for _, p := range d.Pages {
 		b.refs[p.CID] = biliRef{aid: d.AID, cid: p.CID}
 	}
@@ -1533,6 +1536,9 @@ func (b *biliMode) SeekPreview(ctx context.Context, id string, ep int) (*SeekPre
 
 func (b *biliMode) rememberRef(ref, aid, cid int64) {
 	b.mu.Lock()
+	if len(b.refs) > 4096 {
+		clear(b.refs)
+	}
 	b.refs[ref] = biliRef{aid: aid, cid: cid}
 	b.mu.Unlock()
 }
@@ -2032,6 +2038,7 @@ func (b *biliMode) Report(ctx context.Context, r ProgressReport) error {
 		b.mu.Unlock()
 		return nil
 	}
+	pruneTimeMap(b.lastReport, 512, 10*time.Minute, now)
 	b.lastReport[ref.cid] = now
 	b.mu.Unlock()
 	return svc.ReportProgress(ctx, bili.WatchProgress{
@@ -2217,6 +2224,11 @@ func (b *biliMode) Trim() {
 	b.shots.clear()
 }
 
+func (b *biliMode) invalidatePortBoundCaches() {
+	b.collections.clear()
+	b.shots.clear()
+}
+
 // --- helpers the three adapters share ---
 
 // adaptCache is a bounded O(1) LRU of what a mode fetched, for a few minutes.
@@ -2287,6 +2299,22 @@ func (c *adaptCache[V]) clear() {
 	c.ll.Init()
 	clear(c.m)
 	c.mu.Unlock()
+}
+
+// pruneTimeMap bounds timestamp maps (throttle tables, read watermarks) by
+// removing expired entries first and clearing if still at capacity.
+func pruneTimeMap[K comparable](m map[K]time.Time, maxLen int, maxAge time.Duration, now time.Time) {
+	if len(m) < maxLen {
+		return
+	}
+	for k, at := range m {
+		if now.Sub(at) >= maxAge {
+			delete(m, k)
+		}
+	}
+	if len(m) >= maxLen {
+		clear(m)
+	}
 }
 
 func adaptAtoi(s string) int {

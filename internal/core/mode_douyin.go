@@ -1965,6 +1965,12 @@ func (m *dyMode) Trim() {
 	m.users.clear()
 }
 
+func (m *dyMode) invalidatePortBoundCaches() {
+	if m.mixes != nil {
+		m.mixes.clear()
+	}
+}
+
 func (m *dyMode) Close() {
 	m.pages.pending.Wait()
 	if m.mixPages != nil {

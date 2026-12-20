@@ -790,6 +790,9 @@ func (x *ximalayaMode) Play(ctx context.Context, scope *PlayScope, req PlayReque
 	// listening time for playback the server never traded quota for.
 	x.mu.Lock()
 	if playSrc.RequiresQuota {
+		if len(x.quotaTracks) >= 1024 {
+			clear(x.quotaTracks)
+		}
 		x.quotaTracks[track.ID] = true
 	} else {
 		delete(x.quotaTracks, track.ID)
@@ -1060,6 +1063,7 @@ func (x *ximalayaMode) Report(ctx context.Context, p ProgressReport) error {
 		x.mu.Unlock()
 		return nil
 	}
+	pruneTimeMap(x.lastReport, 512, 10*time.Minute, now)
 	x.lastReport[key] = now
 	x.mu.Unlock()
 

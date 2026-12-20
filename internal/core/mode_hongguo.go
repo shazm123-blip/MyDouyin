@@ -743,7 +743,9 @@ func (h *hongguoMode) flushPendingUploads(ctx context.Context) {
 			continue
 		}
 		h.mu.Lock()
-		h.lastUpload[item.progress.Series.ID+"/"+item.progress.EpisodeID] = time.Now()
+		now := time.Now()
+		pruneTimeMap(h.lastUpload, 512, 10*time.Minute, now)
+		h.lastUpload[item.progress.Series.ID+"/"+item.progress.EpisodeID] = now
 		h.uploadRetries = 0
 		h.mu.Unlock()
 	}
@@ -1748,6 +1750,7 @@ func (h *hongguoMode) drainPendingUploads() {
 			picked = item
 			hasPick = true
 			delete(h.pendingUpload, id)
+			pruneTimeMap(h.lastUpload, 512, 10*time.Minute, now)
 			h.lastUpload[key] = now
 			h.uploadBusy = true
 			break
@@ -1897,6 +1900,7 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 		return nil
 	}
 	delete(h.pendingUpload, s.ID)
+	pruneTimeMap(h.lastUpload, 512, 10*time.Minute, now)
 	h.lastUpload[key] = now
 	h.uploadBusy = true
 	h.mu.Unlock()

@@ -28,7 +28,6 @@ type env struct {
 	learning                cacheLearning
 	thumbnails              *assetcache.Store
 	catalog                 *catalogCache
-	filteredPreviews        *adaptCache[FeedPage]
 	posterURLs              *adaptCache[string]
 	// profileDir is the desktop's settings directory, laid out the same
 	// (os.UserConfigDir()/Douyin): the session files a companion exports

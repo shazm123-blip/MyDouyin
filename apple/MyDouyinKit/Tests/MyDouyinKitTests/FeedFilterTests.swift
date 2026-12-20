@@ -351,6 +351,27 @@ struct FeedFilterTests {
         #expect(f.store.feedByModeChannel[key]?.nextCursor == "live")
     }
 
+    @Test func protectedDiskPreviewOnNonCatalogFeedRetainsLiveCursor() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .bili, channel: "home")
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" {
+                r.finish(payload: #"{"items":[{"source":"bili","id":"cached-1"}]}"#)
+            } else { f.held = r }
+        }
+        defer { FeedProtocol.handle = nil }
+        let task = f.store.enterFeed(mode: .bili, channel: "home")
+        try await f.waitForRequest()
+        // User scrolls/interacts on the disk preview before the live response arrives.
+        f.store.didBrowse(key)
+        f.held?.finish(payload: #"{"items":[{"source":"bili","id":"live-1"}],"hasMore":true,"nextCursor":"page-2"}"#)
+        await task?.value
+        // Visible preview item is preserved without jump, AND pagination cursor is retained.
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ["cached-1"])
+        #expect(f.store.feedByModeChannel[key]?.hasMore == true)
+        #expect(f.store.feedByModeChannel[key]?.nextCursor == "page-2")
+    }
+
     @Test func failedPageWaitsForExplicitRetry() async throws {
         let f = try Fixture()
         await f.choose("A")

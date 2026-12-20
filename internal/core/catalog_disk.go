@@ -62,7 +62,7 @@ func (b *batchIndex) remember(key string, cards []MediaCard, ids [][32]byte) {
 	b.batches = append(b.batches, entityBatch{key, ids})
 	for total, i := 0, len(b.batches)-1; i >= 0; i-- {
 		total += len(b.batches[i].IDs)
-		if total > 4096 || len(b.batches)-i >= maxCatalogPacks {
+		if total > 4096 || len(b.batches)-i > maxCatalogPacks {
 			b.batches = slices.Delete(b.batches, 0, i+1)
 			break
 		}

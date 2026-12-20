@@ -117,7 +117,9 @@ func (t *tvboxMode) loadLive(ctx context.Context, src tvbox.LiveSource) ([]tvbox
 		return nil, tvboxErr(err)
 	}
 	t.mu.Lock()
-	t.liveData[key] = tvboxLiveData{groups: groups, at: time.Now()}
+	now := time.Now()
+	pruneTVBoxTimedMap(t.liveData, 64, tvboxCacheTTL, func(v tvboxLiveData) time.Time { return v.at }, now)
+	t.liveData[key] = tvboxLiveData{groups: groups, at: now}
 	t.mu.Unlock()
 	return groups, nil
 }

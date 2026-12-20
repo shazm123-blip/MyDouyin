@@ -270,12 +270,34 @@ func (c *Client) prefersProxy(host string) bool {
 	return time.Now().Before(c.proxyHosts[host])
 }
 
+func pruneDeadlineMap(m map[string]time.Time, maxLen int, now time.Time) {
+	if len(m) < maxLen {
+		return
+	}
+	var earliest string
+	var earliestAt time.Time
+	for k, exp := range m {
+		if !now.Before(exp) {
+			delete(m, k)
+			continue
+		}
+		if earliest == "" || exp.Before(earliestAt) {
+			earliest, earliestAt = k, exp
+		}
+	}
+	if len(m) >= maxLen && earliest != "" {
+		delete(m, earliest)
+	}
+}
+
 func (c *Client) markProxyHost(host string) {
 	c.mu.Lock()
 	if c.proxyHosts == nil {
 		c.proxyHosts = map[string]time.Time{}
 	}
-	c.proxyHosts[host] = time.Now().Add(httpFallbackTTL)
+	now := time.Now()
+	pruneDeadlineMap(c.proxyHosts, 256, now)
+	c.proxyHosts[host] = now.Add(httpFallbackTTL)
 	c.mu.Unlock()
 }
 
@@ -722,7 +744,9 @@ func (c *Client) send(ctx context.Context, method, target string, body []byte, c
 	if c.httpPreferred == nil {
 		c.httpPreferred = map[string]time.Time{}
 	}
-	c.httpPreferred[host] = time.Now().Add(httpFallbackTTL)
+	now := time.Now()
+	pruneDeadlineMap(c.httpPreferred, 256, now)
+	c.httpPreferred[host] = now.Add(httpFallbackTTL)
 	c.mu.Unlock()
 	return data2, final2, nil
 }

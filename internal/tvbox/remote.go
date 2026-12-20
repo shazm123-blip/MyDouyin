@@ -305,7 +305,24 @@ func (c *Client) alistToken(ctx context.Context, lib RemoteLibrary) (token strin
 	if c.remoteTokens == nil {
 		c.remoteTokens = map[string]remoteToken{}
 	}
-	c.remoteTokens[key] = remoteToken{token: data.Token, exp: time.Now().Add(remoteTokenTTL)}
+	now := time.Now()
+	if len(c.remoteTokens) >= 64 {
+		var earliest string
+		var earliestAt time.Time
+		for k, v := range c.remoteTokens {
+			if !now.Before(v.exp) {
+				delete(c.remoteTokens, k)
+				continue
+			}
+			if earliest == "" || v.exp.Before(earliestAt) {
+				earliest, earliestAt = k, v.exp
+			}
+		}
+		if len(c.remoteTokens) >= 64 && earliest != "" {
+			delete(c.remoteTokens, earliest)
+		}
+	}
+	c.remoteTokens[key] = remoteToken{token: data.Token, exp: now.Add(remoteTokenTTL)}
 	c.mu.Unlock()
 	return data.Token, true, nil
 }

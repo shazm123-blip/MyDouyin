@@ -132,7 +132,9 @@ func (m *dyMode) DMThread(id string, refresh bool) (DMThread, error) {
 		if m.dm.read == nil {
 			m.dm.read = map[string]time.Time{}
 		}
-		m.dm.read[id] = m.now()
+		now := m.now()
+		pruneTimeMap(m.dm.read, 512, 24*time.Hour, now)
+		m.dm.read[id] = now
 		out := DMThread{Conversation: m.dmConversation(ch), Messages: make([]DMMessage, 0, len(ch.Msgs))}
 		for _, msg := range ch.Msgs {
 			out.Messages = append(out.Messages, m.dmMessage(ch, msg))

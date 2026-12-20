@@ -1603,9 +1603,6 @@ func (c *Core) clearCacheLocked(scope string) error {
 				}
 			}
 		}
-		if c.env.filteredPreviews != nil {
-			c.env.filteredPreviews.clear()
-		}
 		if c.env.cacheDir != "" {
 			_ = os.RemoveAll(filepath.Join(c.env.cacheDir, "recommendations"))
 		}

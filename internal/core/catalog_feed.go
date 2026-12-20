@@ -203,11 +203,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			}
 			return FeedPage{}, nil
 		}
-		if personal {
-			return FeedPage{}, nil
-		}
-		// Old releases wrote a single account-checked file per channel.
-		return e.recommendationFeed(ctx, m, a, q, "read")
+		return FeedPage{}, nil
 	}
 	// A ranked catalog has a public, absolute position. Rebuild it on
 	// demand so crossing the restored boundary does not fetch ranks 1..N.

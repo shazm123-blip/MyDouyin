@@ -152,7 +152,7 @@ func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQ
 	}
 	category := m == ModeFanqie && q.Channel == "category"
 	var scope string
-	if e.cacheDir != "" && q.Cursor == "" && (category || len(q.Filter) == 0 || e.filteredPreviews != nil) {
+	if e.cacheDir != "" && q.Cursor == "" && (category || len(q.Filter) == 0) {
 		scope = previewScope(a, q.Channel)
 	}
 	if scope == "" {
@@ -163,7 +163,6 @@ func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQ
 	}
 	account := scope
 	path := previewFile(e.cacheDir, m, q.Channel)
-	var filterKey string
 	if category {
 		// Keep category directories separate from book lists. Bound each set to
 		// 256 slots and check the full digest so collisions are only cache misses.
@@ -174,14 +173,6 @@ func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQ
 		key := sha256.Sum256([]byte(scope + "\x00" + q.Filter.Encode()))
 		scope = hex.EncodeToString(key[:])
 		path = previewFile(e.cacheDir, m, "category-"+kind+"-"+scope[:2])
-	} else if len(q.Filter) > 0 {
-		// Other filtered previews are memory-only.
-		key := sha256.Sum256([]byte(string(m) + "\x00" + q.Channel + "\x00" + scope + "\x00" + q.Filter.Encode()))
-		filterKey = hex.EncodeToString(key[:])
-		if preview == "read" {
-			page, _ := e.filteredPreviews.get(filterKey)
-			return e.bindPreview(page), nil
-		}
 	}
 	if preview == "read" {
 		var snapshot feedPreview
@@ -215,10 +206,6 @@ func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQ
 		snapshot.Filters = page.Filters
 	}
 	if len(snapshot.Items)+len(snapshot.Shelves)+len(snapshot.Filters) == 0 {
-		return page, nil
-	}
-	if filterKey != "" {
-		e.filteredPreviews.put(filterKey, FeedPage{Items: snapshot.Items, Shelves: snapshot.Shelves, Filters: page.Filters})
 		return page, nil
 	}
 	if data, err := json.Marshal(snapshot); err == nil && len(data) <= 128<<10 {

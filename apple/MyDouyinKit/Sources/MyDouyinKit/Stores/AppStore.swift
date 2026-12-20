@@ -100,7 +100,14 @@ public final class AppStore {
     }
     private var automaticVideoQuality = false
     private var recoveryAttempts: Set<String> = []
-    public var activeReaderCard: CoreMediaCard? { didSet { if oldValue != nil && activeReaderCard == nil { scheduleLaunchWarmup() } } }
+    public var activeReaderCard: CoreMediaCard? {
+        didSet {
+            if oldValue != nil && activeReaderCard == nil {
+                idleGate.wake()
+                scheduleLaunchWarmup()
+            }
+        }
+    }
     public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
@@ -124,6 +131,8 @@ public final class AppStore {
     @ObservationIgnored private var runningLaunchBatch = false
     private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
+    @ObservationIgnored private var lastWarmupCompletedAt: Date?
+    @ObservationIgnored private var activeForegroundRPCs = 0
     @ObservationIgnored private let idleGate = CatalogIdleGate()
     @ObservationIgnored private var auxiliaryWarmups: [UUID: Task<Void, Never>] = [:]
     private var launchRequests: [String: UUID] = [:]
@@ -167,7 +176,16 @@ public final class AppStore {
     // their view disappears or the user disables automatic preloading.
     public func runCatalogRequest(prefetch: Bool, _ work: @escaping @MainActor () async -> Void) async {
         guard !Task.isCancelled else { return }
-        guard prefetch else { await work(); return }
+        guard prefetch else {
+            activeForegroundRPCs += 1
+            catalogInteraction()
+            defer {
+                activeForegroundRPCs = max(0, activeForegroundRPCs - 1)
+                if activeForegroundRPCs == 0 { idleGate.wake() }
+            }
+            await work()
+            return
+        }
         guard allowsCatalogPrefetch else { return }
         let id = UUID()
         let task = Task { @MainActor in
@@ -287,7 +305,7 @@ public final class AppStore {
         if finishedCatalogBatch { return "启动批次已结束" }
         if launchWarmup == nil { return "等待启动" }
         if !runningLaunchBatch { return "启动批次已中断" }
-        if ContinuousClock.now < quietUntil || feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
+        if ContinuousClock.now < quietUntil || activeForegroundRPCs > 0 || feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
             return "前台请求优先"
         }
         return browsingNetwork.currentPath.isConstrained ? "进行中（低数据模式）" : "启动批次进行中"
@@ -301,7 +319,7 @@ public final class AppStore {
         await idleGate.wait {
             guard !inBackground, preferences.warmCatalogsOnLaunch,
                   CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready else { return .stop }
-            guard catalogPauseReason == nil,
+            guard catalogPauseReason == nil, activeForegroundRPCs == 0,
                   !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) else { return .blocked }
             return .readyAfter(quietUntil)
         }
@@ -311,6 +329,9 @@ public final class AppStore {
     // in Go so background work never evicts the reader's active SwiftUI feed.
     func scheduleLaunchWarmup() {
         guard launchWarmup == nil, preferences.warmCatalogsOnLaunch, !inBackground, let client else { return }
+        if let completedAt = lastWarmupCompletedAt, feedNow().timeIntervalSince(completedAt) < 300 {
+            return
+        }
         lastNetworkPolicy = CatalogNetworkPolicy(browsingNetwork.currentPath)
         finishedCatalogBatch = false
         warmBookCount = 0
@@ -332,7 +353,10 @@ public final class AppStore {
                 await self.warmPlatform(client, lane)
                 return !Task.isCancelled
             }
-            if !Task.isCancelled, self.client === client { self.finishedCatalogBatch = true }
+            if !Task.isCancelled, self.client === client {
+                self.finishedCatalogBatch = true
+                self.lastWarmupCompletedAt = self.feedNow()
+            }
         }
     }
 
@@ -1020,12 +1044,14 @@ public final class AppStore {
         feedVisits.removeAll()
         subscriptionID = ""
         accountEpoch = UUID()
+        lastWarmupCompletedAt = nil
     }
 
     @discardableResult
     public func clearAllCaches(scope: String = "all") async throws -> CoreClient.CacheUsage {
         guard let client else { throw CoreClientError.invalidResponse }
         stopLaunchWarmup()
+        lastWarmupCompletedAt = nil
         let usage = try await client.clearCache(scope: scope)
         if scope == "all" || scope == "covers" {
             await catalogImages.clearDiskCache()
@@ -1457,9 +1483,22 @@ public final class AppStore {
                     self.saveHead(page, feed: key, filters: filters)
                     if self.protectedRequests.contains(id) && !acquireCursor &&
                         !(catalog && previous == nil && !page.positionKey.isEmpty && page.positionKey == preview?.positionKey) {
-                        // Preserve a live window during interaction. A disk-only preview
-                        // in the same scope must still adopt its first live cursor.
-                        if self.feedByModeChannel[key] == nil { self.feedByModeChannel[key] = preview }
+                        // Preserve a live window during interaction without severing pagination
+                        // when promoting a cursorless disk preview into feedByModeChannel.
+                        if self.feedByModeChannel[key] == nil, var kept = preview {
+                            if kept.nextCursor.isEmpty && page.hasMore {
+                                if !page.nextCursor.isEmpty {
+                                    kept.nextCursor = page.nextCursor
+                                    kept.hasMore = true
+                                } else {
+                                    kept.needsCursor = true
+                                }
+                            }
+                            if kept.positionKey.isEmpty && !page.positionKey.isEmpty {
+                                kept.positionKey = page.positionKey
+                            }
+                            self.feedByModeChannel[key] = kept
+                        }
                         self.feedPreviews[key] = nil
                         return
                     }
@@ -1936,6 +1975,7 @@ public final class AppStore {
 
         await flushAndCloseSession(session, pos: pos, dur: dur, closeSession: true)
         await refreshHistory()
+        idleGate.wake()
         scheduleLaunchWarmup()
     }
 

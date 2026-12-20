@@ -232,7 +232,6 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	}
 	coversLimit, pagesLimit := loadCacheShares(cacheDir, runtime.GOOS, settings.Get().CacheMiB, settings.adaptiveEnabled())
 	c.env = &env{
-		filteredPreviews:   newAdaptCache[FeedPage](24),
 		posterURLs:         newAdaptCache[string](1024),
 		applePlayback:      cfg.ApplePlayback,
 		appleAV1:           cfg.AppleAV1,
@@ -551,7 +550,30 @@ func (c *Core) rebindAPI(prevAPIBase string) {
 	c.info.APIBaseURL = newBase
 	c.mu.Unlock()
 
+	if prevAPIBase != "" && newBase != prevAPIBase {
+		c.invalidatePortBoundCaches()
+	}
+
 	go srv.Serve(ln)
+}
+
+type portBoundCacheInvalidator interface {
+	invalidatePortBoundCaches()
+}
+
+func (c *Core) invalidatePortBoundCaches() {
+	if c.env != nil {
+		c.env.catalog.trim()
+	}
+	c.profileMu.RLock()
+	for _, l := range c.snapshotLazyModes() {
+		if a := l.loaded(); a != nil {
+			if inv, ok := a.(portBoundCacheInvalidator); ok {
+				inv.invalidatePortBoundCaches()
+			}
+		}
+	}
+	c.profileMu.RUnlock()
 }
 
 // Plugins returns the core's dynamic plugin registry.
@@ -779,9 +801,6 @@ func (c *Core) Trim(_ int) {
 	if c.env != nil {
 		c.env.catalog.trim()
 	}
-	if c.env != nil && c.env.filteredPreviews != nil {
-		c.env.filteredPreviews.clear()
-	}
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
 		if a := l.loaded(); a != nil {
@@ -820,9 +839,6 @@ func (c *Core) modeLocked(m Mode) (adapter, error) {
 func (c *Core) resetModes() {
 	if c.env != nil {
 		c.env.catalog.reset()
-	}
-	if c.env != nil && c.env.filteredPreviews != nil {
-		c.env.filteredPreviews.clear()
 		if c.env.posterURLs != nil {
 			c.env.posterURLs.clear()
 		}

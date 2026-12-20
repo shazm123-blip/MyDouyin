@@ -775,6 +775,7 @@ func (r *renrenMode) Report(ctx context.Context, p ProgressReport) error {
 		r.mu.Unlock()
 		return nil
 	}
+	pruneTimeMap(r.lastReport, 512, 10*time.Minute, now)
 	r.lastReport[p.ID+"/"+sid] = now
 	r.mu.Unlock()
 	pos, dur := time.Duration(p.PositionSec)*time.Second, time.Duration(p.DurationSec)*time.Second

@@ -78,31 +78,3 @@ func TestRecommendationPreview(t *testing.T) {
 		}
 	}
 }
-
-func TestFilteredPreviewIsolation(t *testing.T) {
-	e := &env{cacheDir: t.TempDir(), filteredPreviews: newAdaptCache[FeedPage](2)}
-	svc := &previewService{}
-	h := &hongguoMode{svc: svc, e: e, acct: &fakeHGSyncAccount{}}
-	load := func(action, key string) FeedPage {
-		t.Helper()
-		p, err := e.recommendationFeed(t.Context(), ModeHongguo, h, FeedQuery{Channel: hgChDiscover, Filter: map[string][]string{"board": {key}}}, action)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	load("save", "1")
-	if p := load("read", "1"); len(p.Items) != 1 || p.HasMore || p.NextCursor != "" {
-		t.Fatal("filtered preview lost or has a cursor")
-	}
-	if len(load("read", "2").Items) > 0 || svc.calls != 1 {
-		t.Fatal("wrong filter or unexpected fetch")
-	}
-	if entries, err := os.ReadDir(e.cacheDir); err != nil || len(entries) != 0 {
-		t.Fatal("filter persisted")
-	}
-	e.filteredPreviews.clear()
-	if len(load("read", "1").Items) > 0 {
-		t.Fatal("still cached")
-	}
-}

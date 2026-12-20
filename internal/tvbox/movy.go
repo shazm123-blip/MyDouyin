@@ -557,11 +557,20 @@ func (c *Client) movySeedFetch(ctx context.Context, base, key string, mediaID in
 	}
 	now := time.Now()
 	movySeeds.Lock()
-	if len(movySeeds.m) > 64 {
+	if len(movySeeds.m) >= 64 {
+		var earliest string
+		var earliestAt time.Time
 		for k, e := range movySeeds.m {
 			if now.After(e.expires) {
 				delete(movySeeds.m, k)
+				continue
 			}
+			if earliest == "" || e.expires.Before(earliestAt) {
+				earliest, earliestAt = k, e.expires
+			}
+		}
+		if len(movySeeds.m) >= 256 && earliest != "" {
+			delete(movySeeds.m, earliest)
 		}
 	}
 	movySeeds.m[key] = movySeedEntry{seed: sr.Seed, expires: now.Add(ttl)}

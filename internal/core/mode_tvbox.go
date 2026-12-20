@@ -447,7 +447,9 @@ func (t *tvboxMode) home(ctx context.Context, site tvbox.Site) (*tvbox.HomeResul
 	}
 	t.mu.Lock()
 	if t.cfg == current {
-		t.homes[site.Key] = tvboxHome{res: res, at: time.Now()}
+		now := time.Now()
+		pruneTVBoxTimedMap(t.homes, 64, tvboxCacheTTL, func(v tvboxHome) time.Time { return v.at }, now)
+		t.homes[site.Key] = tvboxHome{res: res, at: now}
 	}
 	t.mu.Unlock()
 	return res, nil
@@ -797,9 +799,32 @@ func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) (
 		return nil, false, err
 	}
 	t.mu.Lock()
-	t.disc[key] = tvboxDisc{items: items, more: more, at: time.Now()}
+	now := time.Now()
+	pruneTVBoxTimedMap(t.disc, 128, tvboxCacheTTL, func(v tvboxDisc) time.Time { return v.at }, now)
+	t.disc[key] = tvboxDisc{items: items, more: more, at: now}
 	t.mu.Unlock()
 	return items, more, nil
+}
+
+func pruneTVBoxTimedMap[V any](m map[string]V, maxLen int, ttl time.Duration, at func(V) time.Time, now time.Time) {
+	if len(m) < maxLen {
+		return
+	}
+	var oldest string
+	var oldestAt time.Time
+	for k, v := range m {
+		ts := at(v)
+		if now.Sub(ts) >= ttl {
+			delete(m, k)
+			continue
+		}
+		if oldest == "" || ts.Before(oldestAt) {
+			oldest, oldestAt = k, ts
+		}
+	}
+	if len(m) >= maxLen && oldest != "" {
+		delete(m, oldest)
+	}
 }
 
 // Persist a selection only once that source has produced a usable

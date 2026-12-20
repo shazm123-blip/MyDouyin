@@ -29,6 +29,7 @@ const (
 	huyaReferer           = "https://www.huya.com/"
 	huyaMobileReferer     = "https://m.huya.com/"
 	maxPageBytes          = 4 << 20
+	maxHuyaRIDCache       = 512
 )
 
 var cdnLabels = map[string]string{
@@ -158,6 +159,9 @@ func (p *Provider) ResolveNumericRID(ctx context.Context, roomID string) (string
 	)
 	if rid != "" {
 		p.ridMu.Lock()
+		if len(p.ridCache) >= maxHuyaRIDCache {
+			clear(p.ridCache)
+		}
 		p.ridCache[clean] = rid
 		p.ridMu.Unlock()
 		return rid, nil
