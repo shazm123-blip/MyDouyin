@@ -48,11 +48,12 @@ public struct MacShellView: View {
 
                     Section("平台") {
                         ForEach(AppleMode.allCases) { mode in
+                            let isSelected = selection == .mode(mode)
                             Label {
                                 Text(mode.displayName)
                             } icon: {
                                 Image(systemName: mode.sfSymbol)
-                                    .foregroundStyle(mode.accentColor(for: scheme))
+                                    .foregroundStyle(isSelected ? Color.white : mode.accentColor(for: scheme))
                             }
                             .tag(AppDestination.mode(mode))
                         }
@@ -60,22 +61,9 @@ public struct MacShellView: View {
 
                     Section("媒体库") {
                         let activeCount = store.downloads.filter { $0.phase == .active }.count
-                        Label {
-                            HStack {
-                                Text("离线缓存")
-                                Spacer()
-                                if activeCount > 0 {
-                                    Text("\(activeCount)")
-                                        .font(.caption2.weight(.semibold).monospacedDigit())
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.18), in: Capsule())
-                                }
-                            }
-                        } icon: {
-                            Image(systemName: "arrow.down.circle.fill")
-                        }
-                        .tag(AppDestination.downloads)
+                        Label("离线缓存", systemImage: "arrow.down.circle.fill")
+                            .badge(activeCount)
+                            .tag(AppDestination.downloads)
                     }
                 }
                 .listStyle(.sidebar)

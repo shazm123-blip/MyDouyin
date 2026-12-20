@@ -200,8 +200,9 @@ public struct HubHomeView: View {
                             .font(.subheadline.bold())
                             .foregroundStyle(.black)
                             .padding(.horizontal, 14).padding(.vertical, 9)
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                             .background(.white, in: Capsule())
-                            .frame(minHeight: 44)
+                            .contentShape(Capsule())
                     }
                     Spacer(minLength: 0)
                     historyMenu(card)

@@ -16,6 +16,7 @@ struct AudioTabAccessory: View {
 /// Cross-mode floating mini audio bar (for Ximalaya audiobooks & Fanqie TTS).
 public struct MiniAudioBar: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
 
     public var isInlineAccessory: Bool = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -97,11 +98,12 @@ public struct MiniAudioBar: View {
         } else if store.ttsEngine.isSpeaking {
             let row = HStack(spacing: isCompact ? 4 : 12) {
                 if !isCompact && !typeSize.isAccessibilitySize {
+                    let fanqieAccent = AppleMode.fanqie.accentColor(for: scheme)
                     Image(systemName: "waveform")
                         .font(.headline)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(fanqieAccent)
                         .frame(width: 34, height: 34)
-                        .background(Color.orange.opacity(0.16), in: Circle())
+                        .background(fanqieAccent.opacity(0.16), in: Circle())
                         .accessibilityHidden(true)
                 }
 

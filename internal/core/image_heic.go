@@ -5,10 +5,10 @@ package core
 import (
 	"bytes"
 	"image"
+	"image/draw"
 	"image/jpeg"
 
 	"github.com/gen2brain/h265/heic"
-	"golang.org/x/image/draw"
 )
 
 // maxCoverPixels bounds the picture heicToJPEG decodes, 64 MB as RGBA, as
@@ -39,7 +39,7 @@ func heicToJPEG(data []byte) []byte {
 		// Decode may give NRGBA; copy to RGBA so jpeg avoids At() per pixel.
 		b := img.Bounds()
 		rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-		draw.Copy(rgba, image.Point{}, img, b, draw.Src, nil)
+		draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
 		src = rgba
 	}
 	var buf bytes.Buffer

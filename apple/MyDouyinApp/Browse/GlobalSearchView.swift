@@ -241,9 +241,9 @@ public struct GlobalSearchView: View {
                             Text(term)
                                 .font(.subheadline)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, minHeight: PlatformMetrics.minPillHeight)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .contentShape(Capsule())
                                 .background(Color.appSurfaceControl, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -265,9 +265,9 @@ public struct GlobalSearchView: View {
                             Text(term)
                                 .font(.subheadline)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, minHeight: PlatformMetrics.minPillHeight)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .contentShape(Capsule())
                                 .background(Color.appSurfaceCard, in: Capsule())
                                 .overlay(Capsule().strokeBorder(Color.appHairline, lineWidth: 0.5))
                         }

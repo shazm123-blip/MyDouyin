@@ -240,6 +240,7 @@ public struct MediaDetailView: View {
                         let text = mode == .fanqie ? (det.collected ? "已在书架" : "加入书架") : (det.collected ? "已收藏" : "收藏")
                         Label(text, systemImage: det.collected ? "star.fill" : "star")
                             .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                     }
                     .buttonStyle(.bordered)
                     .clipShape(Capsule())
@@ -252,9 +253,10 @@ public struct MediaDetailView: View {
                     } label: {
                         Label("阅读番茄原著", systemImage: "book.closed.fill")
                             .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                     }
                     .buttonStyle(.bordered)
-                    .tint(.orange)
+                    .tint(AppleMode.fanqie.accentColor(for: scheme))
                     .clipShape(Capsule())
                 }
 
@@ -273,6 +275,7 @@ public struct MediaDetailView: View {
                     } label: {
                         Label("离线缓存", systemImage: "arrow.down.circle")
                             .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                     }
                     .buttonStyle(.bordered)
                     .clipShape(Capsule())
@@ -291,6 +294,7 @@ public struct MediaDetailView: View {
                     } label: {
                         Label(isBatchDownloadMode ? "取消批量选择" : (episodes.count > 1 ? "批量下载" : "离线下载"), systemImage: "arrow.down.circle")
                             .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                     }
                     .buttonStyle(.bordered)
                     .clipShape(Capsule())
@@ -303,6 +307,7 @@ public struct MediaDetailView: View {
                     } label: {
                         Label("专辑跳过与倍速", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
                     }
                     .buttonStyle(.bordered)
                     .clipShape(Capsule())
@@ -348,8 +353,12 @@ public struct MediaDetailView: View {
                     Text("已选择 \(selectedDownloadIndices.count) 集")
                         .font(.subheadline.weight(.medium))
                     Spacer()
-                    Button("全选") {
+                    Button {
                         selectedDownloadIndices = Set(episodes.map(\.index))
+                    } label: {
+                        Text("全选")
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     Button("开始下载") {
                         let chosen = episodes.filter { selectedDownloadIndices.contains($0.index) }
@@ -421,6 +430,8 @@ public struct MediaDetailView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
+                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .background(
                             isResume ? mode.accentColor(for: scheme).opacity(0.16) : Color.appSurfaceCard,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)

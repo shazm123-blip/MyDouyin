@@ -14,6 +14,7 @@ import UIKit
 /// Strictly 0 WebView login (100% pure Go QR / OAuth2 / Cookie paste) and NO upstream auto-updater.
 public struct NativeSettingsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     #if os(macOS)
@@ -342,7 +343,7 @@ public struct NativeSettingsView: View {
                         if let st, st.signedIn {
                             Label(st.account.isEmpty ? "已登录" : st.account, systemImage: "checkmark.circle.fill")
                                 .font(.subheadline)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.semanticSuccess(for: scheme))
                                 .lineLimit(1)
                         } else {
                             Text("未登录")
@@ -359,7 +360,7 @@ public struct NativeSettingsView: View {
                     if let st, st.signedIn {
                         Label(st.account.isEmpty ? "已登录" : st.account, systemImage: "checkmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.semanticSuccess(for: scheme))
                         Button("退出登录", role: .destructive) {
                             pendingLogoutMode = mode
                         }
@@ -901,6 +902,7 @@ private struct CookieImportSheet: View {
 #if os(iOS)
 private struct AccountModeDetailView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
 
     let mode: AppleMode
     let onStartQR: () -> Void
@@ -918,7 +920,7 @@ private struct AccountModeDetailView: View {
                 if let status, status.signedIn {
                     LabeledContent("状态") {
                         Label(status.account.isEmpty ? "已登录" : status.account, systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.semanticSuccess(for: scheme))
                     }
                 } else {
                     LabeledContent("状态", value: "未登录")
@@ -980,6 +982,7 @@ private struct AccountModeDetailView: View {
 
 private struct PureGoSMSLoginSheet: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
     let mode: AppleMode
@@ -1024,7 +1027,7 @@ private struct PureGoSMSLoginSheet: View {
                     if let errorText, !errorText.isEmpty {
                         Text(errorText)
                             .font(.subheadline)
-                            .foregroundStyle(captchaRequired ? Color.orange : Color.red)
+                            .foregroundStyle(captchaRequired ? Color.semanticWarning(for: scheme) : Color.red)
                     } else {
                         Text(statusText)
                             .font(.subheadline)

@@ -92,9 +92,10 @@ android {
     }
 
     packaging {
-        // Sideloaded TV APKs ship directly without Play App Bundles: Deflate-compressing the
-        // 16 KB-aligned Go core keeps the universal APK compact while extracting cleanly on Android 9+.
+        // Sideloaded TV APKs ship directly without Play App Bundles: Deflate-compressing both the
+        // 16 KB-aligned Go core and classes.dex keeps split/universal APKs compact on Android 9+.
         jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
         // The universal split also receives transitive libraries outside the ABI list.
         jniLibs.excludes += setOf("**/x86/*.so", "**/x86_64/*.so")
         resources.excludes += setOf(

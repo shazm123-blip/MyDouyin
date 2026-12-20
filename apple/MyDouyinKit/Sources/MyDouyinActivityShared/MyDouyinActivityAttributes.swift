@@ -10,6 +10,26 @@ public enum ActivityColorMath {
             blue: Double(hex & 0xFF) / 255.0
         )
     }
+
+    /// Maps dark-mode Live Activity accents to WCAG AA (>= 5.3:1) equivalents on Light Mode Lock Screens.
+    public static func accessibleHex(darkHex: UInt32, isDark: Bool) -> UInt32 {
+        let rgb = darkHex & 0xFFFFFF
+        guard !isDark else { return rgb }
+        switch rgb {
+        case 0xFF6347: return 0xAD2E16 // Ximalaya vermilion (6.6:1 on white)
+        case 0x148CFF: return 0x005EC4 // Download blue (6.2:1 on white)
+        case 0x30D158: return 0x166E2E // Completed green (6.3:1 on white)
+        case 0xFF9F0A: return 0x9E4600 // Fanqie amber (6.5:1 on white)
+        case 0xFB7299: return 0xB01D4C // Bilibili rose (6.4:1 on white)
+        case 0xFF5A52: return 0xB80012 // YouTube crimson (6.7:1 on white)
+        case 0xFF6947: return 0xAF280C // Hongguo coral (6.5:1 on white)
+        default:
+            let r = UInt32(Double((rgb >> 16) & 0xFF) * 0.62)
+            let g = UInt32(Double((rgb >> 8) & 0xFF) * 0.62)
+            let b = UInt32(Double(rgb & 0xFF) * 0.62)
+            return (r << 16) | (g << 8) | b
+        }
+    }
 }
 
 #if canImport(ActivityKit) && os(iOS)

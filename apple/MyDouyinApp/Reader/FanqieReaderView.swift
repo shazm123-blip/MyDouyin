@@ -52,6 +52,7 @@ public struct FanqieReaderView: View {
     }
 
     private var settings: ReaderSettings { store.preferences.reader }
+    private var effectiveFontSize: Double { settings.fontSize * min(2.0, Double(scale)) }
     private var turnTipText: String {
         #if os(macOS)
         settings.pageTurnMode == .verticalScroll ? "点按正文打开阅读菜单" : "左右翻页 · 点按中央打开阅读菜单"
@@ -436,7 +437,7 @@ public struct FanqieReaderView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                 Text(chapter.title)
-                    .font(readerFont(size: settings.fontSize + 5, weight: .bold))
+                    .font(readerFont(size: effectiveFontSize + 5, weight: .bold))
                     .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? theme.ttsAccentColor : theme.textColor)
                     .padding(.bottom, 8)
 
@@ -444,8 +445,8 @@ public struct FanqieReaderView: View {
                     let speakingThis = activeTTSParagraph == idx
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("　　\(para)")
-                            .font(readerFont(size: settings.fontSize, weight: .regular))
-                            .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
+                            .font(readerFont(size: effectiveFontSize, weight: .regular))
+                            .lineSpacing(effectiveFontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
                             .foregroundStyle(speakingThis ? theme.ttsAccentColor : theme.textColor)
                         if settings.showParagraphCommentBadges {
                             Button {
@@ -494,8 +495,8 @@ public struct FanqieReaderView: View {
 
     private func pageTextView(_ slice: ReaderPageSlice) -> some View {
         Text(pageAttributedText(slice))
-            .font(readerFont(size: settings.fontSize, weight: .regular))
-            .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
+            .font(readerFont(size: effectiveFontSize, weight: .regular))
+            .lineSpacing(effectiveFontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
             .foregroundStyle(theme.textColor)
             .multilineTextAlignment(.leading)
             .modifier(pageActions(from: slice.firstParagraphIndex))
@@ -622,8 +623,10 @@ public struct FanqieReaderView: View {
                             Image(systemName: "list.bullet")
                             Text("目录").font(.caption2)
                         }
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
 
                     Spacer()
 
@@ -633,8 +636,10 @@ public struct FanqieReaderView: View {
                                 .foregroundStyle(store.ttsEngine.isSpeaking ? theme.ttsAccentColor : .primary)
                             Text(store.ttsEngine.isSpeaking ? "停听书" : "听书").font(.caption2)
                         }
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
 
                     Spacer()
 
@@ -644,8 +649,10 @@ public struct FanqieReaderView: View {
                                 .foregroundStyle(isAutoReading ? Color.accentColor : .primary)
                             Text(isAutoReading ? "暂停" : "自动").font(.caption2)
                         }
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
                     .disabled(settings.pageTurnMode == .verticalScroll)
 
                     Spacer()
@@ -655,8 +662,10 @@ public struct FanqieReaderView: View {
                             Image(systemName: "textformat.size")
                             Text("排版").font(.caption2)
                         }
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
             }
@@ -735,11 +744,20 @@ public struct FanqieReaderView: View {
                         get: { store.preferences.reader.fontSize },
                         set: { store.preferences.reader.fontSize = $0 }
                     ), in: 14...32, step: 1)
-                    Slider(value: Binding(
-                        get: { store.preferences.reader.lineSpacingMultiplier },
-                        set: { store.preferences.reader.lineSpacingMultiplier = $0 }
-                    ), in: 1.2...2.2, step: 0.05) {
-                        Text("行距 \(String(format: "%.2fx", settings.lineSpacingMultiplier))")
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("行距")
+                            Spacer()
+                            Text(String(format: "%.2fx", settings.lineSpacingMultiplier))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: Binding(
+                            get: { store.preferences.reader.lineSpacingMultiplier },
+                            set: { store.preferences.reader.lineSpacingMultiplier = $0 }
+                        ), in: 1.2...2.2, step: 0.05) {
+                            Text("行距 \(String(format: "%.2fx", settings.lineSpacingMultiplier))")
+                        }
                     }
                     Stepper("段距：\(Int(settings.paragraphSpacing)) pt", value: Binding(
                         get: { store.preferences.reader.paragraphSpacing },
@@ -779,14 +797,23 @@ public struct FanqieReaderView: View {
                                 }
                             }
                         }
-                        Slider(value: Binding(
-                            get: { store.preferences.reader.fanqiePlaybackRate },
-                            set: {
-                                store.preferences.reader.fanqiePlaybackRate = $0
-                                store.ttsEngine.updatePlaybackRate($0)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("朗读倍速")
+                                Spacer()
+                                Text(String(format: "%.2fx", settings.fanqiePlaybackRate))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                             }
-                        ), in: 0.75...2.5, step: 0.05) {
-                            Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
+                            Slider(value: Binding(
+                                get: { store.preferences.reader.fanqiePlaybackRate },
+                                set: {
+                                    store.preferences.reader.fanqiePlaybackRate = $0
+                                    store.ttsEngine.updatePlaybackRate($0)
+                                }
+                            ), in: 0.75...2.5, step: 0.05) {
+                                Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
+                            }
                         }
                     }
 
@@ -985,7 +1012,7 @@ public struct FanqieReaderView: View {
             chapterTitle: chapter.title,
             paragraphs: chapter.paragraphs,
             pageSize: CGSize(width: colWidth, height: colHeight),
-            fontSize: settings.fontSize,
+            fontSize: effectiveFontSize,
             lineSpacingMultiplier: settings.lineSpacingMultiplier,
             paragraphSpacing: settings.paragraphSpacing
         )

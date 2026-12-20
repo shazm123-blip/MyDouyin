@@ -254,6 +254,7 @@ public struct XimalayaPlayerView: View {
 }
 
 private struct XimalayaTimelineBar: View {
+    @Environment(\.colorScheme) private var scheme
     let engine: AudioPlaybackEngine
     let tint: Color
     @Binding var isScrubbing: Bool
@@ -283,7 +284,7 @@ private struct XimalayaTimelineBar: View {
                 if let rem = engine.sleepTimerRemainingSec {
                     Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.semanticWarning(for: scheme))
                 }
                 Spacer()
                 Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")

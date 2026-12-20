@@ -245,9 +245,10 @@ struct FanqieStoreView: View {
                     Button { if mall == item { visit = UUID() } else { mall = item } } label: {
                         Text(item.rawValue).font(.headline)
                             .foregroundStyle(mall == item ? Color.primary : Color.secondary)
-                            .frame(minHeight: 44)
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                             .overlay(alignment: .bottom) {
-                                if mall == item { Capsule().fill(.orange).frame(width: 22, height: 3) }
+                                if mall == item { Capsule().fill(AppleMode.fanqie.accentColor(for: scheme)).frame(width: 22, height: 3) }
                             }
                     }
                     .accessibilityAddTraits(mall == item ? .isSelected : [])
@@ -389,7 +390,9 @@ struct FanqieStoreView: View {
                     }.buttonStyle(.plain)
                     if search.isEmpty && (section == .history || section == .shelf) {
                         Button { Task { await store.openCardForPlayback(book, episodeIndex: max(0, book.episode - 1)) } } label: {
-                            Image(systemName: book.appleMode == .fanqie ? "book" : "play.fill").frame(width: 44, height: 44)
+                            Image(systemName: book.appleMode == .fanqie ? "book" : "play.fill")
+                                .frame(width: PlatformMetrics.minTouchTarget, height: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
                         }.accessibilityLabel(book.appleMode == .fanqie ? "继续阅读" : "继续播放")
                     }
                 }

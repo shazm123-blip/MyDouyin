@@ -240,8 +240,8 @@ private struct LockScreenLiveActivityView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let tint = Color(activityHex: context.state.accentHex)
         let isDark = scheme == .dark
+        let tint = Color(activityHex: ActivityColorMath.accessibleHex(darkHex: context.state.accentHex, isDark: isDark))
         HStack(spacing: 12) {
             Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
                 .font(.title3.weight(.semibold))

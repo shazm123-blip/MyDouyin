@@ -6,6 +6,7 @@ import AppKit
 
 public struct DownloadsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @State private var pendingDeleteBook: CachedBookSummary?
     @State private var pendingDeleteDownload: CoreDownloadItem?
 
@@ -186,7 +187,7 @@ public struct DownloadsView: View {
                 } else if item.phase == .completed {
                     Text("\(item.quality.isEmpty ? "已完成" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.semanticSuccess(for: scheme))
                 } else {
                     Text(item.error.isEmpty ? "下载失败" : item.error)
                         .font(.caption)

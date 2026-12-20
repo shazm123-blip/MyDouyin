@@ -1378,6 +1378,10 @@ func (m *ytMode) Trim() {
 	}
 }
 
+func (m *ytMode) Close() {
+	m.Trim()
+}
+
 // WebM has a cue index, not an MP4 sidx. Never feed it to the DASH remuxer.
 func isWebMVideo(f yt.Format) bool {
 	return f.IsVideo && f.Itag > 0 && f.Width > 0 && f.Height > 0 && strings.HasPrefix(f.MimeType, "video/webm") &&

@@ -1323,7 +1323,13 @@ public struct VideoPlayerView: View {
                             qualityChoices
                         } label: {
                             Text(session.qualities.first(where: \.active)?.label ?? "画质")
-                                .font(.caption.bold()).lineLimit(1).frame(minHeight: 44)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minPillHeight)
+                                .contentShape(Capsule())
+                                .background(.white.opacity(0.14), in: Capsule())
                         }
                         .accessibilityLabel("切换画质")
                     }
@@ -1669,7 +1675,8 @@ public struct VideoPlayerView: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .frame(minHeight: 40)
+                                .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             .buttonStyle(.plain)

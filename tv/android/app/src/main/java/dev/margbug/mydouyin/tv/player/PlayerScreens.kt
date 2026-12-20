@@ -1523,7 +1523,7 @@ private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
     }
     if (isTv) LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { first.requestFocus() }
+        first.requestFocusSafely()
     }
 }
 
@@ -2135,8 +2135,15 @@ private fun ChannelList(vm: AppViewModel, modifier: Modifier) {
     } else {
         Modifier.safeDrawingPadding().padding(start = 16.dp, top = 60.dp, bottom = 16.dp, end = 16.dp)
     }
+    val focusTrap = if (isTv) {
+        Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+    } else Modifier
     Row(
-        modifier.fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0xF5000000), Color(0xE0000000), Color.Transparent))).then(padding),
+        modifier
+            .fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(Color(0xF5000000), Color(0xE0000000), Color.Transparent)))
+            .then(padding)
+            .then(focusTrap),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (live.groups.size > 1) {
@@ -2174,7 +2181,7 @@ private fun ChannelList(vm: AppViewModel, modifier: Modifier) {
     }
     if (isTv) LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { first.requestFocus() }
+        first.requestFocusSafely()
     }
 }
 
@@ -3547,11 +3554,15 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
     val qualityFocused = s.qualities.indexOfFirst { it.active }.coerceAtLeast(0)
     val speedFocused = PlaybackController.SPEEDS.indexOfFirst { it == pb.speed }.coerceAtLeast(0)
     fun focusFirst(on: Boolean) = if (isTv && on) Modifier.focusRequester(first) else Modifier
+    val focusTrap = if (isTv) {
+        Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+    } else Modifier
     Column(
         modifier
             .background(Color(0xE60F1522), RoundedCornerShape(16.dp))
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(16.dp)
+            .then(focusTrap),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (s.qualities.isNotEmpty()) {
@@ -3606,7 +3617,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
     if (isTv) LaunchedEffect(s.sessionId) {
         repeat(3) {
             withFrameNanos { }
-            if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            if (first.requestFocusSafely()) return@LaunchedEffect
         }
     }
 }

@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1714,13 +1715,14 @@ internal fun SettingRow(
     label: String,
     value: String,
     valueColor: Color = TvColors.textDim,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val labelStyle = MaterialTheme.typography.bodyLarge
     TvSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(12.dp),
         onFocus = { focused = it },
         focusScale = 1.0f,
@@ -2079,33 +2081,47 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
 @Composable
 private fun CacheBudgetDialog(current: Int, dismiss: () -> Unit, save: (Int) -> Unit) {
     var value by remember { mutableStateOf(current.toString()) }
-    var focused by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    val isTv = LocalIsTv.current
     val size = value.toIntOrNull() ?: 0
     androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
         Column(
-            Modifier.background(TvColors.surface, RoundedCornerShape(20.dp)).padding(22.dp),
+            Modifier
+                .padding(horizontal = if (isTv) TvDims.overscanH else 16.dp, vertical = if (isTv) TvDims.overscanV else 16.dp)
+                .background(TvColors.surface, RoundedCornerShape(20.dp))
+                .padding(22.dp)
+                .then(
+                    if (isTv) {
+                        Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+                    } else Modifier,
+                ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("通用缓存上限", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
             Text("图片、页面与目录共用。调低会回收旧缓存，保留视频缓存和下载。", color = TvColors.textDim)
-            SettingRow("常用大小", "$size MiB") { value = cycle(generalCacheOptions, size).toString() }
-            Text("自定义 256–8192 MiB", color = TvColors.textDim)
-            BasicTextField(
+            SettingRow(
+                label = "常用大小",
+                value = "$size MiB",
+                modifier = if (isTv) Modifier.focusRequester(first) else Modifier,
+            ) { value = cycle(generalCacheOptions, size).toString() }
+            TvTextField(
+                label = "自定义 256–8192 MiB",
                 value = value,
+                placeholder = "例如 512",
                 onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) value = it },
-                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = TvColors.text),
-                cursorBrush = SolidColor(LocalAccent.current),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-                    .border(2.dp, if (focused) TvColors.focusRing else TvColors.border, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                onDone = { if (size in 256..8192) save(size) },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton("取消", dismiss)
                 PillButton("默认", { value = "512" })
                 if (size in 256..8192) PillButton("保存", { save(size) }, selected = true)
             }
+        }
+        if (isTv) LaunchedEffect(Unit) {
+            withFrameNanos { }
+            first.requestFocusSafely()
         }
     }
 }

@@ -649,6 +649,8 @@ public struct ModeBrowseView: View {
                 }
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 12)
+                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("查看全部订阅频道")

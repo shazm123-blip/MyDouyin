@@ -77,6 +77,16 @@ public extension Color {
     static func semanticScore(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
     }
+
+    /// WCAG AA (>= 6.3:1) semantic success ink for signed-in and completed status labels across Light & Dark modes.
+    static func semanticSuccess(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x30D158) : Color(hex: 0x166E2E)
+    }
+
+    /// WCAG AA (>= 6.5:1) semantic warning/timer ink safe on Light & Dark surfaces.
+    static func semanticWarning(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
+    }
 }
 
 public extension AppleMode {
