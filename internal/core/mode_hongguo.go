@@ -2146,6 +2146,7 @@ func (c *Core) hgDeleteReservation(r *http.Request) (any, error) {
 	if err := h.DeleteReservation(r.Context(), q.Get("itemId"), q.Get("seriesId"), online); err != nil {
 		return nil, err
 	}
+	c.env.catalog.invalidatePersonal(ModeHongguo)
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -2157,5 +2158,6 @@ func (c *Core) hgSync(r *http.Request) (any, error) {
 	if err := h.SyncNow(r.Context()); err != nil {
 		return nil, err
 	}
+	c.env.catalog.invalidatePersonal(ModeHongguo)
 	return map[string]bool{"ok": true}, nil
 }

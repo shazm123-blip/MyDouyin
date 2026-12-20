@@ -452,7 +452,7 @@ private fun LazyListScope.searchResultItems(
                         if (loadingMore) {
                             Text("正在加载更多…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
                         } else {
-                            PillButton("加载更多", { vm.loadMoreSearch(section) })
+                            PageBoundary(section.nextCursor) { vm.loadMoreSearch(section) }
                         }
                     }
                 }
@@ -565,7 +565,7 @@ private fun SearchHorizontalRow(
                     if (loadingMore) {
                         Text("加载中…", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                     } else {
-                        PillButton("更多", { vm.loadMoreSearch(section) })
+                        PageBoundary(section.nextCursor) { vm.loadMoreSearch(section) }
                     }
                 }
             }

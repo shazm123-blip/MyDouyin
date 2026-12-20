@@ -382,3 +382,158 @@ func TestUnusedPrefetchFetchDoesNotCrowdOutForeground(t *testing.T) {
 		t.Fatal("foreground bypassed")
 	}
 }
+
+func TestExpiryBelowQuotaRespectsRetain(t *testing.T) {
+	p := policy()
+	p.Limit = 100 * 4096
+	s := New(t.TempDir(), p)
+	defer s.Close()
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	for i := 1; i <= 20; i++ {
+		if !s.Put(key(i), []byte("old")) {
+			t.Fatal(i)
+		}
+	}
+	now = now.Add(time.Hour)
+	if !s.Put(key(21), []byte("still usable")) {
+		t.Fatal("stale seed")
+	}
+	now = now.Add(23 * time.Hour)
+	if s.Contains(key(1)) || s.Fresh(key(21)) || !s.Contains(key(21)) {
+		t.Fatal("age checks")
+	}
+	if st := s.Stats(); st.Evictions != 16 || st.Used != 5*4096 {
+		t.Fatal(st)
+	}
+	if !s.Put(key(22), []byte("new")) {
+		t.Fatal("write")
+	}
+	if st := s.Stats(); st.Evictions != 20 || st.Used != 2*4096 {
+		t.Fatal(st)
+	}
+	get(t, s, 21, nil, "still usable")
+	if _, err := os.Stat(filepath.Join(s.dir, key(1)[:2], key(1))); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	now = now.Add(-25 * time.Hour)
+	if s.Fresh(key(22)) || s.Contains(key(22)) {
+		t.Fatal("future entry accepted")
+	}
+}
+
+func TestSpeculativeHitPreservesForegroundWarmBuffer(t *testing.T) {
+	s := New(t.TempDir(), policy())
+	defer s.Close()
+	if !s.Put(key(1), []byte("data")) || !s.Put(key(2), []byte(key(1))) {
+		t.Fatal("seed")
+	}
+	s.Preload([]string{key(2)}, 4)
+	s.wg.Wait()
+	if b, err := s.Get(Speculative(t.Context()), key(1), nil); err != nil || string(b) != "data" {
+		t.Fatal(err)
+	}
+	get(t, s, 1, nil, "data")
+	if s.Stats().WarmHits != 2 || len(s.warm) != 0 {
+		t.Fatal(s.Stats())
+	}
+}
+
+func TestManifestProtectsOldestDependencyDuringTrim(t *testing.T) {
+	s := New(t.TempDir(), policy())
+	defer s.Close()
+	for i := 1; i <= 9; i++ {
+		if !s.Put(key(i), []byte("data")) {
+			t.Fatal(i)
+		}
+	}
+	if !s.PutManifest(key(10), []byte("page"), []string{key(1)}) {
+		t.Fatal("evicted own dependency")
+	}
+	get(t, s, 1, nil, "data")
+	get(t, s, 10, nil, "page")
+	miss(t, s, 2)
+}
+
+func TestJournalCloseReplaysIncrementally(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, policy())
+	if !s.Put(key(1), []byte("a")) {
+		t.Fatal("seed")
+	}
+	s.Close()
+	gen, ok := readSnapGen(s.snapPath())
+	if !ok {
+		t.Fatal("missing base")
+	}
+	for i := 2; i <= 5; i++ {
+		s = New(dir, policy())
+		if !s.Put(key(i), []byte("b")) {
+			t.Fatal(i)
+		}
+		s.Close()
+		if g, ok := readSnapGen(s.snapPath()); !ok || g != gen {
+			t.Fatal("unnecessary full snapshot", g)
+		}
+	}
+	s = New(dir, policy())
+	defer s.Close()
+	if st := s.Stats(); st.Used != 5*4096 || s.walOps != 4 {
+		t.Fatal(st, s.walOps)
+	}
+	get(t, s, 1, nil, "a")
+	get(t, s, 5, nil, "b")
+}
+
+func TestHotSurvivesScanAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	open := func() *Store {
+		s := New(dir, policy())
+		s.now = func() time.Time { return now }
+		t.Cleanup(s.Close)
+		return s
+	}
+	s := open()
+	for i := range 5 {
+		if !s.Put(key(i), []byte("data")) {
+			t.Fatal(i)
+		}
+	}
+	now = now.Add(2 * time.Minute)
+	get(t, s, 0, nil, "data")
+	if _, err := s.Get(Speculative(t.Context()), key(1), nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.hotBytes != 4096 {
+		t.Fatalf("speculation heated cache: %d", s.hotBytes)
+	}
+	s.Close()
+	s = open()
+	for i := 5; i < 80; i++ {
+		now = now.Add(time.Second)
+		if !s.Put(key(i), []byte("data")) {
+			t.Fatal(i)
+		}
+	}
+	if !s.Contains(key(0)) || s.Contains(key(1)) || s.hotBytes != 4096 {
+		t.Fatal("lost protected item or retained one-shot data")
+	}
+	for i := 80; i < 93; i++ {
+		if !s.Put(key(i), []byte("data")) {
+			t.Fatal(i)
+		}
+		now = now.Add(2 * time.Minute)
+		get(t, s, i, nil, "data")
+		if s.hotBytes > policy().Limit*3/5 {
+			t.Fatal("unbounded hot segment")
+		}
+	}
+	if s.Contains(key(0)) || !s.Contains(key(92)) {
+		t.Fatal("old favorites never displaced")
+	}
+	s.Resize(4 * 4096)
+	if s.hotBytes > 2*4096 {
+		t.Fatal("quota change did not demote hot entries")
+	}
+}

@@ -94,7 +94,7 @@ func TestHongguoQueueRestartAndConsumption(t *testing.T) {
 	}
 	a.account = ""
 	read := catalogPage(t, e, a, q, "read")
-	if len(read.Items) != 29 || read.Items[0].ID != "5" || read.Items[1].ID != "7" || read.Items[28].ID != "34" || read.HasMore || read.NextCursor != "" {
+	if len(read.Items) != 34 || read.Items[0].ID != "0" || read.Items[6].ID != "7" || read.Items[33].ID != "34" || read.HasMore || read.NextCursor != "" {
 		t.Fatal("queue order, capacity or consumption", len(read.Items))
 	}
 	for _, c := range read.Items {
@@ -103,7 +103,7 @@ func TestHongguoQueueRestartAndConsumption(t *testing.T) {
 		}
 	}
 	live := catalogPage(t, e, a, q, "prefer")
-	if live.Items[0].ID != "5" || live.NextCursor != "3" {
+	if live.Items[0].ID != "0" || live.NextCursor != "3" {
 		t.Fatal("lost restored prefix or cursor")
 	}
 	now = now.Add(23 * time.Hour)
@@ -120,7 +120,7 @@ func TestHongguoQueueRestartAndConsumption(t *testing.T) {
 	}
 }
 
-func TestDiscoveryPreloadStaysInMemory(t *testing.T) {
+func TestDiscoveryPreloadPersistsOnReceipt(t *testing.T) {
 	for _, mode := range []Mode{ModeHongguo, ModeFanqie} {
 		t.Run(string(mode), func(t *testing.T) {
 			dir := t.TempDir()
@@ -144,7 +144,7 @@ func TestDiscoveryPreloadStaysInMemory(t *testing.T) {
 			after := e.catalog.disk.Stats()
 			read := catalogPage(t, e, a, q, "read")
 			t.Logf("preload wrote %d B, %d files, snapshot %d first id %s", after.WrittenBytes-before.WrittenBytes, after.Writes-before.Writes, len(read.Items), read.Items[0].ID)
-			if after.WrittenBytes != before.WrittenBytes || after.Writes != before.Writes || len(read.Items) != 18 || read.Items[0].ID != "0" {
+			if after.Writes-before.Writes != 2 || len(read.Items) != 36 || read.Items[0].ID != "0" {
 				t.Fatal("unseen page displaced first page")
 			}
 			if mode == ModeHongguo {
@@ -159,7 +159,7 @@ func TestDiscoveryPreloadStaysInMemory(t *testing.T) {
 				e.catalog.disk.Close()
 				e = catalogEnv(t, dir)
 				p := catalogPage(t, e, a, q, "read")
-				if len(p.Items) != hgPendingLimit || p.Items[len(p.Items)-1].ID != "35" {
+				if len(p.Items) != 35 || p.Items[len(p.Items)-1].ID != "35" {
 					t.Fatal("played page not available after restart")
 				}
 				for _, card := range p.Items {
@@ -172,7 +172,7 @@ func TestDiscoveryPreloadStaysInMemory(t *testing.T) {
 	}
 }
 
-func TestHongguoStagedBoundaries(t *testing.T) {
+func TestHongguoPreloadBoundaries(t *testing.T) {
 	e := catalogEnv(t, t.TempDir())
 	a := &catalogFixture{mode: ModeHongguo}
 	a.load = func(n int, q FeedQuery) (FeedPage, error) {
@@ -196,28 +196,107 @@ func TestHongguoStagedBoundaries(t *testing.T) {
 		}
 		cursor = p.NextCursor
 	}
+	advance()
+	advance()
 	before := e.catalog.disk.Stats().WrittenBytes
-	advance()
-	advance()
 	h.markPlayed(warm, scope, "10")
 	if before != e.catalog.disk.Stats().WrittenBytes {
-		t.Fatal("speculative progress persisted")
+		t.Fatal("speculative playback consumed a card")
 	}
 	h.markPlayed(t.Context(), scope, "10")
 	p := catalogPage(t, e, a, q, "read")
-	if len(p.Items) != 19 || p.Items[18].ID != "19" {
-		t.Fatal("playing one page promoted a later page")
+	if len(p.Items) != 29 || p.Items[28].ID != "29" {
+		t.Fatal("preloaded queue shrank after playback")
 	}
-	before = e.catalog.disk.Stats().WrittenBytes
-	for i := 0; i < hgStagedLimit/10+2; i++ {
+	for range catalogWindowLimit/10 + 2 {
 		advance()
 	}
-	if before != e.catalog.disk.Stats().WrittenBytes || len(e.catalog.hgStaged) != hgStagedLimit/10 {
-		t.Fatal("unbounded or persisted prefetch")
+	if len(catalogPage(t, e, a, q, "read").Items) != catalogWindowLimit {
+		t.Fatal("unbounded paging")
 	}
 	catalogPage(t, e, a, q, "refresh")
+	before = e.catalog.disk.Stats().WrittenBytes
 	advance()
-	if len(e.catalog.hgStaged) != 0 {
-		t.Fatal("old continuation restored after refresh")
+	if e.catalog.disk.Stats().WrittenBytes != before {
+		t.Fatal("late append crossed refresh")
+	}
+}
+
+func TestVisibleDramaWindowReopensWithoutProvider(t *testing.T) {
+	dir := t.TempDir()
+	e := catalogEnv(t, dir)
+	a := &catalogFixture{mode: ModeHongguo, account: "A"}
+	a.load = func(n int, q FeedQuery) (FeedPage, error) {
+		p := FeedPage{HasMore: true, NextCursor: fmt.Sprintf("cursor-%d", n)}
+		for i := range 9 {
+			id := fmt.Sprint((n-1)*9 + i)
+			p.Items = append(p.Items, MediaCard{Source: a.mode, ID: id, Title: id, Cover: "https://test.invalid/private", ProgressSec: 11})
+		}
+		return p, nil
+	}
+	q := FeedQuery{Channel: hgChRecommend}
+	page := catalogPage(t, e, a, q, "prefer")
+	for range 3 {
+		next, err := e.cachedFeed(assetcache.Speculative(t.Context()), a.mode, a, FeedQuery{Channel: hgChDiscover, Cursor: page.NextCursor}, "", "prefer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page = next
+	}
+	e.catalog.disk.Close()
+	e = catalogEnv(t, dir)
+	a.load = func(int, FeedQuery) (FeedPage, error) { t.Fatal("unexpected upstream request"); return FeedPage{}, nil }
+	a.account = "B"
+	if p := catalogPage(t, e, a, q, "read"); len(p.Items) != 0 {
+		t.Fatal("account mismatch")
+	}
+	a.account = "A"
+	p := catalogPage(t, e, a, FeedQuery{Channel: hgChDiscover}, "read")
+	if !p.WarmFresh || len(p.Items) != 36 || p.Items[0].ID != "0" || p.Items[35].ID != "35" || p.HasMore || p.NextCursor != "" || a.feeds.Load() != 4 {
+		t.Fatalf("reopened %d, fresh %v, calls %d", len(p.Items), p.WarmFresh, a.feeds.Load())
+	}
+	for _, item := range p.Items {
+		if item.Cover != "" || item.ProgressSec != 0 {
+			t.Fatal("private fields on disk")
+		}
+	}
+}
+
+func TestHongguoRefreshKeepsPagedWindowAndNewRanks(t *testing.T) {
+	dir := t.TempDir()
+	e := catalogEnv(t, dir)
+	now := time.Now()
+	e.catalog.now = func() time.Time { return now }
+	a := &catalogFixture{mode: ModeHongguo}
+	a.load = func(n int, q FeedQuery) (FeedPage, error) {
+		p := FeedPage{NextCursor: fmt.Sprint(n), HasMore: true}
+		for i := range 9 {
+			id := fmt.Sprint((min(n, 13)-1)*9 + i)
+			p.Items = append(p.Items, MediaCard{Source: a.mode, ID: id, Title: id})
+		}
+		return p, nil
+	}
+	q := FeedQuery{Channel: hgChRecommend}
+	page := catalogPage(t, e, a, q, "prefer")
+	for range 12 {
+		page = catalogPage(t, e, a, FeedQuery{Channel: hgChDiscover, Cursor: page.NextCursor}, "prefer")
+	}
+	now = now.Add(16 * time.Minute)
+	before := e.catalog.disk.Stats()
+	page = catalogPage(t, e, a, q, "refresh")
+	if len(page.Items) != 117 || page.Items[0].ID != "108" || page.Items[9].ID != "0" || page.NextCursor != "14" {
+		t.Fatal("short refresh lost a page or did not move new ranks")
+	}
+	if writes := e.catalog.disk.Stats().Writes - before.Writes; writes != 1 {
+		t.Fatalf("rank change wrote %d objects", writes)
+	}
+	now = now.Add(16 * time.Minute)
+	catalogPage(t, e, a, q, "refresh")
+	e.catalog.disk.Close()
+	e = catalogEnv(t, dir)
+	e.catalog.now = func() time.Time { return now }
+	read := catalogPage(t, e, a, FeedQuery{Channel: hgChDiscover}, "read")
+	if !read.WarmFresh || len(read.Items) != 117 || read.Items[9].ID != "0" || read.NextCursor != "" || a.feeds.Load() != 15 {
+		t.Fatalf("lost restart grid, count=%d fresh=%v", len(read.Items), read.WarmFresh)
 	}
 }

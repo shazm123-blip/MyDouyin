@@ -1,6 +1,12 @@
 package dev.margbug.mydouyin.tv.ui
 
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -57,7 +63,10 @@ internal fun CatalogWindowEffect(
     refill: (Boolean) -> Unit,
 ) {
     val window = remember(key) { CatalogWindow() }
-    LaunchedEffect(key, cards, cursor) {
+    LaunchedEffect(key, cards, localOnly) {
+        if (!localOnly) vm.fillDramaPosters(cards)
+    }
+    LaunchedEffect(key, cards, cursor, localOnly) {
         snapshotFlow { visible().filter { it in cards.indices } }.collectLatest { indices ->
             val first = indices.minOrNull() ?: return@collectLatest
             val plan = window.update(first, indices.max() - first + 1, cards.size, SystemClock.elapsedRealtime())
@@ -66,5 +75,16 @@ internal fun CatalogWindowEffect(
             if (!localOnly && cursor.isNotEmpty() && (if (automatic) plan.fill else plan.end == cards.size)) refill(automatic)
             if (automatic) vm.prepareCatalogTail(cards.subList(plan.end, minOf(plan.end + plan.ahead, cards.size)), localOnly)
         }
+    }
+}
+
+// Lazy layouts can compose beyond the viewport. A non-focusable marker
+// requests one continuation only when the actual boundary is visible.
+@Composable
+internal fun PageBoundary(token: String, load: () -> Unit) {
+    val visible = remember { mutableStateOf(false) }
+    Spacer(Modifier.size(4.dp).onVisibilityChanged { visible.value = it })
+    LaunchedEffect(token, visible.value) {
+        if (visible.value) load()
     }
 }

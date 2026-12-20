@@ -1179,3 +1179,137 @@ func TestTVBoxCatalogTimeoutScope(t *testing.T) {
 		t.Fatal("incorrect timeout scope")
 	}
 }
+
+func TestTVBoxCategoryCacheBySiteFilterPage(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cfg" {
+			fmt.Fprintf(w, `{"sites":[{"key":"a","name":"A","type":1,"api":"http://%s/a"},{"key":"b","name":"B","type":1,"api":"http://%s/b"}]}`, r.Host, r.Host)
+			return
+		}
+		if r.URL.Query().Get("t") != "" {
+			calls.Add(1)
+		}
+		fmt.Fprintf(w, `{"list":[{"vod_id":"1","vod_name":"%s","vod_pic":"p"}]}`, r.URL.Path)
+	}))
+	defer srv.Close()
+	c, err := Start(t.TempDir(), t.TempDir(), Config{EnabledModes: []Mode{ModeTVBox}, DisablePlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.(*tvboxMode).AddSource(t.Context(), TVSourceInput{Kind: "sub", URL: srv.URL + "/cfg"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(site, year, cursor, policy string, want int32) {
+		t.Helper()
+		q := FeedQuery{Channel: "library", Cursor: cursor, Filter: url.Values{"site": {site}, "type": {"1"}, "year": {year}}}
+		page, err := c.env.cachedFeed(t.Context(), ModeTVBox, a, q, "", policy)
+		if err != nil || len(page.Items) != 1 || calls.Load() != want {
+			t.Fatalf("%s %s %s %s: got %d requests, want %d, %v", site, year, cursor, policy, calls.Load(), want, err)
+		}
+	}
+	read("a", "2025", "", "prefer", 1)
+	read("a", "2025", "", "prefer", 1)
+	read("a", "2025", "2", "prefer", 2)
+	read("a", "2025", "2", "prefer", 2)
+	read("a", "2024", "", "prefer", 3)
+	read("b", "2024", "", "prefer", 4)
+	read("b", "2024", "", "refresh", 5)
+}
+
+func TestTVBoxSearchSiteReuse(t *testing.T) {
+	var aHits, bHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cfg":
+			fmt.Fprintf(w, `{"sites":[{"key":"a","name":"A","type":1,"api":"http://%s/a","searchable":1},{"key":"b","name":"B","type":1,"api":"http://%s/b","searchable":1}]}`, r.Host, r.Host)
+			return
+		case "/a":
+			aHits.Add(1)
+		case "/b":
+			bHits.Add(1)
+		}
+		fmt.Fprintf(w, `{"list":[{"vod_id":"1","vod_name":"%s","vod_pic":"p"}]}`, r.URL.Path)
+	}))
+	defer srv.Close()
+	c, err := Start(t.TempDir(), t.TempDir(), Config{EnabledModes: []Mode{ModeTVBox}, DisablePlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.(*tvboxMode)
+	if _, err = m.AddSource(t.Context(), TVSourceInput{Kind: "sub", URL: srv.URL + "/cfg"}); err != nil {
+		t.Fatal(err)
+	}
+	warmCatalogScan(t, c.env.catalog)
+	aHits.Store(0)
+	bHits.Store(0)
+	read := func(ctx context.Context, stream bool, wantA, wantB int32) {
+		t.Helper()
+		count := 0
+		var emit func([]MediaCard)
+		if stream {
+			emit = func(cards []MediaCard) { count += len(cards) }
+		}
+		p, err := m.searchProgress(ctx, "test", emit)
+		if err != nil || count+len(p.Items) != 2 || aHits.Load() != wantA || bHits.Load() != wantB {
+			t.Fatalf("got %d %d hits and %d cards err %v", aHits.Load(), bHits.Load(), count+len(p.Items), err)
+		}
+	}
+	read(t.Context(), true, 1, 1)
+	read(t.Context(), false, 1, 1)
+	m.mu.Lock()
+	cfg := m.cfg
+	key := "search:tvbox:" + catalogKey(m.cfgKey, strconv.FormatUint(m.cfgGeneration, 10), "b", catalogKey("test", "1"))
+	cfgKey := m.cfgKey
+	m.mu.Unlock()
+	c.env.catalog.invalidatePrefix(key)
+	read(t.Context(), true, 1, 2)
+	read(context.WithValue(t.Context(), forceCatalogKey{}, true), false, 2, 3)
+	m.setConfig(cfgKey, cfg)
+	read(t.Context(), true, 3, 4)
+}
+
+func TestTVBoxEmptyCategoryTTL(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	now := time.Now()
+	e.catalog.now = func() time.Time { return now }
+	cfg := &tvbox.LoadedConfig{}
+	m := &tvboxMode{e: e, cfg: cfg}
+	calls := 0
+	for _, want := range []int{1, 1, 2} {
+		_, err := m.sitePage(t.Context(), cfg, tvbox.Site{Key: "site"}, "tv-category", "type", tvboxCacheTTL, func() (*tvbox.PageResult, error) { calls++; return &tvbox.PageResult{Page: 1}, nil })
+		if err != nil || calls != want {
+			t.Fatal(calls, err)
+		}
+		now = now.Add(16 * time.Second)
+	}
+}
+
+func TestTVBoxFilteredEmptyDoesNotRetryImmediately(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	now := time.Now()
+	e.catalog.now = func() time.Time { return now }
+	cfg := &tvbox.LoadedConfig{}
+	m := &tvboxMode{e: e, cfg: cfg}
+	calls := 0
+	for _, want := range []int{1, 1, 2} {
+		_, err := m.sitePage(t.Context(), cfg, tvbox.Site{Key: "fixture"}, "tv-category", "type", tvboxCacheTTL, func() (*tvbox.PageResult, error) {
+			calls++
+			return &tvbox.PageResult{Page: 1, Total: 20, PageCount: 2, HasMore: true}, nil
+		})
+		if err != nil || calls != want {
+			t.Fatal(err, calls)
+		}
+		now = now.Add(8 * time.Second)
+	}
+}

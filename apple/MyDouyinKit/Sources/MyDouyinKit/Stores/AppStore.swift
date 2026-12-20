@@ -50,7 +50,7 @@ public final class AppStore {
     @ObservationIgnored var feedNow: () -> Date = { Date() }
     private var feedLoadedAt: [String: Date] = [:]
     private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
-    // A paged window can lose its head. Never use that window as a new visit's first page.
+    // Detached heads are placeholders only. Their cursors may already be spent.
     private struct HeadKey: Hashable {
         let feed: String
         let filter: [String: String]
@@ -117,6 +117,7 @@ public final class AppStore {
     private var uploadingAccounts = false
     private var lastWebDAVUploadAt: Date = .distantPast
     private var feedLRUOrder: [String] = []
+    private var reusedFeeds: [String] = []
     @ObservationIgnored private var lastPageSizes: [String: Int] = [:]
     @ObservationIgnored private let browsingNetwork = NWPathMonitor()
     @ObservationIgnored private var lastNetworkPolicy: CatalogNetworkPolicy?
@@ -134,7 +135,10 @@ public final class AppStore {
 
     private let preferenceDefaults: UserDefaults
 
-    public init(preferenceDefaults: UserDefaults = .standard) {
+    private let catalogImages: ImagePipeline
+
+    public init(preferenceDefaults: UserDefaults = .standard, catalogImages: ImagePipeline = .shared) {
+        self.catalogImages = catalogImages
         self.preferenceDefaults = preferenceDefaults
         if let data = preferenceDefaults.data(forKey: Self.preferencesKey),
            let decoded = try? CoreJSON.decoder().decode(AppLocalPreferences.self, from: data) {
@@ -384,7 +388,9 @@ public final class AppStore {
         for job in jobs {
             guard let filter = job.filter, !filter.isEmpty else { continue }
             guard await waitForIdle(), self.client === client else { return false }
-            _ = await preparedPage(client, job.mode, job.channel, filter)
+            if let page = await preparedPage(client, job.mode, job.channel, filter), self.client === client {
+                fillPosters(page, background: true)
+            }
         }
         return true
     }
@@ -549,7 +555,48 @@ public final class AppStore {
         }
     }
 
+    // A disk snapshot should appear with the covers already available locally.
+    // Never wait for the network or decode the whole catalog before publishing it.
+    private func primeViewport(_ page: CoreFeedPage, mode: AppleMode) async {
+        let count = min(36, CatalogWindow.count(mode: mode, size: catalogSize, light: true))
+        let cards = CatalogWindow.cards(page, count: count)
+        await CatalogBatch.run(cards, limit: 4) { [catalogImages] card in
+            guard let local = ImagePipeline.localCover(card.cover) else { return true }
+            _ = await catalogImages.loadImage(rawURL: local, source: card.source,
+                maxPixelDimension: card.resolvedAspectRatio >= 1.3 ? 640 : 480)
+            return !Task.isCancelled
+        }
+    }
+
+    // A view disappearing must not cancel the only pending disk write. New
+    // windows take priority, with one bounded queue for all visited channels.
+    @ObservationIgnored private var posterQueue = [CoreMediaCard]()
+    @ObservationIgnored private var posterTask: Task<Void, Never>?
+
+    private func fillPosters(_ page: CoreFeedPage, background: Bool = false) {
+        guard canPrepare(), let client else { return }
+        var seen = Set<String>()
+        let candidates = CatalogWindow.cards(page, count: Self.maxItemsPerFeed).filter {
+            ["hongguo", "fanqie", "ximalaya"].contains($0.source) && $0.cover.contains("cache=thumb-v1")
+        }
+        guard !candidates.isEmpty else { return }
+        let pending = background ? posterQueue + candidates : candidates + posterQueue
+        posterQueue = Array(pending.filter { seen.insert($0.stableKey).inserted }.prefix(Self.maxItemsPerFeed))
+        guard posterTask == nil, !posterQueue.isEmpty else { return }
+        posterTask = Task(priority: .utility) { [weak self] in
+            defer { if !Task.isCancelled { self?.posterTask = nil } }
+            var failures = 0
+            while let self, self.client === client, self.canPrepare(), !self.posterQueue.isEmpty {
+                let card = self.posterQueue.removeFirst()
+                if await self.catalogImages.warmPublicPoster(card) { failures = 0 }
+                else { failures += 1 }
+                if failures >= 3 { break }
+            }
+        }
+    }
+
     private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, home: Bool) async {
+        fillPosters(page, background: true)
         let anchor = launchAnchor(page)
         let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
             : CatalogWindow.count(mode: mode, size: catalogSize)
@@ -570,7 +617,7 @@ public final class AppStore {
             #else
             let pixels = card.resolvedAspectRatio >= 1.3 ? 640 : 480
             #endif
-            let decoded = await ImagePipeline.shared.loadImage(rawURL: card.cover, source: card.source, maxPixelDimension: pixels, prefetch: true)
+            let decoded = await catalogImages.loadImage(rawURL: card.cover, source: card.source, maxPixelDimension: pixels, prefetch: true)
             if trackWindow, decoded != nil, !Task.isCancelled { windowCovers.insert(card.cover) }
         }
     }
@@ -616,8 +663,10 @@ public final class AppStore {
         if mode.usesScreenWindow && visible.isEmpty { cancelWindowImages() }
         guard !visible.isEmpty, let first = items.firstIndex(where: { visible.contains($0.stableKey) }) else { return false }
         catalogInteraction()
-        guard canPrepare() else { cancelWindowImages(); return false }
         let end = (items.lastIndex(where: { visible.contains($0.stableKey) }) ?? first) + 1
+        // Restore the cover lookahead even when the directory has no live cursor.
+        let diskWindow = feedByModeChannel[pageKey] == nil && feedPreviews[pageKey]?.warmFresh == true
+        guard canPrepare() else { cancelWindowImages(); return false }
         let screen = min(visible.count, end - first)
         let key = mode.rawValue + "|" + pageKey + "|" + (mode.usesScreenWindow && !pageKey.isEmpty ? "" : items.first?.stableKey ?? "")
         // A partially filled last row or the loading footer can hide most
@@ -632,7 +681,7 @@ public final class AppStore {
         let track = mode == .hongguo || mode == .fanqie
         if track {
             windowCovers.formIntersection(cards.map(\.cover))
-            if coverTail.replace(key: key, cards: cards, visible: visible) { return plan.needsPage }
+            if coverTail.replace(key: key, cards: cards, visible: visible) { return !diskWindow && plan.needsPage }
             windowTask?.cancel()
             if !cards.isEmpty {
                 windowTask = Task(priority: .utility) { [weak self] in
@@ -650,7 +699,7 @@ public final class AppStore {
                 }
             }
         }
-        return plan.needsPage
+        return !diskWindow && plan.needsPage
     }
 
     public func prepareBookDirectory(_ directory: CoreFeedPage, gender: String, visible: Set<String>) {
@@ -681,6 +730,9 @@ public final class AppStore {
     }
 
     func stopLaunchWarmup() {
+        posterTask?.cancel()
+        posterTask = nil
+        posterQueue.removeAll()
         for task in auxiliaryWarmups.values { task.cancel() }
         auxiliaryWarmups.removeAll()
         idleGate.wake()
@@ -857,7 +909,7 @@ public final class AppStore {
         backgroundTrimTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
-            await ImagePipeline.shared.clearMemory()
+            await self?.catalogImages.clearMemory()
             await CoreRuntime.shared.trim(level: 15)
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -1008,7 +1060,10 @@ public final class AppStore {
                 return selectSubscription(subscriptionID)
             }
         }
-        return enterFeed(mode: mode, channel: channel, keepFilters: repeated)
+        let key = feedKey(mode: mode, channel: channel)
+        let scoped = feedByModeChannel[key] ?? feedPreviews[key]
+        let keepSelection = mode.supportsPreview(channel) && scoped?.positionKey.isEmpty == false
+        return enterFeed(mode: mode, channel: channel, keepFilters: repeated || keepSelection)
     }
 
     @discardableResult
@@ -1019,8 +1074,11 @@ public final class AppStore {
     }
 
     @discardableResult
-    public func enterFeed(mode: AppleMode, channel: String, keepFilters: Bool = false) -> Task<Void, Never>? {
+    public func enterFeed(mode: AppleMode, channel: String, keepFilters: Bool = false, forceRefresh: Bool = false) -> Task<Void, Never>? {
         let key = feedKey(mode: mode, channel: channel)
+        let previousFilters = activeFiltersByFeed[key] ?? [:]
+        let catalog = channel != "live" && mode.supportsPreview(channel)
+        let reuse = catalog || (!forceRefresh && mode.usesAccountSnapshot(channel))
         catalogInteraction()
         launchRequests[key] = nil
         if !keepFilters {
@@ -1028,12 +1086,58 @@ public final class AppStore {
             activeFiltersByFeed[key] = [:]
         }
         let head = cachedHead(feed: key, filters: activeFiltersByFeed[key] ?? [:])
-        feedVisits[key] = UUID()
-        feedByModeChannel[key] = head
-        if head != nil { feedPreviews[key] = nil }
+        // A toolbar refresh or pull should not rebuild the scroll view, cancel
+        // an append or replace a paginated catalog with its first page.
+        let sameCatalog = catalog && previousFilters == (activeFiltersByFeed[key] ?? [:])
+        if !(forceRefresh && sameCatalog) { feedVisits[key] = UUID() }
+        // Keep the current window and continuation together on re-entry.
+        if reuse, previousFilters == (activeFiltersByFeed[key] ?? [:]) {
+            let window = feedByModeChannel[key]
+            let intact = sameCatalog || window == nil || (head != nil && window?.items.first?.stableKey == head?.items.first?.stableKey)
+            if intact, hasFeedRequest(key) {
+                feedRequests[key]?.speculative = false
+                return feedRequests[key]?.task
+            }
+            if intact, window != nil, browseErrors[key] == nil, let loaded = feedLoadedAt[key],
+               (0..<mode.catalogLifetime(channel, filter: previousFilters)).contains(feedNow().timeIntervalSince(loaded)) {
+                touchFeedLRU(key, reused: true)
+                return nil
+            }
+        }
+        if sameCatalog, feedByModeChannel[key] != nil {
+            return startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh)
+        }
+        // A detached head may point at a spent cursor. Reload its scoped
+        // disk window, including pages received before the LRU eviction.
+        let checkDisk = catalog && head?.positionKey.isEmpty == false
+        feedByModeChannel[key] = checkDisk ? nil : head
+        if checkDisk {
+            var placeholder = head
+            placeholder?.hasMore = false
+            placeholder?.nextCursor = ""
+            feedPreviews[key] = placeholder
+            feedLoadedAt[key] = nil
+        } else if head != nil { feedPreviews[key] = nil }
         if let first = head ?? feedPreviews[key] { filterGroupsByFeed[key] = first.filters }
         else if !keepFilters { filterGroupsByFeed[key] = nil }
-        return startFeedRequest(mode: mode, channel: channel, refresh: true)
+        return startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh, checkDisk: checkDisk)
+    }
+
+    // Disk previews have no reusable continuation. Ask for one only after
+    // the user starts browsing or explicitly requests more rows.
+    @discardableResult
+    public func continueDramaPreview(channel: String) -> Task<Void, Never>? {
+        continuePreview(mode: .hongguo, channel: channel)
+    }
+
+    @discardableResult
+    public func continuePreview(mode: AppleMode, channel: String) -> Task<Void, Never>? {
+        let key = feedKey(mode: mode, channel: channel)
+        guard !hasFeedRequest(key), feedByModeChannel[key] == nil,
+              let page = feedPreviews[key], page.warmFresh,
+              page.needsCursor || (mode == .hongguo && ["recommend", "discover"].contains(channel))
+        else { return nil }
+        return startFeedRequest(mode: mode, channel: channel, acquireCursor: true)
     }
 
     public func didBrowse(_ key: String) {
@@ -1053,9 +1157,18 @@ public final class AppStore {
     public func requestFeedFilter(mode: AppleMode, channel: String, key: String, value: String) -> Task<Void, Never>? {
         let fKey = feedKey(mode: mode, channel: channel)
         var filters = activeFiltersByFeed[fKey] ?? [:]
+        // Child controls belong to the selected parent, even when the
+        // new panel happens to display the same translated label.
+        if mode == .hongguo && channel == "rank" && key == "content" && value != (filters[key] ?? "all") {
+            filters["board"] = nil
+        }
+        if mode == .bili && channel == "pgc" && key == "type" && value != (filters[key] ?? "1") {
+            filters.removeAll()
+        }
         filters[key] = value.isEmpty ? nil : value
         if filters != (activeFiltersByFeed[fKey] ?? [:]) {
             activeFiltersByFeed[fKey] = filters
+            feedRequests.removeValue(forKey: fKey)?.task.cancel()
             // A failed refresh must never leave an old cursor usable with the new filters.
             feedByModeChannel[fKey] = nil
             feedPreviews[fKey] = nil
@@ -1079,7 +1192,7 @@ public final class AppStore {
         catalogInteraction()
         launchRequests[key] = nil
         feedRequests[key]?.speculative = false
-        if !forceRefresh {
+        if !forceRefresh || (mode.supportsPreview(channel) && channel != "live" && browseErrors[key] == nil) {
             if hasFeedRequest(key) { return }
             if feedByModeChannel[key] != nil {
                 guard mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel), let loaded = feedLoadedAt[key],
@@ -1099,7 +1212,7 @@ public final class AppStore {
     func startHongguoRefill(channel: String, cursor: String, visible: Set<String>) -> Task<Void, Never>? {
         let key = feedKey(mode: .hongguo, channel: channel)
         guard channel == "discover" || channel == "recommend",
-              !cursor.isEmpty, !hasFeedRequest(key), loadMoreErrors[key] == nil,
+              !cursor.isEmpty, lastPageSizes[key] != 0, !hasFeedRequest(key), loadMoreErrors[key] == nil,
               let page = feedByModeChannel[key], page.hasMore, page.nextCursor == cursor,
               let last = page.items.last, !visible.contains(last.stableKey),
               page.items.dropLast().suffix(3).contains(where: { visible.contains($0.stableKey) }) else { return nil }
@@ -1112,16 +1225,33 @@ public final class AppStore {
         guard !mode.usesScreenWindow || fillingWindow else { return }
         let eligible = mode == .youtube ? (mode.supportsPreview(channel) || channel.hasPrefix("author:") || channel == "subs")
             : (mode.supportsPreview(channel) && channel != "live")
-        guard !cursor.isEmpty, allowsDramaPrefetch, !hasFeedRequest(key), loadMoreErrors[key] == nil,
+        guard !cursor.isEmpty, lastPageSizes[key] != 0, allowsDramaPrefetch, !hasFeedRequest(key), loadMoreErrors[key] == nil,
               let page = feedByModeChannel[key], page.hasMore, page.nextCursor == cursor,
               fillingWindow ? (eligible && canPrepare()) :
               page.items.suffix(((lastPageSizes[key] ?? page.items.count) + 1) / 2).contains(where: { visible.contains($0.stableKey) }) else { return }
         _ = startFeedRequest(mode: mode, channel: channel, appendingTo: page, prefetch: true)
     }
 
+    // A marker can disappear while a single-use cursor is in flight. The
+    // store owns the task until it commits, even if the grid is laid out again.
+    @discardableResult
+    public func reachFeedTail(mode: AppleMode, channel: String, cursor: String, userScroll: Bool = false) -> Task<Void, Never>? {
+        let key = feedKey(mode: mode, channel: channel)
+        guard !hasFeedRequest(key), loadMoreErrors[key] == nil, browseErrors[key] == nil else { return nil }
+        if cursor.isEmpty { return continuePreview(mode: mode, channel: channel) }
+        guard let page = feedByModeChannel[key], page.hasMore, page.nextCursor == cursor,
+              userScroll || lastPageSizes[key] != 0 else { return nil }
+        return startFeedRequest(mode: mode, channel: channel, appendingTo: page)
+    }
+
+    public func pausedForDuplicates(_ key: String) -> Bool {
+        feedByModeChannel[key]?.hasMore == true && lastPageSizes[key] == 0
+    }
+
     public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false, automatic: Bool = false) async {
         let key = feedKey(mode: mode, channel: channel)
         guard !Task.isCancelled else { return }
+        if automatic && pausedForDuplicates(key) { return }
         if !automatic, hasFeedRequest(key) {
             launchRequests[key] = nil
             feedRequests[key]?.speculative = false
@@ -1147,14 +1277,19 @@ public final class AppStore {
     }
 
     private func startFeedRequest(
-        mode: AppleMode, channel: String, appendingTo current: CoreFeedPage? = nil, refresh: Bool = false, prefetch: Bool = false
+        mode: AppleMode, channel: String, appendingTo current: CoreFeedPage? = nil, refresh: Bool = false, prefetch: Bool = false,
+        acquireCursor: Bool = false, checkDisk: Bool = false
     ) -> Task<Void, Never>? {
         guard let client else { return nil }
         let key = feedKey(mode: mode, channel: channel)
         guard !prefetch || (preferences.warmCatalogsOnLaunch && !inBackground) else { return nil }
         let filters = activeFiltersByFeed[key] ?? [:]
         let recommendations = current == nil && (mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel))
-        let needsPreview = recommendations && feedByModeChannel[key] == nil && feedPreviews[key] == nil
+        let dramaHome = mode == .hongguo && (channel == "recommend" || channel == "discover") && filters.isEmpty
+        let catalog = channel != "live" && mode.supportsPreview(channel)
+        let needsPreview = recommendations && feedByModeChannel[key] == nil && !acquireCursor &&
+            (checkDisk || feedPreviews[key] == nil || ((!refresh || catalog) && !prefetch && !mode.usesAccountSnapshot(channel)
+                && feedPreviews[key]?.warmFresh == true))
         let id = UUID()
         touchFeedLRU(key)
         feedRequests[key]?.task.cancel()
@@ -1169,21 +1304,42 @@ public final class AppStore {
                 if self?.feedRequests[key]?.id == id { self?.feedRequests[key] = nil }
             }
             guard !Task.isCancelled else { return }
-            if needsPreview, let preview = try? await client.recommendations(mode: mode, channel: channel, filter: filters, previewOnly: true, prefetch: prefetch),
+            if needsPreview, var preview = try? await client.recommendations(mode: mode, channel: channel, filter: filters, previewOnly: true, prefetch: prefetch),
                !preview.items.isEmpty || !preview.shelves.isEmpty || !preview.filters.isEmpty, !Task.isCancelled, self?.feedRequests[key]?.id == id {
+                // If a foreground visit adopted the warmup, obtain only the
+                // current local image bindings and cursor hint, never a new list.
+                if prefetch, preview.warmFresh, self?.launchRequests[key] != id {
+                    guard let display = try? await client.recommendations(mode: mode, channel: channel,
+                        filter: filters, previewOnly: true), !Task.isCancelled, self?.feedRequests[key]?.id == id else { return }
+                    preview = display
+                }
+                if self?.launchRequests[key] != id, let self {
+                    // Compatibility with older native-only snapshots. The new
+                    // core provides an ID-bound poster for every drama channel.
+                    if mode == .hongguo {
+                        for i in preview.items.indices where preview.items[i].cover.hasPrefix("cached-cover:") {
+                            if let url = client.dramaCoverURL(preview.items[i]) { preview.items[i].cover = url }
+                        }
+                    }
+                    if self.feedPreviews[key] == nil || self.feedPreviews[key]?.warmFresh == true {
+                        await self.primeViewport(preview, mode: mode)
+                        guard !Task.isCancelled, self.client === client, self.feedRequests[key]?.id == id else { return }
+                    }
+                    self.fillPosters(preview)
+                }
+                if catalog && preview.warmFresh && !preview.positionKey.isEmpty {
+                    self?.saveHead(preview, feed: key, filters: filters)
+                }
                 self?.feedPreviews[key] = preview
                 if !preview.filters.isEmpty { self?.filterGroupsByFeed[key] = preview.filters }
                 self?.touchFeedLRU(key)
-                // A short disk snapshot has no continuation. Keep it visible
-                // while acquiring a live cursor for the missing screens.
-                if preview.warmFresh, let self, self.launchRequests[key] == id {
-                    let home = (mode == .hongguo && channel == "recommend") || (mode == .fanqie && channel == "discover")
-                    if !home { return }
-                    let anchor = self.launchAnchor(preview)
-                    let target = CatalogWindow.launchTarget(mode: mode, size: self.catalogSize, screens: 3, anchor: anchor)
-                    if preview.items.count >= target, anchor < target,
-                       await ImagePipeline.shared.hasLocalCovers(preview.items[anchor..<target].map(\.cover)),
-                       self.launchRequests[key] == id { return }
+                if (!refresh || catalog), preview.warmFresh, let self {
+                    // Missing artwork and short lists never trigger a live
+                    // first-page fetch in a background warmup.
+                    if self.launchRequests[key] == id { return }
+                    if dramaHome, !preview.items.isEmpty { return }
+                    if !preview.positionKey.isEmpty, !mode.usesAccountSnapshot(channel),
+                       !preview.isEmptyCatalog(mode: mode, channel: channel, filter: filters) { return }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -1206,6 +1362,7 @@ public final class AppStore {
             let protectFirstPage = recommendations && mode.usesScreenWindow && mode.supportsPreview(channel)
                 && (mode != .youtube || channel == "home")
             var result: Result<CoreFeedPage, Error>
+            var continuationError: String?
             do {
                 if recommendations {
                     let scope = self?.feedPreviews[key]?.positionKey ?? ""
@@ -1213,11 +1370,21 @@ public final class AppStore {
                     result = .success(try await client.recommendations(mode: mode, channel: channel, filter: filters,
                                                                        previewOnly: false, batch: batch, refresh: refresh,
                                                                        resume: resume, prefetch: prefetch))
+                } else if catalog, let current, !current.positionKey.isEmpty,
+                          current.items.count < Self.maxItemsPerFeed,
+                          self?.lastPageSizes[key] == nil,
+                          let disk = try? await client.catalogWindow(mode: mode, channel: channel, filter: filters),
+                          let recovered = current.recoveringCatalogTail(from: disk, limit: Self.maxItemsPerFeed) {
+                    // Don't spend the single-use cursor while the local window
+                    // can still grow. Check once per new head, not every scroll.
+                    result = .success(recovered)
                 } else {
-                    result = .success(try await Self.fetchFeed(
+                    let fetched = try await Self.fetchFeed(
                         client: client, mode: mode, channel: channel, filters: filters, appendingTo: current, refresh: refresh,
                         prefetch: prefetch && (mode == .youtube || (mode.supportsPreview(channel) && channel != "live"))
-                    ))
+                    )
+                    result = .success(fetched.page)
+                    continuationError = fetched.error
                 }
             } catch {
                 result = .failure(error)
@@ -1249,25 +1416,32 @@ public final class AppStore {
                   (self.activeFiltersByFeed[key] ?? [:]) == filters,
                   current == nil || self.feedByModeChannel[key]?.nextCursor == current?.nextCursor else { return }
             switch result {
-            case .success(let page) where protectFirstPage && page.isEmptyCatalog(mode: mode, channel: channel, filter: filters):
+            case .success(let page) where (protectFirstPage || (catalog && current == nil && self.feedByModeChannel[key]?.items.isEmpty == false)) && page.isEmptyCatalog(mode: mode, channel: channel, filter: filters):
                 // Do not replace a usable snapshot or start the 24-hour reuse
                 // period for a skipped warmup or an empty upstream response.
                 if self.launchRequests[key] != id {
                     self.browseErrors[key] = mode == .youtube ? "YouTube 首页暂时没有返回视频，请稍后重试。" : "\(mode.displayName) 暂时没有返回内容，请稍后重试。"
                 }
             case .success(let result):
-                let previous = !refresh && protectFirstPage && (mode == .hongguo || mode == .fanqie)
+                let previous = current == nil && catalog
                     ? self.feedByModeChannel[key] : nil
                 let preview = self.feedPreviews[key] ?? previous
-                let recommendation = (mode == .fanqie && channel == "discover") ||
-                    (mode == .hongguo && ["discover", "recommend"].contains(channel))
-                let keepRows = recommendation && preview != nil &&
-                    FeedPositionStore(defaults: .standard).hasScrolled(result.positionKey)
-                let page = refresh ? result : result.preservingOrder(of: preview, keepRows: keepRows)
+                var page = result
                 if current == nil {
+                    if refresh && catalog, let preview,
+                       let extended = result.recoveringCatalogTail(from: preview, limit: Self.maxItemsPerFeed) {
+                        page = extended
+                    } else if !refresh {
+                        page = result.preservingOrder(of: preview, keepRows: acquireCursor || catalog)
+                    }
+                    if catalog && page.items.count > Self.maxItemsPerFeed {
+                        page.items = Array(page.items.prefix(Self.maxItemsPerFeed))
+                    }
                     self.saveHead(page, feed: key, filters: filters)
-                    if self.protectedRequests.contains(id) {
-                        // Retain the visible preview and its cursor if browsing started before the live page arrived.
+                    if self.protectedRequests.contains(id) && !acquireCursor &&
+                        !(catalog && previous == nil && !page.positionKey.isEmpty && page.positionKey == preview?.positionKey) {
+                        // Preserve a live window during interaction. A disk-only preview
+                        // in the same scope must still adopt its first live cursor.
                         if self.feedByModeChannel[key] == nil { self.feedByModeChannel[key] = preview }
                         self.feedPreviews[key] = nil
                         return
@@ -1278,10 +1452,18 @@ public final class AppStore {
                 if let current {
                     let previous = Set(current.items.map(\.stableKey))
                     self.lastPageSizes[key] = page.items.count { !previous.contains($0.stableKey) }
+                    self.loadMoreErrors[key] = continuationError
+                    if catalog && !page.positionKey.isEmpty {
+                        // Copy-on-write keeps the existing bounded window
+                        // available during the filter-specific disk lookup.
+                        self.saveHead(page, feed: key, filters: filters)
+                    }
+                    if !prefetch { self.touchFeedLRU(key, reused: true) }
                 } else {
                     self.lastPageSizes[key] = nil
                 }
                 self.feedByModeChannel[key] = page
+                if self.launchRequests[key] != id { self.fillPosters(page) }
                 // Fanqie returns the directory only before a category is selected.
                 if mode != .fanqie || channel != "category" || filters["category"] == nil || !page.filters.isEmpty {
                     self.filterGroupsByFeed[key] = page.filters
@@ -1310,35 +1492,45 @@ public final class AppStore {
     private nonisolated static func fetchFeed(
         client: CoreClient, mode: AppleMode, channel: String, filters: [String: String],
         appendingTo current: CoreFeedPage?, refresh: Bool, prefetch: Bool
-    ) async throws -> CoreFeedPage {
+    ) async throws -> (page: CoreFeedPage, error: String?) {
         guard var merged = current else {
-            return try await client.feed(mode: mode, channel: channel, filter: filters, prefetch: prefetch, refresh: refresh)
+            return (try await client.feed(mode: mode, channel: channel, filter: filters, prefetch: prefetch, refresh: refresh), nil)
         }
-        let originalCount = merged.items.count
         var seen = Set(merged.items.map(\.stableKey))
-        // Skip up to two pages of duplicates without publishing intermediate cursors.
-        for _ in 0..<3 {
+        // Personalized drama streams often replay several whole pages.
+        // Bound work per gesture, but keep the next unused cursor on a pause.
+        var visited = Set<String>()
+        let limit = mode == .hongguo ? 10 : 3
+        for _ in 0..<limit {
             try Task.checkCancellation()
             let cursor = merged.nextCursor
-            let next = try await client.feed(mode: mode, channel: channel, cursor: cursor, filter: filters, prefetch: prefetch)
+            visited.insert(cursor)
+            let next: CoreFeedPage
+            do {
+                next = try await client.feed(mode: mode, channel: channel, cursor: cursor, filter: filters, prefetch: prefetch)
+            } catch {
+                try Task.checkCancellation()
+                // A previous hop may have spent the original cursor.
+                guard visited.count > 1 else { throw error }
+                return (merged, error.localizedDescription)
+            }
             try Task.checkCancellation()
             let count = merged.items.count
             for item in next.items where seen.insert(item.stableKey).inserted {
-                merged.items.append(item)
+                var row = item
+                if mode == .hongguo && channel == "rank" && row.badge.hasPrefix("TOP ") {
+                    row.badge = "TOP \(merged.items.count + 1)"
+                }
+                merged.items.append(row)
             }
-            merged.hasMore = next.hasMore && !next.nextCursor.isEmpty && next.nextCursor != cursor
+            merged.hasMore = next.hasMore && !next.nextCursor.isEmpty && !visited.contains(next.nextCursor)
             merged.nextCursor = merged.hasMore ? next.nextCursor : ""
             if merged.items.count > count || !merged.hasMore { break }
-        }
-        // A visible end marker must never keep requesting duplicate-only pages.
-        if merged.items.count == originalCount {
-            merged.hasMore = false
-            merged.nextCursor = ""
         }
         if merged.items.count > maxItemsPerFeed {
             merged.items.removeFirst(merged.items.count - maxItemsPerFeed)
         }
-        return merged
+        return (merged, nil)
     }
 
     private func evictFeed(_ key: String) {
@@ -1354,14 +1546,21 @@ public final class AppStore {
         browseErrors[key] = nil
         loadMoreErrors[key] = nil
         feedLRUOrder.removeAll { $0 == key }
+        reusedFeeds.removeAll { $0 == key }
     }
 
-    private func touchFeedLRU(_ key: String) {
+    private func touchFeedLRU(_ key: String, reused: Bool = false) {
+        if reused {
+            reusedFeeds.removeAll { $0 == key }
+            reusedFeeds.append(key)
+            if reusedFeeds.count > Self.maxCachedFeeds / 2 { reusedFeeds.removeFirst() }
+        }
         feedLRUOrder.removeAll { $0 == key }
         feedLRUOrder.append(key)
         if feedLRUOrder.count > Self.maxCachedFeeds {
             let pinned = visibleFeedKeys
-            if let oldest = feedLRUOrder.first(where: { $0 != key && !pinned.contains($0) }) {
+            let candidates = feedLRUOrder.filter { $0 != key && !pinned.contains($0) }
+            if let oldest = candidates.first(where: { !reusedFeeds.contains($0) }) ?? candidates.first {
                 evictFeed(oldest)
             }
         }
@@ -2497,10 +2696,31 @@ extension CoreFeedPage {
             items.starts(with: previous.items, by: { $0.stableKey == $1.stableKey })
     }
 
-    /// A scrolled recommendation stays stable until the user refreshes.
+    /// Merge by identity, never by rank. Only the active page owns a cursor.
+    public func recoveringCatalogTail(from cached: CoreFeedPage, limit: Int = 300) -> CoreFeedPage? {
+        guard !positionKey.isEmpty, positionKey == cached.positionKey, !items.isEmpty, items.count < limit else { return nil }
+        var seen = Set(items.map(\.stableKey))
+        var result = self
+        let ranks = items.first?.badge == "TOP 1" ? Set(items.map(\.badge)) : []
+        for card in cached.items where !ranks.contains(card.badge) && !card.isLive && card.source == items.first?.source && seen.insert(card.stableKey).inserted {
+            var row = card
+            if !ranks.isEmpty && card.source == "hongguo" && card.badge.hasPrefix("TOP ") {
+                row.badge = "TOP \(result.items.count + 1)"
+            }
+            result.items.append(row)
+            if result.items.count == limit { break }
+        }
+        return result.items.count > items.count ? result : nil
+    }
+
+    /// Retain the visible window only within the same account and filter scope.
     /// Only the live result supplies pagination or updates existing metadata.
     public func preservingOrder(of preview: CoreFeedPage?, keepRows: Bool = false) -> CoreFeedPage {
         guard let preview else { return self }
+        // An explicit ranking supersedes the old occupants of those slots.
+        if items.first?.badge == "TOP 1" {
+            return keepRows ? recoveringCatalogTail(from: preview) ?? self : self
+        }
         func ordered(_ items: [CoreMediaCard], _ old: [CoreMediaCard]) -> [CoreMediaCard] {
             guard !old.isEmpty else { return items }
             var ranks: [String: Int] = [:]

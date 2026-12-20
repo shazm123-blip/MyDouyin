@@ -172,12 +172,47 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Add("Vary", "Accept")
 	m, _ := c.parseMode(q.Get("source"))
-	if q.Get("cache") == thumbnailStore {
+	if publicPosterMode(m) && q.Get("cache") == thumbnailStore {
+		c.publicPoster(w, r, m, id)
+		return
+	}
+	if q.Get("repair") == "1" && assetcache.IsSpeculative(r.Context()) && q.Get("cache") != thumbnailStore {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if q.Get("cache") == thumbnailStore && q.Get("preview") == "1" {
 		w.Header().Set("Cache-Control", "no-store")
-		if q.Get("preview") == "1" {
-			c.thumbnailPreview(w, r, q.Get("ck"))
+		if c.thumbnailPreview(w, r, q.Get("ck")) {
 			return
 		}
+		if q.Get("repair") != "1" || assetcache.IsSpeculative(r.Context()) || (m != ModeBili && m != ModeYouTube) || id == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// Resolve through the provider, never through a supplied repair URL.
+		// The normal thumbnail path below recomputes the variant key, joins
+		// current loads and stores the validated bytes for the next visit.
+		if len(id) > 128 || r.Context().Err() != nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		a, _ := c.mode(m)
+		refresh, ok := a.(coverRefresher)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		raw = normalizeArtwork(m, id, refresh.freshCover(ctx, id, ""))
+		if raw == "" || expiredCover(raw) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		r = r.WithContext(ctx)
+	}
+	if q.Get("cache") == thumbnailStore {
+		w.Header().Set("Cache-Control", "no-store")
 		// Recompute identity from the upstream resource. Never trust a supplied
 		// digest on a write, or start a site adapter on a warm disk hit.
 		key := thumbnailKey(m, id, raw)
@@ -212,13 +247,26 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
+	data, ct, _, err := c.fetchMediaCover(r.Context(), a, m, id, raw)
+	if err != nil {
+		writeError(w, asError(err))
+		return
+	}
+	data, ct = maybeTranscodeHEIC(r, ct, data)
+	writeImage(w, ct, data)
+}
+
+// Share the same retry, address checks and provider metadata repair on
+// both the uncached route and the single-flight public poster path.
+func (c *Core) fetchMediaCover(parent context.Context, a adapter, m Mode, id, raw string) ([]byte, string, string, error) {
+	chosen := raw
 	refresh, canRefresh := a.(coverRefresher)
 	canRefresh = canRefresh && id != "" && len(id) <= 128
 	timeout := 20 * time.Second
 	if canRefresh {
 		timeout = 10 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	var data []byte
@@ -242,6 +290,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	if retryable() {
 		candidate := refresh.freshCover(ctx, id, raw)
 		if candidate != "" && candidate != raw && !expiredCover(candidate) && ctx.Err() == nil {
+			chosen = candidate
 			data, ct, err = c.fetchImage(ctx, a, m, candidate)
 		}
 		if f, ok := a.(*fanqieMode); ok {
@@ -251,6 +300,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			if retryable() {
 				fresh = f.svc.BookDetailCover(ctx, id, raw)
 				if fresh != "" && fresh != candidate && fresh != raw && !expiredCover(fresh) && ctx.Err() == nil {
+					chosen = fresh
 					data, ct, err = c.fetchImage(ctx, a, m, fresh)
 				}
 			}
@@ -262,12 +312,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err != nil {
-		writeError(w, asError(err))
-		return
-	}
-	data, ct = maybeTranscodeHEIC(r, ct, data)
-	writeImage(w, ct, data)
+	return data, ct, chosen, err
 }
 
 func (c *Core) fetchImage(ctx context.Context, a adapter, m Mode, raw string) ([]byte, string, error) {

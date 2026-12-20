@@ -97,6 +97,8 @@ func TestFanqiePredictionRestartQuotaAndScope(t *testing.T) {
 		t.Fatal("memory")
 	}
 	s.stats.Bytes = 0
+	// Exercise the network prediction only after the local snapshot expires.
+	s.now = func() time.Time { return time.Now().Add(31 * time.Minute) }
 	before := a.feeds.Load()
 	if !warm() || warm() {
 		t.Fatal("expected one prediction")
@@ -114,6 +116,7 @@ func TestFanqiePredictionRestartQuotaAndScope(t *testing.T) {
 func TestFanqiePredictionForegroundJoin(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		e, a := trainedCategory(t)
+		e.catalog.now = func() time.Time { return time.Now().Add(31 * time.Minute) }
 		started, release := make(chan struct{}), make(chan struct{})
 		n := a.feeds.Load()
 		a.load = func(i int, q FeedQuery) (FeedPage, error) {
@@ -245,5 +248,13 @@ func TestFanqieSweepForegroundPromotion(t *testing.T) {
 	p, err := e.cachedFeed(ctx, a.mode, a, FeedQuery{Channel: "category", Filter: filter}, "save", "prefer")
 	if !<-done || err != nil || len(p.Items) == 0 || a.feeds.Load() != 1 || e.catalog.metrics().Joined != 1 {
 		t.Fatal("lost foreground join", err)
+	}
+}
+
+func TestFanqiePredictionUsesFreshDiskBeforeNetwork(t *testing.T) {
+	e, a := trainedCategory(t)
+	before := a.feeds.Load()
+	if !e.warmCategory(t.Context(), a, "", nil) || a.feeds.Load() != before {
+		t.Fatal("fresh prediction contacted upstream")
 	}
 }

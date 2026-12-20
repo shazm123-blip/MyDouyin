@@ -681,7 +681,7 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 		Title:       c.Title,
 		Subtitle:    adaptFirst(pluginCardMeta(c), c.Remarks),
 		Author:      author,
-		Cover:       p.e.ImageURL(p.mode, rawCoverURL),
+		Cover:       p.e.catalogPoster(p, p.mode, c.ID, rawCoverURL),
 		CoverFormat: "auto",
 		Aspect:      aspect,
 		Badge:       c.Remarks,
@@ -2103,4 +2103,15 @@ func (p *pluginMode) SaveProgress(ctx context.Context, rp ReadProgress) error {
 	return r.SaveChapterProgress(ctx, plugin.ChapterProgress{
 		BookID: rp.BookID, ItemID: rp.ItemID, Paragraph: rp.Paragraph, Offset: rp.Offset,
 	})
+}
+
+func (p *pluginMode) freshCover(ctx context.Context, id, old string) string {
+	if p.mode != ModeDongpian || strings.Contains(id, "://") {
+		return ""
+	}
+	detail, err := p.inst.Detail(ctx, id)
+	if err != nil || (detail.Card.ID != "" && detail.Card.ID != id) {
+		return ""
+	}
+	return adaptFirst(detail.Card.PosterURL, detail.Card.BackdropURL)
 }

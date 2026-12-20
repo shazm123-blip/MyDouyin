@@ -11,6 +11,14 @@ func embeddedBridge() async throws {
     let config = CoreStartConfig(deviceId: "test", deviceName: "Test", appVersion: "test-macos")
     let json = String(decoding: try CoreJSON.encoder().encode(config), as: UTF8.self)
     let started = ProcessInfo.processInfo.systemUptime
+    if let root = ProcessInfo.processInfo.environment["MYDOUYIN_POSTER_SAMPLE"] {
+        try await replayPosters(root: URL(fileURLWithPath: root), config: json)
+        return
+    }
+    if let sample = ProcessInfo.processInfo.environment["MYDOUYIN_CATEGORY_REOPEN"] {
+        try await probeCategoryReopen(URL(fileURLWithPath: sample), config: json)
+        return
+    }
     let info = try #require(MyDouyinCoreStart(directory.path, directory.appendingPathComponent("Cache").path, json))
     defer {
         MyDouyinCoreFreeString(info)
@@ -44,6 +52,14 @@ func embeddedBridge() async throws {
         print("NATIVE\tcore\tcompanion/status\tfirst\t\(String(format: "%.2f", duration))\t\(response?.1 == 200 ? 1 : -1)")
     }
     if ProcessInfo.processInfo.environment["MYDOUYIN_GUEST_SWEEP"] == "1" { await probeGuestCatalog(client) }
+    if ProcessInfo.processInfo.environment["MYDOUYIN_HG_RANK_REOPEN"] == "1" {
+        try await probeRankReopen(client, directory: directory, config: json)
+        return
+    }
+    if ProcessInfo.processInfo.environment["MYDOUYIN_HG_CACHE_REOPEN"] == "1" {
+        try await probeDramaReopen(client, directory: directory, config: json)
+        return
+    }
     if ProcessInfo.processInfo.environment["MYDOUYIN_HG_FIRST"] == "1" {
         try await probeHongguoFirstPage(client)
     }
@@ -185,6 +201,196 @@ private func probeHongguoFirstPage(_ client: CoreClient) async throws {
     print("HG_FIRST", stage, preview.items.count, ms, page.items.count, finalMS)
     if measureTab { #expect(ms < 1000) }
 }
+// Opt-in integration check against an isolated copy of an existing catalog.
+@MainActor
+private func probeCategoryReopen(_ root: URL, config: String) async throws {
+    let cache = root.appendingPathComponent("Cache")
+    let channel = ProcessInfo.processInfo.environment["MYDOUYIN_CATEGORY_NAME"] ?? "comic"
+    var saved: [String] = []
+    for pass in 0...1 {
+        let info = try #require(MyDouyinCoreStart(root.path, cache.path, config))
+        defer { MyDouyinCoreFreeString(info); MyDouyinCoreStop() }
+        let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+        let client = try CoreClient(endpoint: endpoint, embedded: true)
+        let images = ImagePipeline(cacheDirectory: root.appendingPathComponent("Native"))
+        await images.configure(endpoint: endpoint, embedded: true)
+        let store = AppStore(catalogImages: images)
+        store.replaceClient(client)
+        defer { store.replaceClient(nil) }
+        let key = store.feedKey(mode: .hongguo, channel: channel)
+        let preview = try await client.recommendations(mode: .hongguo, channel: channel, filter: [:], previewOnly: true)
+        let ids = preview.items.map(\.id)
+        print("RESTORE", channel, pass, ids.count, preview.warmFresh, preview.needsCursor)
+        await store.enterFeed(mode: .hongguo, channel: channel)?.value
+        if pass == 1 {
+            print("COLD", channel, ids == saved, Set(ids) == Set(saved), store.feedPreviews[key]?.items.count ?? 0)
+            #expect(store.feedPreviews[key]?.items.map(\.id) == saved)
+            return
+        }
+        try #require(!ids.isEmpty)
+        if preview.warmFresh {
+            try #require(preview.needsCursor)
+            await store.reachFeedTail(mode: .hongguo, channel: channel, cursor: "")?.value
+        }
+        for attempt in 0..<3 {
+            let page = try #require(store.feedByModeChannel[key])
+            print("LEVEL", channel, attempt, page.items.count, page.hasMore, store.pausedForDuplicates(key))
+            guard page.hasMore else { break }
+            await store.reachFeedTail(mode: .hongguo, channel: channel, cursor: page.nextCursor, userScroll: true)?.value
+            #expect(store.loadMoreErrors[key] == nil)
+        }
+        saved = try #require(store.feedByModeChannel[key]?.items.map(\.id))
+        #expect(saved.starts(with: ids))
+        #expect(saved.count > ids.count)
+        #expect(Set(saved).count == saved.count)
+        print("EXTENDED", channel, ids.count, saved.count)
+    }
+}
+
+// Exercise the same selector transitions as the native grid without
+// interacting with an installed profile or the user's foreground window.
+@MainActor
+private func probeRankReopen(_ client: CoreClient, directory: URL, config: String) async throws {
+    let key = "hongguo::rank"
+    let store = AppStore()
+    store.replaceClient(client)
+    await store.setFeedFilter(mode: .hongguo, channel: "rank", key: "content", value: "ai_playlet")
+    for _ in 0..<5 {
+        guard store.feedByModeChannel[key]?.hasMore == true else { break }
+        await store.loadMoreFeed(mode: .hongguo, channel: "rank")
+    }
+    let ids = try #require(store.feedByModeChannel[key]?.items.map(\.id))
+    try #require(ids.count > 10)
+    await store.setFeedFilter(mode: .hongguo, channel: "rank", key: "content", value: "all")
+    await store.setFeedFilter(mode: .hongguo, channel: "rank", key: "board", value: "ranklist_hot_sc")
+    await store.setFeedFilter(mode: .hongguo, channel: "rank", key: "content", value: "ai_playlet")
+    let returned = try #require(store.feedPreviews[key])
+    #expect(returned.items.map(\.id) == ids)
+    store.replaceClient(nil)
+    MyDouyinCoreStop()
+    let info = try #require(MyDouyinCoreStart(directory.path, directory.appendingPathComponent("Cache").path, config))
+    defer { MyDouyinCoreFreeString(info) }
+    let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+    let restarted = try CoreClient(endpoint: endpoint, embedded: true)
+    let fresh = AppStore()
+    fresh.replaceClient(restarted)
+    await fresh.setFeedFilter(mode: .hongguo, channel: "rank", key: "content", value: "ai_playlet")
+    let cold = try #require(fresh.feedPreviews[key])
+    #expect(cold.items.map(\.id) == ids)
+    await fresh.setFeedFilter(mode: .hongguo, channel: "rank", key: "board", value: "ai_playlet_hot_sc")
+    let explicit = try #require(fresh.feedPreviews[key])
+    #expect(explicit.items.map(\.id) == ids)
+    print("HG_AI_RANK", ids.count, returned.items.count, cold.items.count, explicit.items.count)
+    if cold.needsCursor {
+        await fresh.continuePreview(mode: .hongguo, channel: "rank")?.value
+        await fresh.loadMoreFeed(mode: .hongguo, channel: "rank")
+        let next = try #require(fresh.feedByModeChannel[key])
+        #expect(next.items.prefix(ids.count).map(\.id) == ids)
+        #expect(next.items.count > ids.count || !next.hasMore)
+        print("HG_AI_NEXT", next.items.count, next.items.dropFirst(ids.count).first?.badge ?? "end")
+    }
+    fresh.replaceClient(nil)
+}
+
+// Run twice in separate processes against an isolated fixture. The verify
+// pass can only use the native cache and the core's read-only image endpoint.
+private func replayPosters(root: URL, config: String) async throws {
+    let pages = try JSONDecoder().decode([[[String]]].self, from: Data(contentsOf: root.appendingPathComponent("input.json")))
+    let info = try #require(MyDouyinCoreStart(root.path, root.appendingPathComponent("Cache").path, config))
+    defer { MyDouyinCoreFreeString(info); MyDouyinCoreStop() }
+    let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+    let images = ImagePipeline(cacheDirectory: root.appendingPathComponent("Legacy"))
+    await images.configure(endpoint: endpoint, embedded: true)
+    let seed = ProcessInfo.processInfo.environment["MYDOUYIN_POSTER_ACTION"] == "seed"
+    for (index, page) in pages.enumerated() {
+        await images.clearMemory()
+        var success = 0
+        let start = ProcessInfo.processInfo.systemUptime
+        for row in page {
+            try #require(row.count == 3)
+            let url = endpoint.apiBaseUrl + "/api/v1/image?source=hongguo&cache=thumb-v1&cover=" + row[0]
+                + "&ck=" + row[1] + "&legacy=" + row[2] + "&token=" + endpoint.token
+            let card = CoreMediaCard(source: "hongguo", id: row[0], cover: url)
+            if seed {
+                if await images.warmPublicPoster(card) { success += 1 }
+            } else {
+                let local = try #require(ImagePipeline.localCover(url))
+                if let result = await images.loadImage(rawURL: local, source: card.source, maxPixelDimension: 480),
+                   images.memoryCover(rawURL: url, source: card.source, maxPixels: 480) === result { success += 1 }
+            }
+        }
+        print("APPLE_POSTERS", seed ? "seed" : "read", index, success, page.count, Int((ProcessInfo.processInfo.systemUptime - start)*1000), "ms")
+        #expect(success == page.count)
+    }
+}
+
+// Opt-in guest probe. Fetch a real first page and continuation, then restart
+// the embedded core and recreate both the store and URLCache in the same profile.
+@MainActor
+private func probeDramaReopen(_ client: CoreClient, directory: URL, config: String) async throws {
+    let covers = directory.appendingPathComponent("Covers", isDirectory: true)
+    let key = "hongguo::discover"
+    let ids: [String]
+    do {
+        let images = ImagePipeline(cacheDirectory: covers)
+        await images.configure(endpoint: client.endpoint, embedded: true)
+        let store = AppStore(catalogImages: images)
+        store.replaceClient(client)
+        await store.ensureChannelsLoaded(for: .hongguo)
+        let head = try #require(store.feedByModeChannel[key])
+        try #require(head.items.count >= 2)
+        let next = try #require(store.startHongguoRefill(channel: "recommend", cursor: head.nextCursor,
+                                                         visible: [head.items[head.items.count - 2].stableKey]))
+        await next.value
+        let page = try #require(store.feedByModeChannel[key])
+        try #require(page.items.count > head.items.count)
+        ids = page.items.map(\.id)
+        for card in page.items {
+            let prefetched = await images.loadImage(rawURL: card.cover, source: card.source, prefetch: true)
+            try #require(prefetched != nil)
+        }
+        await store.visitChannel(mode: .hongguo, channelID: "discover")?.value
+        #expect(store.feedByModeChannel[key]?.items.map(\.id) == ids)
+        for _ in 0..<3 {
+            await store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true, forceRefresh: true)?.value
+            #expect(store.feedByModeChannel[key]?.items.map(\.id) == ids)
+            #expect(store.feedByModeChannel[key]?.nextCursor == page.nextCursor)
+        }
+        print("HG_DISK_SEED", head.items.count, ids.count, "3 refreshes", store.feedByModeChannel[key]?.items.count ?? 0)
+        store.replaceClient(nil)
+        await images.clearMemory()
+    }
+    MyDouyinCoreStop()
+    let info = try #require(MyDouyinCoreStart(directory.path, directory.appendingPathComponent("Cache").path, config))
+    defer { MyDouyinCoreFreeString(info) }
+    let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+    let restarted = try CoreClient(endpoint: endpoint, embedded: true)
+    let images = ImagePipeline(cacheDirectory: covers)
+    await images.configure(endpoint: endpoint, embedded: true)
+    let store = AppStore(catalogImages: images)
+    store.updateCatalogSize(CGSize(width: 1500, height: 820))
+    store.replaceClient(restarted)
+    let start = ProcessInfo.processInfo.systemUptime
+    await store.ensureChannelsLoaded(for: .hongguo)
+    let duration = (ProcessInfo.processInfo.systemUptime - start) * 1000
+    let preview = try #require(store.feedPreviews[key])
+    #expect(preview.warmFresh && preview.nextCursor.isEmpty && store.feedByModeChannel[key] == nil)
+    #expect(preview.items.map(\.id) == ids)
+    let ready = preview.items.prefix(30).filter {
+        images.memoryCover(rawURL: $0.cover, source: $0.source, maxPixels: 480) != nil
+    }.count
+    #expect(ready == min(30, ids.count))
+    print("HG_FIRST_RENDER", ready)
+    var hits = 0
+    for card in preview.items {
+        let local = try #require(ImagePipeline.localCover(card.cover))
+        try #require(URL(string: local).flatMap(ImagePipeline.thumbnailMode) == .preview)
+        if await images.loadImage(rawURL: local, source: card.source) != nil { hits += 1 }
+    }
+    #expect(hits == ids.count)
+    print("HG_DISK_REOPEN", preview.items.count, hits, "ms", duration)
+}
+
 // Model a two-second pause before reaching the end. Use the live continuation
 // once, with the same store and merge path as a scroll from the UI.
 @MainActor

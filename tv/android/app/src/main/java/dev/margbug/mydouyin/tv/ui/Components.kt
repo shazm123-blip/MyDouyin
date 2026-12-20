@@ -263,29 +263,43 @@ internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Un
 
 // Only reuse the Core's opaque public thumbnail identity. Keep the JPEG retry
 // separate from the original bytes even after a process/port change.
-internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() / 86_400_000L): String? {
+internal data class CoverIdentity(val digest: String, val format: String, val mode: String?) {
+    fun stableKey(day: Long) = "cover:$day:$format:$digest"
+
+    // Core thumbnails have one disk owner. Only share their decoded pixels.
+    fun requestKey(nowMs: Long) = if (mode == null) stableKey(nowMs / 86_400_000L)
+        else "thumb:" + stableKey(nowMs / 3_600_000L)
+}
+
+private fun String.isCoverDigest() = length == 64 && all { it in '0'..'9' || it in 'a'..'f' }
+
+internal fun coverIdentity(url: String): CoverIdentity? {
     if (url.startsWith("cached-cover:")) {
         val digest = url.removePrefix("cached-cover:")
-        if (digest.length != 64 || !digest.all { it in '0'..'9' || it in 'a'..'f' }) return null
-        return "cover:$day:auto:$digest"
+        return if (digest.isCoverDigest()) CoverIdentity(digest, "auto", null) else null
     }
     if ("ck=" !in url) return null
     val proxy = url.toHttpUrlOrNull() ?: return null
     if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
     if (proxy.encodedPath != "/api/v1/image" || proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
     val key = proxy.queryParameter("ck") ?: return null
-    if (key.length != 64 || !key.all { it in '0'..'9' || it in 'a'..'f' }) return null
-    val format = if (proxy.queryParameter("format")?.lowercase() in listOf("jpeg", "jpg")) "jpeg" else "auto"
-    return "cover:$day:$format:$key"
+    if (!key.isCoverDigest()) return null
+    val format = when (proxy.queryParameter("format")?.lowercase()) {
+        "jpeg", "jpg" -> "jpeg"
+        else -> "auto"
+    }
+    val mode = when {
+        proxy.queryParameter("cache") != "thumb-v1" -> null
+        proxy.queryParameter("preview") == "1" -> "preview"
+        else -> "live"
+    }
+    return CoverIdentity(key, format, mode)
 }
 
-// Core thumbnails have one disk owner. A preview must never retry over the network.
-internal fun coreThumbnailMode(url: String): String? {
-    if ("thumb-v1" !in url || stableCoverKey(url) == null) return null
-    val proxy = url.toHttpUrlOrNull() ?: return null
-    if (proxy.queryParameter("cache") != "thumb-v1") return null
-    return if (proxy.queryParameter("preview") == "1") "preview" else "live"
-}
+internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() / 86_400_000L): String? =
+    coverIdentity(url)?.stableKey(day)
+
+internal fun coreThumbnailMode(url: String): String? = coverIdentity(url)?.mode
 
 internal fun jpegFallbackCoverUrl(url: String): String? {
     if (coreThumbnailMode(url) == "preview") return null
@@ -313,29 +327,30 @@ internal fun coverRequest(
     context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
     speculative: Boolean = false,
 ): Any {
-    val mode = coreThumbnailMode(activeUrl)
-    val key = if (mode == null) stableCoverKey(activeUrl) else {
-        // Share decoded memory bitmaps across preview and live hits for the same digest.
-        // Disk freshness and preview-miss isolation remain owned by Go core.
-        "thumb:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
-    }
+    val identity = coverIdentity(activeUrl)
+    val mode = identity?.mode
+    val key = identity?.requestKey(System.currentTimeMillis())
     val preview = activeUrl.startsWith("cached-cover:")
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
+    val drama = mode != null && activeUrl.toHttpUrlOrNull()?.queryParameter("source") == Mode.HONGGUO.id
     return if (!speculative && key == null && !sized) activeUrl else ImageRequest.Builder(context)
         // Use Coil's HTTP disk reader, with network disabled on a preview miss.
         .data(if (preview) "http://127.0.0.1/preview/$key" else if (speculative && mode != null) "$activeUrl&prefetch=1" else activeUrl)
         .apply {
             if (speculative) {
                 size(640, 480).precision(Precision.INEXACT)
-                if (!preview && mode == null) diskCachePolicy(CachePolicy.READ_ONLY)
+                // Persist a validated public digest on the first miss.
+                // Transient or unkeyed requests stay read-only.
+                if (!preview && key == null) diskCachePolicy(CachePolicy.READ_ONLY)
             }
             if (preview) networkCachePolicy(CachePolicy.DISABLED)
             if (key != null) {
                 if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
-                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative)
+                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative || drama)
                 memoryCacheKey("$key:$bucket")
             }
             if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
+            else if (drama) size(480, 640).precision(Precision.INEXACT)
         }
         .build()
 }

@@ -3,15 +3,18 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"douyin/internal/assetcache"
 	"douyin/internal/fq"
+	"douyin/internal/hg"
 )
 
 type tvboxPreviewKey struct{}
+type forceCatalogKey struct{}
 
 func pageTTL(m Mode, q FeedQuery) time.Duration {
 	switch {
@@ -27,7 +30,62 @@ func pageTTL(m Mode, q FeedQuery) time.Duration {
 	}
 }
 
+// The default board depends on the parent. The warm planner can omit
+// the child, while older clients may send a child from the previous parent.
+// Keep the historical explicit child key for each type and the unfiltered
+// key for the root. Unknown/new board IDs retain their own identities.
+var rankDefaults = map[string]string{
+	"all":               "ranklist_hot_sc",
+	"series_album":      "series_album_hot_sc",
+	"comic_series_rank": "comic_series_hot_rank",
+	"human":             "human_hot_sc",
+	"ai_playlet":        "ai_playlet_hot_sc",
+}
+
+func canonicalFeed(m Mode, q FeedQuery) FeedQuery {
+	if m != ModeHongguo || q.Channel != hgChRank || len(q.Filter) == 0 {
+		return q
+	}
+	content, board := q.Filter.Get("content"), q.Filter.Get("board")
+	if content == "" {
+		content = "all"
+	}
+	def, known := rankDefaults[content]
+	if !known {
+		return q
+	}
+	for _, other := range rankDefaults {
+		if board == other {
+			board = ""
+			break
+		}
+	}
+	if content == "all" {
+		content = ""
+	} else if board == "" {
+		board = def
+	}
+	if content == q.Filter.Get("content") && board == q.Filter.Get("board") {
+		return q
+	}
+	filter := make(url.Values, len(q.Filter))
+	for k, v := range q.Filter {
+		if k != "board" && k != "content" {
+			filter[k] = v
+		}
+	}
+	if content != "" {
+		filter.Set("content", content)
+	}
+	if board != "" {
+		filter.Set("board", board)
+	}
+	q.Filter = filter
+	return q
+}
+
 func feedIdentity(m Mode, q FeedQuery, scope string) string {
+	q = canonicalFeed(m, q)
 	ch := q.Channel
 	if m == ModeHongguo && ch == hgChRecommend {
 		ch = hgChDiscover
@@ -42,6 +100,10 @@ func feedIdentity(m Mode, q FeedQuery, scope string) string {
 }
 
 func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
+	q = canonicalFeed(m, q)
+	if policy == "refresh" {
+		ctx = context.WithValue(ctx, forceCatalogKey{}, true)
+	}
 	windowRequest := policy != "" || preview == "save" || assetcache.IsSpeculative(ctx)
 	if y, ok := a.(*ytMode); ok && m == ModeYouTube && windowRequest && preview != "read" && (ytPersonalPage(q.Channel) || q.Channel == "live") {
 		return y.windowPage(ctx, q, func() (FeedPage, error) {
@@ -82,25 +144,51 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		if preview == "read" {
 			return FeedPage{}, nil
 		}
-		return a.Feed(ctx, q)
+		return e.sessionFeed(ctx, m, a, q, policy)
 	}
 	key := feedIdentity(m, q, scope)
 	queue := m == ModeHongguo && (q.Channel == hgChRecommend || q.Channel == hgChDiscover) && len(q.Filter) == 0
+	window := !personal && m != ModeTVBox
 	endpoint := e.getAPIBase()
 	memKey := catalogKey(key, endpoint)
 	valid := func() bool { return scope == previewScope(a, q.Channel) && endpoint == e.getAPIBase() }
+	// Warmups may arrive through the startup planner, a category prediction
+	// or a visible window. A new cursor is never a reason to reload a fresh
+	// public first page in the background.
+	if preview != "read" && q.Cursor == "" && policy == "prefer" && assetcache.IsSpeculative(ctx) && !personal && m != ModeTVBox {
+		if local, err := e.cachedCatalogPage(ctx, m, a, q, "read", ""); err == nil && local.WarmFresh && len(local.Items)+len(local.Shelves)+len(local.Filters) > 0 {
+			return local, nil
+		}
+	}
 	if preview == "read" {
 		if q.Cursor != "" {
 			return FeedPage{}, nil
 		}
-		if p, err := s.readSnapshot(ctx, m, key, scope); err == nil {
+		display := policy == "display" && !assetcache.IsSpeculative(ctx)
+		if p, err := s.readSnapshotPacks(ctx, m, key, scope, nil, display || (queue && !assetcache.IsSpeculative(ctx))); err == nil {
 			if valid() {
 				age := s.now().Sub(p.Saved)
 				if age >= 0 && age < 24*time.Hour {
 					if queue {
 						p.Items = s.pendingDramas(ctx, scope, p.Items)
 					}
-					return e.bindPreview(FeedPage{WarmFresh: assetcache.IsSpeculative(ctx) && p.warmAt(s.now(), pageTTL(m, q)), PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
+					fresh := p.warmAt(s.now(), pageTTL(m, q))
+					page := FeedPage{WarmFresh: (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
+					if queue && page.WarmFresh && !assetcache.IsSpeculative(ctx) {
+						page.NeedsCursor = !p.Complete && len(page.Items) > 0
+					}
+					if display && fresh && !p.Partial && !personal && m != ModeTVBox && canDisplaySnapshot(m, p) {
+						page.Hero = p.Hero
+						page.WarmFresh = true
+						page.NeedsCursor = !p.Complete && len(page.Items) > 0
+						return e.displaySnapshot(page), nil
+					}
+					// Even a stale or partial directory must keep working poster
+					// bindings if the foreground list refresh fails offline.
+					if display && publicPosterMode(m) {
+						return e.displaySnapshot(page), nil
+					}
+					return e.bindPreview(page), nil
 				}
 			}
 			return FeedPage{}, nil
@@ -110,6 +198,13 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		}
 		// Old releases wrote a single account-checked file per channel.
 		return e.recommendationFeed(ctx, m, a, q, "read")
+	}
+	// A ranked catalog has a public, absolute position. Rebuild it on
+	// demand so crossing the restored boundary does not fetch ranks 1..N.
+	if m == ModeHongguo && q.Channel == hgChRank && q.Cursor == "" && (policy == "prefer" || policy == "resume") && !assetcache.IsSpeculative(ctx) {
+		if p, ok := e.resumeRank(ctx, q, key, scope, valid); ok {
+			return p, nil
+		}
 	}
 	if m == ModeFanqie && q.Channel == "charts" && q.Filter.Get("board") != "" && assetcache.IsSpeculative(ctx) {
 		promote := make(chan struct{})
@@ -126,8 +221,8 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		}
 		s.mu.Unlock()
 		p, err := a.Feed(ctx, q)
-		if queue && err == nil && valid() {
-			s.advanceDramas(ctx, key, scope, q.Cursor, p)
+		if window && err == nil && valid() {
+			s.advanceWindow(ctx, m, key, q.Cursor, p)
 		}
 		return p, err
 	}
@@ -139,7 +234,11 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		parent, ok := s.entries[memKey]
 		s.mu.Unlock()
 		if !ok || !s.now().Before(parent.until) {
-			return a.Feed(ctx, q)
+			page, err := a.Feed(ctx, q)
+			if err == nil && valid() {
+				s.advanceWindow(ctx, m, key, q.Cursor, page)
+			}
+			return page, err
 		}
 		memKey = catalogKey(memKey, strconv.FormatUint(parent.revision, 10), q.Cursor)
 		ttl = 3 * time.Minute
@@ -150,6 +249,9 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	}
 	var restored time.Time
 	diskDirHit := false
+	// Drama categories use the same stable ordering as the visible grid.
+	// Rankings retain their independent slot-based merge.
+	dramaCategory := m == ModeHongguo && (q.Channel == hgChComic || q.Channel == hgChLive) && q.Cursor == ""
 	resume := policy == "resume" && q.Cursor == "" && len(q.Filter) == 0 &&
 		(queue || (m == ModeFanqie && q.Channel == fqChDiscover))
 	staticCategoryDir := category && q.Filter.Get("category") == "" && q.Cursor == "" && policy == "prefer"
@@ -164,12 +266,13 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			}
 		}
 		p, err := a.Feed(ctx, q)
-		if err == nil && category && q.Filter.Get("category") != "" && q.Cursor == "" && len(p.Items) == 0 && ctx.Err() == nil {
+		selection := (category && q.Filter.Get("category") != "") || (m == ModeFanqie && q.Channel == "charts" && q.Filter.Get("board") != "")
+		if err == nil && selection && q.Cursor == "" && len(p.Items)+len(p.Shelves) == 0 && ctx.Err() == nil {
 			if _, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil {
 				return FeedPage{}, errBadRequest("本次未收到书目，保留上次结果，请稍后重试")
 			}
 		}
-		if (resume || (queue && policy == "prefer" && preview == "save")) && err == nil && len(p.Items) > 0 && valid() {
+		if (resume || (dramaCategory && p.HasMore) || (queue && q.Cursor == "" && (policy == "refresh" || (policy == "prefer" && preview == "save")))) && err == nil && len(p.Items) > 0 && valid() {
 			if old, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil {
 				if queue {
 					old.Items = s.pendingDramas(ctx, scope, old.Items)
@@ -180,7 +283,10 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 						if queue {
 							p.Items = s.pendingDramas(ctx, scope, p.Items)
 						}
-						p.Items = e.resumeRecommendations(m, old.Items, p.Items)
+						p.Items = e.resumeRecommendations(m, old.Items, p.Items, (queue || dramaCategory) && policy == "refresh")
+						if (queue || dramaCategory) && len(p.Items) > catalogWindowLimit {
+							p.Items = p.Items[:catalogWindowLimit]
+						}
 						restored = old.Saved
 						ttl = min(ttl, 24*time.Hour-age)
 					}
@@ -189,8 +295,19 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		}
 		return p, err
 	}
+	emptySelection := false
 	accept := func(p FeedPage) bool {
 		if len(p.Items)+len(p.Shelves) == 0 {
+			// A successful empty filter is useful briefly, never as a
+			// replacement for a previously populated disk snapshot.
+			board := m == ModeFanqie && q.Channel == "charts" && q.Filter.Get("board") != ""
+			filtered := len(p.Filters) > 0 && (m == ModeBili || m == ModeXimalaya || m == ModeRenren || m == ModeDongpian || m == ModeHongguo)
+			if (board || filtered) && q.Cursor == "" && len(q.Filter) > 0 && p.Hero == nil &&
+				!p.HasMore && p.NextCursor == "" && !assetcache.IsSpeculative(ctx) && !s.disk.Contains(key) {
+				emptySelection = true
+				ttl = min(ttl, 30*time.Second)
+				return true
+			}
 			return ((category && q.Filter.Get("category") == "") || q.Channel == "charts") && len(p.Filters) > 0
 		}
 		for _, card := range p.Items {
@@ -204,7 +321,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		return true
 	}
 	publish := func(p FeedPage, encoded []byte) {
-		if q.Cursor != "" || diskDirHit {
+		if q.Cursor != "" || diskDirHit || emptySelection {
 			return
 		}
 		// TVBox recomposes private shelves on each request. Skip rewriting
@@ -223,17 +340,39 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		// their 24-hour retention merely because a later page was appended.
 		if !restored.IsZero() {
 			snapshot.Saved = restored
+			if dramaCategory {
+				snapshot.Validated = now
+				snapshot.Extended = true
+			}
+		}
+		snapshot.Complete = !p.HasMore && p.NextCursor == ""
+		snapshot.Partial = len(snapshot.Items) != len(p.Items)
+		if p.Hero != nil && m != ModeTVBox && !personal {
+			if cards := previewCards(m, []MediaCard{*p.Hero}, 1); len(cards) == 1 {
+				snapshot.Hero = &cards[0]
+			} else {
+				snapshot.Partial = true
+			}
 		}
 		for _, sh := range p.Shelves {
 			if m == ModeTVBox && !strings.HasPrefix(sh.ID, "disc-") {
 				continue
 			}
+			if sh.HasMore || sh.Cursor != "" {
+				snapshot.Partial = true
+			}
 			if items := previewCards(m, sh.Items, 80); len(items) > 0 {
+				if len(items) != len(sh.Items) {
+					snapshot.Partial = true
+				}
 				snapshot.Shelves = append(snapshot.Shelves, Shelf{ID: sh.ID, Title: sh.Title, Aspect: sh.Aspect, Items: items})
 			}
 			if len(snapshot.Shelves) == 24 {
 				break
 			}
+		}
+		if len(snapshot.Shelves) != len(p.Shelves) {
+			snapshot.Partial = true
 		}
 		if m != ModeTVBox {
 			snapshot.Filters = p.Filters
@@ -242,18 +381,20 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			return
 		}
 		if queue {
-			s.hgNext = ""
-			s.hgStaged = nil
 			rows := s.pendingDramas(ctx, scope, snapshot.Items)
-			snapshot.Items = rows[:min(hgPendingLimit, len(rows))]
+			if !restored.IsZero() {
+				// Reacquiring a live cursor must not shrink a restored grid.
+				snapshot.Validated = now
+			}
+			snapshot.Items = rows[:min(catalogWindowLimit, len(rows))]
 		}
 		verifyTTL := time.Duration(0)
-		if restored.IsZero() && !queue && m != ModeTVBox {
+		if (restored.IsZero() && !queue && m != ModeTVBox) || !snapshot.Validated.IsZero() {
 			verifyTTL = pageTTL(m, q)
 		}
 		if s.publishSnapshot(ctx, m, key, snapshot, verifyTTL) {
-			if queue {
-				s.hgNext = catalogKey(key, p.NextCursor)
+			if window {
+				s.beginWindow(m, key, scope, p.NextCursor, queue)
 			}
 			if !personal && !assetcache.IsSpeculative(ctx) {
 				pointer := catalogKey("last-page", string(m))
@@ -269,6 +410,8 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	page, err := catalogLoadMode(ctx, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
 	if err == nil && q.Cursor == "" {
 		page.PositionKey = key
+	} else if window && category && err == nil && q.Cursor != "" && valid() {
+		s.advanceWindow(ctx, m, key, q.Cursor, page)
 	}
 	return page, err
 }
@@ -288,13 +431,23 @@ func safeCatalogJSON(data []byte) bool {
 // Retain only public metadata in its original slot. The new response owns
 // all pagination state. Visible missing artwork can refresh via the normal
 // media proxy only after the user has entered the online catalog.
-func (e *env) resumeRecommendations(m Mode, old, current []MediaCard) []MediaCard {
+func (e *env) resumeRecommendations(m Mode, old, current []MediaCard, newestFirst bool) []MediaCard {
 	fresh := make(map[string]MediaCard, len(current))
 	for _, c := range current {
 		fresh[c.ID] = c
 	}
 	seen := make(map[string]bool, len(old))
 	out := make([]MediaCard, 0, len(old)+len(current))
+	// An explicit update may change ranks. Preserve the returned order
+	// and append cached IDs missing from this (typically short) response.
+	if newestFirst {
+		for _, c := range current {
+			if !seen[c.ID] {
+				out = append(out, c)
+				seen[c.ID] = true
+			}
+		}
+	}
 	for _, c := range old {
 		if c.Source != m || c.ID == "" || seen[c.ID] || c.IsLive {
 			continue
@@ -318,4 +471,54 @@ func (e *env) resumeRecommendations(m Mode, old, current []MediaCard) []MediaCar
 		}
 	}
 	return out
+}
+
+// Old TV snapshots have no reusable poster identity. Continue showing those
+// as a preview while obtaining a complete page, without extending their age.
+func canDisplaySnapshot(m Mode, p feedPreview) bool {
+	if m != ModeRenren && m != ModeDongpian {
+		return true
+	}
+	if !p.Complete && len(p.Shelves) > 0 {
+		return false
+	}
+	for _, c := range p.Items {
+		if c.Cover != "" {
+			return true
+		}
+	}
+	for _, shelf := range p.Shelves {
+		for _, c := range shelf.Items {
+			if c.Cover != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (e *env) resumeRank(ctx context.Context, q FeedQuery, key, scope string, valid func() bool) (FeedPage, bool) {
+	s := e.catalog
+	defer s.beginPublication(ModeHongguo)()
+	h, err := s.readSnapshot(ctx, ModeHongguo, key, scope)
+	if err != nil || h.Partial || len(h.Items) == 0 || !h.warmAt(s.now(), pageTTL(ModeHongguo, q)) || !valid() {
+		return FeedPage{}, false
+	}
+	p := FeedPage{PositionKey: key, Items: h.Items, Filters: h.Filters}
+	if !h.Complete {
+		ids := make([]string, len(h.Items))
+		for i, c := range h.Items {
+			if c.Badge != "TOP "+strconv.Itoa(i+1) {
+				return FeedPage{}, false
+			}
+			ids[i] = c.ID
+		}
+		p.NextCursor = hg.RankAfter(q.Filter.Get("content"), q.Filter.Get("board"), ids)
+		if p.NextCursor == "" {
+			return FeedPage{}, false
+		}
+		p.HasMore = true
+	}
+	s.beginWindow(ModeHongguo, key, scope, p.NextCursor, false)
+	return e.displaySnapshot(p), true
 }

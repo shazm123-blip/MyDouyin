@@ -329,7 +329,7 @@ func rrMeta(d rr.Drama) string {
 func (r *renrenMode) card(d rr.Drama) MediaCard {
 	return MediaCard{
 		Source: ModeRenren, ID: d.ID, Title: d.Title, Subtitle: adaptFirst(d.Subtitle, rrMeta(d)),
-		Author: d.Director, Cover: r.e.ImageURL(ModeRenren, rr.NormalizeImageURL(d.CoverURL, false)),
+		Author: d.Director, Cover: r.e.catalogPoster(r, ModeRenren, d.ID, rr.NormalizeImageURL(d.CoverURL, false)),
 		CoverFormat: "auto", Aspect: Aspect2x3, Badge: adaptFirst(d.CornerMark, d.StatusText),
 		Score: d.Score, TotalEpisodes: d.EpisodeTotal, Extra: map[string]any{"dramaType": d.DramaType},
 	}
@@ -893,4 +893,15 @@ func (r *renrenMode) previewAccount(channel string) (string, bool) {
 	}
 	id := r.svc.CurrentAccount().ID
 	return id, id != ""
+}
+
+func (r *renrenMode) freshCover(ctx context.Context, id, old string) string {
+	if !decimalCoverID(id) {
+		return ""
+	}
+	detail, err := r.drama(ctx, id, "")
+	if err != nil || (detail.Drama.ID != "" && detail.Drama.ID != id) {
+		return ""
+	}
+	return rr.NormalizeImageURL(detail.Drama.CoverURL, false)
 }

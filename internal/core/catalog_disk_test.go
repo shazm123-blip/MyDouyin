@@ -212,5 +212,246 @@ func TestCatalogRepeatWriteBudget(t *testing.T) {
 		t.Fatal("local field rewrote card pack")
 	}
 	changed := s.disk.Stats()
+	if changed.Hits != 22 {
+		t.Fatalf("expected one manifest and one pack read per publication, got %d hits", changed.Hits)
+	}
 	t.Logf("100 cards: first %d bytes, 10 identical publications after restart 0, badge update %d", initial.WrittenBytes, changed.WrittenBytes)
+}
+
+func BenchmarkCatalogBadgeUpdate(b *testing.B) {
+	s := newCatalogCache(b.TempDir(), 512)
+	defer s.disk.Close()
+	key := catalogKey("bench")
+	h := feedPreview{Scope: "A", Saved: time.Now()}
+	for i := range 200 {
+		h.Items = append(h.Items, MediaCard{ID: strconv.Itoa(i), Title: "Video " + strconv.Itoa(i), Source: ModeYouTube})
+	}
+	if !s.writeSnapshot(ModeYouTube, key, h) {
+		b.Fatal("seed")
+	}
+	b.ResetTimer()
+	for i := range b.N {
+		h.Items[0].Badge = strconv.Itoa(i)
+		if !s.writeSnapshot(ModeYouTube, key, h) {
+			b.Fatal("update")
+		}
+	}
+	b.StopTimer()
+}
+
+func TestCatalogReusesFullLegacyPackWithCompactWriter(t *testing.T) {
+	dir := t.TempDir()
+	s := catalogEnv(t, dir).catalog
+	card := MediaCard{Source: ModeBili, ID: "legacy", Title: "Title", Ref: 1<<54 + 1, IsVertical: true}
+	full, err := json.Marshal([]MediaCard{card})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := catalogKey("cards-v1", string(ModeBili), "A", string(full))
+	key := catalogKey("old page")
+	page := diskPage{Version: 3, Header: feedPreview{Saved: time.Now(), Scope: "A"}, Batches: []string{pack}, Items: []diskCard{{}}}
+	manifest, err := json.Marshal(page)
+	if err != nil || !s.disk.Put(pack, full) || !s.disk.PutManifest(key, manifest, page.Batches) {
+		t.Fatal("seed")
+	}
+	s.disk.Close()
+	s = catalogEnv(t, dir).catalog
+	got, err := s.readSnapshot(t.Context(), ModeBili, key, "A")
+	if err != nil || len(got.Items) != 1 || got.Items[0].Ref != card.Ref || !got.Items[0].IsVertical {
+		t.Fatal("legacy", err)
+	}
+	got.Items[0].Badge = "updated"
+	if !s.writeSnapshot(ModeBili, key, got) || s.disk.Stats().Writes != 1 {
+		t.Fatal("rewrote a legacy pack")
+	}
+	compact, err := json.Marshal([]packedCard{packedCard(card)})
+	if err != nil || len(compact) >= len(full) {
+		t.Fatal("compact representation")
+	}
+	var decoded []MediaCard
+	if json.Unmarshal(compact, &decoded) != nil || len(decoded) != 1 || decoded[0].Ref != card.Ref || !decoded[0].IsVertical {
+		t.Fatal("compact roundtrip")
+	}
+}
+
+func TestCatalogDisplaySurvivesEvictedSharedPack(t *testing.T) {
+	dir := t.TempDir()
+	e := catalogEnv(t, dir)
+	a := &catalogFixture{mode: ModeBili, account: "a"}
+	scope := previewScope(a, "home")
+	write := func(ch string, ids ...string) diskPage {
+		t.Helper()
+		p := feedPreview{Scope: scope, Saved: time.Now(), Complete: true}
+		for _, id := range ids {
+			p.Items = append(p.Items, MediaCard{ID: id, Title: id, Source: a.mode, Badge: ch})
+		}
+		key := feedIdentity(a.mode, FeedQuery{Channel: ch}, scope)
+		if !e.catalog.writeSnapshot(a.mode, key, p) {
+			t.Fatal("write")
+		}
+		raw, err := e.catalog.disk.Get(t.Context(), key, nil)
+		var manifest diskPage
+		if err != nil || json.Unmarshal(raw, &manifest) != nil {
+			t.Fatal(err)
+		}
+		return manifest
+	}
+	home := write("home", "one", "two")
+	hot := write("hot", "two", "three", "one")
+	if len(hot.Batches) != 2 || hot.Batches[0] != home.Batches[0] {
+		t.Fatal("shared cards duplicated")
+	}
+	e.catalog.disk.Close()
+	if err := os.Remove(filepath.Join(dir, "catalog-v2", home.Batches[0])); err != nil {
+		t.Fatal(err)
+	}
+	e = catalogEnv(t, dir)
+	q := FeedQuery{Channel: "hot"}
+	if _, err := e.catalog.readSnapshot(t.Context(), a.mode, feedIdentity(a.mode, q, scope), scope); !errors.Is(err, errIncompleteSnapshot) {
+		t.Fatal("unsafe partial publication")
+	}
+	p, err := e.cachedFeed(t.Context(), a.mode, a, q, "read", "display")
+	if err != nil || p.WarmFresh || len(p.Items) != 1 || p.Items[0].ID != "three" || p.Items[0].Badge != "hot" || a.feeds.Load() != 0 {
+		t.Fatalf("missing offline fallback %#v err %v", p, err)
+	}
+	a.account = "b"
+	p, err = e.cachedFeed(t.Context(), a.mode, a, q, "read", "display")
+	if err != nil || len(p.Items) > 0 {
+		t.Fatal("scope bypass")
+	}
+}
+
+func TestCatalogHongguoThirdMovesToTenth(t *testing.T) {
+	dir := t.TempDir()
+	e := catalogEnv(t, dir)
+	const m = ModeHongguo
+	const scope = "guest"
+	key := catalogKey("grid", scope)
+	var cards []MediaCard
+	for i := 1; i <= 12; i++ {
+		id := strconv.Itoa(i)
+		cards = append(cards, MediaCard{Source: m, ID: id, Title: id, Cover: e.coverURL(m, id, "https://p3-sign.byteimg.com/"+id+".jpg?x-signature=first")})
+	}
+	write := func() {
+		if !e.catalog.writeSnapshot(m, key, feedPreview{Scope: scope, Saved: time.Now(), Items: previewCards(m, cards, 12)}) {
+			t.Fatal("save")
+		}
+	}
+	write()
+	e.catalog.disk.Close()
+	e = catalogEnv(t, dir)
+	third := cards[2]
+	third.Cover = e.coverURL(m, "3", "https://p3-sign.byteimg.com/3.jpg?x-signature=renewed")
+	copy(cards[2:9], cards[3:10])
+	cards[9] = third
+	write()
+	p, err := e.catalog.readSnapshot(t.Context(), m, key, scope)
+	if err != nil || len(p.Items) != 12 || p.Items[9].ID != "3" || p.Items[9].Cover != "cached-cover:"+coverCacheKey(m, "3", "https://p3-sign.byteimg.com/3.jpg") {
+		t.Fatal("lost moved cover", err)
+	}
+	if writes := e.catalog.disk.Stats().Writes; writes != 1 {
+		t.Fatalf("expected manifest only, got %d writes", writes)
+	}
+}
+
+func TestCatalogDeltaWriteCost(t *testing.T) {
+	dir := t.TempDir()
+	s := catalogEnv(t, dir).catalog
+	const mode = ModeHongguo
+	key := catalogKey("rank", "account")
+	h := feedPreview{Scope: "account", Saved: time.Now().UTC().Truncate(time.Second)}
+	appendRows := func(n int) {
+		for range n {
+			id := strconv.Itoa(10000000 + len(h.Items))
+			h.Items = append(h.Items, MediaCard{Source: mode, ID: id, Title: "第" + id + "部示例短剧", Badge: "TOP " + strconv.Itoa(len(h.Items)+1), Subtitle: "全 80 集", TotalEpisodes: 80, Cover: "cached-cover:" + catalogKey(id)})
+		}
+	}
+	measure := func(name string, n int, want int64) {
+		t.Helper()
+		before := s.disk.Stats()
+		for range n {
+			if !s.writeSnapshot(mode, key, h) {
+				t.Fatal(name)
+			}
+		}
+		st := s.disk.Stats()
+		writes := int64(st.Writes - before.Writes)
+		size := st.WrittenBytes - before.WrittenBytes
+		if writes != want {
+			t.Fatalf("%s: %d writes, want %d", name, writes, want)
+		}
+		raw, err := s.disk.Get(t.Context(), key, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page diskPage
+		if json.Unmarshal(decodeManifest(raw), &page) != nil || len(snapshotDependencies(raw)) != len(page.Batches) {
+			t.Fatal("manifest")
+		}
+		manifest := int64(0)
+		if writes > 0 {
+			manifest = int64(len(raw) + 32)
+		}
+		if (writes <= 1 && size != manifest) || (len(h.Items) > 90 && size-manifest > 2500) {
+			t.Fatal("rewrote earlier cards", size, manifest)
+		}
+		t.Logf("%s rows=%d objects=%d bytes=%d manifest=%d cards=%d", name, len(h.Items), writes, size, manifest, size-manifest)
+	}
+	appendRows(90)
+	measure("seed", 1, 2)
+	s.disk.Close()
+	s = catalogEnv(t, dir).catalog
+	measure("ten-reopens", 10, 0)
+	third := h.Items[2]
+	copy(h.Items[2:9], h.Items[3:10])
+	h.Items[9] = third
+	for i := range h.Items {
+		h.Items[i].Badge = "TOP " + strconv.Itoa(i+1)
+	}
+	measure("rerank", 1, 1)
+	appendRows(9)
+	measure("append-nine", 1, 2)
+	measure("replay", 1, 0)
+	raw, _ := s.disk.Get(t.Context(), key, nil)
+	if raw[0] != 0 || decodeManifest(raw[:len(raw)/2]) != nil {
+		t.Fatal("compressed manifest truncation")
+	}
+}
+
+func TestCatalogSameAccountDifferentPageColdStart(t *testing.T) {
+	for _, m := range []Mode{ModeHongguo, ModeBili, ModeYouTube, ModeFanqie, ModeXimalaya, ModeDongpian, ModeRenren} {
+		t.Run(string(m), func(t *testing.T) {
+			dir := t.TempDir()
+			e := catalogEnv(t, dir)
+			a := &catalogFixture{mode: m, account: "same-login"}
+			a.load = func(_ int, q FeedQuery) (FeedPage, error) {
+				rows := []MediaCard{{Source: m, ID: "1", Title: "one"}, {Source: m, ID: "2", Title: "two"}}
+				if q.Channel == "rank" {
+					rows = rows[1:]
+					rows[0].Badge = "TOP 1"
+				}
+				return FeedPage{Items: rows}, nil
+			}
+			catalogPage(t, e, a, FeedQuery{Channel: "home"}, "prefer")
+			e.catalog.disk.Close()
+			e = catalogEnv(t, dir)
+			q := FeedQuery{Channel: "rank"}
+			catalogPage(t, e, a, q, "prefer")
+			if writes := e.catalog.disk.Stats().Writes; writes != 2 {
+				t.Fatalf("expected only manifest and pointer after restart, got %d", writes)
+			}
+			e.catalog.reset()
+			if p := catalogPage(t, e, a, q, "read"); len(p.Items) != 1 || p.Items[0].Badge != "TOP 1" {
+				t.Fatal("wrong rank")
+			}
+			a.account = "different-login"
+			if p := catalogPage(t, e, a, q, "read"); len(p.Items) != 0 {
+				t.Fatal("cross-account hit")
+			}
+			a.account = "same-login"
+			if p := catalogPage(t, e, a, q, "read"); len(p.Items) != 1 || a.feeds.Load() != 2 {
+				t.Fatal("same-account reuse failed")
+			}
+		})
+	}
 }

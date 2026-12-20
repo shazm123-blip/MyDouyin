@@ -227,3 +227,26 @@ func TestYouTubeTopicWindowUniqueIDs(t *testing.T) {
 		t.Fatalf("duplicate changed the first viewport: %d %q %v", len(p.Items), p.NextCursor, err)
 	}
 }
+
+func TestSessionGuestAuthorOnly(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	svc := &windowYT{&snapshotYT{}}
+	a := &ytMode{svc: svc, e: e}
+	read := func(ctx context.Context, cursor string) FeedPage {
+		p, err := e.cachedFeed(ctx, ModeYouTube, a, FeedQuery{Channel: "author:UCtest", Cursor: cursor}, "save", "prefer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := read(t.Context(), "")
+	read(t.Context(), "")
+	if svc.calls.Load() != 1 || len(p.Items) == 0 || e.catalog.disk.Stats().WrittenBytes != 0 {
+		t.Fatal("guest revisit hit network or persisted")
+	}
+	read(assetcache.Speculative(t.Context()), p.NextCursor)
+	read(t.Context(), "")
+	if svc.calls.Load() != 3 {
+		t.Fatal("consumed cursor reused", svc.calls.Load())
+	}
+}

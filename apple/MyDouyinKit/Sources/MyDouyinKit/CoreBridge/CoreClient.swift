@@ -102,7 +102,11 @@ public final class CoreClient: Sendable {
     public func recommendations(mode: AppleMode, channel: String, filter: [String: String],
                                 previewOnly: Bool, batch: UUID? = nil, refresh: Bool = false, resume: Bool = false, prefetch: Bool = false) async throws -> CoreFeedPage {
         var query = ["channel": channel, "filter": Self.encodeFilter(filter), "preview": previewOnly ? "read" : "save"]
-        if !previewOnly { query["cache"] = refresh ? "refresh" : (resume ? "resume" : "prefer") }
+        if !previewOnly {
+            query["cache"] = refresh ? "refresh" : (resume ? "resume" : "prefer")
+        } else if !prefetch {
+            query["cache"] = "display"
+        }
         if prefetch { query["prefetch"] = "1" }
         if let batch { query["batch"] = batch.uuidString }
         return try await get(["modes", mode.rawValue, "feed"], query: query)
@@ -120,6 +124,21 @@ public final class CoreClient: Sendable {
         try await send("POST", ["fanqie", "category", "warm"],
                        query: ["directory": directory, "filter": Self.encodeFilter(filter), "covers": covers ? "1" : "0"],
                        body: [String: String]())
+    }
+
+    func dramaCoverURL(_ card: CoreMediaCard) -> String? {
+        guard card.source == "hongguo", UInt64(card.id) != nil else { return nil }
+        var query = ["source": card.source, "cover": card.id, "token": endpoint.token]
+        if card.cover.hasPrefix("cached-cover:") {
+            query["ck"] = String(card.cover.dropFirst("cached-cover:".count))
+        }
+        return try? url(["image"], query: query).absoluteString
+    }
+
+    // Read-only. Display binding allows a missing poster to be repaired
+    // individually, without fetching another page of IDs.
+    public func catalogWindow(mode: AppleMode, channel: String, filter: [String: String]) async throws -> CoreFeedPage {
+        try await get(["modes", mode.rawValue, "feed"], query: ["channel": channel, "filter": Self.encodeFilter(filter), "preview": "read", "cache": "display"])
     }
 
     func warmDrama(id: String, channel: String, positionKey: String) async throws -> Bool {
@@ -516,6 +535,14 @@ public final class CoreClient: Sendable {
         return queue
     }()
 
+    // A slow network miss cannot block a local-only viewport read.
+    private static let localArtworkWorkers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
     static func embeddedData(for request: URLRequest) async throws -> (Data, Int) {
         guard let url = request.url, let method = request.httpMethod,
               let auth = request.value(forHTTPHeaderField: "Authorization") else {
@@ -531,7 +558,10 @@ public final class CoreClient: Sendable {
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 do {
-                    let result = try await bridgeResponse(on: artworkWorkers) { status, length in
+                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    let localOnly = items.contains(URLQueryItem(name: "preview", value: "1"))
+                        && !items.contains(URLQueryItem(name: "repair", value: "1"))
+                    let result = try await bridgeResponse(on: localOnly ? localArtworkWorkers : artworkWorkers) { status, length in
                         MyDouyinCoreImage(id, url.absoluteString, auth, status, length)
                     }
                     try Task.checkCancellation()

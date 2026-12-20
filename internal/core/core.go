@@ -232,6 +232,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	}
 	c.env = &env{
 		filteredPreviews:   newAdaptCache[FeedPage](24),
+		posterURLs:         newAdaptCache[string](1024),
 		applePlayback:      cfg.ApplePlayback,
 		appleAV1:           cfg.AppleAV1,
 		androidVideoLimits: cfg.AndroidVideoLimits,
@@ -777,6 +778,9 @@ func (c *Core) Trim(_ int) {
 	}
 	if c.env != nil && c.env.filteredPreviews != nil {
 		c.env.filteredPreviews.clear()
+		if c.env.posterURLs != nil {
+			c.env.posterURLs.clear()
+		}
 	}
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
@@ -819,6 +823,9 @@ func (c *Core) resetModes() {
 	}
 	if c.env != nil && c.env.filteredPreviews != nil {
 		c.env.filteredPreviews.clear()
+		if c.env.posterURLs != nil {
+			c.env.posterURLs.clear()
+		}
 	}
 	for _, l := range c.snapshotLazyModes() {
 		l.reset()

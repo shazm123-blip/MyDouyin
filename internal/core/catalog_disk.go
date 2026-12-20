@@ -2,12 +2,19 @@ package core
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/assetcache"
 )
 
 // Snapshot manifests reference immutable batches of redacted cards. One
@@ -16,7 +23,7 @@ import (
 // it, even after eviction or an interrupted publication.
 type entityBatch struct {
 	Key string
-	IDs []string
+	IDs [][32]byte
 }
 
 // Rebuild from packs already read for display. A growing reverse index
@@ -37,7 +44,7 @@ func (s *catalogCache) batchesFor(m Mode, scope string) *batchIndex {
 	return b
 }
 
-func (b *batchIndex) remember(key string, cards []MediaCard, ids []string) {
+func (b *batchIndex) remember(key string, cards []MediaCard, ids [][32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, pack := range b.batches {
@@ -46,24 +53,51 @@ func (b *batchIndex) remember(key string, cards []MediaCard, ids []string) {
 		}
 	}
 	if ids == nil {
-		for _, c := range cards {
-			raw, _ := json.Marshal(c)
-			ids = append(ids, catalogKey(string(raw)))
+		ids = make([][32]byte, len(cards))
+		for i := range cards {
+			raw, _ := json.Marshal((*packedCard)(&cards[i]))
+			ids[i] = sha256.Sum256(raw)
 		}
 	}
 	b.batches = append(b.batches, entityBatch{key, ids})
 	for total, i := 0, len(b.batches)-1; i >= 0; i-- {
 		total += len(b.batches[i].IDs)
-		if total > 4096 || len(b.batches)-i > 24 {
+		if total > 4096 || len(b.batches)-i >= maxCatalogPacks {
 			b.batches = slices.Delete(b.batches, 0, i+1)
 			break
 		}
 	}
 }
 
+// packedCard has exactly the fields of MediaCard with disk-only tags.
+// Direct conversion enforces that at compile time. Missing zero values
+// decode normally in old readers, and API JSON remains unchanged.
+type packedCard struct {
+	Source        Mode           `json:"source,omitzero"`
+	ID            string         `json:"id,omitzero"`
+	Title         string         `json:"title,omitzero"`
+	Subtitle      string         `json:"subtitle,omitzero"`
+	Author        string         `json:"author,omitzero"`
+	AuthorID      string         `json:"authorId,omitzero"`
+	Cover         string         `json:"cover,omitzero"`
+	CoverFormat   string         `json:"coverFormat,omitzero"`
+	Aspect        string         `json:"aspect,omitzero"`
+	Badge         string         `json:"badge,omitzero"`
+	Score         string         `json:"score,omitzero"`
+	DurationSec   int            `json:"durationSec,omitzero"`
+	ProgressSec   int            `json:"progressSec,omitzero"`
+	Episode       int            `json:"episode,omitzero"`
+	TotalEpisodes int            `json:"totalEpisodes,omitzero"`
+	Ref           int64          `json:"ref,omitzero"`
+	IsLive        bool           `json:"isLive,omitzero"`
+	IsVertical    bool           `json:"isVertical,omitzero"`
+	WatchedAt     *time.Time     `json:"watchedAt,omitzero"`
+	Extra         map[string]any `json:"extra,omitzero"`
+}
+
 type diskCard struct {
-	Batch    int
-	Slot     int
+	Batch    int    `json:",omitempty"`
+	Slot     int    `json:",omitempty"`
 	Badge    string `json:",omitempty"`
 	Subtitle string `json:",omitempty"`
 }
@@ -75,12 +109,55 @@ type diskPage struct {
 	Shelves [][]diskCard
 }
 
+// Allow for a 300-card window arriving in small batches. Dropping the
+// first packs from the reverse index too early copies them on every append.
+const maxCatalogPacks = 80
+
+// The growing part of a snapshot is its repetitive order and badge list.
+// Keep small manifests and all older files readable as plain JSON.
+var manifestWriters = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(io.Discard, flate.BestSpeed)
+	return w
+}}
+
+func encodeManifest(raw []byte) []byte {
+	if len(raw) < 2048 || len(raw) > 2<<20 {
+		return raw
+	}
+	var b bytes.Buffer
+	b.WriteByte(0)
+	w := manifestWriters.Get().(*flate.Writer)
+	w.Reset(&b)
+	_, err := w.Write(raw)
+	end := w.Close()
+	w.Reset(io.Discard)
+	manifestWriters.Put(w)
+	if err != nil || end != nil || b.Len() >= len(raw) {
+		return raw
+	}
+	return b.Bytes()
+}
+
+func decodeManifest(raw []byte) []byte {
+	if len(raw) == 0 || raw[0] != 0 {
+		return raw
+	}
+	r := flate.NewReader(bytes.NewReader(raw[1:]))
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, (2<<20)+1))
+	if err != nil || len(b) > 2<<20 {
+		return nil
+	}
+	return b
+}
+
 func snapshotDependencies(raw []byte) []string {
+	raw = decodeManifest(raw)
 	var v struct {
 		Version int
 		Batches []string
 	}
-	if json.Unmarshal(raw, &v) != nil || v.Version != 3 || len(v.Batches) > 25 {
+	if json.Unmarshal(raw, &v) != nil || v.Version != 3 || len(v.Batches) > maxCatalogPacks {
 		return nil
 	}
 	return v.Batches
@@ -88,11 +165,38 @@ func snapshotDependencies(raw []byte) []string {
 
 var errIncompleteSnapshot = errors.New("incomplete catalog snapshot")
 
+// Hongguo TOP labels are the SDK's position in the concatenated list.
+// Repeated rows and a new head can leave gaps or duplicate positions. Repair
+// the projection in memory, without rewriting legacy manifests on a read.
+func normalizeDramaRanks(m Mode, h *feedPreview) {
+	if m != ModeHongguo || h.Partial || len(h.Items) == 0 || h.Items[0].Badge != "TOP 1" {
+		return
+	}
+	for i := range h.Items {
+		if !strings.HasPrefix(h.Items[i].Badge, "TOP ") {
+			return
+		}
+	}
+	for i := range h.Items {
+		label := "TOP " + strconv.Itoa(i+1)
+		if h.Items[i].Badge != label {
+			h.Items[i].Badge = label
+		}
+	}
+}
+
 func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope string) (feedPreview, error) {
+	return s.readSnapshotPacks(ctx, m, key, scope, nil, false)
+}
+
+// A publication can reuse the packs already verified for its comparison.
+// Scope this evidence to one call so later reads still detect file loss.
+func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope string, verified map[string]bool, allowPartial bool) (feedPreview, error) {
 	raw, err := s.disk.Get(ctx, key, nil)
 	if err != nil {
 		return feedPreview{}, err
 	}
+	raw = decodeManifest(raw)
 	var page diskPage
 	if json.Unmarshal(raw, &page) != nil {
 		return feedPreview{}, errIncompleteSnapshot
@@ -100,12 +204,13 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 	if page.Version == 0 {
 		var old feedPreview
 		if json.Unmarshal(raw, &old) == nil && old.Scope == scope {
+			normalizeDramaRanks(m, &old)
 			return old, nil
 		}
 		return feedPreview{}, errIncompleteSnapshot
 	}
 	h := page.Header
-	if page.Version != 3 || h.Scope != scope || len(page.Shelves) != len(h.Shelves) || len(page.Batches) > 25 || len(page.Items) > 300 || len(h.Shelves) > 24 {
+	if page.Version != 3 || h.Scope != scope || len(page.Shelves) != len(h.Shelves) || len(page.Batches) > maxCatalogPacks || len(page.Items) > 300 || len(h.Shelves) > 24 {
 		return feedPreview{}, errIncompleteSnapshot
 	}
 	age := s.now().Sub(h.Saved)
@@ -113,12 +218,23 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 		return feedPreview{}, errIncompleteSnapshot
 	}
 	batches := make([][]MediaCard, len(page.Batches))
+	// Cold eviction can remove one shared batch before its parent. Only
+	// display readers may salvage other verified cards. Writers, pagination
+	// and prefetch must continue to require a complete manifest.
+	var lost [maxCatalogPacks]bool
 	for i, id := range page.Batches {
 		b, err := s.disk.Get(ctx, id, nil)
 		if err != nil || catalogKey("cards-v1", string(m), scope, string(b)) != id || json.Unmarshal(b, &batches[i]) != nil {
-			return feedPreview{}, errIncompleteSnapshot
+			if !allowPartial || ctx.Err() != nil {
+				return feedPreview{}, errIncompleteSnapshot
+			}
+			lost[i], h.Partial = true, true
+			continue
 		}
 		s.batchesFor(m, scope).remember(id, batches[i], nil)
+		if verified != nil {
+			verified[id] = s.disk.Fresh(id)
+		}
 	}
 	restore := func(refs []diskCard) ([]MediaCard, error) {
 		if len(refs) == 0 {
@@ -126,7 +242,13 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 		}
 		rows := make([]MediaCard, 0, len(refs))
 		for _, r := range refs {
-			if r.Batch < 0 || r.Batch >= len(batches) || r.Slot < 0 || r.Slot >= len(batches[r.Batch]) {
+			if r.Batch < 0 || r.Batch >= len(batches) || r.Slot < 0 {
+				return nil, errIncompleteSnapshot
+			}
+			if lost[r.Batch] {
+				continue
+			}
+			if r.Slot >= len(batches[r.Batch]) {
 				return nil, errIncompleteSnapshot
 			}
 			card := batches[r.Batch][r.Slot]
@@ -141,6 +263,7 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 	if h.Items, err = restore(page.Items); err != nil {
 		return feedPreview{}, err
 	}
+	normalizeDramaRanks(m, &h)
 	for i, refs := range page.Shelves {
 		if len(refs) > 80 {
 			return feedPreview{}, errIncompleteSnapshot
@@ -172,21 +295,83 @@ func (h feedPreview) warmAt(now time.Time, ttl time.Duration) bool {
 }
 
 func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration) bool {
+	return s.publishCompared(ctx, m, key, h, verifyTTL, nil, nil)
+}
+
+// Continuations already read and verified their parent under the publication
+// lock. Reuse that evidence instead of rereading every file a second time.
+func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration, parent *feedPreview, available map[string]bool) bool {
 	plain, err := json.Marshal(h)
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
 		return false
 	}
 	// Reuse the prior page even after restart. Don't renew the persisted
 	// lifetime of an unchanged projection at each launch.
-	if old, err := s.readSnapshot(ctx, m, key, h.Scope); err == nil && !h.Saved.Before(old.Saved) && h.Saved.Sub(old.Saved) < 24*time.Hour {
+	if available == nil {
+		available = map[string]bool{}
+	}
+	// Comparing bytes for publication is not a user visit.
+	inspect := assetcache.Speculative(ctx)
+	var old feedPreview
+	if parent != nil {
+		old = *parent
+	} else {
+		old, err = s.readSnapshotPacks(inspect, m, key, h.Scope, available, false)
+		if _, indexed := s.cardIndex.Load(m); err != nil && !indexed {
+			// A different page may be the first request after restart. Seed
+			// the in-memory lookup from the last foreground manifest without
+			// maintaining a second mutable disk index.
+			if last, e := s.disk.Get(inspect, catalogKey("last-page", string(m)), nil); e == nil && len(last) == 64 && string(last) != key {
+				_, _ = s.readSnapshotPacks(inspect, m, string(last), h.Scope, available, false)
+			}
+		}
+	}
+	if err == nil && !h.Saved.Before(old.Saved) && h.Saved.Sub(old.Saved) < 24*time.Hour {
+		// A new head can change rank, but must not erase previously read
+		// pages. Preserve the original hard expiry of the older rows.
+		if verifyTTL > 0 && old.Extended && !h.Extended && len(h.Items) > 0 && !h.Complete {
+			seen := make(map[string]bool, len(h.Items))
+			slots := map[string]bool{}
+			for _, c := range h.Items {
+				if h.Items[0].Badge == "TOP 1" {
+					slots[c.Badge] = true
+				}
+				seen[c.ID] = true
+			}
+			for _, c := range old.Items {
+				if len(h.Items) >= catalogWindowLimit {
+					break
+				}
+				if !seen[c.ID] && !slots[c.Badge] {
+					h.Items = append(h.Items, c)
+					seen[c.ID] = true
+					h.Extended = true
+				}
+			}
+			if h.Extended {
+				normalizeDramaRanks(m, &h)
+				h.Validated, h.Saved = h.Saved, old.Saved
+				plain, err = json.Marshal(h)
+				if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
+					return false
+				}
+			}
+		}
 		prior := old
 		old.Saved, old.Validated = h.Saved, h.Validated
 		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
-			if verifyTTL <= 0 || prior.warmAt(h.Saved, verifyTTL) {
+			if verifyTTL > 0 && h.Validated.After(prior.Validated) && h.Validated.After(prior.Saved) {
+				// A resumed window carries its original Saved timestamp.
+				// Renew only the manifest once its freshness has elapsed.
+				if prior.warmAt(h.Validated, verifyTTL) {
+					return true
+				}
+			} else if verifyTTL <= 0 || prior.warmAt(h.Saved, verifyTTL) {
 				return true
+			} else {
+				// Reuse immutable card packs and only refresh the manifest.
+				h.Validated, h.Saved = h.Saved, prior.Saved
 			}
-			// Reuse immutable card packs and only refresh the manifest.
-			h.Validated, h.Saved = h.Saved, prior.Saved
 		}
 	}
 	index := s.batchesFor(m, h.Scope)
@@ -194,33 +379,56 @@ func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, 
 		key  string
 		slot int
 	}
-	existing := map[string]address{}
+	// Only allocate positions for this page, not for every remembered
+	// card. These binary hashes are process-local. Persisted pack keys and
+	// their mode/account binding remain unchanged.
+	count := len(h.Items)
+	for _, sh := range h.Shelves {
+		count += len(sh.Items)
+	}
+	wanted := make(map[[32]byte]address, count)
+	order := make([][32]byte, 0, count)
+	collect := func(rows []MediaCard) {
+		for _, c := range rows {
+			c.Badge, c.Subtitle = "", ""
+			raw, _ := json.Marshal(packedCard(c))
+			id := sha256.Sum256(raw)
+			order = append(order, id)
+			wanted[id] = address{slot: -1}
+		}
+	}
+	collect(h.Items)
+	for _, sh := range h.Shelves {
+		collect(sh.Items)
+	}
 	index.mu.Lock()
 	for _, entry := range index.batches {
 		for slot, id := range entry.IDs {
-			existing[id] = address{entry.Key, slot}
+			if _, ok := wanted[id]; ok {
+				wanted[id] = address{entry.Key, slot}
+			}
 		}
 	}
 	index.mu.Unlock()
 	page := diskPage{Version: 3, Header: h, Shelves: make([][]diskCard, len(h.Shelves))}
 	page.Header.Items = nil
 	page.Header.Shelves = slices.Clone(h.Shelves)
-	var additions []MediaCard
-	var ids []string
-	available := map[string]bool{}
+	var additions []packedCard
+	var ids [][32]byte
 	batches := map[string]int{}
 	refs := func(rows []MediaCard) []diskCard {
-		var links []diskCard
+		links := make([]diskCard, 0, len(rows))
 		for _, c := range rows {
 			r := diskCard{Badge: c.Badge, Subtitle: c.Subtitle}
 			c.Badge, c.Subtitle = "", ""
-			raw, _ := json.Marshal(c)
-			id := catalogKey(string(raw))
-			addr, found := existing[id]
+			id := order[0]
+			order = order[1:]
+			addr := wanted[id]
+			found := addr.slot >= 0
 			if found && addr.key != "" {
 				ok, checked := available[addr.key]
 				if !checked {
-					b, err := s.disk.Get(ctx, addr.key, nil)
+					b, err := s.disk.Get(inspect, addr.key, nil)
 					// Don't bind a fresh snapshot to a pack near its retention limit.
 					ok = err == nil && catalogKey("cards-v1", string(m), h.Scope, string(b)) == addr.key && s.disk.Fresh(addr.key)
 					available[addr.key] = ok
@@ -229,9 +437,9 @@ func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, 
 			}
 			if !found {
 				addr = address{"", len(additions)}
-				existing[id] = addr
+				wanted[id] = addr
 				ids = append(ids, id)
-				additions = append(additions, c)
+				additions = append(additions, packedCard(c))
 			}
 			idx, ok := batches[addr.key]
 			if !ok {
@@ -257,7 +465,7 @@ func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, 
 		id := catalogKey("cards-v1", string(m), h.Scope, string(b))
 		// A different page may already own the exact pack after a restart,
 		// even before it has populated this process's reverse index.
-		if prior, err := s.disk.Get(ctx, id, nil); err != nil || !bytes.Equal(prior, b) || !s.disk.Fresh(id) {
+		if prior, err := s.disk.Get(inspect, id, nil); err != nil || !bytes.Equal(prior, b) || !s.disk.Fresh(id) {
 			if !s.disk.PutContext(ctx, id, b) {
 				return false
 			}
@@ -266,5 +474,5 @@ func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, 
 		index.remember(id, nil, ids)
 	}
 	data, err := json.Marshal(page)
-	return err == nil && s.disk.PutManifestContext(ctx, key, data, page.Batches)
+	return err == nil && s.disk.PutManifestContext(ctx, key, encodeManifest(data), page.Batches)
 }

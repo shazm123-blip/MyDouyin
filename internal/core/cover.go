@@ -37,6 +37,22 @@ func (e *env) mediaCoverURL(m Mode, id, raw string, live bool) string {
 	if id == "" {
 		return e.ImageURL(m, raw)
 	}
+	raw = normalizeArtwork(m, id, raw)
+	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}, "cover": {id}}
+	if !live && publicPosterMode(m) && e.bindPublicPoster(q, m, id, raw, coverCacheKey(m, id, raw)) {
+		return e.getAPIBase() + "/api/v1/image?" + q.Encode()
+	}
+	if key := thumbnailKey(m, id, raw); key != "" && e.thumbnails != nil && !live {
+		q.Set("cache", thumbnailStore)
+		q.Set("ck", key)
+	} else if key := coverCacheKey(m, id, raw); key != "" {
+		q.Set("ck", key)
+	}
+	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
+}
+
+// Use the same CDN variant for page loads, history and missing-cover repair.
+func normalizeArtwork(m Mode, id, raw string) string {
 	if m == ModeBili && bili.ExtractBVID(id) == id {
 		raw = bili.ResizeImageURL(bili.NormalizeImageURL(raw), 640, 360)
 	}
@@ -46,14 +62,7 @@ func (e *env) mediaCoverURL(m Mode, id, raw string, live bool) string {
 	if raw == "" && m == ModeYouTube {
 		raw = ytFallback(id, "")
 	}
-	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}, "cover": {id}}
-	if key := thumbnailKey(m, id, raw); key != "" && e.thumbnails != nil && !live {
-		q.Set("cache", thumbnailStore)
-		q.Set("ck", key)
-	} else if key := coverCacheKey(m, id, raw); key != "" {
-		q.Set("ck", key)
-	}
-	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
+	return raw
 }
 
 // A short-lived local port/token is transport state, not artwork identity.
@@ -162,3 +171,22 @@ func ytFallback(id, old string) string {
 }
 
 func (*ytMode) freshCover(_ context.Context, id, old string) string { return ytFallback(id, old) }
+
+// Scope third-party artwork to the account and exact URL (including all
+// version parameters). Never save the URL or credentials in the disk manifest.
+func (e *env) catalogPoster(a adapter, m Mode, id, raw string) string {
+	if raw == "" || id == "" || (m != ModeRenren && m != ModeDongpian) {
+		return e.ImageURL(m, raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return e.ImageURL(m, raw)
+	}
+	scope := previewScope(a, "home")
+	if scope == "" {
+		return e.ImageURL(m, raw)
+	}
+	q := url.Values{"url": {raw}, "source": {string(m)}, "token": {e.token}, "cover": {id},
+		"ck": {catalogKey("poster", string(m), scope, id, raw)}}
+	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
+}

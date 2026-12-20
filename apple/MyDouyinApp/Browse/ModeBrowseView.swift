@@ -129,7 +129,7 @@ public struct ModeBrowseView: View {
         if channels.isEmpty {
             await store.ensureChannelsLoaded(for: mode)
         } else {
-            await store.enterFeed(mode: mode, channel: effectiveChannelID, keepFilters: true)?.value
+            await store.enterFeed(mode: mode, channel: effectiveChannelID, keepFilters: true, forceRefresh: true)?.value
         }
     }
 
@@ -220,6 +220,9 @@ public struct ModeBrowseView: View {
         excludeYouTubeChannelShelf: Bool = false
     ) -> some View {
         let viewID = FeedViewID(key: fKey, visit: store.feedVisits[fKey])
+        let dramaHome = mode == .hongguo && (channelID == "recommend" || channelID == "discover")
+        let restoredWindow = (dramaHome || page?.needsCursor == true)
+            && store.feedPreviews[fKey]?.warmFresh == true && store.feedByModeChannel[fKey] == nil
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if let page {
@@ -254,17 +257,20 @@ public struct ModeBrowseView: View {
                         cardGrid(page.items)
                             .scrollTargetLayout()
                             .overlay(alignment: .bottom) {
-                                if page.hasMore, !page.nextCursor.isEmpty, store.loadMoreErrors[fKey] == nil {
+                                if !loading, store.loadMoreErrors[fKey] == nil, store.browseErrors[fKey] == nil,
+                                   !store.pausedForDuplicates(fKey),
+                                   (page.hasMore && !page.nextCursor.isEmpty) || (restoredWindow && page.needsCursor) {
                                     PageBoundary {
-                                        guard store.feedByModeChannel[fKey]?.nextCursor == page.nextCursor else { return }
-                                        await store.loadMoreFeed(mode: mode, channel: channelID, automatic: true)
+                                        store.reachFeedTail(mode: mode, channel: channelID, cursor: page.nextCursor)
                                     }
                                     .frame(height: 160)
-                                    // Keep the same marker once the sliding feed reaches its item cap.
-                                    .id(page.items.count)
+                                    .id(page.nextCursor)
                                 }
                             }
 
+                        if !loading, store.pausedForDuplicates(fKey), store.loadMoreErrors[fKey] == nil {
+                            Text("暂时都是看过的内容，继续上滑查找新内容").font(.footnote).foregroundStyle(.secondary)
+                        }
                         if loading || store.loadMoreErrors[fKey] != nil {
                             HStack(spacing: 12) {
                                 Spacer()
@@ -352,7 +358,9 @@ public struct ModeBrowseView: View {
             } else {
                 let fill = store.prepareVisibleCards(page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items,
                                                      visible: visible, mode: mode, pageKey: fKey)
-                if fill && page.hasMore {
+                if restoredWindow && page.needsCursor && page.items.suffix(6).contains(where: { visible.contains($0.stableKey) }) {
+                    store.reachFeedTail(mode: mode, channel: channelID, cursor: "")
+                } else if fill && page.hasMore {
                     store.prepareContinuation(mode: mode, channel: channelID, cursor: page.nextCursor,
                                               visible: visible, fillingWindow: true)
                 }
@@ -361,8 +369,12 @@ public struct ModeBrowseView: View {
             guard !mode.usesScreenWindow, let page, page.hasMore else { return }
             store.prepareContinuation(mode: mode, channel: channelID, cursor: page.nextCursor, visible: visible)
         }
-        .onScrollPhaseChange { _, phase in
+        .onScrollPhaseChange { _, phase, context in
             if phase == .interacting || phase == .tracking { store.didBrowse(fKey) }
+            if phase == .idle, let page, page.hasMore || (restoredWindow && page.needsCursor),
+               context.geometry.contentSize.height - context.geometry.visibleRect.maxY < 180 {
+                store.reachFeedTail(mode: mode, channel: channelID, cursor: page.nextCursor, userScroll: true)
+            }
         }
         .id(viewID)
         .safeAreaInset(edge: .top) {

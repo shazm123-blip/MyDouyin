@@ -52,10 +52,10 @@ internal fun FeedPage.warmCards(limit: Int, first: Int): List<MediaCard> {
     val seen = hashSetOf<String>()
     return sequence {
         hero?.let { yield(it) }
-        for (i in 0 until limit) {
-            for (shelf in shelves.take(6)) {
-                if (shelf.id != "history") shelf.items.getOrNull(i)?.let { yield(it) }
-            }
+        val visible = shelves.take(6).filter { it.id != "history" }
+        val depth = visible.maxOfOrNull { it.items.size } ?: 0
+        for (i in 0 until minOf(depth, limit)) {
+            for (shelf in visible) shelf.items.getOrNull(i)?.let { yield(it) }
         }
         yieldAll(items.asSequence().drop(first.coerceAtLeast(0)))
     }.filter { !it.isLive && it.cover.isNotBlank() && seen.add(it.cover) }.take(limit).toList()
@@ -120,10 +120,10 @@ internal fun usesCatalogWindow(mode: Mode, channel: String): Boolean =
     mode == Mode.YOUTUBE || ((mode == Mode.HONGGUO || mode == Mode.FANQIE) && supportsFeedPreview(mode, channel))
 
 internal fun catalogLifetimeMs(mode: Mode, channel: String, filter: Map<String, String>): Long {
-    if (mode != Mode.HONGGUO && mode != Mode.FANQIE) return 86_400_000L
+    if (mode == Mode.TVBOX || channel == "live") return 0L
     return when (channel) {
         "category" -> if (filter["category"].isNullOrEmpty()) 86_400_000L else 1_800_000L
-        "recommend", "discover", "rank", "hot", "charts" -> 900_000L
+        "home", "recommend", "discover", "rank", "hot", "charts" -> 900_000L
         else -> 300_000L
     }
 }

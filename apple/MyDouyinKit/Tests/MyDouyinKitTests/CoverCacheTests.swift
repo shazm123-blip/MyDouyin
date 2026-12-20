@@ -19,7 +19,10 @@ import Testing
     let now = Date()
     ImagePipeline.storeCover(bytes, key: key, cache: cache, now: now)
     #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now) == bytes)
+    // A duplicate completion must not move the original expiry.
+    ImagePipeline.storeCover(bytes, key: key, cache: cache, now: now.addingTimeInterval(10))
     #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now.addingTimeInterval(86_401)) == nil)
+    #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now) == nil)
 }
 
 @Test func sharedThumbnailsHaveOneDiskOwnerAndLocalOnlyPreview() throws {
@@ -38,16 +41,24 @@ import Testing
     #expect(ImagePipeline.coverCandidates(live, source: "youtube", mediaID: "0SXVsOH_HLw", previous: "").count == 3)
 }
 
-@Test func compressedWindowReusesOnlyRecentSmallCovers() {
-    let warm = ImagePipeline.WarmCovers()
-    let data = Data(repeating: 7, count: 32_768)
-    let start = ContinuousClock.now
-    warm.insert(data, key: "cover", now: start)
-    #expect(warm.value("other") == nil)
-    #expect(warm.value("cover", now: start.advanced(by: .seconds(899))) == data)
-    #expect(warm.value("cover", now: start.advanced(by: .seconds(900))) == nil)
-    warm.insert(Data(count: 512 * 1024 + 1), key: "large")
-    #expect(warm.value("large") == nil)
+@Test func prefetchedPostersSurvivePipelineReplacementWithoutDisplay() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let key = String(repeating: "e", count: 64)
+    let first = ImagePipeline(cacheDirectory: dir)
+    await first.storeEncodedCover(try makeSamplePNG(), key: key)
+    await first.clearMemory()
+    // URLCache can report disk usage before another reader can see
+    // the transaction. Wait on that independent reader, never the writer.
+    let restarted = ImagePipeline(cacheDirectory: dir)
+    for _ in 0..<100 {
+        if await restarted.hasLocalCovers(["cached-cover:" + key]) { break }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(await restarted.loadImage(rawURL: "cached-cover:" + key, source: "hongguo") != nil)
+    let huge = String(repeating: "d", count: 64)
+    await first.storeEncodedCover(Data(count: 2 * 1024 * 1024 + 1), key: huge)
+    #expect(await restarted.hasLocalCovers(["cached-cover:" + huge]) == false)
 }
 
 @Test func pixelBucketQuantizesStandardSizes() {
@@ -59,7 +70,7 @@ import Testing
     #expect(ImagePipeline.pixelBucket(1600) == 1440)
 }
 
-private func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
+func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     let cs = CGColorSpaceCreateDeviceRGB()
     let ctx = try #require(CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -86,10 +97,15 @@ private func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     let first = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 360)
     #expect(first != nil)
 
+    let small = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 200)
+    #expect(small === first)
+    let larger = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 800)
+    #expect(larger != nil && larger !== first)
+
     // Remove encoded disk/URLCache copy: subsequent load in same pixel bucket (520) must hit NSCache.
     await pipeline.clearEncodedCache()
     let second = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 520)
-    #expect(second != nil)
+    #expect(second === first)
 }
 
 @Test func offlineBookCacheIncrementalMetaTracksOverwriteAndDeferredBatch() async {
@@ -118,4 +134,20 @@ private func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     #expect(await cache.saveChapter(chapter("4", text: "fourth"), deferMeta: false))
     let afterDeferred = await cache.listBooks()
     #expect(afterDeferred[0].cachedChapterCount == 4)
+}
+
+@Test func dramaPosterAtThirdAndTenthUsesSameImage() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let key = String(repeating: "f", count: 64)
+    let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42101")
+    await images.configure(endpoint: endpoint, embedded: true)
+    await images.storeEncodedCover(try makeSamplePNG(), key: key)
+    let third = await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo")
+    #expect(third != nil)
+    await images.clearEncodedCache()
+    let live = endpoint.apiBaseUrl + "/api/v1/image?cover=3&source=hongguo&ck=\(key)&token=renewed"
+    let tenth = await images.loadImage(rawURL: live, source: "hongguo")
+    #expect(tenth != nil && third === tenth)
 }

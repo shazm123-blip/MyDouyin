@@ -114,11 +114,11 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
             }
             if (ui.source == Mode.YOUTUBE && page != null) {
                 CatalogWindowEffect(vm, key, items, page.nextCursor, { grid.layoutInfo.visibleItemsInfo.map { it.index - 1 } }) {
-                    vm.loadMore(ui.source, ui.channel, prefetch = it)
+                    vm.loadMore(ui.source, ui.channel, prefetch = it, automatic = true)
                 }
             } else {
                 if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
-                    LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
+                    LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel, automatic = true) }
                 }
                 if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null) {
                     LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
@@ -129,7 +129,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                             val cardIndex = lastItemIndex?.let { it - offset }
                             nearGridEnd(cardIndex, items.size, columns)
                         }.collect { nearEnd ->
-                            if (nearEnd) vm.loadMore(ui.source, ui.channel)
+                            if (nearEnd) vm.loadMore(ui.source, ui.channel, automatic = true)
                         }
                     }
                 }
@@ -138,7 +138,9 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = grid,
-                    modifier = Modifier.fillMaxSize().trackBrowseInput(vm, key).focusRestorer(),
+                    modifier = Modifier.fillMaxSize().trackBrowseInput(vm, key).resumeFeedAtTail(state, {
+                        grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size + 1 - columns }
+                    }) { vm.loadMore(ui.source, ui.channel) }.focusRestorer(),
                     contentPadding = PaddingValues(
                         start = if (isTv) 10.dp else 4.dp,
                         end = if (isTv) 10.dp else 4.dp,
@@ -198,7 +200,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                         onRestored = { vm.restoreFocusKey = null },
                                     )
                                 }
-                                if (load.value.hasMore || state.loadingMore || state.loadMoreError != null) {
+                                if (load.value.hasMore || load.value.needsCursor || state.loadingMore || state.loadMoreError != null) {
                                     item(key = "creator-more", span = { GridItemSpan(maxLineSpan) }) {
                                         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                                             when {
@@ -207,7 +209,9 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                                 state.loadMoreError != null ->
                                                     PillButton("重试加载作品", { vm.loadMore(ui.source, ui.channel, retry = true) })
                                                 else ->
-                                                    PillButton("加载更多作品", { vm.loadMore(ui.source, ui.channel, retry = true) })
+                                                    if (!state.refreshing) PageBoundary(load.value.nextCursor) {
+                                                        vm.loadMore(ui.source, ui.channel, retry = load.value.needsCursor)
+                                                    }
                                             }
                                         }
                                     }

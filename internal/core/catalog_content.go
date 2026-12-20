@@ -134,7 +134,9 @@ func (e *env) bindContentCover(card *MediaCard, key string) {
 	if q.Get("url") != "" {
 		return
 	}
-	q.Set("ck", key)
+	if !e.bindPublicPoster(q, card.Source, card.ID, "", key) {
+		q.Set("ck", key)
+	}
 	u.RawQuery = q.Encode()
 	card.Cover = u.String()
 }

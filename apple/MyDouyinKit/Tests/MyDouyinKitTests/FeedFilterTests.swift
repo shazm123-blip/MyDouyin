@@ -288,7 +288,7 @@ struct FeedFilterTests {
         #expect(f.store.feedByModeChannel[f.key]?.nextCursor == "")
     }
 
-    @Test func duplicateOnlyPagesWithChangingCursorsStop() async throws {
+    @Test func duplicateOnlyPagesPauseUntilUserScroll() async throws {
         let f = try Fixture()
         await f.choose("A")
         var calls = 0
@@ -297,10 +297,58 @@ struct FeedFilterTests {
             request.finish(itemID: "sort=A/", nextCursor: "more-\(calls)")
         }
         await f.store.loadMoreFeed(mode: .bili, channel: "home")
-        await f.store.loadMoreFeed(mode: .bili, channel: "home")
+        #expect(f.store.reachFeedTail(mode: .bili, channel: "home", cursor: "more-3") == nil)
         #expect(calls == 3)
         #expect(f.store.feedByModeChannel[f.key]?.items.count == 1)
+        #expect(f.store.pausedForDuplicates(f.key))
+        FeedProtocol.handle = { r in
+            #expect(r.query("cursor") == "more-3")
+            r.finish(itemID: "new", nextCursor: "")
+        }
+        await f.store.reachFeedTail(mode: .bili, channel: "home", cursor: "more-3", userScroll: true)?.value
+        #expect(f.store.feedByModeChannel[f.key]?.items.count == 2)
         #expect(f.store.feedByModeChannel[f.key]?.hasMore == false)
+    }
+
+    @Test func comicScrollKeepsCachedRowsAcrossLongDuplicateRunAndRetry() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .hongguo, channel: "comic")
+        let ids = (1...45).map(String.init)
+        var attempts = [Int]()
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" { r.finish(payload: "{}"); return }
+            let n = Int(r.query("cursor")) ?? 0
+            attempts.append(n)
+            if n == 9 && attempts.count == 10 { r.finish(status: 503); return }
+            r.finish(nextCursor: String(n + 1), dramaIDs: n == 0 ? ids : n < 9 ? ["2", "3"] : ["3","46"])
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.enterFeed(mode: .hongguo, channel: "comic")?.value
+        await f.store.reachFeedTail(mode: .hongguo, channel: "comic", cursor: "1")?.value
+        #expect(attempts == Array(0...9))
+        #expect(f.store.loadMoreErrors[key] != nil)
+        #expect(f.store.feedByModeChannel[key]?.nextCursor == "9")
+        await f.store.loadMoreFeed(mode: .hongguo, channel: "comic", retry: true)
+        #expect(attempts == Array(0...9) + [9])
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ids + ["46"])
+    }
+
+    @Test func scrollingDuringDiskRestoreAdoptsLiveCursor() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .hongguo, channel: "comic")
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" {
+                r.finish(payload: #"{"positionKey":"scope","items":[{"source":"hongguo","id":"old"}]}"#)
+            } else { f.held = r }
+        }
+        defer { FeedProtocol.handle = nil }
+        let task = f.store.enterFeed(mode: .hongguo, channel: "comic")
+        try await f.waitForRequest()
+        f.store.didBrowse(key)
+        f.held?.finish(payload: #"{"positionKey":"scope","items":[{"source":"hongguo","id":"new"}],"hasMore":true,"nextCursor":"live"}"#)
+        await task?.value
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ["old","new"])
+        #expect(f.store.feedByModeChannel[key]?.nextCursor == "live")
     }
 
     @Test func failedPageWaitsForExplicitRetry() async throws {
@@ -393,6 +441,166 @@ struct FeedFilterTests {
         visited.removeAll()
         await CatalogBatch.run(Array(0..<10), limit: 2) { visited.append($0); return false }
         #expect(visited.sorted() == [0, 1])
+    }
+
+    @Test(arguments: [AppleMode.bili, .youtube, .hongguo, .fanqie, .ximalaya])
+    func freshCatalogOpensLocallyAndRetainsLiveWindow(_ mode: AppleMode) async throws {
+        let f = try Fixture()
+        let channel = mode == .hongguo ? "comic" : mode == .fanqie ? "hot" : "home"
+        let key = f.store.feedKey(mode: mode, channel: channel)
+        var calls = [String]()
+        FeedProtocol.handle = { r in
+            calls.append(r.query("cache"))
+            if r.query("preview") == "read" {
+                r.finish(payload: #"{"warmFresh":true,"needsCursor":true,"positionKey":"scope","items":[{"source":"\#(mode.rawValue)","id":"local"}]}"#)
+            } else {
+                r.finish(payload: #"{"positionKey":"scope","items":[{"source":"\#(mode.rawValue)","id":"new"}],"hasMore":true,"nextCursor":"next"}"#)
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.enterFeed(mode: mode, channel: channel)?.value
+        #expect(calls == ["display"])
+        #expect(f.store.feedPreviews[key]?.items.first?.id == "local")
+        await f.store.continuePreview(mode: mode, channel: channel)?.value
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ["local", "new"])
+        await f.store.enterFeed(mode: mode, channel: channel)?.value
+        #expect(calls == ["display", "prefer"])
+        await f.store.enterFeed(mode: mode, channel: channel, forceRefresh: true)?.value
+        #expect(calls == ["display", "prefer"])
+    }
+
+    @Test func dramaRefreshReusesDiskThenKeepsAllPagesAndCursor() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let images = ImagePipeline(cacheDirectory: dir)
+        let digest = String(repeating: "a", count: 64)
+        let missing = String(repeating: "b", count: 64)
+        await images.storeEncodedCover(try makeSamplePNG(), key: digest)
+        let store = AppStore(catalogImages: images)
+        store.replaceClient(try Fixture.client())
+        let key = store.feedKey(mode: .hongguo, channel: "recommend")
+        var calls = [String]()
+        FeedProtocol.handle = { r in
+            if r.request.url?.lastPathComponent == "channels" {
+                r.finish(payload: #"{"channels":[{"id":"recommend"},{"id":"discover"}]}"#)
+            } else if r.query("preview") == "read" {
+                calls.append("disk")
+                r.finish(payload: #"{"warmFresh":true,"positionKey":"scope","items":[{"source":"hongguo","id":"saved","cover":"cached-cover:\#(digest)"},{"source":"hongguo","id":"123","cover":"cached-cover:\#(missing)"}]}"#)
+            } else {
+                calls.append(r.query("cache") + "/" + r.query("cursor"))
+                if r.query("cursor").isEmpty {
+                    r.finish(nextCursor: "next", dramaIDs: ["saved","new"])
+                } else {
+                    r.finish(nextCursor: "later", dramaIDs: ["page2"])
+                }
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        await store.ensureChannelsLoaded(for: .hongguo)
+        #expect(calls == ["disk"])
+        let items = try #require(store.feedPreviews[key]?.items)
+        #expect(items.first?.cover == "cached-cover:" + digest)
+        let repair = try #require(URL(string: items.last?.cover ?? ""))
+        #expect(repair.host == "127.0.0.1" && ImagePipeline.coverKey(repair) == missing)
+        #expect(URLComponents(url: repair, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "cover", value: "123")) == true)
+        #expect(!store.prepareVisibleCards(items, visible: [items[0].stableKey], mode: .hongguo, pageKey: key))
+        await store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true, forceRefresh: true)?.value
+        #expect(calls == ["disk","disk"])
+        calls.removeLast()
+        await store.continueDramaPreview(channel: "recommend")?.value
+        await store.loadMoreFeed(mode: .hongguo, channel: "recommend")
+        #expect(calls == ["disk", "prefer/", "prefer/next"])
+        await store.visitChannel(mode: .hongguo, channelID: "discover")?.value
+        #expect(store.feedByModeChannel[key]?.items.map(\.id) == ["saved","new","page2"])
+        #expect(store.feedByModeChannel[key]?.nextCursor == "later")
+        #expect(calls.count == 3)
+        let visit = store.feedVisits[key]
+        for _ in 0..<3 {
+            await store.enterFeed(mode: .hongguo, channel: "discover", keepFilters: true, forceRefresh: true)?.value
+            #expect(store.feedByModeChannel[key]?.items.map(\.id) == ["saved","new","page2"])
+            #expect(store.feedByModeChannel[key]?.nextCursor == "later")
+            #expect(store.feedVisits[key] == visit)
+        }
+        #expect(calls == ["disk", "prefer/", "prefer/next"])
+    }
+
+    @Test func dramaLoadMoreRecoversLocalTailBeforeSpendingCursor() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .hongguo, channel: "recommend")
+        var attempts = [String]()
+        var reads = 0
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" {
+                reads += 1
+                if reads == 1 { r.finish(payload: "{}"); return }
+                let cards = (1...45).map { #"{"source":"hongguo","id":"\#($0)"}"# }.joined(separator: ",")
+                r.finish(payload: #"{"positionKey":"A","items":[\#(cards)],"warmFresh":true}"#)
+            } else if r.query("cursor").isEmpty {
+                let cards = [1,2,4,5,6,7,8,9,10].map { #"{"source":"hongguo","id":"\#($0)"}"# }.joined(separator: ",")
+                r.finish(payload: #"{"positionKey":"A","items":[\#(cards)],"hasMore":true,"nextCursor":"one-use"}"#)
+            } else {
+                attempts.append(r.query("cursor"))
+                r.finish(status: 503)
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.enterFeed(mode: .hongguo, channel: "recommend")?.value
+        #expect(f.store.feedByModeChannel[key]?.items.count == 9)
+        await f.store.loadMoreFeed(mode: .hongguo, channel: "discover")
+        let full = try #require(f.store.feedByModeChannel[key])
+        #expect(attempts.isEmpty && reads == 2)
+        #expect(full.items.count == 45 && full.items[9].id == "3")
+        #expect(full.nextCursor == "one-use" && full.hasMore)
+        var another = full
+        another.positionKey = "B"
+        #expect(full.recoveringCatalogTail(from: another, limit: 300) == nil)
+        await f.store.loadMoreFeed(mode: .hongguo, channel: "recommend")
+        #expect(attempts == ["one-use"] && reads == 2)
+        #expect(f.store.feedByModeChannel[key]?.items == full.items)
+    }
+
+    @Test func dramaRefreshRetainsNineCardPagesDuringExpiryFailureAndRenewal() async throws {
+        let f = try Fixture()
+        let store = f.store
+        let key = store.feedKey(mode: .hongguo, channel: "recommend")
+        var now = Date()
+        store.feedNow = { now }
+        var held: FeedProtocol?
+        var loads = 0
+        func reply(_ r: FeedProtocol, offset: Int) {
+            let cards = (offset..<(offset + 9)).map { #"{"source":"hongguo","id":"\#($0)"}"# }.joined(separator: ",")
+            r.finish(payload: #"{"positionKey":"guest","items":[\#(cards)],"hasMore":true,"nextCursor":"\#(offset + 9)"}"#)
+        }
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" { r.finish(payload: "{}"); return }
+            loads += 1
+            if r.query("cache") == "refresh" { held = r }
+            else { reply(r, offset: Int(r.query("cursor")) ?? 0) }
+        }
+        defer { FeedProtocol.handle = nil }
+        func refresh() -> Task<Void, Never>? {
+            store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true, forceRefresh: true)
+        }
+        await store.enterFeed(mode: .hongguo, channel: "recommend")?.value
+        for _ in 0..<4 { await store.loadMoreFeed(mode: .hongguo, channel: "recommend") }
+        let expected = (0..<45).map(String.init)
+        await refresh()?.value
+        #expect(loads == 5)
+        #expect(store.feedByModeChannel[key]?.items.map(\.id) == expected)
+        #expect(store.feedByModeChannel[key]?.nextCursor == "45")
+        now.addTimeInterval(901)
+        for fail in [true,false] {
+            held = nil
+            let task = try #require(refresh())
+            for _ in 0..<1000 where held == nil { try await Task.sleep(for: .milliseconds(1)) }
+            let pending = try #require(held)
+            #expect(store.feedByModeChannel[key]?.items.map(\.id) == expected)
+            if fail { pending.finish(status: 503) } else { reply(pending, offset: 42) }
+            await task.value
+            #expect(store.feedByModeChannel[key]?.items.map(\.id) == (fail ? expected : (Array(42..<51) + Array(0..<42)).map(String.init)))
+            #expect(store.feedByModeChannel[key]?.nextCursor == (fail ? "45" : "51"))
+        }
+        #expect(loads == 7)
     }
 
     @Test func freshLaunchPreviewDefersTheLiveCursorUntilOpen() async throws {
@@ -548,8 +756,8 @@ struct FeedFilterTests {
         await f.store.ensureFeedLoaded(mode: mode, channel: "discover")
         #expect(f.store.feedByModeChannel[key]?.items.first?.id == "3")
         await f.store.ensureFeedLoaded(mode: mode, channel: "discover", forceRefresh: true)
-        #expect(policies == ["prefer", "prefer", "prefer", "refresh"])
-        #expect(f.store.feedByModeChannel[key]?.items.first?.id == "4")
+        #expect(policies == ["prefer", "prefer", "prefer"])
+        #expect(f.store.feedByModeChannel[key]?.items.first?.id == "3")
     }
 
     @Test func widerGridRecalculatesWithoutAScroll() {
@@ -559,7 +767,7 @@ struct FeedFilterTests {
         #expect(window.update(key: "grid", end: 10, total: 30, screen: 10) == (20, false))
     }
 
-    @Test(arguments: [1, 18]) func shortOrMissingCoverSnapshotObtainsLivePage(count: Int) async throws {
+    @Test(arguments: [1, 18]) func missingArtworkDoesNotInvalidateAWarmList(count: Int) async throws {
         let f = try Fixture()
         f.store.updateCatalogSize(CGSize(width: 390, height: 844))
         FeedProtocol.handle = { r in
@@ -577,12 +785,16 @@ struct FeedFilterTests {
         defer { FeedProtocol.handle = nil }
         await f.store.beginLaunchFeed(.hongguo, channel: "recommend")?.value
         let key = f.store.feedKey(mode: .hongguo, channel: "discover")
-        #expect(f.requests == ["1"])
-        let page = try #require(f.store.feedByModeChannel[key])
-        #expect(page.items.map(\.id) == ["seen", "added"])
-        #expect(page.nextCursor == "next")
+        #expect(f.requests.isEmpty)
+        #expect(f.store.feedPreviews[key]?.items.count == count)
         await f.store.selectChannel(mode: .hongguo, channelID: "discover")
-        #expect(f.requests.count == 1)
+        #expect(f.requests.isEmpty)
+        let page = try #require(f.store.feedPreviews[key])
+        #expect(page.items.count == count)
+        #expect(page.items.allSatisfy { $0.cover.contains("cover=") })
+        await f.store.continuePreview(mode: .hongguo, channel: "discover")?.value
+        #expect(f.requests == [""])
+        #expect(f.store.feedByModeChannel[key]?.nextCursor == "next")
     }
 
     @Test func wideDramaScreenFillsShortPagesAndStops() {
@@ -848,7 +1060,7 @@ struct FeedFilterTests {
         await f.store.selectChannel(mode: .fanqie, channelID: "discover")
         #expect(f.requests.count == 2)
         await f.store.ensureFeedLoaded(mode: .fanqie, channel: "discover", forceRefresh: true)
-        #expect(f.requests.count == 3)
+        #expect(f.requests.count == 2)
         #expect(f.previews == ["discover"])
     }
 
@@ -930,7 +1142,7 @@ struct FeedFilterTests {
         f.expectB()
     }
 
-    @Test func sameFilterRefreshCancelsPaginationButOtherChannelsRemainIndependent() async throws {
+    @Test func sameFilterRefreshKeepsPaginationAndOtherChannelsRemainIndependent() async throws {
         let f = try Fixture()
         await f.choose("B")
         f.holdNext = true
@@ -941,7 +1153,8 @@ struct FeedFilterTests {
         await f.store.ensureFeedLoaded(mode: .bili, channel: "home", forceRefresh: true)
         f.held?.finish()
         await more.value
-        f.expectB()
+        #expect(f.store.feedByModeChannel[f.key]?.items.map(\.id) == ["sort=B/", "sort=B/next"])
+        #expect(f.requests.filter { $0 == "sort=B/next" }.count == 1)
         #expect(f.store.feedByModeChannel["bili::other"]?.items.first?.id == "sort=A/")
         await f.store.loadMoreFeed(mode: .bili, channel: "home")
         #expect(f.store.feedByModeChannel[f.key]?.items.map(\.id) == ["sort=B/", "sort=B/next"])
@@ -960,15 +1173,17 @@ struct FeedFilterTests {
         f.expectB()
     }
 
-    @Test func freshVisitStartsAtCachedHeadAndDefersReplacementAfterInteraction() async throws {
+    @Test func expiredRefreshKeepsPagesAndDefersReplacementAfterInteraction() async throws {
         let f = try Fixture()
         await f.store.ensureFeedLoaded(mode: .bili, channel: "home")
         await f.store.loadMoreFeed(mode: .bili, channel: "home")
         #expect(f.store.feedByModeChannel[f.key]?.items.count == 2)
+        let now = Date().addingTimeInterval(901)
+        f.store.feedNow = { now }
         f.holdNext = true
-        let task = try #require(f.store.enterFeed(mode: .bili, channel: "home"))
+        let task = try #require(f.store.enterFeed(mode: .bili, channel: "home", forceRefresh: true))
         let visit = f.store.feedVisits[f.key]
-        #expect(f.store.feedByModeChannel[f.key]?.items.count == 1)
+        #expect(f.store.feedByModeChannel[f.key]?.items.count == 2)
         try await f.waitForRequest()
         #expect(f.cachePolicies.last == "refresh")
         f.store.didBrowse(f.key)
@@ -978,12 +1193,36 @@ struct FeedFilterTests {
         await f.store.loadMoreFeed(mode: .bili, channel: "home")
         #expect(f.store.feedByModeChannel[f.key]?.items.map(\.id) == ["/", "/next"])
         f.failNext = true
-        let next = try #require(f.store.enterFeed(mode: .bili, channel: "home"))
-        #expect(f.store.feedVisits[f.key] != visit)
-        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "new/")
+        let next = try #require(f.store.enterFeed(mode: .bili, channel: "home", forceRefresh: true))
+        #expect(f.store.feedVisits[f.key] == visit)
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "/")
         await next.value
-        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "new/")
+        #expect(f.store.feedByModeChannel[f.key]?.items.first?.id == "/")
         #expect(f.store.browseErrors[f.key] != nil)
+    }
+
+    @Test func scopedRankKeepsSelectionAndDropsPreviousParentBoard() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .hongguo, channel: "rank")
+        var firstPages = [String]()
+        FeedProtocol.handle = { request in
+            if request.query("preview") == "read" {
+                request.finish(payload: "{}")
+            } else {
+                let filter = request.query("filter")
+                firstPages.append(filter)
+                request.finish(payload: #"{"positionKey":"rank-\#(filter)","items":[{"source":"hongguo","id":"1","badge":"TOP 1"}]}"#)
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.setFeedFilter(mode: .hongguo, channel: "rank", key: "board", value: "ranklist_hot_sc")
+        await f.store.setFeedFilter(mode: .hongguo, channel: "rank", key: "content", value: "ai_playlet")
+        #expect(firstPages == ["board=ranklist_hot_sc", "content=ai_playlet"])
+        await f.store.visitChannel(mode: .hongguo, channelID: "comic")?.value
+        let before = firstPages.count
+        await f.store.visitChannel(mode: .hongguo, channelID: "rank")?.value
+        #expect(firstPages.count == before)
+        #expect(f.store.activeFiltersByFeed[key] == ["content": "ai_playlet"])
     }
 
     @Test func explicitSwitchClearsFiltersButRepeatTapRetainsThem() async throws {
@@ -1006,7 +1245,7 @@ struct FeedFilterTests {
     @Test func enteringPlatformResetsToFirstChannelEvenWhenThatChannelHadFilters() async throws {
         let f = try Fixture()
         await f.store.ensureChannelsLoaded(for: .bili)
-        #expect(f.cachePolicies.first == "refresh")
+        #expect(f.cachePolicies.first == "prefer")
         await f.choose("B")
         f.store.enterMode(.bili, reselect: true)
         #expect(f.store.activeFiltersByFeed[f.key] == ["sort": "B"])
@@ -1036,7 +1275,8 @@ struct FeedFilterTests {
         f.store.enterMode(.youtube, reselect: true)
         #expect(f.store.subscriptionID == "18")
         #expect(f.store.feedVisits[selected] != old)
-        #expect(f.store.loadingFeedKeys.contains(selected))
+        #expect(!f.store.loadingFeedKeys.contains(selected))
+        #expect(f.store.feedByModeChannel[selected] != nil)
         f.store.enterMode(.youtube)
         #expect(f.store.subscriptionID.isEmpty)
         #expect(f.store.activeChannelByMode[.youtube] == "home")
@@ -1083,4 +1323,22 @@ struct FeedFilterTests {
     old.items.reverse()
     old.positionKey = "restored"
     #expect(!tab.extendsHongguoPreview(old))
+}
+
+@Test func updatedChartReusesCardsWithoutDuplicatingRanks() {
+    var old = CoreFeedPage()
+    old.positionKey = "chart"
+    old.items = (1...20).map { CoreMediaCard(source: "hongguo", id: String($0), title: "剧", badge: "TOP \($0)") }
+    var fresh = old
+    fresh.items = Array(old.items.prefix(10))
+    fresh.items[2].id = "21"
+    fresh.items[9].id = "3"
+    let merged = fresh.preservingOrder(of: old, keepRows: true)
+    #expect(merged.items.map(\.badge) == old.items.map(\.badge))
+    #expect(merged.items[9].id == "3")
+    #expect(merged.items[2].id == "21")
+    fresh.items[9].id = "13"
+    let overlap = fresh.preservingOrder(of: old, keepRows: true)
+    #expect(overlap.items.map(\.badge) == (1...19).map { "TOP \($0)" })
+    #expect(overlap.items[9].id == "13")
 }

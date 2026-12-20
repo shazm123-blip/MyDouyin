@@ -47,8 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -456,8 +462,11 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
                 }
                 if (library && shelf.hasMore) {
                     item {
-                        PillButton(if (vm.feeds[key]?.failedShelves?.contains(shelf.id) == true) "重试" else "加载更多",
-                            { vm.loadYouTubeShelf(shelf.id, shelf.cursor, false) })
+                        if (vm.feeds[key]?.failedShelves?.contains(shelf.id) == true) {
+                            PillButton("重试", { vm.loadYouTubeShelf(shelf.id, shelf.cursor, false) })
+                        } else if (vm.feeds[key]?.refreshing == false) {
+                            PageBoundary(shelf.cursor) { vm.loadYouTubeShelf(shelf.id, shelf.cursor, false) }
+                        }
                     }
                 }
             }
@@ -571,6 +580,23 @@ internal fun GridFilters(
     }
 }
 
+// A completed batch of duplicate-only pages must wait for a fresh
+// gesture. The marker itself may still be visible after recomposition.
+internal fun Modifier.resumeFeedAtTail(state: FeedState, atTail: () -> Boolean, resume: () -> Unit): Modifier {
+    if (!state.pausedForDuplicates) return this
+    return onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown && (it.key == Key.DirectionDown || it.key == Key.DirectionRight) && atTail()) resume()
+        false
+    }.pointerInput(state.visit, state.load.valueOrNull?.nextCursor) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if ((event.type == PointerEventType.Press || event.type == PointerEventType.Scroll) && atTail()) resume()
+            }
+        }
+    }
+}
+
 /** Filterable, paging grid. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -595,7 +621,7 @@ private fun GridFeed(
         }
         if (items.isEmpty()) {
             if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
-                LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
+                LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id, automatic = true) }
             }
             val empty = gridEmptyState(mode, tab.id, state.filter, false)
             StatusMessage(empty.message)
@@ -616,9 +642,15 @@ private fun GridFeed(
                     if (!vm.returningToFeed && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                 }
             }
+            if (page.needsCursor && !state.refreshing && state.loadMoreError == null) {
+                LaunchedEffect(grid, key, page.positionKey, items.size) {
+                    snapshotFlow { grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size - columns } }.first { it }
+                    vm.loadMore(mode, tab.id, retry = true)
+                }
+            }
             if (useWindow) {
                 CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "", { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
-                    vm.loadMore(mode, tab.id, prefetch = it)
+                    vm.loadMore(mode, tab.id, prefetch = it, automatic = true)
                 }
             } else {
                 LaunchedEffect(grid, key, items) {
@@ -627,7 +659,7 @@ private fun GridFeed(
                 }
                 // Top up sparse first pages so wide TV grids don't look prematurely empty (#377).
                 if (!state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
-                    LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id) }
+                    LaunchedEffect(key, page.nextCursor, columns) { vm.loadMore(mode, tab.id, automatic = true) }
                 }
                 // Always watch scroll position (works for D-Pad, touch, mouse wheel, and air mouse alike).
                 if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
@@ -638,7 +670,7 @@ private fun GridFeed(
                             val cardIndex = lastVisible?.coerceAtMost(items.lastIndex)
                             layout.totalItemsCount >= items.size && nearGridEnd(cardIndex, items.size, columns)
                         }.distinctUntilChanged().collect { nearEnd ->
-                            if (nearEnd) vm.loadMore(mode, tab.id)
+                            if (nearEnd) vm.loadMore(mode, tab.id, automatic = true)
                         }
                     }
                 }
@@ -646,7 +678,9 @@ private fun GridFeed(
             CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
-                    modifier = Modifier.fillMaxSize().focusRestorer(),
+                    modifier = Modifier.fillMaxSize().resumeFeedAtTail(state, {
+                        grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size - columns }
+                    }) { vm.loadMore(mode, tab.id) }.focusRestorer(),
                     state = grid,
                     contentPadding = PaddingValues(
                         top = 10.dp,
@@ -686,7 +720,7 @@ private fun GridFeed(
                             onRestored = { vm.restoreFocusKey = null },
                         )
                     }
-                    if (page.hasMore || state.loadingMore || state.loadMoreError != null) {
+                    if (state.loadingMore || state.loadMoreError != null) {
                         item(key = "grid-more:$key", span = { GridItemSpan(maxLineSpan) }) {
                             GridLoadMoreFooter(
                                 loading = state.loadingMore,
@@ -722,7 +756,7 @@ private fun GridLoadMoreFooter(
                 Text(error, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                 PillButton("重试加载", onLoadMore, onFocus = onFocus)
             }
-            else -> PillButton("加载更多", onLoadMore, onFocus = onFocus)
+            else -> Unit
         }
     }
 }
@@ -928,13 +962,16 @@ private fun YouTubeSubscriptionsPane(
                         }
                         CatalogWindowEffect(vm, activeFeedKey, items, activePage.nextCursor,
                             { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
-                            vm.loadMore(Mode.YOUTUBE, activeFeedChannel, prefetch = it)
+                            vm.loadMore(Mode.YOUTUBE, activeFeedChannel, prefetch = it, automatic = true)
                         }
                         CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(columns),
                                 state = grid,
-                                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, activeFeedKey).focusRestorer(rightGridFocus),
+                                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, activeFeedKey)
+                                    .resumeFeedAtTail(st, { grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size - columns } }) {
+                                        vm.loadMore(Mode.YOUTUBE, activeFeedChannel)
+                                    }.focusRestorer(rightGridFocus),
                                 contentPadding = PaddingValues(top = 6.dp, bottom = 120.dp, start = inset, end = inset),
                                 horizontalArrangement = Arrangement.spacedBy(spacing),
                                 verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp),
@@ -1098,9 +1135,15 @@ private fun HongguoSwipeStagePane(
             if (!vm.returningToFeed && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
         }
     }
+    if (page.needsCursor && !state.refreshing && state.loadMoreError == null) {
+        LaunchedEffect(rowState, key, page.positionKey, items.size) {
+            snapshotFlow { rowState.layoutInfo.visibleItemsInfo.any { it.index == items.lastIndex } }.first { it }
+            vm.loadMore(Mode.HONGGUO, tab.id, retry = true)
+        }
+    }
     CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "",
         { rowState.layoutInfo.visibleItemsInfo.map { it.index } }) {
-        vm.loadMore(Mode.HONGGUO, tab.id, prefetch = it)
+        vm.loadMore(Mode.HONGGUO, tab.id, prefetch = it, automatic = true)
     }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -1193,7 +1236,9 @@ private fun HongguoSwipeStagePane(
             CompositionLocalProvider(LocalBringIntoViewSpec provides RowPivot) {
                 LazyRow(
                     state = rowState,
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.resumeFeedAtTail(state, {
+                        rowState.layoutInfo.visibleItemsInfo.any { it.index == items.lastIndex }
+                    }) { vm.loadMore(Mode.HONGGUO, tab.id) }.focusRestorer(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                 ) {
@@ -1213,7 +1258,7 @@ private fun HongguoSwipeStagePane(
                             onRestored = { vm.restoreFocusKey = null },
                         )
                     }
-                    if (page.hasMore || state.loadingMore || state.loadMoreError != null) {
+                    if (state.loadingMore || state.loadMoreError != null) {
                         item(key = "hg-swipe-more") {
                             Box(
                                 modifier = Modifier.height(200.dp).padding(horizontal = 12.dp),
@@ -1223,7 +1268,7 @@ private fun HongguoSwipeStagePane(
                                     Text("加载中…", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                                 } else {
                                     PillButton(
-                                        text = if (state.loadMoreError != null) "重试" else "加载更多",
+                                        text = "重试",
                                         onClick = { vm.loadMore(Mode.HONGGUO, tab.id, retry = true) },
                                     )
                                 }

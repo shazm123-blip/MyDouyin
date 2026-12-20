@@ -1,6 +1,7 @@
 package assetcache
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -32,6 +33,7 @@ const (
 	walOpPromote uint8 = 3
 	walOpDelete  uint8 = 4
 
+	flagHot    uint8 = 1 << 2
 	flagUnused uint8 = 1 << 0
 	flagFlat   uint8 = 1 << 1
 
@@ -89,12 +91,14 @@ type indexRecord struct {
 	saved  int64
 	used   int64
 	unused bool
+	hot    bool
 	flat   bool
 }
 
 type walOp struct {
 	op     uint8
 	unused bool
+	hot    bool
 	flat   bool
 	digest [32]byte
 	size   int64
@@ -249,43 +253,67 @@ func readSnapGen(path string) (uint32, bool) {
 }
 
 // loadPersistentIndex reads snap + matching-generation wal if present and valid.
-// Returns (records, snapGen, needCompact, ok).
-func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, bool, bool) {
+// Returns (records, snapGen, walOps, needCompact, ok).
+func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, int, bool, bool) {
 	if _, err := os.Stat(s.dirtyPath()); !os.IsNotExist(err) && !s.createdMarker.Load() {
 		// A successful scan and clean Close retire the inherited marker
 		// even when this session never writes a new object.
 		if err == nil {
 			s.marked.Store(true)
 		}
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	raw, err := os.ReadFile(s.snapPath())
 	if err != nil {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	if len(raw) < snapHeaderLen || string(raw[:4]) != snapMagic {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	if binary.LittleEndian.Uint32(raw[4:8]) != indexVersion {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	headerCRC := binary.LittleEndian.Uint32(raw[20:24])
 	if crc32.Checksum(raw[:20], crc32cTable) != headerCRC {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	count := binary.LittleEndian.Uint32(raw[8:12])
 	snapGen := binary.LittleEndian.Uint32(raw[12:16])
 	bodyCRC := binary.LittleEndian.Uint32(raw[16:20])
 	body := raw[snapHeaderLen:]
 	if uint64(len(body)) != uint64(count)*snapRecordLen {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 	if crc32.Checksum(body, crc32cTable) != bodyCRC {
-		return nil, 0, false, false
+		return nil, 0, 0, false, false
 	}
 
-	records := make([]indexRecord, count)
-	var byDigest map[[32]byte]int
+	// Clean shutdown can leave a small journal on a large snapshot.
+	// Index only keys mentioned in the journal and reserve room for puts
+	// so the first append does not duplicate the entire record array.
+	var walBody []byte
+	stale := false
+	walRaw, err := os.ReadFile(s.walPath())
+	if err == nil {
+		if len(walRaw) < walHeaderLen || string(walRaw[:4]) != walMagic || binary.LittleEndian.Uint32(walRaw[4:8]) != indexVersion {
+			return nil, 0, 0, false, false
+		}
+		stale = binary.LittleEndian.Uint32(walRaw[8:12]) != snapGen
+		if !stale {
+			walBody = walRaw[walHeaderLen:]
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, 0, 0, false, false
+	}
+	byDigest := make(map[[32]byte]int, len(walBody)/walRecordLen)
+	puts := 0
+	for off := 0; off+walRecordLen <= len(walBody); off += walRecordLen {
+		byDigest[[32]byte(walBody[off+4:off+36])] = -1
+		if walBody[off] == walOpPut {
+			puts++
+		}
+	}
+	records := make([]indexRecord, count, int(count)+puts)
 	for i := range count {
 		off := int(i) * snapRecordLen
 		var rec indexRecord
@@ -294,34 +322,24 @@ func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, bool, bool) {
 		rec.saved = int64(binary.LittleEndian.Uint64(body[off+40 : off+48]))
 		rec.used = int64(binary.LittleEndian.Uint64(body[off+48 : off+56]))
 		rec.unused, rec.flat = decodeFlags(body[off+56])
+		rec.hot = body[off+56]&flagHot != 0
 		if rec.size <= 0 || rec.size > charge(s.policy.MaxEntry+sha256.Size) {
-			return nil, 0, false, false
+			return nil, 0, 0, false, false
 		}
 		records[i] = rec
+		if len(byDigest) != 0 {
+			if _, tracked := byDigest[rec.digest]; tracked {
+				byDigest[rec.digest] = int(i)
+			}
+		}
 	}
 
-	// Replay optional WAL on top of snapshot only if its generation matches snapGen.
-	walRaw, err := os.ReadFile(s.walPath())
-	if err != nil {
-		if os.IsNotExist(err) {
-			return records, snapGen, false, true
+	for d, idx := range byDigest {
+		if idx < 0 {
+			delete(byDigest, d)
 		}
-		return nil, 0, false, false
 	}
-	if len(walRaw) < walHeaderLen || string(walRaw[:4]) != walMagic || binary.LittleEndian.Uint32(walRaw[4:8]) != indexVersion {
-		return nil, 0, false, false
-	}
-	walGen := binary.LittleEndian.Uint32(walRaw[8:12])
-	if walGen != snapGen {
-		// Stale WAL left behind by a crash between snap commit and wal removal.
-		return records, snapGen, true, true
-	}
-	byDigest = make(map[[32]byte]int, len(records)+len(walRaw)/walRecordLen)
-	for i := range records {
-		byDigest[records[i].digest] = i
-	}
-	truncated := false
-	walBody := walRaw[walHeaderLen:]
+	truncated := stale
 	for off := 0; off < len(walBody); off += walRecordLen {
 		if off+walRecordLen > len(walBody) {
 			truncated = true
@@ -357,6 +375,7 @@ func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, bool, bool) {
 		case walOpTouch:
 			if idx, ok := byDigest[digest]; ok && used > records[idx].used {
 				records[idx].used = used
+				records[idx].hot = chunk[1]&flagHot != 0
 			}
 		case walOpPromote:
 			if idx, ok := byDigest[digest]; ok {
@@ -383,7 +402,7 @@ func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, bool, bool) {
 			break
 		}
 	}
-	return records, snapGen, truncated, true
+	return records, snapGen, len(walBody) / walRecordLen, truncated, true
 }
 
 func encodeSnap(records []indexRecord, snapGen uint32) []byte {
@@ -400,6 +419,9 @@ func encodeSnap(records []indexRecord, snapGen uint32) []byte {
 		binary.LittleEndian.PutUint64(body[off+40:off+48], uint64(rec.saved))
 		binary.LittleEndian.PutUint64(body[off+48:off+56], uint64(rec.used))
 		body[off+56] = encodeFlags(rec.unused, rec.flat)
+		if rec.hot {
+			body[off+56] |= flagHot
+		}
 	}
 	binary.LittleEndian.PutUint32(buf[16:20], crc32.Checksum(body, crc32cTable))
 	binary.LittleEndian.PutUint32(buf[20:24], crc32.Checksum(buf[:20], crc32cTable))
@@ -412,6 +434,9 @@ func encodeWALRecords(ops []walOp) []byte {
 		off := i * walRecordLen
 		buf[off] = op.op
 		buf[off+1] = encodeFlags(op.unused, op.flat)
+		if op.hot {
+			buf[off+1] |= flagHot
+		}
 		copy(buf[off+4:off+36], op.digest[:])
 		binary.LittleEndian.PutUint64(buf[off+36:off+44], uint64(op.size))
 		binary.LittleEndian.PutUint64(buf[off+44:off+52], uint64(op.saved))
@@ -535,10 +560,12 @@ func (s *Store) snapshotRecordsLocked() []indexRecord {
 			digest: n.digest, size: n.size, saved: n.saved, used: n.used, unused: true, flat: n.flat,
 		})
 	}
-	for n := s.usedLRU.head; n != nil; n = n.lruNext {
-		records = append(records, indexRecord{
-			digest: n.digest, size: n.size, saved: n.saved, used: n.used, unused: false, flat: n.flat,
-		})
+	for _, list := range []*lruList{&s.usedLRU, &s.hotLRU} {
+		for n := list.head; n != nil; n = n.lruNext {
+			records = append(records, indexRecord{
+				digest: n.digest, size: n.size, saved: n.saved, used: n.used, unused: false, hot: n.hot, flat: n.flat,
+			})
+		}
 	}
 	return records
 }
@@ -547,7 +574,22 @@ func (s *Store) enqueueWALLocked(op walOp) {
 	if s.dir == "" || s.closed {
 		return
 	}
+	if s.needCompact {
+		if s.indexed {
+			s.startIndexFlushLocked()
+		}
+		// The pending snapshot will capture the current state under mu.
+		return
+	}
 	s.indexDirty = true
+	// A journal without a base snapshot cannot be replayed. On a new
+	// pool, checkpoint once it grows or at Close, whichever comes first.
+	if s.indexed && !s.hasSnapshot && !s.indexFlushing {
+		if len(s.index) >= 128 {
+			s.scheduleCompactLocked()
+		}
+		return
+	}
 	s.walPending = append(s.walPending, op)
 	if !s.indexed {
 		return
@@ -581,6 +623,16 @@ func (s *Store) runIndexFlush() {
 			s.indexFlushing = false
 			s.mu.Unlock()
 			return
+		}
+		// Coalesce a burst into one open/write/close. No periodic wakeups
+		// when idle, and Close drains outstanding work immediately.
+		if !s.closed && !s.needCompact && len(s.walPending) < 128 {
+			s.mu.Unlock()
+			select {
+			case <-time.After(5 * time.Millisecond):
+			case <-s.closing:
+			}
+			s.mu.Lock()
 		}
 		ops := s.walPending
 		s.walPending = nil
@@ -620,6 +672,16 @@ func (s *Store) runIndexFlush() {
 			s.mu.Unlock()
 			return
 		}
+		s.mu.Lock()
+		if compact {
+			s.hasSnapshot = true
+		}
+		// A complete journal is sufficient for restart. Do not rewrite
+		// thousands of unchanged entries on every clean shutdown.
+		if s.hasSnapshot && len(s.walPending) == 0 && !s.needCompact {
+			s.indexDirty = false
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -707,56 +769,32 @@ func (s *Store) flushSnapSync() bool {
 func (s *Store) buildListsLocked() {
 	s.unusedLRU = lruList{}
 	s.usedLRU = lruList{}
+	s.hotLRU, s.hotBytes = lruList{}, 0
 	s.savedList = savedList{}
 	if len(s.index) == 0 {
 		return
 	}
-	var unusedNodes, usedNodes, allNodes []*entryNode
-	allNodes = make([]*entryNode, 0, len(s.index))
+	nodes := make([]*entryNode, 0, len(s.index))
 	for _, n := range s.index {
-		n.lruPrev, n.lruNext = nil, nil
-		n.savedPrev, n.savedNext = nil, nil
-		allNodes = append(allNodes, n)
+		nodes = append(nodes, n)
+	}
+	// One scratch slice serves both orders. The common case (no touches)
+	// is already sorted for the second pass.
+	slices.SortFunc(nodes, func(a, b *entryNode) int { return cmp.Compare(b.used, a.used) })
+	now := s.now().UnixNano()
+	for _, n := range nodes {
+		n.hot = n.hot && !n.unused && s.hotBytes+n.size <= s.policy.Limit*3/5 && now-n.used < int64(7*24*time.Hour)
 		if n.unused {
-			unusedNodes = append(unusedNodes, n)
+			s.unusedLRU.pushBack(n)
+		} else if n.hot {
+			s.hotLRU.pushBack(n)
+			s.hotBytes += n.size
 		} else {
-			usedNodes = append(usedNodes, n)
+			s.usedLRU.pushBack(n)
 		}
 	}
-	slices.SortFunc(unusedNodes, func(a, b *entryNode) int {
-		if a.used > b.used {
-			return -1
-		}
-		if a.used < b.used {
-			return 1
-		}
-		return 0
-	})
-	for _, n := range unusedNodes {
-		s.unusedLRU.pushBack(n)
-	}
-	slices.SortFunc(usedNodes, func(a, b *entryNode) int {
-		if a.used > b.used {
-			return -1
-		}
-		if a.used < b.used {
-			return 1
-		}
-		return 0
-	})
-	for _, n := range usedNodes {
-		s.usedLRU.pushBack(n)
-	}
-	slices.SortFunc(allNodes, func(a, b *entryNode) int {
-		if a.saved > b.saved {
-			return -1
-		}
-		if a.saved < b.saved {
-			return 1
-		}
-		return 0
-	})
-	for _, n := range allNodes {
+	slices.SortFunc(nodes, func(a, b *entryNode) int { return cmp.Compare(b.saved, a.saved) })
+	for _, n := range nodes {
 		s.savedList.pushBack(n)
 	}
 }

@@ -16,6 +16,9 @@ func streamSearch(a progressiveSearcher, mode Mode, label, query string) http.Ha
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 		defer cancel()
+		if r.URL.Query().Get("cache") == "refresh" {
+			ctx = context.WithValue(ctx, forceCatalogKey{}, true)
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Cache-Control", "no-store")
 		encoder := json.NewEncoder(w)

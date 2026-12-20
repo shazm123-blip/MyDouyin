@@ -43,8 +43,12 @@ struct YouTubeLibraryGrid: View {
                 }
             }
             if buffer.hasMore {
-                Button(buffer.failed ? "重试加载" : "加载更多" + title) { buffer.expand(store) }
-                    .buttonStyle(.bordered)
+                if buffer.failed {
+                    Button("重试加载") { buffer.expand(store) }.buttonStyle(.bordered)
+                } else if !buffer.loading {
+                    PageBoundary { buffer.expand(store) }
+                        .frame(height: 1).id(buffer.shown)
+                }
             }
         }
         .onChange(of: visible) { _, ids in buffer.update(store, visible: ids) }

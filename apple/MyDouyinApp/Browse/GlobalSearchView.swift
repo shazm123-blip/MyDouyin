@@ -53,7 +53,7 @@ public struct GlobalSearchView: View {
                         let nonEmpty = sections.filter { !$0.items.isEmpty }
                         if !nonEmpty.isEmpty {
                             ForEach(nonEmpty) { section in
-                                searchSectionRow(section, autoLoad: selectedMode != nil && nonEmpty.count == 1)
+                                searchSectionRow(section)
                             }
                             if isSearching { ProgressView("正在搜索其他平台…") }
                         } else {
@@ -150,7 +150,7 @@ public struct GlobalSearchView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func searchSectionRow(_ section: CoreSearchSection, autoLoad: Bool) -> some View {
+    private func searchSectionRow(_ section: CoreSearchSection) -> some View {
         let mode = AppleMode(rawValue: section.source)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -179,13 +179,10 @@ public struct GlobalSearchView: View {
                     ProgressView().controlSize(.small)
                 } else if failedPages.contains(section.id) {
                     Button("加载失败，重试") { loadMore(section, mode: mode) }
-                } else if autoLoad {
+                } else {
                     PageBoundary { loadMore(section, mode: mode) }
                         .frame(height: 32)
                         .id(section.nextCursor)
-                } else {
-                    // Don't push later platforms out of reach as the user scrolls past.
-                    Button("加载更多\(mode.displayName)结果") { loadMore(section, mode: mode) }
                 }
             }
         }

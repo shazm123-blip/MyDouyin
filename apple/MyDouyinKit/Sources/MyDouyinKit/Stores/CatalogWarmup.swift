@@ -166,12 +166,12 @@ extension AppleMode {
     // Match pageTTL in the core. The display snapshot may live for 24 hours
     // even when the online list must be checked much sooner.
     public func catalogLifetime(_ channel: String, filter: [String: String]) -> TimeInterval {
-        guard self == .hongguo || self == .fanqie else { return 86_400 }
         if self == .fanqie && channel == "category" {
             return (filter["category"] ?? "").isEmpty ? 86_400 : 1_800
         }
         switch channel {
-        case "recommend", "discover", "rank", "charts", "hot": return 900
+        case "home", "recommend", "discover", "rank", "charts", "hot": return 900
+        case "live": return 10
         default: return 300
         }
     }

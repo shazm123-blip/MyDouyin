@@ -157,6 +157,9 @@ enum class Page { HUB, FEED, SEARCH, HISTORY, SETTINGS, COMPANION }
 internal fun catalogFeedKey(mode: Mode, channel: String): String =
     if (mode == Mode.HONGGUO && channel == "recommend") "hongguo/discover" else "${mode.id}/$channel"
 
+internal fun reusableCatalog(mode: Mode, channel: String) =
+    mode != Mode.TVBOX && channel != "live" && supportsFeedPreview(mode, channel)
+
 internal fun supportsFeedPreview(mode: Mode, channel: String): Boolean = when (mode) {
     Mode.BILI -> channel in listOf("home", "hot", "pgc")
     Mode.YOUTUBE -> channel in listOf("home", "music", "news", "courses", "sports", "live")
@@ -179,6 +182,7 @@ data class FeedState(
     val batchId: String? = null,
     val loadedAt: Long = 0,
     val lastPageSize: Int = 0,
+    val pausedForDuplicates: Boolean = false,
     val loadingShelves: Set<String> = emptySet(),
     val failedShelves: Set<String> = emptySet(),
     // Bounded by the feed LRU. The active window can trim its first page independently.
@@ -187,6 +191,15 @@ data class FeedState(
     val visit: Long = 0,
     val interacted: Boolean = false,
 ) {
+    fun reusable(mode: Mode, channel: String, filters: Map<String, String>, now: Long): Boolean {
+        val page = load.valueOrNull ?: return false
+        if (filter != filters || head == null || refreshing || loadedAt <= 0 || page.warmFresh) return false
+        if (!supportsFeedPreview(mode, channel) && !(mode == Mode.YOUTUBE &&
+                (channel == "subs" || channel == "library" || channel.startsWith("author:")))) return false
+        return now - loadedAt in 0L until catalogLifetimeMs(mode, channel, filters) &&
+            (reusableCatalog(mode, channel) || page.items.firstOrNull()?.pageId() == head.items.firstOrNull()?.pageId())
+    }
+
     fun entering(filters: Map<String, String>, nextVisit: Long): FeedState {
         val cached = when {
             filters == filter -> head
@@ -211,7 +224,10 @@ data class FeedState(
     )
 
     fun refreshed(page: FeedPage) = copy(
-        load = if (interacted && load is Load.Ready) load else Load.Ready(page),
+        load = if (interacted && load is Load.Ready &&
+            !(load.value.nextCursor.isEmpty() && page.hasMore && page.positionKey.isNotEmpty() && load.value.positionKey == page.positionKey)
+        ) load else Load.Ready(page),
+        pausedForDuplicates = false,
         head = page, defaultHead = if (filter.isEmpty()) page else defaultHead,
         refreshing = false, pendingFilters = emptyList(),
     )
@@ -1254,6 +1270,7 @@ class AppViewModel internal constructor(
     private var attemptedPrefetch: String? = null
     private var prefetchRequestRunning = false
     private val feedAccessOrder = ArrayDeque<String>()
+    private val reusedFeeds = ArrayDeque<String>()
     private var webDavDirty = false
     private var authInitialized = false
     var comments by mutableStateOf<CommentsState?>(null)
@@ -1766,6 +1783,28 @@ class AppViewModel internal constructor(
     private var catalogJob: Job? = null
     private var warmingDrama: DramaWarmup? = null
     private var coverJob: Job? = null
+    private var posterJob: Job? = null
+    private val pendingPosters = ArrayDeque<MediaCard>()
+
+    internal fun fillDramaPosters(cards: List<MediaCard>, background: Boolean = false) {
+        val c = client ?: return
+        if (cards.firstOrNull()?.source != Mode.HONGGUO || !canPrepareCatalog(Mode.HONGGUO)) return
+        val work = (if (background) pendingPosters + cards else cards + pendingPosters).asSequence()
+            .filter { it.source == Mode.HONGGUO && !it.isLive && it.cover.contains("cache=thumb-v1") }
+            .distinctBy { it.id }.take(300).toList()
+        pendingPosters.clear()
+        pendingPosters.addAll(work)
+        if (posterJob?.isActive == true) return
+        posterJob = viewModelScope.launch {
+            var failures = 0
+            while (pendingPosters.isNotEmpty() && client === c && canPrepareCatalog(Mode.HONGGUO)) {
+                ensureActive()
+                val card = pendingPosters.removeFirst()
+                if (runCatching { c.warmDramaPoster(card) }.getOrDefault(false)) failures = 0
+                else if (++failures >= 3) break
+            }
+        }
+    }
     private var catalogQuietUntil by mutableStateOf(0L)
 
     fun toggleLaunchCatalogs() {
@@ -1777,6 +1816,8 @@ class AppViewModel internal constructor(
     private fun restartCatalogs() {
         catalogJob?.cancel()
         warmingDrama = null
+        posterJob?.cancel()
+        pendingPosters.clear()
         coverJob?.cancel()
         val c = client ?: return
         val app = getApplication<Application>()
@@ -1822,6 +1863,7 @@ class AppViewModel internal constructor(
                         }
                     }
                 }.getOrNull() ?: return
+                if (!light && job.mode == Mode.HONGGUO) fillDramaPosters(page.items, background = true)
                 if (light || job.filter.isNotEmpty()) return
                 val config = app.resources.configuration
                 val columns = when {
@@ -2017,7 +2059,9 @@ class AppViewModel internal constructor(
             search = search.leavePane()
             page = Page.FEED
         }
-        val filter = if (repeated) feeds[feedKey(mode, tab.id)]?.filter.orEmpty() else emptyMap()
+        val previous = feeds[feedKey(mode, tab.id)]
+        val keepSelection = reusableCatalog(mode, tab.id) && !previous?.load?.valueOrNull?.positionKey.isNullOrEmpty()
+        val filter = if (repeated || keepSelection) previous?.filter.orEmpty() else emptyMap()
         when (tab.kind) {
             ChannelKind.SOURCES -> refreshSources()
             ChannelKind.DISK -> refreshSources()
@@ -2092,8 +2136,8 @@ class AppViewModel internal constructor(
         val ch = channelId ?: return
         resetBrowseTarget()
         if (mode == Mode.YOUTUBE && ch == "subs" && subscriptionId.isNotEmpty()) {
-            selectSubscription(subscriptionId)
-        } else loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter.orEmpty())
+            loadFeed(mode, "author:$subscriptionId", emptyMap(), explicit = true)
+        } else loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter.orEmpty(), explicit = true)
     }
 
     /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
@@ -2114,7 +2158,10 @@ class AppViewModel internal constructor(
             ensureActive()
             val current = feeds[key]?.takeIf { it.visit == now.visit && it.refreshing } ?: return@launch
             feeds[key] = r.fold(
-                { current.refreshed(it).copy(loadedAt = System.currentTimeMillis()) },
+                { page ->
+                    val updated = if (reusableCatalog(m, channel)) page.withCatalogTail(current.load.valueOrNull) else page
+                    current.refreshed(updated).copy(loadedAt = System.currentTimeMillis(), lastPageSize = 0)
+                },
                 {
                     showError(it)
                     current.copy(refreshing = false)
@@ -2142,27 +2189,45 @@ class AppViewModel internal constructor(
         val base = if (mode == Mode.BILI && ch == "pgc" && key == "type" && value != (old[key] ?: "1")) {
             // Each category advertises different years, regions, styles and sort IDs.
             emptyMap()
+        } else if (mode == Mode.HONGGUO && ch == "rank" && key == "content" && value != (old[key] ?: "all")) {
+            old - "board"
         } else old
         resetBrowseTarget()
         loadFeed(mode, ch, base + (key to value))
     }
 
-    private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>, prefetch: Boolean = false, explicit: Boolean = true) {
+    private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>, prefetch: Boolean = false,
+                         explicit: Boolean = false, acquireCursor: Boolean = false) {
         val c = client ?: return
         val key = feedKey(m, channel)
-        val pending = (feeds[key] ?: FeedState()).entering(filter, ++nextVisit)
+        val prior = feeds[key]
+        val catalog = reusableCatalog(m, channel)
+        if ((!explicit || catalog) && !acquireCursor && prior != null && prior.filter == filter) {
+            if (prior.refreshing || prior.load is Load.Loading || (catalog && prior.loadingMore)) return
+            if (prior.reusable(m, channel, filter, System.currentTimeMillis())) {
+                touchFeedLru(key, reused = true)
+                return
+            }
+        }
+        val pending = if (catalog && prior != null && prior.filter == filter && prior.load is Load.Ready) {
+            prior.copy(refreshing = true, loadingMore = false, loadMoreError = null, lastPageSize = 0, interacted = false)
+        } else (prior ?: FeedState()).entering(filter, ++nextVisit)
         feeds[key] = pending
         touchFeedLru(key)
         viewModelScope.launch {
             var owner = pending
-            if (pending.head == null && (supportsFeedPreview(m, channel) || (!prefetch && m == Mode.YOUTUBE &&
+            if (!acquireCursor && (pending.head == null || pending.head.warmFresh || (catalog && pending.head.positionKey.isNotEmpty())) && (supportsFeedPreview(m, channel) || (!prefetch && m == Mode.YOUTUBE &&
                     (channel == "library" || channel == "subs" || channel.startsWith("author:"))))) {
                 val preview = runCatching { c.feedPreview(m, channel, filter, prefetch) }.getOrNull()
                 ensureActive()
                 if (feeds[key] !== owner) return@launch
                 if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty() ||
                         (m == Mode.FANQIE && preview.filters.isNotEmpty()))) {
-                    owner = pending.copy(load = Load.Ready(preview), refreshing = true)
+                    if ((!explicit || catalog) && !prefetch && preview.warmFresh && preview.positionKey.isNotEmpty()) {
+                        feeds[key] = pending.refreshed(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview).copy(loadedAt = System.currentTimeMillis())
+                        return@launch
+                    }
+                    owner = pending.copy(load = Load.Ready(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview), refreshing = true)
                     feeds[key] = owner
                 }
             }
@@ -2194,16 +2259,19 @@ class AppViewModel internal constructor(
             owner = current
             feeds[key] = result.fold(
                 { page ->
-                    val keepRows = m == Mode.HONGGUO && channel in listOf("recommend", "discover") &&
-                        getApplication<Application>().hasScrolledFeed(page.positionKey)
-                    val updated = if (explicit) page else page.preservingOrder(owner.load.valueOrNull, keepRows)
-                    owner.refreshed(updated).copy(batchId = null, loadedAt = System.currentTimeMillis())
+                    val updated = when {
+                        catalog && explicit -> page.withCatalogTail(owner.load.valueOrNull)
+                        explicit -> page
+                        else -> page.preservingOrder(owner.load.valueOrNull, catalog || acquireCursor)
+                    }
+                    (if (acquireCursor) owner.copy(interacted = false) else owner).refreshed(updated).copy(batchId = null, loadedAt = System.currentTimeMillis())
                 },
                 { error ->
                     if (!owner.refreshing) pending.copy(load = Load.Failed(errorOf(error)))
                     else {
                         if (mode == m && channelId?.let { feedKey(m, it) } == key) showError(error)
-                        owner.copy(refreshing = false, batchId = null)
+                        owner.copy(refreshing = false, batchId = null,
+                            loadMoreError = if (acquireCursor) errorOf(error).message else owner.loadMoreError)
                     }
                 },
             )
@@ -2223,18 +2291,23 @@ class AppViewModel internal constructor(
         get() = if (mode == Mode.YOUTUBE && channelId == "subs" && subscriptionId.isNotEmpty())
             feedKey(mode, "author:$subscriptionId") else null
 
-    private fun touchFeedLru(key: String) {
+    private fun touchFeedLru(key: String, reused: Boolean = false) {
+        if (reused) {
+            reusedFeeds.remove(key)
+            reusedFeeds.addLast(key)
+            if (reusedFeeds.size > MAX_CACHED_FEEDS / 2) reusedFeeds.removeFirst()
+        }
         feedAccessOrder.remove(key)
         feedAccessOrder.addLast(key)
         if (feeds.size <= MAX_CACHED_FEEDS) return
         val activeKey = channelId?.let { feedKey(mode, it) }
         val playingKey = playbackQueue?.feedKey
-        val iter = feedAccessOrder.iterator()
-        while (feeds.size > MAX_CACHED_FEEDS && iter.hasNext()) {
-            val candidate = iter.next()
-            if (candidate == key || candidate == activeKey || candidate == playingKey || candidate == subscriptionFeedKey) continue
-            feeds.remove(candidate)
-            iter.remove()
+        while (feeds.size > MAX_CACHED_FEEDS) {
+            val candidates = feedAccessOrder.filter { it != key && it != activeKey && it != playingKey && it != subscriptionFeedKey }
+            val victim = candidates.firstOrNull { it !in reusedFeeds } ?: candidates.firstOrNull() ?: break
+            feeds.remove(victim)
+            feedAccessOrder.remove(victim)
+            reusedFeeds.remove(victim)
         }
     }
 
@@ -2252,14 +2325,18 @@ class AppViewModel internal constructor(
     }
 
     /** Appends the next page for a grid or short feed, if its current request still owns the feed. */
-    fun loadMore(m: Mode, channel: String, retry: Boolean = false, prefetch: Boolean = false) {
+    fun loadMore(m: Mode, channel: String, retry: Boolean = false, prefetch: Boolean = false, automatic: Boolean = prefetch) {
         val c = client ?: return
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
         val pageNow = st.load.valueOrNull ?: return
+        if (pageNow.needsCursor && retry && !st.refreshing) {
+            loadFeed(m, channel, st.filter, acquireCursor = true)
+            return
+        }
         if (!pageNow.hasMore || st.loadingMore || st.refreshing) return
-        if (!retry && st.loadMoreError != null) return
-        val pending = st.copy(loadingMore = true, loadMoreError = null)
+        if (!retry && (st.loadMoreError != null || (automatic && st.pausedForDuplicates))) return
+        val pending = st.copy(loadingMore = true, loadMoreError = null, pausedForDuplicates = false)
         feeds[key] = pending
         viewModelScope.launch {
             var cursor = pageNow.nextCursor
@@ -2267,9 +2344,25 @@ class AppViewModel internal constructor(
             var fetchErr: Throwable? = null
             var additions = emptyList<MediaCard>()
             val known = pageNow.items.cardWindow()
+            if (reusableCatalog(m, channel) && st.lastPageSize == 0 &&
+                pageNow.positionKey.isNotEmpty() && pageNow.items.size < CARD_LIMIT) {
+                val disk = runCatching { c.feedPreview(m, channel, st.filter) }.getOrNull()
+                ensureActive()
+                if (feeds[key]?.visit != pending.visit || feeds[key]?.loadingMore != true) return@launch
+                val local = pageNow.withCatalogTail(disk.takeIf { feeds[key] === pending })
+                if (local.items.size > pageNow.items.size) {
+                    val extra = local.items.drop(pageNow.items.size)
+                    feeds[key] = pending.copy(load = Load.Ready(local), loadingMore = false, lastPageSize = extra.size)
+                    updateFocusedList(key, local.items)
+                    playbackQueue?.let { if (it.feedKey == key) playbackQueue = it.append(extra) }
+                    return@launch
+                }
+            }
             val visited = mutableSetOf<String>()
-            // Skip up to 2 empty-delta pages (e.g. heavy dedup) when the server still offers a new cursor.
-            for (attempt in 0 until 3) {
+            // Personalized drama feeds can return many pages of known IDs.
+            // Bound work until the next gesture without losing a usable cursor.
+            val limit = if (m == Mode.HONGGUO) 10 else 3
+            for (attempt in 0 until limit) {
                 visited.add(cursor)
                 val res = runCatching { c.feed(m, channel.removePrefix("creator:"), cursor, st.filter, prefetch = prefetch) }
                 val next = res.getOrNull()
@@ -2301,6 +2394,7 @@ class AppViewModel internal constructor(
                 return@launch
             }
             val window = if (base === pageNow) known else base.items.cardWindow()
+            if (m == Mode.HONGGUO && channel == "rank") additions = additions.rankedAfter(base.items.size)
             val merged = base.copy(
                 items = window.appendFresh(additions, CARD_LIMIT, pageAnchors(key)),
                 nextCursor = fetched.nextCursor,
@@ -2308,6 +2402,7 @@ class AppViewModel internal constructor(
             )
             feeds[key] = current.copy(
                 load = Load.Ready(merged), lastPageSize = additions.size, loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
+                pausedForDuplicates = additions.isEmpty() && merged.hasMore && fetchErr == null,
             )
             updateFocusedList(key, merged.items)
             playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
@@ -2333,6 +2428,8 @@ class AppViewModel internal constructor(
         subscriptionId = ""
         restartCatalogs()
         feeds.clear()
+        feedAccessOrder.clear()
+        reusedFeeds.clear()
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
 
@@ -5376,6 +5473,8 @@ class AppViewModel internal constructor(
         activityStopped = true
         catalogJob?.cancel()
         warmingDrama = null
+        posterJob?.cancel()
+        pendingPosters.clear()
         coverJob?.cancel()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
         if (playbackStopped) {
@@ -5418,6 +5517,7 @@ class AppViewModel internal constructor(
             evict.filterNot { it == subscriptionFeedKey }.forEach { k ->
                 feeds.remove(k)
                 feedAccessOrder.remove(k)
+                reusedFeeds.remove(k)
             }
         }
     }
@@ -5425,6 +5525,8 @@ class AppViewModel internal constructor(
     override fun onCleared() {
         catalogJob?.cancel()
         warmingDrama = null
+        posterJob?.cancel()
+        pendingPosters.clear()
         coverJob?.cancel()
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
@@ -5526,9 +5628,25 @@ internal fun feedKeysToEvict(
     }
 }
 
-/** Only live cursors may paginate. Keep the scrolled public drama queue until manual refresh. */
+private fun List<MediaCard>.rankedAfter(offset: Int) = mapIndexed { i, card ->
+    val badge = "TOP ${offset + i + 1}"
+    if (card.badge.startsWith("TOP ") && card.badge != badge) card.copy(badge = badge) else card
+}
+
+/** Keep current ranks and cursor. Fill missing IDs from the same account and filter only. */
+internal fun FeedPage.withCatalogTail(cached: FeedPage?): FeedPage {
+    if (cached == null || items.isEmpty() || positionKey.isEmpty() || positionKey != cached.positionKey || items.size >= CARD_LIMIT) return this
+    val ranks = if (items.first().badge == "TOP 1") items.mapTo(mutableSetOf()) { it.badge } else emptySet()
+    val extra = items.cardWindow().fresh(cached.items.filter { it.badge !in ranks && !it.isLive && it.source == items.first().source }).take(CARD_LIMIT - items.size)
+    if (extra.isEmpty()) return this
+    val tail = if (ranks.isNotEmpty() && items.first().source == Mode.HONGGUO) extra.rankedAfter(items.size) else extra
+    return copy(items = items + tail)
+}
+
+/** Only live cursors may paginate. */
 internal fun FeedPage.preservingOrder(preview: FeedPage?, keepRows: Boolean = false): FeedPage {
     if (preview == null) return this
+    if (items.firstOrNull()?.badge == "TOP 1") return if (keepRows) withCatalogTail(preview) else this
     fun ordered(rows: List<MediaCard>, old: List<MediaCard>): List<MediaCard> {
         if (old.isEmpty()) return rows
         val ranks = old.withIndex().associate { it.value.pageId() to it.index }
@@ -5538,7 +5656,7 @@ internal fun FeedPage.preservingOrder(preview: FeedPage?, keepRows: Boolean = fa
     return copy(
         items = if (keepRows && positionKey.isNotEmpty() && positionKey == preview.positionKey) {
             val updated = items.associateBy { it.pageId() }
-            (preview.items.map { updated[it.pageId()] ?: it } + items).distinctBy { it.pageId() }
+            (preview.items.map { updated[it.pageId()] ?: it } + items).distinctBy { it.pageId() }.take(CARD_LIMIT)
         } else ordered(items, preview.items),
         shelves = shelves.map { shelf ->
             shelf.copy(items = ordered(shelf.items, previous[shelf.id]?.items.orEmpty()))

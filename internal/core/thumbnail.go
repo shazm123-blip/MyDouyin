@@ -84,12 +84,16 @@ func thumbnailKey(m Mode, id, raw string) string {
 }
 
 func validThumbnail(data []byte) bool {
+	return validRaster(data, 2<<20)
+}
+
+func validRaster(data []byte, maxPixels int) bool {
 	if len(data) > 2<<20 {
 		return false
 	}
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (kind != "jpeg" && kind != "png" && kind != "webp") ||
-		cfg.Width < 121 || cfg.Height < 68 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > 2<<20 {
+		cfg.Width < 121 || cfg.Height < 68 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > maxPixels {
 		return false
 	}
 	// Reject truncated objects, not just bad headers, before making them durable.
@@ -135,6 +139,10 @@ func (e *env) bindPreview(page FeedPage) FeedPage {
 	bind := func(cards []MediaCard) []MediaCard {
 		out := append([]MediaCard(nil), cards...)
 		for i, c := range out {
+			if poster := e.snapshotPoster(c.Source, c.ID, c.Cover, true); poster != "" {
+				out[i].Cover = poster
+				continue
+			}
 			if key, ok := strings.CutPrefix(c.Cover, thumbnailStore+":"); ok {
 				q := url.Values{"cache": {thumbnailStore}, "ck": {key}, "token": {e.token}, "preview": {"1"}}
 				out[i].Cover = e.getAPIBase() + "/api/v1/image?" + q.Encode()
@@ -150,15 +158,47 @@ func (e *env) bindPreview(page FeedPage) FeedPage {
 	return page
 }
 
-func (c *Core) thumbnailPreview(w http.ResponseWriter, r *http.Request, key string) {
+func (c *Core) thumbnailPreview(w http.ResponseWriter, r *http.Request, key string) bool {
 	if c.env.thumbnails != nil {
 		if b, err := c.env.thumbnails.Get(r.Context(), key, nil); err == nil {
 			if !assetcache.IsSpeculative(r.Context()) {
 				c.env.cacheAccess(false, 0, true)
 			}
 			writeImage(w, "", b)
-			return
+			return true
 		}
 	}
-	w.WriteHeader(http.StatusNotFound)
+	return false
+}
+
+// Foreground cells may repair a missing image by ID. Ordinary preview readers
+// and speculative requests remain local-only. No URL is stored in the manifest.
+func (e *env) displaySnapshot(page FeedPage) FeedPage {
+	bind := func(cards []MediaCard) {
+		for i := range cards {
+			c := &cards[i]
+			if poster := e.snapshotPoster(c.Source, c.ID, c.Cover, false); poster != "" {
+				c.Cover = poster
+				continue
+			}
+			if digest, ok := strings.CutPrefix(c.Cover, thumbnailStore+":"); ok {
+				q := url.Values{"cache": {thumbnailStore}, "preview": {"1"}, "ck": {digest}, "token": {e.token},
+					"source": {string(c.Source)}, "cover": {c.ID}, "repair": {"1"}}
+				c.Cover = e.getAPIBase() + "/api/v1/image?" + q.Encode()
+			} else if digest, ok := strings.CutPrefix(c.Cover, "cached-cover:"); ok {
+				q := url.Values{"ck": {digest}, "token": {e.token}, "source": {string(c.Source)}, "cover": {c.ID}, "repair": {"1"}}
+				c.Cover = e.getAPIBase() + "/api/v1/image?" + q.Encode()
+			}
+		}
+	}
+	if page.Hero != nil {
+		hero := []MediaCard{*page.Hero}
+		bind(hero)
+		page.Hero = &hero[0]
+	}
+	bind(page.Items)
+	for _, sh := range page.Shelves {
+		bind(sh.Items)
+	}
+	return page
 }

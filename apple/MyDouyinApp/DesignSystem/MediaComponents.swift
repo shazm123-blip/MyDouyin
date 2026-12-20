@@ -41,7 +41,7 @@ public struct AsyncCoverImage: View {
         self.alignment = alignment
     }
 
-    private var cropAlignment: Alignment {
+    private func cropAlignment(_ image: CGImage?) -> Alignment {
         // YouTube often pads a 16:9 thumbnail to 4:3. Trim both bars equally
         // while keeping the top of portrait artwork and explicit alignments.
         if source == AppleMode.youtube.rawValue, alignment == .top, let image, image.width > image.height {
@@ -51,10 +51,13 @@ public struct AsyncCoverImage: View {
     }
 
     public var body: some View {
+        let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
+        let rendered = (identity == loadedID ? image : nil)
+            ?? ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
         // The parent owns the size. A decoded image must not widen its cell.
         Color.appSurfaceControl
-            .overlay(alignment: cropAlignment) {
-                if let image {
+            .overlay(alignment: cropAlignment(rendered)) {
+                if let image = rendered {
                     Image(decorative: image, scale: 1.0)
                         .resizable()
                         .scaledToFill()
@@ -68,8 +71,7 @@ public struct AsyncCoverImage: View {
             .clipped()
             .contentShape(Rectangle())
         .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
-            let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
-            if identity != loadedID { image = nil }
+            if identity != loadedID { image = rendered }
             loadedID = identity
             let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
                                                               previous: previous, maxPixels: maxPixels)

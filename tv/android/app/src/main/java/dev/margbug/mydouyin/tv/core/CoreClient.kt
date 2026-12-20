@@ -104,6 +104,17 @@ class CoreClient(
         return v1("image").addQueryParameter("url", url).addQueryParameter("source", source.id).build().toString()
     }
 
+    // An explicit warm request commits only missing bytes in the shared
+    // store. Never ask Coil to decode or persist the entire directory.
+    internal suspend fun warmDramaPoster(card: MediaCard): Boolean {
+        val url = card.cover.toHttpUrlOrNullSafe() ?: return false
+        if (!isCoreUrl(url) || url.encodedPath != "/api/v1/image" || card.source != Mode.HONGGUO ||
+            url.queryParameter("source") != card.source.id || url.queryParameter("cover") != card.id ||
+            url.queryParameter("cache") != "thumb-v1" || card.isLive) return false
+        return text(url.newBuilder().removeAllQueryParameters("preview").removeAllQueryParameters("url")
+            .setQueryParameter("prefetch", "1").setQueryParameter("warm", "1").build()) == "ok"
+    }
+
     // --- modes & browsing ---
 
     suspend fun health(): Health = get(v1("health"))
@@ -152,11 +163,13 @@ class CoreClient(
                 },
         )
 
-    /** Reads only metadata saved by the core. The live request always owns pagination. */
+    /** Display snapshots can repair missing posters. Warmup readers are strictly local. */
     suspend fun feedPreview(mode: Mode, channel: String, filter: Map<String, String> = emptyMap(), prefetch: Boolean = false): FeedPage =
         get(v1("modes", mode.id, "feed").addQueryParameter("channel", channel)
             .addQueryParameter("filter", encodeFilter(filter)).addQueryParameter("preview", "read")
-            .apply { if (prefetch) addQueryParameter("prefetch", "1") })
+            .apply {
+                if (prefetch) addQueryParameter("prefetch", "1") else addQueryParameter("cache", "display")
+            })
 
     suspend fun detail(card: MediaCard): Detail =
         get(

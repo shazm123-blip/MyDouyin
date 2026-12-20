@@ -1,0 +1,116 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"douyin/internal/assetcache"
+)
+
+// Only linked by the field-test overlay. The caller must supply a disposable
+// guest container, never an installed profile.
+func (c *Core) FieldSweep(dir string, tv bool) {
+	f, err := os.Create(filepath.Join(dir, "field.csv"))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	defer http.FieldCondition.Store(0)
+	emit := func(l string) { fmt.Fprintln(f, l); fmt.Fprintln(os.Stderr, "CACHEQA "+l) }
+	emit("mode,channel,stage,items,ms,http_attempts,memory_hits,disk_hits,written,err")
+	rows := fieldApple
+	if tv {
+		rows = fieldTV
+	}
+	c.env.catalog.reset()
+	var previous Mode
+	var a adapter
+	for _, route := range rows {
+		parts := strings.SplitN(route, "/", 2)
+		m, ch := Mode(parts[0]), parts[1]
+		if m != previous {
+			previous = m
+			a, err = c.mode(m)
+			if err == nil {
+				ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
+				_, _ = a.Channels(ctx)
+				stop()
+			}
+		}
+		if a == nil {
+			emit(fmt.Sprintf("%s,%s,unavailable,0,0,0,0,0,0,true", m, ch))
+			continue
+		}
+		q := FeedQuery{Channel: ch}
+		var first []byte
+		for _, stage := range []string{"first", "repeat", "offline", "weak", "disk"} {
+			budget := 9 * time.Second
+			switch stage {
+			case "offline", "disk":
+				http.FieldCondition.Store(1)
+				budget = 1500 * time.Millisecond
+			case "weak":
+				http.FieldCondition.Store(2)
+				budget = 1300 * time.Millisecond
+			default:
+				http.FieldCondition.Store(0)
+			}
+			ctx, stop := context.WithTimeout(context.Background(), budget)
+			s := c.env.catalog
+			mem, disk, net := s.metrics(), s.disk.Stats(), http.FieldCount.Load()
+			start := time.Now()
+			p, e := c.env.cachedFeed(ctx, m, a, q, "read", "display")
+			if stage != "disk" && (e != nil || !p.WarmFresh) {
+				fresh, fe := c.env.cachedFeed(ctx, m, a, q, "save", "prefer")
+				if fe == nil {
+					p = fresh
+				}
+				e = fe
+			}
+			elapsed := time.Since(start).Milliseconds()
+			stop()
+			n := len(p.Items)
+			for _, sh := range p.Shelves {
+				n += len(sh.Items)
+			}
+			if n == 0 && len(p.Filters) > 0 {
+				n = -1
+			}
+			if stage == "first" && n > 0 {
+				first, _ = json.Marshal(p)
+			}
+			after := s.disk.Stats()
+			emit(fmt.Sprintf("%s,%s,%s,%d,%d,%d,%d,%d,%d,%t", m, ch, stage, n, elapsed, http.FieldCount.Load()-net, s.metrics().Hits-mem.Hits, after.Hits-disk.Hits, after.WrittenBytes-disk.WrittenBytes, e != nil))
+		}
+		http.FieldCondition.Store(0)
+		if len(first) > 0 {
+			// Put a real page under pressure in an independent, tiny pool. Advance
+			// the test clock across the access interval, then replay a cold scan.
+			path := filepath.Join(dir, "field-pool")
+			unit := int64((len(first) + 32 + 4095) / 4096 * 4096)
+			pool := assetcache.New(path, assetcache.Policy{Limit: 10 * unit, MaxEntry: 2 * unit, Fresh: time.Hour, Retain: 24 * time.Hour})
+			key := func(i byte) string { return fmt.Sprintf("%x", sha256.Sum256([]byte{0x33, i})) }
+			now := time.Now()
+			pool.FieldClock(func() time.Time { return now })
+			valid := pool.Put(key(0), first) && pool.Put(key(1), first)
+			now = now.Add(2 * time.Minute)
+			_, e := pool.Get(context.Background(), key(0), nil)
+			for i := byte(2); i < 15; i++ {
+				valid = pool.Put(key(i), first) && valid
+			}
+			st := pool.Stats()
+			valid = valid && e == nil && pool.Contains(key(0)) && !pool.Contains(key(1)) && st.Used <= 10*unit && st.Evictions > 0
+			emit(fmt.Sprintf("%s,%s,pressure,%d,0,0,0,0,%d,%t", m, ch, st.Evictions, st.WrittenBytes, !valid))
+			pool.Close()
+			os.RemoveAll(path)
+		}
+	}
+	emit("END")
+}

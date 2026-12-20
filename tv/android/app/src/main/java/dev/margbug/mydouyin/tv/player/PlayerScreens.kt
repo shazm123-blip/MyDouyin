@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.player
 
+import dev.margbug.mydouyin.tv.ui.PageBoundary
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -3277,10 +3278,8 @@ private fun TouchCommentRow(
                             modifier = Modifier.clickable(onClick = loadMoreReplies).padding(10.dp),
                         )
                     }
-                    page != null && page.hasMore && page.nextCursor.isNotEmpty() -> Text(
-                        "加载更多回复", style = MaterialTheme.typography.labelMedium, color = accent,
-                        modifier = Modifier.clickable(onClick = loadMoreReplies).padding(10.dp),
-                    )
+                    page != null && page.hasMore && page.nextCursor.isNotEmpty() ->
+                        PageBoundary(page.nextCursor, loadMoreReplies)
                 }
             }
         }

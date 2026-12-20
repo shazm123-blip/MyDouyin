@@ -130,6 +130,7 @@ type Shelf struct {
 }
 
 type FeedPage struct {
+	NeedsCursor bool          `json:"needsCursor,omitempty"`
 	WarmFresh   bool          `json:"warmFresh,omitempty"`
 	PositionKey string        `json:"positionKey,omitempty"`
 	Hero        *MediaCard    `json:"hero"`

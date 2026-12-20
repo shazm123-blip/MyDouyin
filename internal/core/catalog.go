@@ -9,7 +9,6 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,19 +21,19 @@ type catalogCache struct {
 	// Writers for a provider serialize its disk state. No disk I/O under mu.
 	publicationBarrier  sync.RWMutex
 	publishers          sync.Map // Mode -> *sync.Mutex
+	windows             sync.Map // Mode -> []catalogWindow
 	cardIndex           sync.Map // Mode -> *batchIndex for the last active scope
 	mu                  sync.Mutex
 	disk                *assetcache.Store
 	now                 func() time.Time
 	started             time.Time
 	categoryActiveUntil time.Time
+	nextExpiry          time.Time
 	limit               int
 	entries             map[string]catalogEntry
 	loading             map[string]*catalogFlight
 	revision            uint64
 	stats               catalogStats
-	hgNext              string
-	hgStaged            []hgPendingPage
 	hgLastPlayed        hgPlayed
 	tvPublished         [32]byte
 	tvPublishedAt       time.Time
@@ -46,6 +45,7 @@ type catalogEntry struct {
 	data        []byte
 	revision    uint64
 	until, used time.Time
+	reused      bool
 }
 type catalogStats struct {
 	Hits, Misses, Joined, Evicted, Bypassed int64
@@ -81,30 +81,37 @@ func catalogKey(parts ...string) string {
 func (s *catalogCache) metrics() catalogStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expireLocked(s.now())
 	return s.stats
 }
+
+// The catalog has at most 96 entries. Sweep only when the earliest TTL
+// elapses, without a background timer. Pending requests retain ownership.
+func (s *catalogCache) expireLocked(now time.Time) {
+	if s.nextExpiry.IsZero() || now.Before(s.nextExpiry) {
+		return
+	}
+	s.nextExpiry = time.Time{}
+	for k, e := range s.entries {
+		if !now.Before(e.until) {
+			s.stats.Bytes -= e.cost
+			delete(s.entries, k)
+			s.stats.Evicted++
+		} else if s.nextExpiry.IsZero() || e.until.Before(s.nextExpiry) {
+			s.nextExpiry = e.until
+		}
+	}
+}
+
 func (s *catalogCache) forgetLocked(key string) {
 	s.stats.Bytes -= s.entries[key].cost
 	delete(s.entries, key)
 	delete(s.loading, key)
 }
 func (s *catalogCache) invalidateDetails(m Mode) {
-	if s == nil {
-		return
-	}
-	prefix := "detail:" + string(m) + ":"
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k := range s.entries {
-		if strings.HasPrefix(k, prefix) {
-			s.forgetLocked(k)
-		}
-	}
-	for k := range s.loading {
-		if strings.HasPrefix(k, prefix) {
-			delete(s.loading, k)
-		}
-	}
+	s.invalidatePersonal(m)
+	s.invalidatePrefix("detail:" + string(m) + ":")
+	s.invalidatePrefix("browse:" + string(m) + ":")
 }
 
 func (s *catalogCache) beginPublication(mode Mode) func() {
@@ -128,10 +135,11 @@ func (s *catalogCache) reset() {
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
 	s.cardIndex.Clear()
-	s.hgNext, s.hgLastPlayed = "", hgPlayed{}
-	s.hgStaged = nil
+	s.windows.Clear()
+	s.hgLastPlayed = hgPlayed{}
 	s.tvPublishedAt = time.Time{}
 	clear(s.entries)
+	s.nextExpiry = time.Time{}
 	clear(s.loading)
 	s.stats.Bytes = 0
 }
@@ -146,15 +154,18 @@ func (s *catalogCache) resetMode(m Mode) {
 		s.reset()
 		return
 	}
+	if m == ModeFanqie {
+		s.invalidatePersonal(ModeHongguo)
+	}
 	s.publicationBarrier.Lock()
 	defer s.publicationBarrier.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
 	s.cardIndex.Delete(m)
+	s.windows.Delete(m)
 	if m == ModeHongguo {
-		s.hgNext, s.hgLastPlayed = "", hgPlayed{}
-		s.hgStaged = nil
+		s.hgLastPlayed = hgPlayed{}
 	}
 	if m == ModeTVBox {
 		s.tvPublishedAt = time.Time{}
@@ -170,6 +181,44 @@ func (s *catalogCache) resetMode(m Mode) {
 		}
 	}
 }
+
+const catalogSlots = 96
+
+// Repeated scans can otherwise protect every slot indefinitely. Reserve
+// room for a burst of misses (e.g. one multi-site search), by count and
+// bytes. Only promotions above the threshold need to inspect other keys.
+func (s *catalogCache) touchLocked(key string, e catalogEntry, now time.Time) {
+	e.used = now
+	if e.reused || e.cost > s.limit*3/5 {
+		s.entries[key] = e
+		return
+	}
+	e.reused = true
+	s.entries[key] = e
+	if len(s.entries) <= catalogSlots*3/5 && s.stats.Bytes <= s.limit*3/5 {
+		return
+	}
+	for {
+		count, size, oldest := 0, 0, ""
+		for k, other := range s.entries {
+			if !other.reused {
+				continue
+			}
+			count++
+			size += other.cost
+			if k != key && (oldest == "" || other.used.Before(s.entries[oldest].used)) {
+				oldest = k
+			}
+		}
+		if oldest == "" || (count <= catalogSlots*3/5 && size <= s.limit*3/5) {
+			return
+		}
+		cold := s.entries[oldest]
+		cold.reused = false
+		s.entries[oldest] = cold
+	}
+}
+
 func (s *catalogCache) putLocked(key string, b []byte, ttl time.Duration, page *sharedFeed) {
 	s.putModeLocked("", key, b, ttl, page)
 }
@@ -179,14 +228,11 @@ func (s *catalogCache) putModeLocked(mode Mode, key string, b []byte, ttl time.D
 	}
 	s.forgetLocked(key)
 	now := s.now()
-	for s.stats.Bytes+len(b) > s.limit || len(s.entries) >= 96 {
+	s.expireLocked(now)
+	for s.stats.Bytes+len(b) > s.limit || len(s.entries) >= catalogSlots {
 		var oldest string
 		for k, e := range s.entries {
-			if !now.Before(e.until) {
-				oldest = k
-				break
-			}
-			if oldest == "" || e.used.Before(s.entries[oldest].used) {
+			if oldest == "" || (!e.reused && s.entries[oldest].reused) || (e.reused == s.entries[oldest].reused && e.used.Before(s.entries[oldest].used)) {
 				oldest = k
 			}
 		}
@@ -199,7 +245,11 @@ func (s *catalogCache) putModeLocked(mode Mode, key string, b []byte, ttl time.D
 	if page != nil {
 		b = nil
 	}
-	s.entries[key] = catalogEntry{mode: mode, page: page, cost: cost, data: b, revision: s.revision, until: now.Add(ttl), used: now}
+	until := now.Add(ttl)
+	if s.nextExpiry.IsZero() || until.Before(s.nextExpiry) {
+		s.nextExpiry = until
+	}
+	s.entries[key] = catalogEntry{mode: mode, page: page, cost: cost, data: b, revision: s.revision, until: until, used: now}
 	s.stats.Bytes += cost
 }
 
@@ -227,10 +277,12 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 			s.stats.Bypassed++
 		}
 		now := s.now()
+		s.expireLocked(now)
 		if e, ok := s.entries[key]; ok {
 			if now.Before(e.until) {
-				e.used = now
-				s.entries[key] = e
+				if !assetcache.IsSpeculative(ctx) {
+					s.touchLocked(key, e, now)
+				}
 				s.stats.Hits++
 				s.mu.Unlock()
 				var hit T
@@ -313,6 +365,9 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 			if shouldSave {
 				// Bulk sweeps can exceed the memory LRU. Keep six foreground slots
 				// free and publish remaining pages to disk only.
+				if f.predicted {
+					s.expireLocked(s.now())
+				}
 				if !f.predicted || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
 					s.putModeLocked(mode, key, encoded, ttl(), page)
 				}

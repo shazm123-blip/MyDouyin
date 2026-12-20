@@ -78,15 +78,16 @@ type tvboxMode struct {
 	selection uint64     // protected by mu, fences late library requests
 	cfgMu     sync.Mutex // one config load at a time
 
-	mu       sync.Mutex
-	cfg      *tvbox.LoadedConfig
-	cfgKey   string // subscription URL and depot cfg was loaded for
-	homes    map[string]tvboxHome
-	details  map[string]tvboxDetail
-	liveData map[string]tvboxLiveData
-	disc     map[string]tvboxDisc
-	sessions map[string]tvboxSession // by play session id, for Report
-	lives    []tvboxLive             // live playlists added on the TV
+	mu            sync.Mutex
+	cfg           *tvbox.LoadedConfig
+	cfgKey        string // subscription URL and depot cfg was loaded for
+	cfgGeneration uint64 // a subscription may replace its sites in place
+	homes         map[string]tvboxHome
+	details       map[string]tvboxDetail
+	liveData      map[string]tvboxLiveData
+	disc          map[string]tvboxDisc
+	sessions      map[string]tvboxSession // by play session id, for Report
+	lives         []tvboxLive             // live playlists added on the TV
 }
 
 type tvboxHome struct {
@@ -172,6 +173,7 @@ func (t *tvboxMode) applyProxySettings(s Settings) error {
 // Trim drops every cache; the next call fetches again.
 func (t *tvboxMode) Trim() {
 	t.mu.Lock()
+	t.cfgGeneration++
 	t.cfg, t.cfgKey = nil, ""
 	t.homes = map[string]tvboxHome{}
 	t.details = map[string]tvboxDetail{}
@@ -255,6 +257,7 @@ func (t *tvboxMode) cachedConfig(key string) *tvbox.LoadedConfig {
 func (t *tvboxMode) setConfig(key string, cfg *tvbox.LoadedConfig) {
 	t.mu.Lock()
 	t.selection++
+	t.cfgGeneration++
 	t.cfg, t.cfgKey = cfg, key
 	t.homes = map[string]tvboxHome{}
 	t.details = map[string]tvboxDetail{}
@@ -899,7 +902,16 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogSiteTimeout(site))
 	defer cancel()
-	res, err := t.svc.Category(ctx, site, tid, pg, filters)
+	// Preserve site selection side effects below even on a category hit.
+	// Only the remote response is cached, scoped to the active configuration.
+	load := func() (*tvbox.PageResult, error) { return t.svc.Category(ctx, site, tid, pg, filters) }
+	// Only the effective upstream filters belong in the key. The site is
+	// already bound by sitePage, including when it is selected implicitly.
+	effective := url.Values{}
+	for k, v := range filters {
+		effective.Set(k, v)
+	}
+	res, err := t.sitePage(ctx, cfg, site, "tv-category", catalogKey(tid, strconv.Itoa(pg), effective.Encode()), tvboxCacheTTL, load)
 	if err != nil {
 		return FeedPage{}, t.siteErr(site, err)
 	}
@@ -995,6 +1007,45 @@ func allSpiderSites(sites []tvbox.Site) bool {
 	return true
 }
 
+// Cache the upstream page only. History, actions, and local proxy bindings
+// are rebuilt on each visit. The configuration can change at the same URL.
+func (t *tvboxMode) sitePage(ctx context.Context, cfg *tvbox.LoadedConfig, site tvbox.Site, kind, id string, ttl time.Duration, load func() (*tvbox.PageResult, error)) (*tvbox.PageResult, error) {
+	if t.e.catalog == nil {
+		return load()
+	}
+	t.mu.Lock()
+	cfgKey, generation := t.cfgKey, t.cfgGeneration
+	t.mu.Unlock()
+	valid := func() bool {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.cfg == cfg && t.cfgGeneration == generation
+	}
+	key := kind + ":" + catalogKey(cfgKey, strconv.FormatUint(generation, 10), site.Key, id)
+	force, _ := ctx.Value(forceCatalogKey{}).(bool)
+	return catalogLoadMode(ctx, t.e.catalog, ModeTVBox, key, func() time.Duration { return ttl }, force, valid, load,
+		func(r *tvbox.PageResult) bool {
+			if r == nil || slices.ContainsFunc(r.Items, func(v tvbox.Vod) bool { return v.Action != "" }) {
+				return false
+			}
+			if len(r.Items) > 0 {
+				return true
+			}
+			if (kind != "tv-category" && kind != "search:tvbox") || r.Page < 1 {
+				return false
+			}
+			// Some TV providers return the unfiltered total with an empty
+			// selected category. Treat it as a short-lived session result
+			// only. Transport failures never reach this branch.
+			if r.Total > 0 || r.HasMore || r.PageCount > 1 {
+				ttl = min(ttl, 15*time.Second)
+			} else {
+				ttl = min(ttl, 30*time.Second)
+			}
+			return true
+		}, nil, nil)
+}
+
 func (t *tvboxMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
 	if cursor != "" {
 		return SearchSection{}, nil
@@ -1019,7 +1070,7 @@ func (t *tvboxMode) searchProgress(ctx context.Context, q string, emit func([]Me
 	}
 	_, _ = t.store.AddSearchHistory(q)
 	budget := tvboxSearchTimeout
-	if deadline, ok := ctx.Deadline(); ok && cfg.Diag.EnabledType3 > 0 && t.e.settings.Get().TVBoxLocalT3 {
+	if deadline, ok := ctx.Deadline(); ok {
 		// Return completed hits before the outer search handler times out.
 		remaining := time.Until(deadline)
 		budget = min(budget, remaining-min(remaining/10, 250*time.Millisecond))
@@ -1048,10 +1099,15 @@ func (t *tvboxMode) searchProgress(ctx context.Context, q string, emit func([]Me
 			out.Items = append(out.Items, cards...)
 		}
 	}
+	load := func(ctx context.Context, site tvbox.Site, keyword string, page int) (*tvbox.PageResult, error) {
+		return t.sitePage(ctx, cfg, site, "search:tvbox", catalogKey(keyword, strconv.Itoa(page)), 10*time.Minute, func() (*tvbox.PageResult, error) {
+			return t.svc.Search(ctx, site, keyword, page)
+		})
+	}
 	if emit != nil {
-		t.svc.SearchCatalog(ctx, sites, q, consume)
+		t.svc.SearchCatalogWith(ctx, sites, q, consume, load)
 	} else {
-		for _, hit := range t.svc.SearchCatalog(ctx, sites, q, nil) {
+		for _, hit := range t.svc.SearchCatalogWith(ctx, sites, q, nil, load) {
 			consume(hit)
 		}
 	}

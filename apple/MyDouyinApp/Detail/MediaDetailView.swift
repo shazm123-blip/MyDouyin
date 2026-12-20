@@ -563,8 +563,12 @@ public struct MediaDetailView: View {
                     .trackYouTube(c.id, in: $commentVisible, enabled: mode == .youtube)
                 }
                 if mode == .youtube && !commentCursor.isEmpty {
-                    Button(commentFailed ? "重试加载评论" : "加载更多评论") { loadCommentsIfNeeded(manual: true) }
-                        .disabled(commentTask != nil)
+                    if commentFailed {
+                        Button("重试加载评论") { loadCommentsIfNeeded(manual: true) }
+                    } else if commentTask == nil {
+                        PageBoundary { loadCommentsIfNeeded(manual: true) }
+                            .frame(height: 1).id(commentCursor)
+                    }
                 }
             }
         }

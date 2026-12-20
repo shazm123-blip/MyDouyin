@@ -1101,10 +1101,20 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 // SearchCatalog is for interactive multi-site browsing only. Playback
 // resolution and failover still use SearchSites with the full deadline.
 func (c *Client) SearchCatalog(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit)) []SearchHit {
-	return c.searchSites(ctx, sites, keyword, onHit, 3200*time.Millisecond)
+	return c.SearchCatalogWith(ctx, sites, keyword, onHit, c.Search)
+}
+
+// SearchCatalogWith lets a foreground search reuse individual sites without
+// changing worker limits, completion order, or playback resolution.
+func (c *Client) SearchCatalogWith(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit), load func(context.Context, Site, string, int) (*PageResult, error)) []SearchHit {
+	return c.searchSitesWith(ctx, sites, keyword, onHit, 3200*time.Millisecond, load)
 }
 
 func (c *Client) searchSites(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit), soft time.Duration) []SearchHit {
+	return c.searchSitesWith(ctx, sites, keyword, onHit, soft, c.Search)
+}
+
+func (c *Client) searchSitesWith(ctx context.Context, sites []Site, keyword string, onHit func(SearchHit), soft time.Duration, load func(context.Context, Site, string, int) (*PageResult, error)) []SearchHit {
 	enough := make(chan struct{})
 	good, rows := 0, 0
 	hits := make([]SearchHit, len(sites))
@@ -1142,7 +1152,7 @@ func (c *Client) searchSites(ctx context.Context, sites []Site, keyword string, 
 				if soft > 0 && s.Timeout <= 0 && s.Type != SiteSpider && len(sites) > 2 {
 					go cancelSlowSite(sctx, cancel, enough, soft)
 				}
-				res, err := c.Search(sctx, s, keyword, 1)
+				res, err := load(sctx, s, keyword, 1)
 				cancel()
 				<-sem
 				if err != nil {

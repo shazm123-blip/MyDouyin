@@ -171,3 +171,6 @@ func TestRenrenFlowOnlyChannel(t *testing.T) {
 		t.Fatalf("continuation: %+v %v %v", next, err, svc.positions)
 	}
 }
+
+// The read cache checks the adapter's active account before reusing a page.
+func (fakeRRService) LoggedIn() bool { return false }

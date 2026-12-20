@@ -230,3 +230,25 @@ func BenchmarkPutThroughput(b *testing.B) {
 	}
 	b.StopTimer()
 }
+
+// Multiple views decoding the same public cover at different sizes.
+func BenchmarkSharedReadHit(b *testing.B) {
+	s := New(b.TempDir(), benchPolicy(16<<20))
+	defer s.Close()
+	k := key(1)
+	const size = 128 << 10
+	if !s.Put(k, make([]byte, size)) {
+		b.Fatal("seed")
+	}
+	ctx := context.Background()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if data, err := s.Get(ctx, k, nil); err != nil || len(data) != size {
+				b.Errorf("Get = %d, %v", len(data), err)
+				return
+			}
+		}
+	})
+	b.StopTimer()
+}

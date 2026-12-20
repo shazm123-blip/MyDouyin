@@ -731,6 +731,9 @@ func (f *fanqieMode) SaveProgress(ctx context.Context, p ReadProgress) error {
 	if _, err := f.svc.SetProgress(item); err != nil {
 		return err
 	}
+	if f.e != nil {
+		f.e.catalog.invalidatePersonal(ModeFanqie)
+	}
 	if st := f.svc.AuthStatus(); st.Authenticated && !st.Expired {
 		f.svc.UploadCloudProgressAsync(fq.CloudProgressUpload{
 			SourceID:       fq.BuiltinSourceID,

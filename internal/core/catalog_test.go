@@ -476,3 +476,56 @@ func TestCatalogResumeAcrossTwoRestarts(t *testing.T) {
 		e.catalog.disk.Close()
 	}
 }
+
+func TestCatalogExpiryReclaimsWithoutQuotaPressure(t *testing.T) {
+	s := catalogEnv(t, t.TempDir()).catalog
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.mu.Lock()
+	s.putLocked("short", []byte("1234"), time.Second, nil)
+	s.putLocked("long", []byte("12"), time.Hour, nil)
+	s.mu.Unlock()
+	now = now.Add(time.Second)
+	if st := s.metrics(); st.Bytes != 2 || st.Evicted != 1 {
+		t.Fatal(st)
+	}
+	now = now.Add(time.Hour)
+	if st := s.metrics(); st.Bytes != 0 || st.Evicted != 2 {
+		t.Fatal(st)
+	}
+}
+
+func warmCatalogScan(t *testing.T, s *catalogCache) {
+	t.Helper()
+	for i := range catalogSlots {
+		key := fmt.Sprintf("old-%03d", i)
+		for range 2 {
+			_, err := catalogLoad(t.Context(), s, key, func() time.Duration { return time.Hour }, false, func() bool { return true },
+				func() (string, error) { return key, nil }, func(string) bool { return true }, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestCatalogBurstAfterRepeatedScan(t *testing.T) {
+	for _, limit := range []int{8 << 20, 720} {
+		s := catalogEnv(t, t.TempDir()).catalog
+		s.limit = limit
+		warmCatalogScan(t, s)
+		s.mu.Lock()
+		for i := range 20 {
+			s.putLocked(fmt.Sprint(i), []byte("123456789"), time.Minute, nil)
+		}
+		for i := range 20 {
+			if _, ok := s.entries[fmt.Sprint(i)]; !ok {
+				t.Errorf("lost site %d", i)
+			}
+		}
+		if !s.entries["old-095"].reused || s.stats.Bytes > limit {
+			t.Error("lost recent hot entry or exceeded capacity")
+		}
+		s.mu.Unlock()
+	}
+}

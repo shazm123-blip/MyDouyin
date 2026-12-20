@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -634,6 +635,33 @@ func (c *Client) HotSearch(ctx context.Context) (HotSearch, error) {
 		return HotSearch{}, err
 	}
 	return mapHotSearch(hot), nil
+}
+
+// RankAfter rebuilds the SDK's s1 ranking position from public rows only.
+// The rank endpoint uses an absolute offset and excludes already listed
+// series. No previous session ID or opaque provider token is replayed.
+func RankAfter(content, board string, ids []string) string {
+	if len(ids) == 0 || len(ids) > 300 {
+		return ""
+	}
+	if content == "" {
+		content = "all"
+	}
+	for _, id := range ids {
+		if len(id) == 0 || len(id) > 32 || strings.Trim(id, "0123456789") != "" {
+			return ""
+		}
+	}
+	raw, err := json.Marshal(struct {
+		Offset  int      `json:"o"`
+		Seen    []string `json:"s"`
+		Content string   `json:"c"`
+		Board   string   `json:"b,omitempty"`
+	}{len(ids), ids, content, board})
+	if err != nil {
+		return ""
+	}
+	return "s1." + base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func (c *Client) ShortRank(ctx context.Context, content, board, cursor string) (ShortRankPage, error) {

@@ -16,6 +16,11 @@ import (
 
 // Display-only first screens, scoped to the active account. Never replay a cursor, playback token or loopback URL.
 type feedPreview struct {
+	// Only a hint to reacquire a cursor, never the credential itself.
+	Extended  bool       `json:",omitempty"`
+	Complete  bool       `json:",omitempty"`
+	Partial   bool       `json:",omitempty"`
+	Hero      *MediaCard `json:",omitempty"`
 	Scope     string
 	Saved     time.Time
 	Validated time.Time `json:",omitzero"`
@@ -237,10 +242,17 @@ func previewCards(m Mode, items []MediaCard, limit int) []MediaCard {
 			card.Extra = map[string]any{"query": card.Title}
 		}
 		if cover != nil {
-			key := cover.Query().Get("ck")
+			values := cover.Query()
+			key := values.Get("ck")
+			if cover.Scheme == "cached-cover" || cover.Scheme == thumbnailStore {
+				key = cover.Opaque
+			}
+			if publicPosterMode(m) && values.Get("legacy") != "" {
+				key = values.Get("legacy")
+			}
 			if digest, err := hex.DecodeString(key); err == nil && len(digest) == sha256.Size {
 				card.Cover = "cached-cover:" + key
-				if cover.Query().Get("cache") == thumbnailStore {
+				if !publicPosterMode(m) && (values.Get("cache") == thumbnailStore || cover.Scheme == thumbnailStore) {
 					card.Cover = thumbnailStore + ":" + key
 				}
 			}

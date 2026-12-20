@@ -451,7 +451,10 @@ func TestModeXimalayaListenQuotaMetering(t *testing.T) {
 	// Back on the quota track the ledger restarts from the new baseline, so a
 	// first big jump counts nothing either.
 	report("12580785", 0, 10, false)
+	// Progress handlers return before the adapter processes the report.
+	waitMetering("9001", 10, 0)
 	report("12580785", 0, 70, false)
+	waitMetering("9001", 70, 0)
 	if got := fake.listenCalls(); len(got) != 3 {
 		t.Fatalf("60s jump after re-baseline must not count, calls = %v", got)
 	}

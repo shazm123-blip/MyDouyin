@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"image"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -109,6 +110,82 @@ func TestPublicThumbnailProbe(t *testing.T) {
 				t.Log("author unavailable")
 			}
 
+		})
+	}
+}
+
+// Exercise saved display and local-only URLs without relying on the live
+// URL staying valid. Report only aggregates, never tokens or user data.
+func TestPublicPosterProbe(t *testing.T) {
+	if os.Getenv("MYDOUYIN_POSTER_PROBE") != "1" {
+		t.Skip("opt-in guest poster probe")
+	}
+	modes := []Mode{ModeHongguo, ModeFanqie, ModeXimalaya, ModeBili, ModeYouTube}
+	c := startCore(t, Config{EnabledModes: modes, DisablePlugins: true, DisableWebView: true, PreserveEnv: true})
+	for _, m := range modes {
+		t.Run(string(m), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			a, err := c.mode(m)
+			if err != nil {
+				t.Fatal("adapter unavailable")
+			}
+			channel := "home"
+			if m == ModeHongguo || m == ModeFanqie {
+				channel = "discover"
+			}
+			p, err := a.Feed(ctx, FeedQuery{Channel: channel})
+			if err != nil {
+				t.Fatal("feed unavailable")
+			}
+			cards := p.Items
+			for _, s := range p.Shelves {
+				cards = append(cards, s.Items...)
+			}
+			saved := make([]MediaCard, 0, 6)
+			for _, card := range cards {
+				u, _ := url.Parse(card.Cover)
+				if u == nil || u.Query().Get("cache") != thumbnailStore || card.IsLive || card.Source != m {
+					continue
+				}
+				saved = append(saved, card)
+				if len(saved) == 6 {
+					break
+				}
+			}
+			if len(saved) == 0 {
+				t.Fatal("no eligible posters")
+			}
+			before := c.env.thumbnails.Stats()
+			read := func(raw string) []byte {
+				req := httptest.NewRequestWithContext(ctx, "GET", raw, nil)
+				req.Header.Set("Authorization", "Bearer "+c.env.token)
+				rec := httptest.NewRecorder()
+				c.ServeEmbedded(rec, req)
+				if rec.Code != 200 {
+					t.Fatalf("HTTP %d", rec.Code)
+				}
+				return rec.Body.Bytes()
+			}
+			for _, card := range saved {
+				first := read(card.Cover)
+				cfg, _, _ := image.DecodeConfig(bytes.NewReader(first))
+				t.Logf("size=%dx%d kind=%s", cfg.Width, cfg.Height, hgImageType(first))
+				page := FeedPage{Items: previewCards(m, []MediaCard{card}, 1)}
+				if len(page.Items) != 1 {
+					t.Fatal("missing preview")
+				}
+				local := c.env.bindPreview(page).Items[0].Cover
+				display := c.env.displaySnapshot(page).Items[0].Cover
+				if !bytes.Equal(first, read(local)) || !bytes.Equal(first, read(display)) {
+					t.Fatal("poster mismatch")
+				}
+			}
+			after := c.env.thumbnails.Stats()
+			t.Logf("samples=%d fetches=%d writes=%d local hits=%d", len(saved), after.Fetches-before.Fetches, after.Writes-before.Writes, after.Hits-before.Hits)
+			if int(after.Writes-before.Writes) > len(saved) || int(after.Hits-before.Hits) < len(saved)*2 {
+				t.Fail()
+			}
 		})
 	}
 }

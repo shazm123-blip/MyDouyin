@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -48,7 +49,9 @@ type entryNode struct {
 	touchSent int64 // last persisted used UnixNano
 	seq       uint64
 	unused    bool
+	hot       bool
 	flat      bool
+	reading   *diskRead
 
 	lruPrev, lruNext     *entryNode
 	savedPrev, savedNext *entryNode
@@ -204,6 +207,8 @@ type Store struct {
 	index             map[[32]byte]*entryNode
 	unusedLRU         lruList
 	usedLRU           lruList
+	hotLRU            lruList
+	hotBytes          int64
 	savedList         savedList
 	deletedBeforeInit map[[32]byte]struct{}
 	indexed           bool
@@ -219,6 +224,8 @@ type Store struct {
 	walOps        int
 	snapGen       uint32
 	needCompact   bool
+	hasSnapshot   bool
+	closing       chan struct{}
 	indexDirty    bool
 	indexFlushing bool
 	indexWg       sync.WaitGroup
@@ -231,6 +238,7 @@ func New(dir string, policy Policy) *Store {
 		dir:     dir,
 		policy:  policy,
 		now:     time.Now,
+		closing: make(chan struct{}),
 		stats:   Stats{Limit: policy.Limit},
 		pending: make(map[[32]byte]*flight),
 	}
@@ -253,18 +261,19 @@ func checksumInto(dst []byte, key string, data []byte) {
 	h.Sum(dst[:0])
 }
 
-func writeTempNoSync(dir string, data []byte) (string, error) {
+func writeTempNoSync(dir string, sum, data []byte) (string, error) {
 	f, err := os.CreateTemp(dir, ".asset-*.tmp")
 	if err != nil {
 		return "", err
 	}
 	tmp := f.Name()
-	_, err = f.Write(data)
+	// CreateTemp already creates private (0600) files. Write the prefix
+	// separately to avoid copying the whole payload into a second buffer.
+	if _, err = f.Write(sum); err == nil {
+		_, err = f.Write(data)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp, 0o600)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -301,7 +310,7 @@ func (s *Store) ensureIndexed() bool {
 	}
 	s.mu.Unlock()
 
-	records, loadedGen, truncatedWAL, ok := s.loadPersistentIndex()
+	records, loadedGen, replayed, truncatedWAL, ok := s.loadPersistentIndex()
 	fromScan := false
 	if !ok {
 		records, ok = s.scanDisk()
@@ -324,6 +333,8 @@ func (s *Store) ensureIndexed() bool {
 		s.snapGen++
 	} else {
 		s.snapGen = loadedGen
+		s.hasSnapshot = true
+		s.walOps = replayed
 	}
 	priorIndex := s.index
 	deleted := s.deletedBeforeInit
@@ -344,6 +355,7 @@ func (s *Store) ensureIndexed() bool {
 			touchSent: rec.used,
 			seq:       s.nextSeq,
 			unused:    rec.unused,
+			hot:       rec.hot,
 			flat:      rec.flat,
 		}
 		if prev, has := priorIndex[rec.digest]; has {
@@ -352,6 +364,7 @@ func (s *Store) ensureIndexed() bool {
 				n.used = prev.used
 			}
 			n.unused = prev.unused
+			n.hot = prev.hot || n.hot
 			n.flat = prev.flat
 		}
 		index[rec.digest] = n
@@ -360,11 +373,13 @@ func (s *Store) ensureIndexed() bool {
 			unused += n.size
 		}
 	}
+	reconcile := false
 	for d, prev := range priorIndex {
 		if _, exists := index[d]; exists {
 			continue
 		}
 		s.nextSeq++
+		reconcile = true
 		prev.seq = s.nextSeq
 		index[d] = prev
 		total += prev.size
@@ -381,10 +396,12 @@ func (s *Store) ensureIndexed() bool {
 
 	victims := s.trimUnusedLocked()
 	if s.stats.Used > s.policy.Limit {
-		victims = append(victims, s.trimLocked([32]byte{}, false, 0)...)
+		victims = append(victims, s.trimLocked(nil, 0)...)
 	}
-	if (fromScan && (len(s.index) > 0 || s.marked.Load())) || truncatedWAL || len(deleted) > 0 || len(s.walPending) > 0 {
+	if (fromScan && (len(s.index) > 0 || s.marked.Load())) || truncatedWAL || replayed >= max(walCompactMinOps, len(index)/2) || reconcile {
 		s.scheduleCompactLocked()
+	} else if len(s.walPending) > 0 {
+		s.startIndexFlushLocked()
 	}
 	s.mu.Unlock()
 
@@ -409,12 +426,44 @@ func (s *Store) insertNodeLocked(n *entryNode) {
 	s.stats.Used += n.size
 }
 
+// Keep the most recently reused 60% by bytes protected from sequential
+// scans. Demotion is lazy and requires no separate index write.
+func (s *Store) balanceHotLocked(now int64) {
+	for n := s.hotLRU.tail; n != nil; n = s.hotLRU.tail {
+		if s.hotBytes <= s.policy.Limit*3/5 && now-n.used < int64(7*24*time.Hour) {
+			break
+		}
+		s.hotLRU.remove(n)
+		s.hotBytes -= n.size
+		n.hot = false
+		s.usedLRU.pushFront(n)
+	}
+}
+
+func (s *Store) unlinkUsedLocked(n *entryNode) {
+	if n.hot {
+		s.hotLRU.remove(n)
+		s.hotBytes -= n.size
+	} else {
+		s.usedLRU.remove(n)
+	}
+}
+
 func (s *Store) touchNodeLocked(n *entryNode, nowNano int64) {
 	if nowNano > n.used {
 		n.used = nowNano
 	}
 	if n.unused {
 		s.unusedLRU.moveToFront(n)
+	} else if n.hot {
+		s.hotLRU.moveToFront(n)
+	} else if n.used-n.touchSent >= touchPersistInterval && n.size <= s.policy.Limit*3/5 {
+		// Group redraws and repeated reads in the same touch interval.
+		s.usedLRU.remove(n)
+		n.hot = true
+		s.hotLRU.pushFront(n)
+		s.hotBytes += n.size
+		s.balanceHotLocked(nowNano)
 	} else {
 		s.usedLRU.moveToFront(n)
 	}
@@ -422,6 +471,7 @@ func (s *Store) touchNodeLocked(n *entryNode, nowNano int64) {
 		n.touchSent = n.used
 		s.enqueueWALLocked(walOp{
 			op:     walOpTouch,
+			hot:    n.hot,
 			unused: n.unused,
 			flat:   n.flat,
 			digest: n.digest,
@@ -436,7 +486,7 @@ func (s *Store) detachLocked(n *entryNode) evictTarget {
 		s.unusedLRU.remove(n)
 		s.stats.Unused -= n.size
 	} else {
-		s.usedLRU.remove(n)
+		s.unlinkUsedLocked(n)
 	}
 	s.savedList.remove(n)
 	s.stats.Used -= n.size
@@ -451,6 +501,26 @@ func (s *Store) detachLocked(n *entryNode) evictTarget {
 	}
 	s.enqueueWALLocked(walOp{op: walOpDelete, digest: n.digest})
 	return target
+}
+
+// Reclaim hard-expired files even below quota. Bound work per operation,
+// use the saved-time tail, and never scan or wake a timer on idle devices.
+// Caller holds files.RLock, but no bucket or index locks.
+func (s *Store) pruneExpired() {
+	s.mu.Lock()
+	var victims []evictTarget
+	if s.indexed && !s.closed && s.savedList.tail != nil {
+		now := s.now().UnixNano()
+		for len(victims) < 16 {
+			n := s.savedList.tail
+			if n == nil || now-n.saved < int64(s.policy.Retain) {
+				break
+			}
+			victims = append(victims, s.detachLocked(n))
+		}
+	}
+	s.mu.Unlock()
+	s.deleteVictims(victims)
 }
 
 func (s *Store) trimUnusedLocked() []evictTarget {
@@ -471,11 +541,8 @@ func (s *Store) trimUnusedLocked() []evictTarget {
 
 // Protect the previous generation until the atomic replacement succeeds.
 // The old file and all temporary bytes must fit simultaneously.
-// Eviction order matches the 3-tier policy in O(1) per victim:
-// 1. unused speculative entries (oldest used first)
-// 2. entries past Retain (oldest saved first)
-// 3. active entries (oldest used first)
-func (s *Store) trimLocked(keep [32]byte, hasKeep bool, extra int64) []evictTarget {
+// Expired first, then unused predictions, ordinary entries and finally hot entries.
+func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
 	if s.stats.Used+extra <= s.policy.Limit*9/10 {
 		return nil
 	}
@@ -484,35 +551,31 @@ func (s *Store) trimLocked(keep [32]byte, hasKeep bool, extra int64) []evictTarg
 	retainNano := int64(s.policy.Retain)
 	var victims []evictTarget
 
-	for s.stats.Used+extra > target {
-		v := s.unusedLRU.tail
-		if v != nil && hasKeep && v.digest == keep {
-			v = v.lruPrev
-		}
-		if v == nil {
-			break
-		}
-		victims = append(victims, s.detachLocked(v))
+	// Protect the previous generation and the packs needed by the new
+	// page. Walk each list once even if protected keys occupy its tail.
+	protected := make(map[[32]byte]bool, len(keep))
+	for _, d := range keep {
+		protected[d] = true
 	}
-	for s.stats.Used+extra > target {
-		v := s.savedList.tail
-		for v != nil && (v.unused || (hasKeep && v.digest == keep)) {
-			v = v.savedPrev
-		}
-		if v == nil || nowNano-v.saved < retainNano {
+	for v := s.savedList.tail; v != nil && s.stats.Used+extra > target; {
+		if nowNano-v.saved < retainNano {
 			break
 		}
-		victims = append(victims, s.detachLocked(v))
+		prev := v.savedPrev
+		if !protected[v.digest] && v.reading == nil {
+			victims = append(victims, s.detachLocked(v))
+		}
+		v = prev
 	}
-	for s.stats.Used+extra > target {
-		v := s.usedLRU.tail
-		if v != nil && hasKeep && v.digest == keep {
-			v = v.lruPrev
+	s.balanceHotLocked(nowNano)
+	for _, list := range []*lruList{&s.unusedLRU, &s.usedLRU, &s.hotLRU} {
+		for v := list.tail; v != nil && s.stats.Used+extra > target; {
+			prev := v.lruPrev
+			if !protected[v.digest] && v.reading == nil {
+				victims = append(victims, s.detachLocked(v))
+			}
+			v = prev
 		}
-		if v == nil {
-			break
-		}
-		victims = append(victims, s.detachLocked(v))
 	}
 	return victims
 }
@@ -662,10 +725,62 @@ func (s *Store) verifyPayload(key string, raw []byte) ([]byte, bool) {
 	return raw[sha256.Size:], true
 }
 
-// read performs an off-lock disk hit check with bucket-level read concurrency.
-// When consumeWarm is true (normal Get), a warm buffer hit consumes the buffer
-// and promotes speculative entries if !speculative.
-func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool) (data []byte, stale bool) {
+// Only overlapping readers share a buffer. Do not retain another copy
+// of every decoded image or page in the Go heap.
+type diskRead struct {
+	done    sync.WaitGroup
+	data    []byte
+	invalid bool
+}
+
+// Bound the allocation even if a file was replaced outside the pool. A
+// transient open/read failure should not evict an otherwise valid object.
+func (s *Store) readFile(key, path string, info os.FileInfo) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, os.IsNotExist(err)
+	}
+	defer f.Close()
+	if info == nil {
+		info, err = f.Stat()
+		if err != nil {
+			return nil, false
+		}
+	}
+	if !info.Mode().IsRegular() || info.Size() <= sha256.Size || info.Size() > s.policy.MaxEntry+sha256.Size {
+		return nil, true
+	}
+	raw := make([]byte, int(info.Size()))
+	if _, err := io.ReadFull(f, raw); err != nil {
+		return nil, false
+	}
+	payload, ok := s.verifyPayload(key, raw)
+	return payload, !ok
+}
+
+type preloadRequest struct {
+	generation uint64
+	budget     int
+	pointer    bool
+}
+
+// Publish while the read still owns its bucket. A concurrent replacement
+// must never acquire an old warm buffer after invalidating the previous one.
+func (s *Store) warmLocked(req *preloadRequest, digest [32]byte, data []byte) {
+	if req == nil || req.pointer || s.closed || s.generation != req.generation ||
+		s.warm[digest] != nil || len(data) > req.budget || !s.validLocked(s.index[digest], s.policy.Fresh) {
+		return
+	}
+	if s.warm == nil {
+		s.warm = make(map[[32]byte][]byte)
+	}
+	s.warm[digest] = data
+	req.budget -= len(data)
+	s.stats.Preloaded++
+}
+
+func (s *Store) read(key string, digest [32]byte, speculative bool, preload *preloadRequest) (data []byte, stale bool) {
+	consumeWarm := preload == nil
 	s.files.RLock()
 	defer s.files.RUnlock()
 	if s.dir == "" {
@@ -674,7 +789,7 @@ func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool)
 	b := digest[0]
 	s.bucketMu[b].RLock()
 	s.mu.Lock()
-	if s.closed || s.policy.Limit <= 0 {
+	if s.closed || s.policy.Limit <= 0 || (preload != nil && s.generation != preload.generation) {
 		s.mu.Unlock()
 		s.bucketMu[b].RUnlock()
 		return nil, false
@@ -691,52 +806,66 @@ func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool)
 			s.removeExpiredOrCorrupt(digest, seq, 0, "")
 			return nil, false
 		}
-		if consumeWarm {
-			if warm := s.warm[digest]; warm != nil {
-				delete(s.warm, digest)
-				s.touchNodeLocked(n, nowNano)
+		if preload != nil && (age >= s.policy.Fresh || n.size > charge(int64(preload.budget)+sha256.Size)) {
+			s.mu.Unlock()
+			s.bucketMu[b].RUnlock()
+			return nil, false
+		}
+		if warm := s.warm[digest]; warm != nil {
+			if consumeWarm {
+				if !speculative {
+					delete(s.warm, digest)
+				}
+				if !speculative && preload == nil {
+					s.touchNodeLocked(n, nowNano)
+				}
 				s.stats.WarmHits++
-				stale = age >= s.policy.Fresh
-				needPromote := !speculative && n.unused
-				s.mu.Unlock()
-				s.bucketMu[b].RUnlock()
-				if needPromote {
-					s.promote(key, digest)
+			}
+			needPromote := !speculative && n.unused
+			s.mu.Unlock()
+			s.bucketMu[b].RUnlock()
+			if needPromote {
+				s.promote(key, digest)
+			}
+			return warm, age >= s.policy.Fresh
+		}
+		r := n.reading
+		if r == nil {
+			r = &diskRead{}
+			r.done.Add(1)
+			n.reading = r
+			unused, flat := n.unused, n.flat
+			s.mu.Unlock()
+			r.data, r.invalid = s.readFile(key, s.pathFor(key, digest, unused, flat), nil)
+			s.mu.Lock()
+			n.reading = nil
+			r.done.Done()
+		} else {
+			s.mu.Unlock()
+			r.done.Wait()
+			s.mu.Lock()
+		}
+		needPromote := false
+		if r.data != nil {
+			nowNano = s.now().UnixNano()
+			stale = time.Duration(nowNano-n.saved) >= s.policy.Fresh
+			if !s.closed && s.index[digest] == n {
+				if !speculative && preload == nil {
+					s.touchNodeLocked(n, nowNano)
 				}
-				return warm, stale
+				s.warmLocked(preload, digest, r.data)
+				needPromote = !speculative && n.unused
 			}
 		}
-		readPath := s.nodePath(n)
 		seq := n.seq
-		savedNano := n.saved
 		s.mu.Unlock()
-
-		raw, err := os.ReadFile(readPath)
-		if err == nil {
-			if payload, ok := s.verifyPayload(key, raw); ok {
-				s.mu.Lock()
-				var needPromote bool
-				if !s.closed {
-					if cur := s.index[digest]; cur != nil && cur.seq == seq {
-						nowNano = s.now().UnixNano()
-						s.touchNodeLocked(cur, nowNano)
-						stale = time.Duration(nowNano-cur.saved) >= s.policy.Fresh
-						needPromote = consumeWarm && !speculative && cur.unused
-					} else {
-						stale = time.Duration(s.now().UnixNano()-savedNano) >= s.policy.Fresh
-					}
-				}
-				s.mu.Unlock()
-				s.bucketMu[b].RUnlock()
-				if needPromote {
-					s.promote(key, digest)
-				}
-				return payload, stale
-			}
-		}
 		s.bucketMu[b].RUnlock()
-		s.removeExpiredOrCorrupt(digest, seq, 0, "")
-		return nil, false
+		if r.invalid {
+			s.removeExpiredOrCorrupt(digest, seq, 0, "")
+		} else if needPromote {
+			s.promote(key, digest)
+		}
+		return r.data, stale
 	}
 
 	if s.indexed {
@@ -770,15 +899,16 @@ func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool)
 		s.removeExpiredOrCorrupt(digest, 0, savedNano, found.path)
 		return nil, false
 	}
-	raw, err := os.ReadFile(found.path)
-	if err != nil {
+	if preload != nil && (age >= s.policy.Fresh || fi.Size()-sha256.Size > int64(preload.budget)) {
 		s.bucketMu[b].RUnlock()
 		return nil, false
 	}
-	payload, ok := s.verifyPayload(key, raw)
-	if !ok {
+	payload, invalid := s.readFile(key, found.path, fi)
+	if payload == nil {
 		s.bucketMu[b].RUnlock()
-		s.removeExpiredOrCorrupt(digest, 0, savedNano, found.path)
+		if invalid {
+			s.removeExpiredOrCorrupt(digest, 0, savedNano, found.path)
+		}
 		return nil, false
 	}
 
@@ -791,28 +921,24 @@ func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool)
 				digest:    digest,
 				size:      charge(fi.Size()),
 				saved:     savedNano,
-				used:      nowNano,
+				used:      savedNano,
 				touchSent: savedNano,
 				seq:       s.nextSeq,
 				unused:    found.unused,
 				flat:      found.flat,
 			}
 			s.insertNodeLocked(n)
-			if nowNano-savedNano >= touchPersistInterval {
-				n.touchSent = nowNano
-				s.enqueueWALLocked(walOp{
-					op:     walOpTouch,
-					unused: n.unused,
-					flat:   n.flat,
-					digest: digest,
-					used:   nowNano,
-				})
+			if !speculative && preload == nil {
+				s.touchNodeLocked(n, nowNano)
 			}
 			needPromote = consumeWarm && !speculative && n.unused
 		} else {
-			s.touchNodeLocked(cur, nowNano)
+			if !speculative && preload == nil {
+				s.touchNodeLocked(cur, nowNano)
+			}
 			needPromote = consumeWarm && !speculative && cur.unused
 		}
+		s.warmLocked(preload, digest, payload)
 	}
 	s.mu.Unlock()
 	s.bucketMu[b].RUnlock()
@@ -850,6 +976,8 @@ func (s *Store) writeObject(
 		return false, false
 	}
 
+	s.pruneExpired()
+
 	// Fast pre-check before touching disk so skipped speculative writes or
 	// fenced flights avoid temporary file I/O.
 	s.mu.Lock()
@@ -863,6 +991,12 @@ func (s *Store) writeObject(
 			return false, true
 		}
 		speculative = expectedFlight.unused
+	}
+	for _, dep := range deps {
+		if !s.validLocked(s.index[dep], s.policy.Retain) {
+			s.mu.Unlock()
+			return false, false
+		}
 	}
 	if speculative {
 		prior := s.index[digest]
@@ -892,9 +1026,8 @@ func (s *Store) writeObject(
 	}
 
 	// Off-lock checksum and temporary file creation (no per-file fsync).
-	buf := make([]byte, sha256.Size+len(data))
-	checksumInto(buf[:sha256.Size], key, data)
-	copy(buf[sha256.Size:], data)
+	var sum [sha256.Size]byte
+	checksumInto(sum[:], key, data)
 
 	targetFlat := s.policy.Flat
 	var targetDir string
@@ -915,18 +1048,18 @@ func (s *Store) writeObject(
 		}
 		targetDir = s.bucketDir(digest[0])
 	}
-	tmp, err := writeTempNoSync(targetDir, buf)
+	tmp, err := writeTempNoSync(targetDir, sum[:], data)
 	if err != nil && os.IsNotExist(err) {
 		// Self-heal if the OS purged cache subdirectories under storage pressure.
 		if targetFlat {
 			s.rootReady.Store(false)
 			if s.ensureRootDir() == nil {
-				tmp, err = writeTempNoSync(targetDir, buf)
+				tmp, err = writeTempNoSync(targetDir, sum[:], data)
 			}
 		} else {
 			s.bucketReady[digest[0]].Store(false)
 			if s.ensureBucketDir(digest[0]) == nil {
-				tmp, err = writeTempNoSync(targetDir, buf)
+				tmp, err = writeTempNoSync(targetDir, sum[:], data)
 			}
 		}
 	}
@@ -972,12 +1105,12 @@ func (s *Store) writeObject(
 		_ = os.Remove(tmp)
 		return false, false
 	}
-	if !speculative {
-		victims = s.trimLocked(digest, true, size)
+	if !speculative && s.stats.Used+size > s.policy.Limit*9/10 {
+		victims = s.trimLocked(append(deps, digest), size)
 	}
 	if hasDeps {
 		for _, dep := range deps {
-			if _, ok := s.index[dep]; !ok || dep == digest {
+			if !s.validLocked(s.index[dep], s.policy.Retain) || dep == digest {
 				s.mu.Unlock()
 				s.bucketMu[b].Unlock()
 				_ = os.Remove(tmp)
@@ -1022,7 +1155,7 @@ func (s *Store) writeObject(
 				s.stats.Promoted++
 			}
 		} else {
-			s.usedLRU.remove(prior)
+			s.unlinkUsedLocked(prior)
 		}
 		s.savedList.remove(prior)
 		s.stats.Used -= prior.size
@@ -1042,7 +1175,7 @@ func (s *Store) writeObject(
 	s.insertNodeLocked(n)
 	delete(s.warm, digest)
 	s.stats.Writes++
-	s.stats.WrittenBytes += int64(len(buf))
+	s.stats.WrittenBytes += int64(sha256.Size + len(data))
 	s.enqueueWALLocked(walOp{
 		op:     walOpPut,
 		unused: unused,
@@ -1092,7 +1225,7 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	s.mu.Unlock()
 
 	speculative := IsSpeculative(ctx)
-	data, stale := s.read(key, digest, speculative, true)
+	data, stale := s.read(key, digest, speculative, nil)
 
 	s.mu.Lock()
 	if s.closed || ctx.Err() != nil || epoch != s.clearEpoch {
@@ -1184,7 +1317,9 @@ func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight,
 func (s *Store) Stats() Stats {
 	s.files.RLock()
 	defer s.files.RUnlock()
-	s.ensureIndexed()
+	if s.ensureIndexed() {
+		s.pruneExpired()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.stats
@@ -1222,6 +1357,7 @@ func (s *Store) Clear() error {
 	s.stats.Evictions += int64(len(s.index))
 	s.stats.Used, s.stats.Unused = 0, 0
 	s.index, s.deletedBeforeInit = nil, nil
+	s.hotLRU, s.hotBytes = lruList{}, 0
 	s.usedLRU, s.unusedLRU, s.savedList = lruList{}, lruList{}, savedList{}
 	s.indexed = err == nil
 	s.snapGen++
@@ -1241,6 +1377,9 @@ func (s *Store) Clear() error {
 	if err := os.Remove(s.walPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	s.mu.Lock()
+	s.hasSnapshot, s.indexDirty = true, false
+	s.mu.Unlock()
 	return nil
 }
 
@@ -1250,6 +1389,7 @@ func (s *Store) Close() {
 
 func (s *Store) closeStore() {
 	s.mu.Lock()
+	close(s.closing)
 	s.closed = true
 	s.cancelLocked()
 	s.mu.Unlock()
@@ -1314,12 +1454,13 @@ func (s *Store) Resize(limit int64) {
 	}
 	old := s.policy.Limit
 	s.policy.Limit, s.stats.Limit = limit, limit
+	s.balanceHotLocked(s.now().UnixNano())
 	s.mu.Unlock()
 
 	if limit < old && s.ensureIndexed() {
 		s.mu.Lock()
 		victims := s.trimUnusedLocked()
-		victims = append(victims, s.trimLocked([32]byte{}, false, 0)...)
+		victims = append(victims, s.trimLocked(nil, 0)...)
 		s.mu.Unlock()
 		if len(victims) > 0 {
 			s.deleteVictims(victims)
@@ -1337,7 +1478,7 @@ func (s *Store) Preload(pointers []string, budget int) {
 // must only parse the supplied manifest. It runs outside the store lock.
 func (s *Store) PreloadGroup(pointers []string, budget int, dependencies func([]byte) []string) {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || budget <= 0 || len(pointers) == 0 {
 		s.mu.Unlock()
 		return
 	}
@@ -1346,39 +1487,26 @@ func (s *Store) PreloadGroup(pointers []string, budget int, dependencies func([]
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
+		req := &preloadRequest{generation: generation, budget: budget}
+		ptr := &preloadRequest{generation: generation, budget: 64, pointer: true}
 		warm := func(key string) []byte {
 			digest, ok := parseKey(key)
-			if budget <= 0 || !ok {
+			if req.budget <= 0 || !ok {
 				return nil
 			}
-			s.mu.Lock()
-			if s.closed || s.generation != generation || s.warm[digest] != nil {
-				s.mu.Unlock()
+			remaining := req.budget
+			data, old := s.read(key, digest, true, req)
+			if old || len(data) > remaining {
 				return nil
 			}
-			s.mu.Unlock()
-
-			data, old := s.read(key, digest, true, false)
-			if old || len(data) == 0 || len(data) > budget {
-				return nil
-			}
-			s.mu.Lock()
-			if s.closed || s.generation != generation || s.warm[digest] != nil {
-				s.mu.Unlock()
-				return nil
-			}
-			if s.warm == nil {
-				s.warm = make(map[[32]byte][]byte)
-			}
-			s.warm[digest] = data
-			budget -= len(data)
-			s.stats.Preloaded++
-			s.mu.Unlock()
 			return data
 		}
 		for _, pointer := range pointers {
 			pDigest, ok := parseKey(pointer)
-			if !ok || budget <= 0 {
+			if req.budget <= 0 {
+				return
+			}
+			if !ok {
 				continue
 			}
 			s.mu.Lock()
@@ -1388,7 +1516,7 @@ func (s *Store) PreloadGroup(pointers []string, budget int, dependencies func([]
 			}
 			s.mu.Unlock()
 
-			address, stale := s.read(pointer, pDigest, true, false)
+			address, stale := s.read(pointer, pDigest, true, ptr)
 			var raw []byte
 			if !stale {
 				raw = warm(string(address))
@@ -1425,8 +1553,7 @@ func (s *Store) Contains(key string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, exists := s.index[digest]
-	return exists && !s.closed
+	return s.validLocked(s.index[digest], s.policy.Retain)
 }
 
 func (s *Store) Fresh(key string) bool {
@@ -1436,8 +1563,15 @@ func (s *Store) Fresh(key string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n, exists := s.index[digest]
-	return exists && !s.closed && time.Duration(s.now().UnixNano()-n.saved) < s.policy.Fresh
+	return s.validLocked(s.index[digest], min(s.policy.Retain, s.policy.Fresh))
+}
+
+func (s *Store) validLocked(n *entryNode, ttl time.Duration) bool {
+	if s.closed || n == nil {
+		return false
+	}
+	age := time.Duration(s.now().UnixNano() - n.saved)
+	return age >= 0 && age < ttl
 }
 
 // PutManifest checks dependency residency after making room and before
@@ -1454,7 +1588,7 @@ func (s *Store) PutManifestContext(ctx context.Context, key string, data []byte,
 	if !ok {
 		return false
 	}
-	deps := make([][32]byte, len(dependencies))
+	deps := make([][32]byte, len(dependencies), len(dependencies)+1)
 	for i, id := range dependencies {
 		d, ok := parseKey(id)
 		if !ok || d == digest {

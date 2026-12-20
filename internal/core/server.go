@@ -294,7 +294,8 @@ func (c *Core) channels(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	chs, err := a.Channels(r.Context())
+	chs, err := sessionRead(r.Context(), c.env, m, a, "channels", "", 5*time.Minute, r.URL.Query().Get("cache") == "refresh",
+		func() ([]ChannelTab, error) { return a.Channels(r.Context()) }, func(tabs []ChannelTab) bool { return len(tabs) > 0 })
 	if err != nil {
 		return nil, err
 	}
@@ -524,22 +525,30 @@ func (c *Core) comments(r *http.Request) (any, error) {
 			return nil, err
 		}
 		defer release()
-		return a.Comments(ctx, q.Get("id"), q.Get("cursor"))
+		r = r.WithContext(ctx)
 	}
-	if replyID := strings.TrimSpace(q.Get("replyId")); replyID != "" {
-		if replier, ok := a.(commentReplier); ok {
-			return replier.CommentReplies(r.Context(), q.Get("id"), replyID, q.Get("cursor"))
+	fetch := func() (CommentPage, error) {
+		if replyID := strings.TrimSpace(q.Get("replyId")); replyID != "" {
+			if replier, ok := a.(commentReplier); ok {
+				return replier.CommentReplies(r.Context(), q.Get("id"), replyID, q.Get("cursor"))
+			}
+			return CommentPage{}, ErrUnsupported("当前模式不支持展开二级回复")
 		}
-		return nil, ErrUnsupported("当前模式不支持展开二级回复")
+		if f, ok := a.(*fanqieMode); ok {
+			return f.reviews(r.Context(), q.Get("id"), q.Get("item"), q.Get("paragraph"), q.Get("cursor"), adaptAtoi(q.Get("sort")))
+		}
+		return a.Comments(r.Context(), q.Get("id"), q.Get("cursor"))
 	}
-	if f, ok := a.(*fanqieMode); ok {
-		return f.reviews(r.Context(), q.Get("id"), q.Get("item"), q.Get("paragraph"), q.Get("cursor"), adaptAtoi(q.Get("sort")))
+	id := catalogKey(q.Get("id"), strings.TrimSpace(q.Get("replyId")), q.Get("item"), q.Get("paragraph"), q.Get("sort"))
+	ctx := r.Context()
+	if q.Get("cache") == "refresh" {
+		ctx = context.WithValue(ctx, forceCatalogKey{}, true)
 	}
-	return a.Comments(r.Context(), q.Get("id"), q.Get("cursor"))
+	return sessionPage(ctx, c.env, m, a, "comments:"+string(m), id, q.Get("cursor"), 2*time.Minute, fetch, func(p CommentPage) bool { return len(p.Items) > 0 })
 }
 
 func (c *Core) postComment(r *http.Request) (any, error) {
-	_, a, err := c.pathMode(r)
+	m, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
 	}
@@ -554,11 +563,15 @@ func (c *Core) postComment(r *http.Request) (any, error) {
 	if req.Text == "" {
 		return nil, errBadRequest("评论内容不能为空")
 	}
-	return a.PostComment(r.Context(), req)
+	posted, err := a.PostComment(r.Context(), req)
+	if err == nil {
+		c.env.catalog.invalidatePrefix("comments:" + string(m) + ":")
+	}
+	return posted, err
 }
 
 func (c *Core) likeComment(r *http.Request) (any, error) {
-	_, a, err := c.pathMode(r)
+	m, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
 	}
@@ -577,6 +590,7 @@ func (c *Core) likeComment(r *http.Request) (any, error) {
 	if err := liker.LikeComment(r.Context(), req); err != nil {
 		return nil, err
 	}
+	c.env.catalog.invalidatePrefix("comments:" + string(m) + ":")
 	return map[string]bool{"liked": req.Like}, nil
 }
 
@@ -644,6 +658,9 @@ func (c *Core) search(r *http.Request) (any, error) {
 			}
 		}
 	}
+	if q.Get("cache") == "refresh" {
+		r = r.WithContext(context.WithValue(r.Context(), forceCatalogKey{}, true))
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
 	if partial {
@@ -690,7 +707,17 @@ func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []
 	}
 	got := make(chan answer, 1)
 	go func() {
-		secs, err := ms.SearchMulti(ctx, q, cursor)
+		fetch := func() ([]SearchSection, error) { return ms.SearchMulti(ctx, q, cursor) }
+		secs, err := sessionPage(ctx, c.env, m, a, "multi-search", q, cursor, 10*time.Minute, fetch, func(ss []SearchSection) bool {
+			count := 0
+			for _, s := range ss {
+				if s.Error != "" {
+					return false
+				}
+				count += len(s.Items)
+			}
+			return count > 0
+		})
 		got <- answer{secs, err}
 	}()
 	select {
@@ -729,7 +756,10 @@ func (c *Core) searchMode(ctx context.Context, m Mode, q, cursor string) SearchS
 	}
 	got := make(chan answer, 1)
 	go func() {
-		s, err := a.Search(ctx, q, cursor)
+		fetch := func() (SearchSection, error) { return a.Search(ctx, q, cursor) }
+		s, err := sessionPage(ctx, c.env, m, a, "search", q, cursor, 10*time.Minute, fetch, func(s SearchSection) bool {
+			return s.Error == "" && len(s.Items) > 0
+		})
 		got <- answer{s, err}
 	}()
 	select {
@@ -768,10 +798,10 @@ func (c *Core) suggest(r *http.Request) (any, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if text != "" {
-		if s, err := a.Suggest(ctx, text); err == nil && s != nil {
+		if s, err := sessionRead(ctx, c.env, m, a, "suggest", text, time.Minute, false, func() ([]string, error) { return a.Suggest(ctx, text) }, func(s []string) bool { return len(s) > 0 }); err == nil && s != nil {
 			out["suggestions"] = s
 		}
-	} else if h, err := a.Hot(ctx); err == nil && h != nil {
+	} else if h, err := sessionRead(ctx, c.env, m, a, "hot", "", 5*time.Minute, false, func() ([]string, error) { return a.Hot(ctx) }, func(s []string) bool { return len(s) > 0 }); err == nil && h != nil {
 		out["hot"] = h
 	}
 	return out, nil
@@ -779,6 +809,9 @@ func (c *Core) suggest(r *http.Request) (any, error) {
 
 func (c *Core) forgetSearch(r *http.Request) (any, error) {
 	c.env.hub.ForgetSearch(r.URL.Query().Get("q"))
+	for _, prefix := range []string{"search:", "multi-search:", "suggest:"} {
+		c.env.catalog.invalidatePrefix(prefix)
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -937,12 +970,14 @@ func (c *Core) progress(r *http.Request) (any, error) {
 		loadedAdapter = nil // Already recorded locally and queued for upload.
 	}
 	c.env.hub.Record(it)
+	c.env.catalog.invalidatePersonal(p.Source)
 	if loadedAdapter != nil {
 		go func(a adapter) {
 			defer c.profileMu.RUnlock()
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = a.Report(ctx, p)
+			c.env.catalog.invalidatePersonal(p.Source)
 		}(loadedAdapter)
 	} else {
 		c.profileMu.RUnlock()
@@ -1193,6 +1228,7 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 func (c *Core) deleteHistory(r *http.Request) (any, error) {
 	q := r.URL.Query()
 	src, id := q.Get("source"), q.Get("id")
+	defer c.env.catalog.invalidatePersonal(Mode(src))
 	switch {
 	case src == "" && id == "":
 		c.env.hub.Clear("")
