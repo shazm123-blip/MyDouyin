@@ -2,6 +2,8 @@ package dev.margbug.mydouyin.tv.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -14,7 +16,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -37,7 +38,6 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.session.MediaSession
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreJson
@@ -500,7 +500,10 @@ class PlaybackController(
     private fun releasePlayerAndSession() {
         cancelMediaPrefetch()
         builtForLive = null
-        runCatching { mediaSession?.release() }
+        runCatching {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        }
         mediaSession = null
         player?.let(::releaseForRebuild)
         player = null
@@ -958,33 +961,47 @@ class PlaybackController(
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
                 runCatching {
+                    mediaSession?.isActive = false
                     mediaSession?.release()
-                    val sessionPlayer = object : ForwardingPlayer(it) {
-                        override fun getAvailableCommands(): Player.Commands =
-                            super.getAvailableCommands().buildUpon()
-                                .add(Player.COMMAND_SEEK_TO_NEXT)
-                                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                                .build()
+                    mediaSession = MediaSession(context, "mydouyin-tv-${++mediaSessionSeq}").apply {
+                        setCallback(object : MediaSession.Callback() {
+                            override fun onPlay() {
+                                if (session != null) {
+                                    resumePlaying = true
+                                    playWhenReady = true
+                                    it.playWhenReady = true
+                                }
+                            }
 
-                        override fun isCommandAvailable(command: Int): Boolean = when (command) {
-                            Player.COMMAND_SEEK_TO_NEXT,
-                            Player.COMMAND_SEEK_TO_PREVIOUS,
-                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                            -> true
-                            else -> super.isCommandAvailable(command)
-                        }
+                            override fun onPause() {
+                                resumePlaying = false
+                                playWhenReady = false
+                                it.playWhenReady = false
+                            }
 
-                        override fun seekToNext() = onSkip(1)
-                        override fun seekToNextMediaItem() = onSkip(1)
-                        override fun seekToPrevious() = onSkip(-1)
-                        override fun seekToPreviousMediaItem() = onSkip(-1)
+                            override fun onSkipToNext() = onSkip(1)
+                            override fun onSkipToPrevious() = onSkip(-1)
+                            override fun onSeekTo(pos: Long) = seekTo(pos)
+                            override fun onFastForward() = seekBy(10)
+                            override fun onRewind() = seekBy(-10)
+                        })
+                        setPlaybackState(
+                            PlaybackState.Builder()
+                                .setActions(
+                                    PlaybackState.ACTION_PLAY or
+                                        PlaybackState.ACTION_PAUSE or
+                                        PlaybackState.ACTION_PLAY_PAUSE or
+                                        PlaybackState.ACTION_SKIP_TO_NEXT or
+                                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                                        PlaybackState.ACTION_SEEK_TO or
+                                        PlaybackState.ACTION_FAST_FORWARD or
+                                        PlaybackState.ACTION_REWIND,
+                                )
+                                .setState(PlaybackState.STATE_PLAYING, 0L, 1f)
+                                .build(),
+                        )
+                        isActive = true
                     }
-                    mediaSession = MediaSession.Builder(context, sessionPlayer)
-                        .setId("mydouyin-tv-${++mediaSessionSeq}")
-                        .build()
                 }
             }
     }

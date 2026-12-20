@@ -227,7 +227,7 @@ internal fun DynamicTextCardSurface(card: MediaCard, modifier: Modifier = Modifi
             }
             Text(
                 text = preview,
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = TvColors.text,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,

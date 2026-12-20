@@ -68,6 +68,8 @@ func MyDouyinCoreRequest(method, target, auth *C.char, body unsafe.Pointer, size
 type embeddedRecorder struct {
 	code   int
 	header http.Header
+	first  []byte
+	multi  bool
 	body   bytes.Buffer
 }
 
@@ -82,7 +84,29 @@ func (r *embeddedRecorder) WriteHeader(code int) {
 	}
 }
 func (r *embeddedRecorder) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !r.multi && r.first == nil {
+		// Fast path for single-write responses (e.g. writeImage): avoid copying
+		// a 50 KiB–2 MiB image slice into an intermediate Go bytes.Buffer.
+		r.first = p
+		return len(p), nil
+	}
+	if !r.multi {
+		r.multi = true
+		r.body.Grow(len(r.first) + len(p))
+		_, _ = r.body.Write(r.first)
+		r.first = nil
+	}
 	return r.body.Write(p)
+}
+
+func (r *embeddedRecorder) bytes() []byte {
+	if !r.multi {
+		return r.first
+	}
+	return r.body.Bytes()
 }
 
 func serveRequest(imageCtx context.Context, method string, target, auth *C.char, body unsafe.Pointer, size C.int, status, length *C.int) (out *C.char) {
@@ -114,7 +138,7 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 		return nil
 	}
 	raw := C.GoString(target)
-	if !strings.HasPrefix(raw, c.Info().APIBaseURL+"/api/v1/") {
+	if !strings.HasPrefix(raw, c.APIBaseURL()+"/api/v1/") {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
@@ -136,6 +160,7 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 	if imageCtx != nil && imageCtx.Err() != nil {
 		return nil
 	}
-	*status, *length = C.int(res.code), C.int(res.body.Len())
-	return (*C.char)(C.CBytes(res.body.Bytes()))
+	payload := res.bytes()
+	*status, *length = C.int(res.code), C.int(len(payload))
+	return (*C.char)(C.CBytes(payload))
 }

@@ -455,7 +455,7 @@ private fun PlatformEntryCard(
         onClick = onClick,
         shape = shape,
         container = TvColors.surface,
-        focusedContainer = TvColors.surfaceHigh,
+        focusedContainer = TvColors.focusFill,
         onFocus = {
             focused = it
             if (it) onFocused()
@@ -480,7 +480,7 @@ private fun PlatformEntryCard(
                 Text(
                     label,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = TvColors.text,
+                    color = if (focused) TvColors.focusText else TvColors.text,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -492,7 +492,7 @@ private fun PlatformEntryCard(
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TvColors.textDim,
+                        color = if (focused) TvColors.focusText.copy(alpha = 0.8f) else TvColors.textDim,
                         modifier = Modifier.weight(1f, fill = false),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

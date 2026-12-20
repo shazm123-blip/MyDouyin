@@ -138,7 +138,14 @@ public struct MediaDetailView: View {
             AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 14 : 24))
         VStack(alignment: .leading, spacing: 14) {
             layout {
-                AsyncCoverImage(url: detCard.cover, source: detCard.source, mediaID: card.id, previous: card.cover, maxPixels: 1200, alignment: .center)
+                AsyncCoverImage(
+                    url: detCard.cover,
+                    source: detCard.source,
+                    mediaID: card.id,
+                    previous: card.cover,
+                    maxPixels: stacked ? 640 : (isPortrait ? 480 : 640),
+                    alignment: .center
+                )
                     .aspectRatio(isPortrait ? 2.0 / 3.0 : (mode == .ximalaya ? 1.0 : 16.0 / 9.0), contentMode: .fit)
                     .frame(width: stacked ? nil : (compact ? 104 : (isPortrait ? 156 : (mode == .ximalaya ? 172 : 288))))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -372,8 +379,8 @@ public struct MediaDetailView: View {
                 .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            let groupSize = VideoPlaybackEngine.defaultEpisodeGroupSize
-            let needsGrouping = mode != .fanqie && episodes.count > groupSize
+            let groupSize = mode == .fanqie ? 100 : VideoPlaybackEngine.defaultEpisodeGroupSize
+            let needsGrouping = episodes.count > groupSize
             let groupCount = max(1, (episodes.count + groupSize - 1) / groupSize)
             let safeGroup = min(max(0, episodeGroupIndex), groupCount - 1)
             let displayedEpisodes: [CoreEpisode] = {

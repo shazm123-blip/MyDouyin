@@ -179,6 +179,8 @@ object TvColors {
     val textFaint: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.textFaint
     val danger: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.danger
     val ok: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.ok
+    val warning: Color @Composable @ReadOnlyComposable get() = LocalMyDouyinColors.current.warning
+    val scoreGold: Color @Composable @ReadOnlyComposable get() = LocalMyDouyinColors.current.scoreGold
     val border: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.border
     val focusRing: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.focusRing
     val focusFill: Color @Composable @ReadOnlyComposable get() = LocalTvPalette.current.focusFill

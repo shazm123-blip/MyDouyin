@@ -115,12 +115,17 @@ public struct XimalayaPlayerView: View {
                     // Bottom utility bar: Speed, Sleep Timer, Transcript, Episodes, AirPlay 2
                     HStack(spacing: 12) {
                         Menu {
-                            ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
-                                Button(String(format: "%.2gx", rate)) {
+                            Picker("播放倍速", selection: Binding(
+                                get: { engine.playbackRate },
+                                set: { rate in
                                     engine.setRate(rate)
                                     var rule = store.preferences.ximalayaAlbumRules[session.id] ?? AlbumAudioRule()
                                     rule.playbackRate = rate
                                     store.updateXimalayaAlbumRule(albumID: session.id, rule: rule)
+                                }
+                            )) {
+                                ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
+                                    Text(String(format: "%.2gx", rate)).tag(rate)
                                 }
                             }
                         } label: {
@@ -131,19 +136,27 @@ public struct XimalayaPlayerView: View {
                         }
                         .accessibilityLabel("播放倍速 \(String(format: "%.2gx", engine.playbackRate))")
 
+                        let sleepActive = engine.sleepTimerMode != 0
                         Menu {
-                            Button("关闭定时") { engine.setSleepTimer(minutes: 0) }
-                            Button("15 分钟后停止") { engine.setSleepTimer(minutes: 15) }
-                            Button("30 分钟后停止") { engine.setSleepTimer(minutes: 30) }
-                            Button("60 分钟后停止") { engine.setSleepTimer(minutes: 60) }
-                            Button("播完本集后停止") { engine.setSleepTimer(minutes: -1) }
+                            Picker("定时关闭", selection: Binding(
+                                get: { engine.sleepTimerMode },
+                                set: { engine.setSleepTimer(minutes: $0) }
+                            )) {
+                                Text("关闭定时").tag(0)
+                                Text("15 分钟后停止").tag(15)
+                                Text("30 分钟后停止").tag(30)
+                                Text("60 分钟后停止").tag(60)
+                                Text("播完本集后停止").tag(-1)
+                            }
                         } label: {
-                            Image(systemName: "moon.zzz")
+                            Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
                                 .font(.title3)
+                                .foregroundStyle(sleepActive ? AppleMode.ximalaya.accentColor(for: scheme) : .primary)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("定时关闭")
+                        .accessibilityValue(sleepActive ? (engine.sleepTimerMode == -1 ? "播完本集后停止" : "\(engine.sleepTimerMode) 分钟后停止") : "已关闭")
 
                         Button { showTranscript = true } label: {
                             Image(systemName: "quote.bubble")

@@ -14,6 +14,8 @@ public final class LiveActivityBridge {
     #if canImport(ActivityKit) && os(iOS)
     private var audioActivityID: String?
     private var downloadActivityID: String?
+    private var audioOpTask: Task<Void, Never>?
+    private var downloadOpTask: Task<Void, Never>?
     private var lastAudioUpdateAt: Date = .distantPast
     private var lastDownloadUpdateAt: Date = .distantPast
     private var lastDownloadProgress: Double = -1
@@ -63,7 +65,10 @@ public final class LiveActivityBridge {
         }
 
         if let existingID = audioActivityID {
-            Task.detached {
+            let prev = audioOpTask
+            audioOpTask = Task.detached {
+                await prev?.value
+                guard !Task.isCancelled else { return }
                 let content = ActivityContent(state: state, staleDate: stale)
                 if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) {
                     await act.update(content)
@@ -83,7 +88,10 @@ public final class LiveActivityBridge {
         #if canImport(ActivityKit) && os(iOS)
         let targetID = audioActivityID
         audioActivityID = nil
-        Task.detached {
+        let prev = audioOpTask
+        prev?.cancel()
+        audioOpTask = Task.detached {
+            await prev?.value
             for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .audio {
                 if targetID == nil || act.id == targetID || act.activityState == .active {
                     await act.end(nil, dismissalPolicy: .immediate)
@@ -134,7 +142,10 @@ public final class LiveActivityBridge {
         }
 
         if let existingID = downloadActivityID {
-            Task.detached {
+            let prev = downloadOpTask
+            downloadOpTask = Task.detached {
+                await prev?.value
+                guard !Task.isCancelled else { return }
                 let content = ActivityContent(state: state, staleDate: stale)
                 if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) {
                     await act.update(content)
@@ -154,7 +165,10 @@ public final class LiveActivityBridge {
         #if canImport(ActivityKit) && os(iOS)
         let targetID = downloadActivityID
         downloadActivityID = nil
-        Task.detached {
+        let prev = downloadOpTask
+        prev?.cancel()
+        downloadOpTask = Task.detached {
+            await prev?.value
             for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .download {
                 guard targetID == nil || act.id == targetID || act.activityState == .active else { continue }
                 if let completedTitle {

@@ -24,6 +24,7 @@ public struct GlobalSearchView: View {
     @State private var pageTasks: [String: Task<Void, Never>] = [:]
     @State private var pageDemand: Set<String> = []
     @State private var failedPages: Set<String> = []
+    @State private var showClearRecentConfirm = false
 
     public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
         self.onOpenDetail = onOpenDetail
@@ -223,15 +224,25 @@ public struct GlobalSearchView: View {
                     Text("最近搜索")
                         .font(.headline)
                     Spacer()
-                    Button("清空") {
-                        Task {
-                            try? await store.client?.deleteRecent()
-                            recentQueries = []
-                        }
+                    Button("清空", role: .destructive) {
+                        showClearRecentConfirm = true
                     }
                     .font(.subheadline)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
+                    .confirmationDialog("清空最近搜索记录？", isPresented: $showClearRecentConfirm, titleVisibility: .visible) {
+                        Button("清空", role: .destructive) {
+                            Task {
+                                do {
+                                    try await store.client?.deleteRecent()
+                                    recentQueries = []
+                                } catch {
+                                    store.showToast(error.localizedDescription)
+                                }
+                            }
+                        }
+                        Button("取消", role: .cancel) {}
+                    }
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
                     ForEach(recentQueries, id: \.self) { term in
@@ -279,10 +290,15 @@ public struct GlobalSearchView: View {
         }
 
         if recentQueries.isEmpty && hotQueries.isEmpty {
+            #if os(macOS)
+            let searchPrompt = "输入剧名、UP 主、小说名或有声书关键词，按回车即可搜索"
+            #else
+            let searchPrompt = "输入剧名、UP 主、小说名或有声书关键词，轻点搜索即可查找"
+            #endif
             ContentUnavailableView(
                 "聚合搜索 5 大平台",
                 systemImage: "magnifyingglass",
-                description: Text("输入剧名、UP 主、小说名或有声书关键词，按回车即可搜索")
+                description: Text(searchPrompt)
             )
             .padding(.top, 60)
         }

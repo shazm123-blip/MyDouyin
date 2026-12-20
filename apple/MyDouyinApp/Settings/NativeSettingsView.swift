@@ -53,24 +53,36 @@ public struct NativeSettingsView: View {
 
     @ViewBuilder
     private var settingsContent: some View {
-        #if os(macOS)
-        TabView {
-            generalAndSyncForm
-                .tabItem { Label("通用与同步", systemImage: "arrow.triangle.2.circlepath") }
-            playbackAndAudioForm
-                .tabItem { Label("播放与音频", systemImage: "play.circle") }
-            readerAndTTSForm
-                .tabItem { Label("阅读与听书", systemImage: "book.closed") }
-            accountsAndNetworkForm
-                .tabItem { Label("账号与网络", systemImage: "person.crop.circle") }
-            storageAndAboutForm
-                .task { await refreshCacheUsage() }
-                .tabItem { Label("存储与关于", systemImage: "internaldrive") }
+        Group {
+            #if os(macOS)
+            TabView {
+                generalAndSyncForm
+                    .tabItem { Label("通用与同步", systemImage: "arrow.triangle.2.circlepath") }
+                playbackAndAudioForm
+                    .tabItem { Label("播放与音频", systemImage: "play.circle") }
+                readerAndTTSForm
+                    .tabItem { Label("阅读与听书", systemImage: "book.closed") }
+                accountsAndNetworkForm
+                    .tabItem { Label("账号与网络", systemImage: "person.crop.circle") }
+                storageAndAboutForm
+                    .task { await refreshCacheUsage() }
+                    .tabItem { Label("存储与关于", systemImage: "internaldrive") }
+            }
+            .onChange(of: windowActive) { _, active in
+                if active { Task { await refreshCacheUsage() } }
+            }
+            .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 500)
+            #else
+            Form {
+                accountsAndNetworkSections
+                webdavSyncSection
+                playbackAndAudioSections
+                readerAndTTSSections
+                storageAndAboutSections
+            }
+            .navigationTitle("设置")
+            #endif
         }
-        .onChange(of: windowActive) { _, active in
-            if active { Task { await refreshCacheUsage() } }
-        }
-        .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 500)
         .sheet(item: $qrLoginMode) { mode in
             PureGoQRLoginSheet(mode: mode)
         }
@@ -108,53 +120,6 @@ public struct NativeSettingsView: View {
         .task {
             await store.refreshAuthAndSettings()
         }
-        #else
-        Form {
-            accountsAndNetworkSections
-            webdavSyncSection
-            playbackAndAudioSections
-            readerAndTTSSections
-            storageAndAboutSections
-        }
-        .navigationTitle("设置")
-        .sheet(item: $qrLoginMode) { mode in
-            PureGoQRLoginSheet(mode: mode)
-        }
-        .sheet(item: $smsLoginMode) { mode in
-            PureGoSMSLoginSheet(mode: mode)
-        }
-        .sheet(item: $cookieImportMode) { mode in
-            CookieImportSheet(mode: mode)
-        }
-        .confirmationDialog(
-            "退出登录？",
-            isPresented: Binding(
-                get: { pendingLogoutMode != nil },
-                set: { if !$0 { pendingLogoutMode = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingLogoutMode
-        ) { mode in
-            Button("退出 \(mode.displayName) 登录", role: .destructive) {
-                pendingLogoutMode = nil
-                Task {
-                    do {
-                        try await store.client?.logout(mode: mode)
-                        await store.refreshAuthAndSettings()
-                        store.showToast("已退出 \(mode.displayName) 登录")
-                    } catch {
-                        store.showToast(error.localizedDescription)
-                    }
-                }
-            }
-            Button("取消", role: .cancel) { pendingLogoutMode = nil }
-        } message: { mode in
-            Text("退出后需要重新登录 \(mode.displayName) 才能同步云端记录和收藏。")
-        }
-        .task {
-            await store.refreshAuthAndSettings()
-        }
-        #endif
     }
 
     // MARK: - macOS Panes
@@ -224,7 +189,7 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.youtubeBilingualSubtitles },
                 set: { store.preferences.youtubeBilingualSubtitles = $0 }
             ))
-            Toggle("B 站默认开启字幕", isOn: Binding(
+            Toggle("B站默认开启字幕", isOn: Binding(
                 get: { store.preferences.biliSubtitlesEnabled },
                 set: { store.preferences.biliSubtitlesEnabled = $0 }
             ))
@@ -299,22 +264,41 @@ public struct NativeSettingsView: View {
             )) {
                 ForEach(ReaderTTSEngine.allCases) { e in Text(e.displayName).tag(e) }
             }
-            TextField("OpenAI Base URL", text: Binding(
-                get: { store.preferences.reader.openAITTS.baseURL },
-                set: { store.preferences.reader.openAITTS.baseURL = $0 }
-            ))
-            SecureField("API Key", text: Binding(
-                get: { store.preferences.reader.openAITTS.apiKey },
-                set: { store.preferences.reader.openAITTS.apiKey = $0 }
-            ))
-            TextField("Model（如 tts-1 / kokoro）", text: Binding(
-                get: { store.preferences.reader.openAITTS.model },
-                set: { store.preferences.reader.openAITTS.model = $0 }
-            ))
-            TextField("Voice（如 alloy / nova）", text: Binding(
-                get: { store.preferences.reader.openAITTS.voice },
-                set: { store.preferences.reader.openAITTS.voice = $0 }
-            ))
+            if store.preferences.reader.ttsEngine == .openAI {
+                TextField("OpenAI Base URL", text: Binding(
+                    get: { store.preferences.reader.openAITTS.baseURL },
+                    set: { store.preferences.reader.openAITTS.baseURL = $0 }
+                ))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
+                SecureField("API Key", text: Binding(
+                    get: { store.preferences.reader.openAITTS.apiKey },
+                    set: { store.preferences.reader.openAITTS.apiKey = $0 }
+                ))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                TextField("Model（如 tts-1 / kokoro）", text: Binding(
+                    get: { store.preferences.reader.openAITTS.model },
+                    set: { store.preferences.reader.openAITTS.model = $0 }
+                ))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                TextField("Voice（如 alloy / nova）", text: Binding(
+                    get: { store.preferences.reader.openAITTS.voice },
+                    set: { store.preferences.reader.openAITTS.voice = $0 }
+                ))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            }
         }
     }
 
@@ -582,12 +566,26 @@ private struct WebDAVConfigEditor: View {
     @State private var password = ""
     @State private var passphrase = ""
     @State private var isTesting = false
+    @State private var isSyncing = false
 
     var body: some View {
         Group {
             TextField("WebDAV 地址（如 坚果云 / NAS）", text: $url)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
             TextField("目录路径", text: $dir)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
             TextField("账号", text: $user)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
             SecureField(store.webdavView.passwordSet ? "密码（已保存，留空不变）" : "密码", text: $password)
             SecureField(store.webdavView.passphraseSet ? "加密口令（已保存，至少 8 位）" : "加密口令（至少 8 位）", text: $passphrase)
 
@@ -608,19 +606,29 @@ private struct WebDAVConfigEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isTesting)
+                .disabled(isTesting || isSyncing)
 
                 Button("立即上传") {
-                    Task { await store.syncWebDAVNow(upload: true) }
+                    Task {
+                        guard !isSyncing else { return }
+                        isSyncing = true
+                        defer { isSyncing = false }
+                        await store.syncWebDAVNow(upload: true)
+                    }
                 }
                 .buttonStyle(.bordered)
-                .disabled(isTesting)
+                .disabled(isTesting || isSyncing)
 
                 Button("云端拉取") {
-                    Task { await store.syncWebDAVNow(upload: false) }
+                    Task {
+                        guard !isSyncing else { return }
+                        isSyncing = true
+                        defer { isSyncing = false }
+                        await store.syncWebDAVNow(upload: false)
+                    }
                 }
                 .buttonStyle(.bordered)
-                .disabled(isTesting)
+                .disabled(isTesting || isSyncing)
             }
 
             if !store.lastSyncNotice.isEmpty {

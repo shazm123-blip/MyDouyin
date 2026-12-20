@@ -21,7 +21,6 @@ import (
 
 	"github.com/MoeForge/moejs/webapi"
 	"github.com/andybalholm/brotli"
-	"golang.org/x/net/http/httpproxy"
 
 	"douyin/internal/netproxy"
 )
@@ -730,17 +729,23 @@ func (h *pluginNetHost) proxyFor(req *http.Request) (*url.URL, error) {
 		}
 		return override, nil
 	}
-	envCfg := httpproxy.FromEnvironment()
+	envCfg := netproxy.EnvConfig()
 	slot := &envCfg.HTTPProxy
 	if strings.EqualFold(req.URL.Scheme, "https") {
 		slot = &envCfg.HTTPSProxy
 	}
-	if *slot == "" {
-		if sys := netproxy.System(req.URL.Scheme); sys != nil {
-			*slot = sys.String()
-		}
+	var (
+		u   *url.URL
+		err error
+	)
+	if *slot != "" {
+		u, err = netproxy.EnvProxy(req.URL)
+	} else if sys := netproxy.System(req.URL.Scheme); sys != nil {
+		*slot = sys.String()
+		u, err = envCfg.ProxyFunc()(req.URL)
+	} else {
+		u, err = netproxy.EnvProxy(req.URL)
 	}
-	u, err := envCfg.ProxyFunc()(req.URL)
 	if g := pluginDialGuardFrom(req.Context()); g != nil {
 		g.viaProxy.Store(u != nil)
 	}

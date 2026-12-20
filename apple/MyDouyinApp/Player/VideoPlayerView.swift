@@ -755,6 +755,7 @@ public struct VideoPlayerView: View {
             }
             .preferredColorScheme(.dark)
             .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
             .presentationDragIndicator(.visible)
         }
         .onAppear {
@@ -1345,7 +1346,7 @@ public struct VideoPlayerView: View {
                             store.preferences.danmaku.enabled.toggle()
                             revealHUDTemporarily()
                         } label: {
-                            Text(store.preferences.danmaku.enabled ? "弹幕: 开" : "弹幕: 关")
+                            Text(store.preferences.danmaku.enabled ? "弹幕：开" : "弹幕：关")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkSecondary)
                                 .padding(.horizontal, 10)
@@ -1357,10 +1358,15 @@ public struct VideoPlayerView: View {
                     }
 
                     Menu {
-                        ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
-                            Button(String(format: "%.2gx", rate)) {
+                        Picker("播放倍速", selection: Binding(
+                            get: { engine.playbackRate },
+                            set: { rate in
                                 engine.setRate(rate)
                                 scheduleHUDAutoHide()
+                            }
+                        )) {
+                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
+                                Text(String(format: "%.2gx", rate)).tag(rate)
                             }
                         }
                     } label: {
@@ -1885,6 +1891,7 @@ public struct VideoPlayerView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         #if os(macOS)
         .frame(minWidth: 380, minHeight: 420)
         #endif

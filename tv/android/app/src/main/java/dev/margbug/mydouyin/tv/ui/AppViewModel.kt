@@ -1841,11 +1841,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         if (clearingCache) return
         clearingCache = true
-        catalogJob?.cancel()
-        warmingDrama = null
-        posterJob?.cancel()
-        pendingPosters.clear()
-        coverJob?.cancel()
+        cancelCatalogWarmup()
         channelsJob?.cancel()
         // Drop active feed entries upfront so in-flight loadFeed/refreshFeed jobs
         // fail their ownership checks and cannot repopulate memory after clear.
@@ -1888,12 +1884,16 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun restartCatalogs() {
+    private fun cancelCatalogWarmup() {
         catalogJob?.cancel()
         warmingDrama = null
         posterJob?.cancel()
         pendingPosters.clear()
         coverJob?.cancel()
+    }
+
+    private fun restartCatalogs() {
+        cancelCatalogWarmup()
         val c = client ?: return
         val app = getApplication<Application>()
         val loader = imageLoader ?: return
@@ -5587,11 +5587,7 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
-        catalogJob?.cancel()
-        warmingDrama = null
-        posterJob?.cancel()
-        pendingPosters.clear()
-        coverJob?.cancel()
+        cancelCatalogWarmup()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
         if (playbackStopped) {
             // Cancel the worker only. A fresh resolve owns the target after onStart.
@@ -5617,11 +5613,7 @@ class AppViewModel internal constructor(
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             bridge?.releaseSpiderNow()
-            catalogJob?.cancel()
-            warmingDrama = null
-            posterJob?.cancel()
-            pendingPosters.clear()
-            coverJob?.cancel()
+            cancelCatalogWarmup()
             stagedHistory = null
             if (page != Page.SETTINGS) disk = null
             if (channelId != "live") liveGroups = Load.Loading
@@ -5667,11 +5659,7 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
-        catalogJob?.cancel()
-        warmingDrama = null
-        posterJob?.cancel()
-        pendingPosters.clear()
-        coverJob?.cancel()
+        cancelCatalogWarmup()
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()

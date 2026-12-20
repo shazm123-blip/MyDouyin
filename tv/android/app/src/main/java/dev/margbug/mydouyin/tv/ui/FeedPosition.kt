@@ -16,9 +16,7 @@ import kotlinx.coroutines.withContext
 internal val generalCacheOptions = listOf(256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192)
 
 internal fun positionDigest(id: String): String =
-    MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") {
-        (it.toInt() and 255).toString(16).padStart(2, '0')
-    }
+    MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).toFastHex()
 
 internal data class FeedAnchor(val saved: Long, val digest: String, val index: Int, val offset: Int) {
     fun target(ids: List<String>, now: Long): Pair<Int, Int>? {

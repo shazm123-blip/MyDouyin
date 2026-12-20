@@ -92,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -206,6 +207,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
+import java.util.IdentityHashMap
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -362,11 +364,18 @@ internal const val DANMAKU_LAYER_TAG = "danmaku_layer"
 
 private class BulletLayouts {
     private var frame: List<Bullet>? = null
-    private val layouts = HashMap<Bullet, TextLayoutResult>()
+    private val layouts = IdentityHashMap<Bullet, TextLayoutResult>()
+    private val liveSet = IdentityHashMap<Bullet, Boolean>()
 
     fun forFrame(next: List<Bullet>): MutableMap<Bullet, TextLayoutResult> {
         if (next !== frame) {
-            layouts.keys.retainAll(next.toSet())
+            liveSet.clear()
+            for (i in next.indices) liveSet[next[i]] = true
+            val it = layouts.keys.iterator()
+            while (it.hasNext()) {
+                if (!liveSet.containsKey(it.next())) it.remove()
+            }
+            liveSet.clear()
             frame = next
         }
         return layouts
@@ -879,23 +888,25 @@ private fun AudioPlayerStage(info: AudioStageInfo, oledPureBlack: Boolean, modif
         }
         val glowPeak = if (oledPureBlack) Color(0x2BF86442) else Color(0x47F86442)
         val glowMid = if (oledPureBlack) Color(0x12F86442) else Color(0x1FF86442)
-        Canvas(Modifier.fillMaxSize()) {
-            val radius = maxOf(size.width, size.height) * 0.62f
-            drawRect(
-                Brush.radialGradient(
+        Box(
+            Modifier.fillMaxSize().drawWithCache {
+                val radius = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
+                val radial = Brush.radialGradient(
                     colors = listOf(glowPeak, glowMid, Color.Transparent),
                     center = Offset(size.width * 0.36f, size.height * 0.48f),
-                    radius = radius.coerceAtLeast(1f),
-                ),
-            )
-            drawRect(
-                Brush.verticalGradient(
+                    radius = radius,
+                )
+                val vertical = Brush.verticalGradient(
                     0f to Color(0xB8050404),
                     0.45f to Color(0x30050404),
                     1f to Color(0xD9050404),
-                ),
-            )
-        }
+                )
+                onDrawBehind {
+                    drawRect(radial)
+                    drawRect(vertical)
+                }
+            },
+        )
         val wide = maxWidth >= 540.dp && maxHeight >= 300.dp
         if (wide) {
             val artSize = minOf(188.dp, maxHeight * 0.36f).coerceAtLeast(112.dp)
@@ -2671,7 +2682,7 @@ private fun InfoPanel(
                 PlaybackTimeLabel(
                     progressState = progressState,
                     pointerSeekState = pointerSeekState,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     color = Color.White,
                 )
                 if (vm.playback.speed != 1f) {
@@ -3750,7 +3761,7 @@ private fun ActionDockSeekReadout(
     ) {
         Text(
             "进度 ${formatTime(positionMs / 1000)} / ${formatTime(durationMs / 1000)}",
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = TvColors.textDim,
             maxLines = 1,
         )

@@ -41,6 +41,21 @@ const (
 	vodHeadCacheSize = 256 << 10 // 256 KiB preflight head cache for instant VOD startup
 )
 
+var (
+	vodCopyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 32<<10)
+			return &b
+		},
+	}
+	playlistScanBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 64<<10)
+			return &b
+		},
+	}
+)
+
 var m3u8URIAttr = regexp.MustCompile(`URI="([^"]+)"`)
 
 // ErrNoCompatibleDisplayVideo means the native player rejected all video variants for the current display.
@@ -3481,11 +3496,13 @@ func (p *streamProxy) serveVODCached(
 	fromRest, fromFallback *int64,
 ) bool {
 	headLen := int64(len(route.headData))
+	bufPtr := vodCopyBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer vodCopyBufPool.Put(bufPtr)
 	var (
 		headersSent bool
 		out         io.Writer = w
 		pw          *hev1PatchWriter
-		buf         [32 << 10]byte
 	)
 	defer func() {
 		if pw != nil {
@@ -3859,7 +3876,9 @@ func (r *proxyRoute) rewriteM3U8(body string, base *url.URL, proxyAddr, token st
 	var out strings.Builder
 	out.Grow(len(body) + 256)
 	sc := bufio.NewScanner(strings.NewReader(body))
-	sc.Buffer(make([]byte, 64*1024), maxPlaylistBytes)
+	scanBufPtr := playlistScanBufPool.Get().(*[]byte)
+	sc.Buffer(*scanBufPtr, maxPlaylistBytes)
+	defer playlistScanBufPool.Put(scanBufPtr)
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
 		trimmed := strings.TrimSpace(line)

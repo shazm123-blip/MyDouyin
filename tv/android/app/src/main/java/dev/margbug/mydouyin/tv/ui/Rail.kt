@@ -117,22 +117,25 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
     }
     val featherTail by animateDpAsState(if (expanded) 96.dp else 0.dp, tween(TvDims.FOCUS_ANIM_MS), label = "railFeather")
     val expandedStops = TvColors.railGradientExpanded
+    val collapsedStops = TvColors.railGradientCollapsed
+    val expandedBrush = remember(expandedStops) {
+        if (expandedStops.size >= 4) {
+            Brush.horizontalGradient(
+                0.0f to expandedStops[0],
+                0.74f to expandedStops[1],
+                0.88f to expandedStops[2],
+                1.0f to expandedStops[3],
+            )
+        } else {
+            Brush.horizontalGradient(expandedStops)
+        }
+    }
+    val collapsedBrush = remember(collapsedStops) { Brush.horizontalGradient(collapsedStops) }
     Box(
         modifier
             .fillMaxHeight()
             .width(overscanH + width + featherTail)
-            .background(
-                if (expanded && expandedStops.size >= 4) Brush.horizontalGradient(
-                    0.0f to expandedStops[0],
-                    0.74f to expandedStops[1],
-                    0.88f to expandedStops[2],
-                    1.0f to expandedStops[3],
-                ) else if (expanded) {
-                    Brush.horizontalGradient(expandedStops)
-                } else {
-                    Brush.horizontalGradient(TvColors.railGradientCollapsed)
-                },
-            )
+            .background(if (expanded) expandedBrush else collapsedBrush)
             .padding(start = overscanH, top = overscanV, bottom = overscanV)
             .then(interaction),
     ) {

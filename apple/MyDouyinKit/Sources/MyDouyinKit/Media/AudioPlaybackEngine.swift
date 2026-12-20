@@ -18,6 +18,7 @@ public final class AudioPlaybackEngine {
     public private(set) var playbackRate: Double = 1.0
     let countdown = PlaybackCountdown()
     public var sleepTimerRemainingSec: Int? { countdown.remaining }
+    public var sleepTimerMode: Int { countdown.selection }
     public private(set) var transcriptCues: [SubtitleCue] = []
     public private(set) var activeCueIndex: Int? = nil
     public private(set) var errorMessage: String?

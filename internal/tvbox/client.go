@@ -25,7 +25,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"douyin/internal/netproxy"
@@ -121,7 +120,7 @@ func envProxyFor(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil
 	}
-	return httpproxy.FromEnvironment().ProxyFunc()(req.URL)
+	return netproxy.EnvProxy(req.URL)
 }
 
 func (c *Client) proxyModeValue() ProxyMode {

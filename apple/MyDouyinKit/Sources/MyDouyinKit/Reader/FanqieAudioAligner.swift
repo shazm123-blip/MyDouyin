@@ -732,9 +732,12 @@ public actor FanqieAlignmentCache {
     public static let shared = FanqieAlignmentCache()
 
     private let maxEntries = 32
+    private let maxDiskFiles = 200
+    private let maxDiskBytes: Int64 = 4 * 1024 * 1024
     private var storage: [String: [Int: Int64]] = [:]
     private var order: [String] = []
     private let diskDir: URL?
+    private var diskWritesSincePrune = 0
 
     public init(directory: URL? = nil) {
         if let directory {
@@ -793,7 +796,48 @@ public actor FanqieAlignmentCache {
             let stringKeyed = Dictionary(uniqueKeysWithValues: value.map { (String($0.key), $0.value) })
             if let data = try? JSONEncoder().encode(stringKeyed) {
                 try? data.write(to: url, options: .atomic)
+                diskWritesSincePrune += 1
+                if diskWritesSincePrune >= 8 {
+                    diskWritesSincePrune = 0
+                    pruneDiskIfNeeded()
+                }
             }
+        }
+    }
+
+    public var diskUsageBytes: Int64 {
+        guard let diskDir,
+              let urls = try? FileManager.default.contentsOfDirectory(
+                  at: diskDir,
+                  includingPropertiesForKeys: [.fileSizeKey]
+              ) else { return 0 }
+        return urls.reduce(0) { acc, url in
+            acc + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+
+    private func pruneDiskIfNeeded() {
+        guard let diskDir,
+              let urls = try? FileManager.default.contentsOfDirectory(
+                  at: diskDir,
+                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+              ) else { return }
+        var entries: [(url: URL, mtime: Date, size: Int64)] = []
+        var totalBytes: Int64 = 0
+        for url in urls where url.pathExtension == "json" {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            totalBytes += size
+            entries.append((url, values?.contentModificationDate ?? .distantPast, size))
+        }
+        guard entries.count > maxDiskFiles || totalBytes > maxDiskBytes else { return }
+        entries.sort { $0.mtime < $1.mtime }
+        var remainingCount = entries.count
+        for entry in entries {
+            guard remainingCount > maxDiskFiles || totalBytes > maxDiskBytes else { break }
+            try? FileManager.default.removeItem(at: entry.url)
+            remainingCount -= 1
+            totalBytes -= entry.size
         }
     }
 

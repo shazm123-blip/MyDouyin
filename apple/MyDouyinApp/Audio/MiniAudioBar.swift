@@ -211,11 +211,19 @@ public struct MenuBarAudioPopover: View {
                     }
                     .accessibilityLabel("前进 30 秒")
                     Spacer()
-                    Menu(String(format: "%.2gx", store.audioEngine.playbackRate)) {
-                        ForEach([0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0], id: \.self) { rate in
-                            Button(String(format: "%.2gx", rate)) { store.audioEngine.setRate(rate) }
+                    Menu {
+                        Picker("播放倍速", selection: Binding(
+                            get: { store.audioEngine.playbackRate },
+                            set: { store.audioEngine.setRate($0) }
+                        )) {
+                            ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
+                                Text(String(format: "%.2gx", rate)).tag(rate)
+                            }
                         }
+                    } label: {
+                        Text(String(format: "%.2gx", store.audioEngine.playbackRate))
                     }
+                    .accessibilityLabel("播放倍速")
                     .fixedSize()
                 }
                 .buttonStyle(.plain)

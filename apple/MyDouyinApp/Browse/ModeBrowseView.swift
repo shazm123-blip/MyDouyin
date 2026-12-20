@@ -234,7 +234,7 @@ public struct ModeBrowseView: View {
                         ForEach(visibleShelves) { shelf in
                             if mode == .youtube && channelID == "library" {
                                 YouTubeLibraryGrid(shelf: shelf, onOpen: onOpenDetail, onWindow: onOpenNewWindow)
-                                    .id(shelf).id(shelf.id)
+                                    .id(shelf.id)
                             } else if visibleShelves.count == 1 && page.items.isEmpty {
                                 Text(shelf.title).font(.title3.weight(.semibold))
                                 cardGrid(shelf.items).scrollTargetLayout()

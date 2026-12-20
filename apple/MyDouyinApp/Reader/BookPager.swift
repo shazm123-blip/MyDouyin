@@ -23,6 +23,11 @@ final class BookLayout {
     let secondaryInk: UIColor
     let ttsInk: UIColor
     let isDark: Bool
+    private let footerPageAttrs: [NSAttributedString.Key: Any]
+    private let footerBadgeAttrs: [NSAttributedString.Key: Any]
+    private let footerTitleAttrs: [NSAttributedString.Key: Any]
+    private let footerLineHeight: CGFloat
+    private let footerTitleLineHeight: CGFloat
 
     init(
         chapter: CoreReadChapter,
@@ -43,6 +48,18 @@ final class BookLayout {
         secondaryInk = UIColor(theme.secondaryColor)
         ttsInk = UIColor(theme.ttsAccentColor)
         isDark = theme.isDark
+        let pageFont = UIFontMetrics(forTextStyle: .caption2)
+            .scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular))
+        let titleFont = UIFont.preferredFont(forTextStyle: .caption2)
+        let badgeFont = UIFont.systemFont(ofSize: titleFont.pointSize, weight: .medium)
+        let titlePara = NSMutableParagraphStyle()
+        titlePara.lineBreakMode = .byTruncatingTail
+        footerLineHeight = max(pageFont.lineHeight, titleFont.lineHeight)
+        footerTitleLineHeight = titleFont.lineHeight
+        footerPageAttrs = [.font: pageFont, .foregroundColor: secondaryInk]
+        footerBadgeAttrs = [.font: badgeFont, .foregroundColor: ttsInk]
+        footerTitleAttrs = [.font: titleFont, .foregroundColor: secondaryInk, .paragraphStyle: titlePara]
+
         let width = floor(size.width - inset * 2)
         let height = floor(size.height - 68)
         let points = settings.fontSize * scale
@@ -55,24 +72,40 @@ final class BookLayout {
             let design: UIFontDescriptor.SystemDesign = settings.fontFamily == .serif ? .serif : .rounded
             font = UIFont(descriptor: base.fontDescriptor.withDesign(design) ?? base.fontDescriptor, size: points)
         }
-        func append(_ value: String, title: Bool = false) {
-            let style = NSMutableParagraphStyle()
-            style.lineSpacing = points * max(0, settings.lineSpacingMultiplier - 1)
-            style.paragraphSpacing = settings.paragraphSpacing + (title ? 8 : 0)
-            style.firstLineHeadIndent = title ? 0 : points * 2
-            storage.append(NSAttributedString(string: value + "\n", attributes: [
-                .font: title ? UIFont.systemFont(ofSize: points + 4, weight: .semibold) : font,
-                .paragraphStyle: style, .foregroundColor: UIColor(theme.textColor)
-            ]))
+        let textColor = UIColor(theme.textColor)
+        let titleStyle = NSMutableParagraphStyle()
+        titleStyle.lineSpacing = points * max(0, settings.lineSpacingMultiplier - 1)
+        titleStyle.paragraphSpacing = settings.paragraphSpacing + 8
+        titleStyle.firstLineHeadIndent = 0
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: points + 4, weight: .semibold),
+            .paragraphStyle: titleStyle,
+            .foregroundColor: textColor
+        ]
+        let bodyStyle = NSMutableParagraphStyle()
+        bodyStyle.lineSpacing = points * max(0, settings.lineSpacingMultiplier - 1)
+        bodyStyle.paragraphSpacing = settings.paragraphSpacing
+        bodyStyle.firstLineHeadIndent = points * 2
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: bodyStyle,
+            .foregroundColor: textColor
+        ]
+        storage.beginEditing()
+        if !chapter.title.isEmpty {
+            storage.append(NSAttributedString(string: chapter.title + "\n", attributes: titleAttrs))
         }
-        if !chapter.title.isEmpty { append(chapter.title, title: true) }
         var ranges: [NSRange] = []
+        ranges.reserveCapacity(chapter.paragraphs.count)
         for paragraph in chapter.paragraphs {
             let start = storage.length
             let text = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { append(text) }
+            if !text.isEmpty {
+                storage.append(NSAttributedString(string: text + "\n", attributes: bodyAttrs))
+            }
             ranges.append(NSRange(location: start, length: storage.length - start))
         }
+        storage.endEditing()
         paragraphRanges = ranges
         storage.addLayoutManager(manager)
         var cursor = 0
@@ -161,51 +194,33 @@ final class BookLayout {
         let rightX = bounds.width - safeInsets.trailing - footerHorizontalInset
         guard rightX > leftX else { return }
 
-        let pageFont = UIFontMetrics(forTextStyle: .caption2)
-            .scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular))
-        let titleFont = UIFont.preferredFont(forTextStyle: .caption2)
-        let lineHeight = max(pageFont.lineHeight, titleFont.lineHeight)
+        let lineHeight = footerLineHeight
         let footerY = bounds.height - safeInsets.bottom - 10 - lineHeight
 
         let pageText = "\(index + 1) / \(pages.count) 页" as NSString
-        let pageAttrs: [NSAttributedString.Key: Any] = [
-            .font: pageFont,
-            .foregroundColor: secondaryInk
-        ]
-        let pageSize = pageText.size(withAttributes: pageAttrs)
+        let pageSize = pageText.size(withAttributes: footerPageAttrs)
         let pageX = rightX - pageSize.width
-        pageText.draw(at: CGPoint(x: pageX, y: footerY + (lineHeight - pageSize.height) / 2), withAttributes: pageAttrs)
+        pageText.draw(at: CGPoint(x: pageX, y: footerY + (lineHeight - pageSize.height) / 2), withAttributes: footerPageAttrs)
 
         var rightCursor = pageX - 10
         if let badge = ttsBadge, !badge.isEmpty {
-            let badgeFont = UIFont.systemFont(ofSize: titleFont.pointSize, weight: .medium)
-            let badgeAttrs: [NSAttributedString.Key: Any] = [
-                .font: badgeFont,
-                .foregroundColor: ttsInk
-            ]
             let label = "♪ \(badge)" as NSString
-            let badgeSize = label.size(withAttributes: badgeAttrs)
+            let badgeSize = label.size(withAttributes: footerBadgeAttrs)
             let badgeX = rightCursor - badgeSize.width
             if badgeX > leftX + 40 {
-                label.draw(at: CGPoint(x: badgeX, y: footerY + (lineHeight - badgeSize.height) / 2), withAttributes: badgeAttrs)
+                label.draw(at: CGPoint(x: badgeX, y: footerY + (lineHeight - badgeSize.height) / 2), withAttributes: footerBadgeAttrs)
                 rightCursor = badgeX - 10
             }
         }
 
         let titleWidth = max(0, rightCursor - leftX)
         if titleWidth > 0, !chapterTitle.isEmpty {
-            let para = NSMutableParagraphStyle()
-            para.lineBreakMode = .byTruncatingTail
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: titleFont,
-                .foregroundColor: secondaryInk,
-                .paragraphStyle: para
-            ]
+            let titleAttrs = footerTitleAttrs
             let titleRect = CGRect(
                 x: leftX,
-                y: footerY + (lineHeight - titleFont.lineHeight) / 2,
+                y: footerY + (lineHeight - footerTitleLineHeight) / 2,
                 width: titleWidth,
-                height: titleFont.lineHeight
+                height: footerTitleLineHeight
             )
             (chapterTitle as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs, context: nil)
         }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -68,6 +69,7 @@ internal fun applySurfaceFrameRate(surface: Surface?, frameRate: Float, mode: Fr
 }
 
 /** Device-local cinema & Sony BRAVIA 7 / Soundbar preferences (kept per-device, not overwritten by WebDAV). */
+@Immutable
 data class TvCinemaPrefs(
     val earcPassthrough: Boolean = true,
     val frameRateMatch: FrameRateMatchMode = FrameRateMatchMode.SEAMLESS,
@@ -96,6 +98,7 @@ data class TvCinemaPrefs(
 }
 
 /** Snapshot of HDMI eARC / Sony Soundbar bitstream encodings detected via Media3 AudioCapabilities. */
+@Immutable
 data class AudioCapabilitiesSnapshot(
     val supportedEncodings: Set<Int> = emptySet(),
     val maxChannelCount: Int = 2,

@@ -169,9 +169,31 @@ public final class AppStore {
             }
         }
         browsingNetwork.start(queue: DispatchQueue.global(qos: .utility))
+        #if os(iOS)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evictInactiveFeeds()
+            }
+        }
+        #endif
     }
 
-    deinit { browsingNetwork.cancel() }
+    @ObservationIgnored private nonisolated(unsafe) var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+    @ObservationIgnored private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+
+    deinit {
+        browsingNetwork.cancel()
+        if let obs = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        for (command, target) in remoteCommandTargets {
+            command.removeTarget(target)
+        }
+    }
 
     // These requests are not owned by a feed. Keep them cancellable when
     // their view disappears or the user disables automatic preloading.
@@ -1108,6 +1130,9 @@ public final class AppStore {
         let usage = try await client.clearCache(scope: scope)
         if scope == "all" || scope == "covers" {
             await catalogImages.clearDiskCache()
+        }
+        if scope == "all" || scope == "books" {
+            await FanqieAlignmentCache.shared.clearAll()
         }
         if scope == "all" || scope == "pages" {
             // Do not bump accountEpoch while Settings is presented: mounted browse
@@ -2747,20 +2772,28 @@ public final class AppStore {
 
     private func installUnifiedRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
+        for (command, target) in remoteCommandTargets {
+            command.removeTarget(target)
+        }
+        remoteCommandTargets.removeAll()
+        func bind(_ command: MPRemoteCommand, _ handler: @escaping @Sendable (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) {
+            let token = command.addTarget(handler: handler)
+            remoteCommandTargets.append((command, token))
+        }
+        bind(center.playCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.activeVideoSession != nil {
                     self.videoEngine.play()
                 } else if self.audioEngine.hasActiveSession {
                     self.audioEngine.play()
-                } else if self.ttsEngine.isSpeaking {
+                } else if self.ttsEngine.isSpeaking && self.ttsEngine.isPaused {
                     self.ttsEngine.resume()
                 }
             }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
+        bind(center.pauseCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.videoEngine.isPlaying {
@@ -2773,7 +2806,7 @@ public final class AppStore {
             }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+        bind(center.togglePlayPauseCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.activeVideoSession != nil {
@@ -2787,7 +2820,7 @@ public final class AppStore {
             return .success
         }
         center.skipBackwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
+        bind(center.skipBackwardCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.activeVideoSession != nil {
@@ -2799,7 +2832,7 @@ public final class AppStore {
             return .success
         }
         center.skipForwardCommand.preferredIntervals = [30]
-        center.skipForwardCommand.addTarget { [weak self] _ in
+        bind(center.skipForwardCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.activeVideoSession != nil {
@@ -2810,7 +2843,7 @@ public final class AppStore {
             }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        bind(center.nextTrackCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.activeVideoSession != nil {
@@ -2823,7 +2856,7 @@ public final class AppStore {
             }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        bind(center.previousTrackCommand) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.audioEngine.hasActiveSession {

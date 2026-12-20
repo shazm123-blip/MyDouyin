@@ -1808,7 +1808,7 @@ fun CompanionPane(vm: AppViewModel) {
             Modifier.background(TvColors.surface, RoundedCornerShape(14.dp)).padding(18.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(12.dp).background(if (c.online) TvColors.ok else if (c.paired) Color(0xFFFFB020) else TvColors.textFaint, RoundedCornerShape(6.dp)))
+            Box(Modifier.size(12.dp).background(if (c.online) TvColors.ok else if (c.paired) TvColors.warning else TvColors.textFaint, RoundedCornerShape(6.dp)))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1949,14 +1949,14 @@ private fun SavedCompanionRow(item: SavedCompanion, vm: AppViewModel) {
     val title = item.peerName.ifEmpty { "${item.host}:${item.port}" }
     val dotColor = when {
         item.active && item.online -> TvColors.ok
-        item.active -> Color(0xFFFFB020)
+        item.active -> TvColors.warning
         item.hasSnapshot -> accent
         else -> TvColors.textFaint
     }
     val (badgeText, badgeColor) = when {
         item.active && item.online -> "当前使用 · 在线" to TvColors.ok
-        item.active && item.hasSnapshot -> "当前使用 · 离线缓存生效中" to Color(0xFFFFB020)
-        item.active -> "当前使用 · 离线" to Color(0xFFFFB020)
+        item.active && item.hasSnapshot -> "当前使用 · 离线缓存生效中" to TvColors.warning
+        item.active -> "当前使用 · 离线" to TvColors.warning
         item.hasSnapshot -> "离线可用缓存" to accent
         else -> "已配对" to TvColors.textDim
     }

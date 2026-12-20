@@ -784,7 +784,7 @@ private fun PhoneRemoteTouch(url: String, loginLabel: String?, notify: (String) 
     }
     if (phoneCanReach(url)) {
         Text("也可以用另一台手机扫码", color = TvColors.text)
-        QrCode(url, 180.dp)
+        QrCode(url, 180.dp, contentDescription = "手机扫码助手二维码")
         Text("扫码打不开时，请用系统浏览器打开，确认两台设备连接同一 Wi-Fi，关闭移动数据、VPN 或代理后重试。",
             style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
     } else {
@@ -803,7 +803,7 @@ internal fun PhoneRemoteContent(url: String, loginLabel: String?, notify: (Strin
             color = TvColors.danger,
         )
         else -> Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            QrCode(url, 200.dp)
+            QrCode(url, 200.dp, contentDescription = "手机扫码助手二维码")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loginLabel != null) {
                     Text("$loginLabel 暂不支持直接扫码，可用以下两种方式登录：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
@@ -962,7 +962,7 @@ private fun SmsLoginModal(vm: AppViewModel, sms: SmsLoginUi) {
                 Text(
                     sms.error,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (sms.captchaRequired) Color(0xFFF59E0B) else TvColors.danger,
+                    color = if (sms.captchaRequired) TvColors.warning else TvColors.danger,
                 )
             } else if (sms.notice.isNotEmpty()) {
                 Text(sms.notice, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)

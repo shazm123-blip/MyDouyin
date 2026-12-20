@@ -70,9 +70,10 @@ public struct HubHomeView: View {
 
     #if os(iOS)
     private var phoneHome: some View {
-        ScrollView {
+        let history = displayedHistory
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
-                if let first = displayedHistory.first {
+                if let first = history.first {
                     spotlight(first)
                         .id(first.stableKey)
                 }
@@ -100,19 +101,19 @@ public struct HubHomeView: View {
                         }
                     }
                 }
-                if displayedHistory.count > 1 {
+                if history.count > 1 {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
                             Text("最近打开").font(.title2.bold())
                             Spacer()
-                            if displayedHistory.count > 4 {
+                            if history.count > 4 {
                                 Button(expanded ? "收起" : "查看全部") { expanded.toggle() }
                                     .font(.subheadline)
                                     .frame(minHeight: PlatformMetrics.minTouchTarget)
                                     .contentShape(Rectangle())
                             }
                         }
-                        ForEach(displayedHistory.dropFirst().prefix(expanded ? displayedHistory.count : 3), id: \.stableKey) { card in
+                        ForEach(history.dropFirst().prefix(expanded ? history.count : 3), id: \.stableKey) { card in
                             recentRow(card)
                         }
                     }
@@ -132,9 +133,17 @@ public struct HubHomeView: View {
                         .overlay(alignment: .top) { Rectangle().fill(Color.appHairline).frame(height: 0.5) }
                     }.buttonStyle(.plain)
                 }
-                if displayedHistory.isEmpty {
-                    ContentUnavailableView("最近打开", systemImage: "clock",
-                                           description: Text("观看、阅读或收听后，可以在这里继续。"))
+                if history.isEmpty {
+                    ContentUnavailableView {
+                        Label("最近打开", systemImage: "clock")
+                    } description: {
+                        Text("观看、阅读或收听后，可以在这里继续。")
+                    } actions: {
+                        Button("开始浏览") { onSelectMode(.bili) }
+                            .buttonStyle(.borderedProminent)
+                        Button("账号与同步") { onOpenSettings() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             }
             .padding(.horizontal, 18)
@@ -216,7 +225,7 @@ public struct HubHomeView: View {
         .background {
             ZStack {
                 mode.accentColor(for: .dark)
-                AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 640, alignment: .center)
+                AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 256, alignment: .center)
                     .scaleEffect(1.35).blur(radius: 30)
                 LinearGradient(colors: [.black.opacity(0.34), .black.opacity(0.79)], startPoint: .topLeading, endPoint: .bottomTrailing)
             }

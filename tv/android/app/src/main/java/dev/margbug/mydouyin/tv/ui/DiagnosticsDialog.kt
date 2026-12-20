@@ -226,7 +226,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                     ) {
                         Text("手机扫码导出", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
                         if (diagQrUrl.isNotEmpty()) {
-                            QrCode(diagQrUrl, 168.dp)
+                            QrCode(diagQrUrl, 168.dp, contentDescription = "诊断日志导出二维码")
                             Text(
                                 "同一 Wi-Fi 用手机扫码，可一键复制完整日志或直达 GitHub 提 Issue",
                                 style = MaterialTheme.typography.labelSmall,

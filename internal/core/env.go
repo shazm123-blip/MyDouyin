@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 
 	"douyin/internal/assetcache"
 	"douyin/internal/companion"
@@ -35,8 +36,9 @@ type env struct {
 	// land where the packages read them.
 	profileDir string
 
-	apiBase string // http://127.0.0.1:port
-	token   string
+	apiBase       string // http://127.0.0.1:port (also set by tests via struct literal)
+	apiBaseAtomic atomic.Pointer[string]
+	token         string
 
 	settings *settingsStore
 	plugins  *pluginRegistry
@@ -98,6 +100,9 @@ func (e *env) setOffload(o offloader) {
 }
 
 func (e *env) getAPIBase() string {
+	if p := e.apiBaseAtomic.Load(); p != nil {
+		return *p
+	}
 	e.mu.Lock()
 	base := e.apiBase
 	e.mu.Unlock()
@@ -108,6 +113,15 @@ func (e *env) setAPIBase(base string) {
 	e.mu.Lock()
 	e.apiBase = base
 	e.mu.Unlock()
+	e.apiBaseAtomic.Store(&base)
+}
+
+// APIBaseURL returns the current loopback API base URL without taking Core's lifecycle lock.
+func (c *Core) APIBaseURL() string {
+	if c == nil || c.env == nil {
+		return ""
+	}
+	return c.env.getAPIBase()
 }
 
 // ImageURL is the core's proxy of a cover: the TV's image loader fetches it

@@ -40,7 +40,7 @@ public struct DownloadsView: View {
                     }
 
                     HStack(spacing: 16) {
-                        Label("B 站离线视频：\(MediaFormatting.byteCount(videoBytes))", systemImage: "film")
+                        Label("B站离线视频：\(MediaFormatting.byteCount(videoBytes))", systemImage: "film")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Label("番茄离线小说：\(MediaFormatting.byteCount(bookBytes))", systemImage: "book.closed")
@@ -51,9 +51,9 @@ public struct DownloadsView: View {
                 .padding(.vertical, 4)
             }
 
-            Section("B 站离线下载任务 (\(store.downloads.count))") {
+            Section("B站离线下载任务 (\(store.downloads.count))") {
                 if store.downloads.isEmpty {
-                    Text("暂无视频下载任务，可在 B 站视频详情页选择单集或多 P 批量缓存。")
+                    Text("暂无视频下载任务，可在B站视频详情页选择单集或多 P 批量缓存。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {

@@ -267,7 +267,7 @@ public struct MediaCardView: View {
                 Button(role: .destructive) {
                     onRemoveHistory()
                 } label: {
-                    Label("从继续观看移除", systemImage: "trash")
+                    Label("从历史记录移除", systemImage: "trash")
                 }
             }
         }

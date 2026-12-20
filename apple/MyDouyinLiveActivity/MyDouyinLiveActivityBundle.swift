@@ -194,7 +194,8 @@ private struct AdaptiveCompactTrailingView: View {
 
     var body: some View {
         if limitedWidth {
-            MinimalLiveActivityView(context: context)
+            // HIG: avoid duplicating the leading icon on limited-width landscape Dynamic Island.
+            EmptyView()
         } else if context.attributes.kind == .audio,
                   context.state.isPlaying,
                   let start = context.state.timerStartDate,
@@ -304,7 +305,6 @@ private struct LockScreenLiveActivityView: View {
             }
         }
         .padding(14)
-        .activityBackgroundTint(isDark ? Color.black.opacity(0.84) : Color.white.opacity(0.92))
         .activitySystemActionForegroundColor(isDark ? .white : .primary)
     }
 }

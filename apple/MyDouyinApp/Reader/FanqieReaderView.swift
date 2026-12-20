@@ -198,13 +198,30 @@ public struct FanqieReaderView: View {
                         showTip = false
                     }
                 }
-                if isLoading && chapter != nil { ProgressView().padding().adaptiveChrome(.regularMaterial, in: Capsule()) }
+                if isLoading && chapter != nil {
+                    ProgressView()
+                        .accessibilityLabel("正在载入章节")
+                        .padding()
+                        .adaptiveChrome(.regularMaterial, in: Capsule())
+                }
                 if let loadError, chapter != nil {
-                    VStack {
+                    VStack(spacing: 12) {
+                        Label("章节加载失败", systemImage: "exclamationmark.triangle")
+                            .font(.headline)
                         Text(loadError)
-                        Button("重试") { Task { await retryChapter() } }
-                        Button("取消") { self.loadError = nil }
-                    }.padding().adaptiveChrome(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        HStack(spacing: 12) {
+                            Button("取消") { self.loadError = nil }
+                                .buttonStyle(.bordered)
+                            Button("重试") { Task { await retryChapter() } }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(20)
+                    .adaptiveChrome(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 24)
                 }
                 if showHUD || chapter == nil || chapter?.paragraphs.isEmpty == true {
                     readerHUDOverlay
@@ -272,8 +289,14 @@ public struct FanqieReaderView: View {
         }
         #endif
         .onChange(of: scale) { _, _ in repaginate(for: containerSize) }
-        .onChange(of: phase) { _, phase in
-            if phase == .background { Task { await persistProgress() } }
+        .onChange(of: phase) { _, newPhase in
+            #if os(iOS)
+            if newPhase != .active {
+                UIApplication.shared.isIdleTimerDisabled = false
+                if isAutoReading { toggleAutoRead() }
+            }
+            #endif
+            if newPhase == .background { Task { await persistProgress() } }
         }
         .environment(\.colorScheme, theme.isDark ? .dark : .light)
         .sheet(isPresented: $showTypographySheet) { typographySheet }
@@ -285,12 +308,18 @@ public struct FanqieReaderView: View {
                         .padding()
                 }
                 .navigationTitle(commentParagraph == nil ? "本章评论" : "段落评论")
-                .toolbar { Button("关闭") { showCommentsSheet = false } }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showCommentsSheet = false }
+                    }
+                }
             }
         }
         .task {
-            do { marks = try await store.client?.bookmarks(book: book.id) ?? [] }
-            catch { if !Task.isCancelled { markError = error.localizedDescription } }
+            // Best-effort initial bookmark sync; never pop a modal alert on book open.
+            if let loaded = try? await store.client?.bookmarks(book: book.id) {
+                marks = loaded
+            }
         }
         .alert("书签操作失败", isPresented: Binding(get: { markError != nil }, set: { if !$0 { markError = nil } })) {
             Button("知道了") { markError = nil }
@@ -917,7 +946,10 @@ public struct FanqieReaderView: View {
                         }
                     }
                     Section(cachedChapterIDs.isEmpty ? "章节（\(toc.count)）" : "章节（\(toc.count) · 已缓存 \(cachedChapterIDs.count)）") {
-                        ForEach(toc.filter { tocQuery.isEmpty || $0.title.localizedStandardContains(tocQuery) }) { ep in
+                        let visibleChapters = tocQuery.isEmpty
+                            ? toc
+                            : toc.filter { $0.title.localizedStandardContains(tocQuery) }
+                        ForEach(visibleChapters) { ep in
                             Button { goTo(ep.id) } label: {
                                 HStack {
                                     Text(ep.title)

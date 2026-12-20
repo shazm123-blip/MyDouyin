@@ -62,14 +62,14 @@ public actor OfflineBookCache {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let marker = dir.appending(path: ".index-pending")
             hadPending = FileManager.default.fileExists(atPath: marker.path)
-            if !hadPending {
+            if deferMeta && !hadPending {
                 try Data().write(to: marker, options: .atomic)
             }
             let data = try CoreJSON.encoder().encode(chapter)
             encodedCount = Int64(data.count)
             try data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
         } catch { return false }
-        let safeItem = chapter.itemId.replacingOccurrences(of: "/", with: "_")
+        let safeItem = Self.safePathComponent(chapter.itemId, avoidReserved: true)
         if deferMeta {
             if var sizes = chapterSizesByBook[chapter.bookId] {
                 sizes[safeItem] = encodedCount
@@ -113,9 +113,21 @@ public actor OfflineBookCache {
     }
 
     public func cachedItemIDs(bookId: String) -> Set<String> {
+        if let sizes = chapterSizesByBook[bookId] {
+            return Set(sizes.keys)
+        }
         let dir = bookDirectory(bookId: bookId)
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
-        return Set(files.filter { $0.hasSuffix(".json") && $0 != "_meta.json" }.map { String($0.dropLast(5)) })
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return [] }
+        var sizes: [String: Int64] = [:]
+        for file in files where file.lastPathComponent != "_meta.json" && file.pathExtension == "json" {
+            let itemKey = String(file.lastPathComponent.dropLast(5))
+            let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            sizes[itemKey] = size
+        }
+        if !sizes.isEmpty {
+            chapterSizesByBook[bookId] = sizes
+        }
+        return Set(sizes.keys)
     }
 
     public func listBooks() -> [CachedBookSummary] {

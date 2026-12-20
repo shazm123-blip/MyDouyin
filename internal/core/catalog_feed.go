@@ -444,12 +444,49 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	return page, err
 }
 
+// containsASCIICaseInsensitive reports whether data contains lowerNeedle (all lowercase ASCII)
+// without allocating a lowercased string copy of data.
+func containsASCIICaseInsensitive(data []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(data) < n {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(data) - n
+	for i := 0; i <= limit; i++ {
+		c := data[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			b := data[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // Never persist transport URLs, even inside display strings returned by a
 // provider. Structured extras are discarded by previewCards before encoding.
 func safeCatalogJSON(data []byte) bool {
-	text := strings.ToLower(string(data))
 	for _, part := range []string{"://", "127.0.0.1", "localhost", "x-signature", "bearer ", "token=", "cookie="} {
-		if strings.Contains(text, part) {
+		if containsASCIICaseInsensitive(data, part) {
 			return false
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"douyin/internal/atomicfile"
 	"douyin/internal/dy"
 )
 
@@ -81,19 +82,8 @@ func resolveCookiePaths() (cookiePaths, error) {
 	}, nil
 }
 
-func writeFileAtomic(path, tmpPath string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+func writeFileAtomic(path, _ string, data []byte) error {
+	return atomicfile.Write(path, data, 0o600)
 }
 
 func savePersistedCookies(p CookieProtector, plain []byte) error {

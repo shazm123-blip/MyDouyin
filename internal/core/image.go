@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -74,10 +73,16 @@ var imageAddrOK = func(a netip.Addr, lan bool) bool {
 	return lan || !(a.IsLoopback() || a.IsPrivate() || cgnatPrefix.Contains(a))
 }
 
-// imageLookup resolves cover hosts; tests swap it to fake DNS answers.
-var imageLookup = net.DefaultResolver.LookupNetIP
+// imageLookup optionally overrides cover DNS resolution in tests;
+// nil uses net.DefaultResolver.LookupNetIP with a short-lived DNS cache.
+var imageLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 
-var defaultImageLookupPtr = reflect.ValueOf(net.DefaultResolver.LookupNetIP).Pointer()
+func resolveImageHost(ctx context.Context, host string) ([]netip.Addr, error) {
+	if imageLookup != nil {
+		return imageLookup(ctx, "ip", host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
 
 const (
 	imageDNSCacheTTL = 30 * time.Second
@@ -101,7 +106,7 @@ var imageDNSCache = struct {
 func lookupImageHostCached(ctx context.Context, host string) ([]netip.Addr, error) {
 	// Bypass cache whenever tests swap imageLookup so DNS rebinding tests
 	// observe fresh per-call answers.
-	if reflect.ValueOf(imageLookup).Pointer() != defaultImageLookupPtr {
+	if imageLookup != nil {
 		return imageLookup(ctx, "ip", host)
 	}
 	key := strings.ToLower(host)
@@ -114,7 +119,7 @@ func lookupImageHostCached(ctx context.Context, host string) ([]netip.Addr, erro
 	}
 	imageDNSCache.mu.Unlock()
 
-	addrs, err := imageLookup(ctx, "ip", host)
+	addrs, err := resolveImageHost(ctx, host)
 	if err != nil || len(addrs) == 0 {
 		return addrs, err
 	}
@@ -142,7 +147,7 @@ func imageHostAddrs(ctx context.Context, host string, lan bool) ([]netip.Addr, e
 	if a, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{a}
 	} else if lan {
-		if addrs, err = imageLookup(ctx, "ip", host); err != nil {
+		if addrs, err = resolveImageHost(ctx, host); err != nil {
 			return nil, err
 		}
 	} else if addrs, err = lookupImageHostCached(ctx, host); err != nil {
@@ -478,9 +483,11 @@ func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []
 	if acceptsHEIF(r) {
 		return data, ct
 	}
+	attempted := false
 	if c.env != nil && c.env.thumbnails != nil && key != "" {
 		jpgKey := heicJPEGKey(key)
 		if jpg, err := c.env.thumbnails.Get(r.Context(), jpgKey, func(context.Context) ([]byte, bool, error) {
+			attempted = true
 			out := heicToJPEG(data)
 			if out == nil {
 				return nil, false, assetcache.ErrMiss
@@ -490,8 +497,10 @@ func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []
 			return jpg, "image/jpeg"
 		}
 	}
-	if jpg := heicToJPEG(data); jpg != nil {
-		return jpg, "image/jpeg"
+	if !attempted {
+		if jpg := heicToJPEG(data); jpg != nil {
+			return jpg, "image/jpeg"
+		}
 	}
 	return data, ct
 }

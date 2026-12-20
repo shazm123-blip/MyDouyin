@@ -74,6 +74,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
@@ -325,9 +326,20 @@ private val SIGNED_UPSTREAM_QUERY_KEYS = setOf(
     "x-amz-signature", "x-oss-signature", "policy",
 )
 
+private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+
+internal fun ByteArray.toFastHex(): String {
+    val out = CharArray(size * 2)
+    for (i in indices) {
+        val v = this[i].toInt() and 0xFF
+        out[i * 2] = HEX_CHARS[v ushr 4]
+        out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+    }
+    return String(out)
+}
+
 private fun sha256Hex(input: String): String =
-    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8)).toFastHex()
 
 internal fun nonCkProxyCacheIdentity(url: String): NonCkProxyCacheIdentity? {
     val proxy = url.toHttpUrlOrNull() ?: return null
@@ -836,7 +848,10 @@ fun PillButton(
     val runMarquee = marqueeOnFocus && focused && LocalIsTv.current
     TvSurface(
         onClick = onClick,
-        modifier = if (watched) modifier.semantics { stateDescription = WATCHED_LABEL } else modifier,
+        modifier = modifier.semantics {
+            this.selected = selected
+            if (watched) stateDescription = WATCHED_LABEL
+        },
         shape = RoundedCornerShape(50),
         container = when {
             selected -> accent.copy(alpha = 0.28f)
@@ -963,7 +978,7 @@ private fun KeyHintLabel(keys: String, label: String) {
 fun QrCode(content: String, size: Dp, modifier: Modifier = Modifier, contentDescription: String = "登录二维码") {
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = content) {
         value = withContext(Dispatchers.Default) {
-            if (content.startsWith("data:image/")) dataImage(content) else qrBitmap(content, 480)
+            if (content.startsWith("data:image/")) dataImage(content) else qrBitmap(content, 0)
         }
     }
     Box(modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp)) {
@@ -978,24 +993,37 @@ internal fun decodeDataImageBase64(content: String): String? {
     return content.substring(comma + 1).trim().replace('-', '+').replace('_', '/').takeIf { it.isNotEmpty() }
 }
 
+private const val MAX_DATA_IMAGE_BYTES = 1 * 1024 * 1024
+private const val MAX_DATA_IMAGE_EDGE = 512
+
 private fun dataImage(content: String): ImageBitmap? {
     val b64 = decodeDataImageBase64(content) ?: return null
+    if (b64.length > (MAX_DATA_IMAGE_BYTES * 4) / 3 + 16) return null
     val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: return null
-    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    if (bytes.isEmpty() || bytes.size > MAX_DATA_IMAGE_BYTES) return null
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > MAX_DATA_IMAGE_EDGE || bounds.outHeight / sample > MAX_DATA_IMAGE_EDGE) {
+        sample *= 2
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
 }
 
 fun qrBitmap(content: String, sizePx: Int): ImageBitmap? {
     if (content.isBlank()) return null
     val matrix = runCatching {
         QRCodeWriter().encode(
-            content, BarcodeFormat.QR_CODE, sizePx, sizePx,
+            content, BarcodeFormat.QR_CODE, sizePx.coerceAtLeast(0), sizePx.coerceAtLeast(0),
             mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.CHARACTER_SET to "UTF-8", EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M),
         )
     }.getOrNull() ?: return null
     val pixels = IntArray(matrix.width * matrix.height) { i ->
         if (matrix.get(i % matrix.width, i / matrix.width)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
     }
-    return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+    return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.RGB_565).asImageBitmap()
 }
 
 /** Bottom scrim used behind hero text and player chrome. */
