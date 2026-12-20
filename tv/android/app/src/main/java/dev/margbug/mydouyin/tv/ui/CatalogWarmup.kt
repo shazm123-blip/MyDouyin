@@ -62,7 +62,8 @@ internal fun FeedPage.warmCards(limit: Int, first: Int): List<MediaCard> {
 }
 
 internal suspend fun prepareCover(context: Context, loader: ImageLoader, client: CoreClient, card: MediaCard,
-                                  localOnly: Boolean = false, interactive: Boolean = false): Boolean {
+                                  localOnly: Boolean = false, interactive: Boolean = false,
+                                  memoryWrite: Boolean = true): Boolean {
     if (card.cover.isBlank() || (card.isLive && !interactive)) return false
     var raw = client.imageUrl(card.cover, card.source)
     if (!raw.startsWith("cached-cover:")) {
@@ -82,7 +83,7 @@ internal suspend fun prepareCover(context: Context, loader: ImageLoader, client:
             raw = url.newBuilder().setQueryParameter("prefetch", "1").build().toString()
         }
     }
-    val model = coverRequest(context, raw, 0, 0, speculative = true) as? ImageRequest ?: return false
+    val model = coverRequest(context, raw, 0, 0, speculative = true, memoryWrite = memoryWrite) as? ImageRequest ?: return false
     return loader.execute(model) is SuccessResult
 }
 

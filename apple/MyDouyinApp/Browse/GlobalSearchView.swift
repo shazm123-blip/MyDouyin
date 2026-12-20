@@ -16,7 +16,7 @@ public struct GlobalSearchView: View {
     @State private var hasSearched: Bool = false
     @State private var searchVisit = UUID()
     @State private var resultWindow = YouTubeWindow()
-    @State private var visibleVideos = Set<String>()
+    @State private var visibleVideos = VisibilityBox()
     @State private var bufferedResults: CoreSearchSection?
     @State private var submittedQuery = ""
     @State private var searchError: String?
@@ -90,7 +90,6 @@ public struct GlobalSearchView: View {
         #else
         .searchable(text: $query, prompt: "搜索 B站、YouTube、红果、番茄小说、喜马拉雅")
         #endif
-        .onChange(of: visibleVideos) { _, _ in prepareResults() }
         .onChange(of: sections.first(where: { $0.source == "youtube" })?.nextCursor) { _, _ in prepareResults() }
         .onSubmit(of: .search) {
             triggerSearch()
@@ -191,7 +190,9 @@ public struct GlobalSearchView: View {
                         onSelect: { onOpenDetail(card) },
                         onPlayDirect: { Task { await store.openCardForPlayback(card) } }
                     )
-                    .trackYouTube(card.stableKey, in: $visibleVideos, enabled: mode == .youtube)
+                    .trackYouTube(card.stableKey, in: visibleVideos, enabled: mode == .youtube) {
+                        prepareResults()
+                    }
                 }
             }
             if let mode, !section.nextCursor.isEmpty {
@@ -307,7 +308,7 @@ public struct GlobalSearchView: View {
 
     private func prepareResults() {
         guard !submittedQuery.isEmpty, let section = sections.first(where: { $0.source == "youtube" }) else { return }
-        let fill = resultWindow.update(store, key: submittedQuery, items: bufferedResults?.items ?? section.items, visible: visibleVideos)
+        let fill = resultWindow.update(store, key: submittedQuery, items: bufferedResults?.items ?? section.items, visible: visibleVideos.ids)
         if fill, bufferedResults == nil, !failedPages.contains(section.id) {
             loadMore(section, mode: .youtube, prefetch: true)
         }

@@ -2,23 +2,26 @@ import MyDouyinKit
 import SwiftUI
 
 // A single scroll view can contain several grids with repeated video IDs.
-// Each grid owns its own visible set, including when only part of it is onscreen.
+// Each grid owns its own non-observable VisibilityBox so scroll visibility
+// updates never trigger a full SwiftUI grid body recomputation.
 extension View {
     @ViewBuilder
-    func trackYouTube(_ id: String, in visible: Binding<Set<String>>, enabled: Bool = true) -> some View {
+    func trackYouTube(_ id: String, in visible: VisibilityBox, enabled: Bool = true, onChange: @escaping () -> Void) -> some View {
         if enabled {
             onScrollVisibilityChange(threshold: 0.1) { shown in
-                if shown { visible.wrappedValue.insert(id) }
-                else { visible.wrappedValue.remove(id) }
+                let changed = shown ? visible.ids.insert(id).inserted : (visible.ids.remove(id) != nil)
+                if changed { onChange() }
             }
-            .onDisappear { visible.wrappedValue.remove(id) }
+            .onDisappear {
+                if visible.ids.remove(id) != nil { onChange() }
+            }
         } else { self }
     }
 }
 
 struct YouTubeLibraryGrid: View {
     @Environment(AppStore.self) private var store
-    @State private var visible: Set<String> = []
+    @State private var visible = VisibilityBox()
     @State private var buffer: YouTubeShelfWindow
     let title: String
     let onOpen: (CoreMediaCard) -> Void
@@ -39,7 +42,9 @@ struct YouTubeLibraryGrid: View {
                     MediaCardView(card: card, onSelect: { onOpen(card) }, onPlayDirect: {
                         Task { await store.openCardForPlayback(card) }
                     }, onOpenNewWindow: onWindow.map { handler in { handler(card) } })
-                    .trackYouTube(card.stableKey, in: $visible)
+                    .trackYouTube(card.stableKey, in: visible) {
+                        buffer.update(store, visible: visible.ids)
+                    }
                 }
             }
             if buffer.hasMore {
@@ -51,8 +56,7 @@ struct YouTubeLibraryGrid: View {
                 }
             }
         }
-        .onChange(of: visible) { _, ids in buffer.update(store, visible: ids) }
-        .onChange(of: buffer.cursor) { _, _ in buffer.update(store, visible: visible) }
+        .onChange(of: buffer.cursor) { _, _ in buffer.update(store, visible: visible.ids) }
         .onDisappear { buffer.stop() }
     }
 }

@@ -421,6 +421,33 @@ func (c *Core) detail(r *http.Request) (any, error) {
 	return d, nil
 }
 
+// ReadChapter is one chapter as paragraphs, where it sits in the book, and
+// (for the chapter the book was left on) the paragraph to resume at.
+type ReadChapter struct {
+	BookID     string   `json:"bookId"`
+	BookTitle  string   `json:"bookTitle"`
+	ItemID     string   `json:"itemId"`
+	Title      string   `json:"title"`
+	Index      int      `json:"index"`
+	Total      int      `json:"total"`
+	PrevID     string   `json:"prevId"`
+	NextID     string   `json:"nextId"`
+	Paragraphs []string `json:"paragraphs"`
+	Paragraph  int      `json:"paragraph"`
+	// Locked chapters carry no text; Notice says why. Notice also warns when
+	// the site's private-use font left glyphs undecoded.
+	Locked bool   `json:"locked"`
+	Notice string `json:"notice"`
+}
+
+// ReadProgress persists reading position for a book chapter.
+type ReadProgress struct {
+	BookID    string `json:"bookId"`
+	ItemID    string `json:"itemId"`
+	Paragraph int    `json:"paragraph"`
+	Offset    int    `json:"offset,omitempty"`
+}
+
 // chapterServer is implemented by adapters serving long-form text chapters
 // (fanqie/weread built-ins and reader-capable plugins).
 type chapterServer interface {
@@ -539,7 +566,9 @@ func (c *Core) comments(r *http.Request) (any, error) {
 			}
 			return CommentPage{}, ErrUnsupported("当前模式不支持展开二级回复")
 		}
-		if f, ok := a.(*fanqieMode); ok {
+		if f, ok := a.(interface {
+			reviews(context.Context, string, string, string, string, int) (CommentPage, error)
+		}); ok {
 			return f.reviews(r.Context(), q.Get("id"), q.Get("item"), q.Get("paragraph"), q.Get("cursor"), adaptAtoi(q.Get("sort")))
 		}
 		return a.Comments(r.Context(), q.Get("id"), q.Get("cursor"))
@@ -1510,7 +1539,7 @@ func (c *Core) bookCacheBytes() int64 {
 		return 0
 	}
 	if l := c.lazyModeOf(ModeFanqie); l != nil {
-		if f, ok := l.loaded().(*fanqieMode); ok {
+		if f, ok := l.loaded().(interface{ diskCacheBytes() int64 }); ok {
 			return f.diskCacheBytes()
 		}
 	}
@@ -1601,7 +1630,7 @@ func (c *Core) clearCacheLocked(scope string) error {
 	if scope == "all" || scope == "books" {
 		clearedViaMode := false
 		if l := c.lazyModeOf(ModeFanqie); l != nil {
-			if f, ok := l.loaded().(*fanqieMode); ok {
+			if f, ok := l.loaded().(interface{ clearDiskCache() error }); ok {
 				record(f.clearDiskCache())
 				clearedViaMode = true
 			}

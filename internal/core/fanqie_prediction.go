@@ -1,3 +1,5 @@
+//go:build !tvcore
+
 package core
 
 import (
@@ -156,8 +158,6 @@ func (s *catalogCache) claimCategory(ctx context.Context, scope string) url.Valu
 	}
 	return v
 }
-
-type predictedCategoryKey struct{}
 
 type bookWarmResult struct {
 	Warmed bool        `json:"warmed"`

@@ -59,6 +59,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -375,6 +376,8 @@ class PlaybackController(
     /** Ends a pending switch when resolving the next stream fails, keeping the error visible on stage. */
     fun failSwitch(message: String) {
         if (!switching) return
+        firstFrameJob?.cancel()
+        firstFrameJob = null
         switching = false
         buffering = false
         error = message
@@ -398,7 +401,7 @@ class PlaybackController(
         prepare(p, session)
         loadOverlays(session)
         startProgressLoop()
-        if (!renderedFirstFrame) startFirstFrameFallback(session.sessionId)
+        if (!renderedFirstFrame && session.source != Mode.XIMALAYA) startFirstFrameFallback(session.sessionId)
         refreshAudioAndVideoBadges()
     }
 
@@ -630,6 +633,8 @@ class PlaybackController(
                 return
             }
         }
+        firstFrameJob?.cancel()
+        firstFrameJob = null
         error = "播放失败：${e.errorCodeName}"
     }
 
@@ -785,6 +790,8 @@ class PlaybackController(
     /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting playback. */
     fun pauseForSleep() {
         pausedForSleep = true
+        firstFrameJob?.cancel()
+        firstFrameJob = null
         closeLive()
         resumePlaying = false
         playWhenReady = false
@@ -1173,8 +1180,17 @@ class PlaybackController(
 
     private fun startFirstFrameFallback(sessionId: String) {
         firstFrameJob?.cancel()
+        if (session?.source == Mode.XIMALAYA) {
+            firstFrameJob = null
+            return
+        }
         firstFrameJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive && !renderedFirstFrame && session?.sessionId == sessionId) {
+                if (!isPlaying && !buffering && !playWhenReady) {
+                    snapshotFlow { isPlaying || buffering || playWhenReady || renderedFirstFrame || session?.sessionId != sessionId }
+                        .first { it }
+                    continue
+                }
                 delay(FIRST_FRAME_POLL_MS)
                 val p = player ?: continue
                 if (session?.sessionId != sessionId) break
@@ -1199,6 +1215,11 @@ class PlaybackController(
             val freeze = VodFreezeTracker()
             val stall = VodStallTracker()
             while (isActive) {
+                if (!isPlaying && !buffering && !playWhenReady) {
+                    snapshotFlow { isPlaying || buffering || playWhenReady || session == null }.first { it }
+                    if (session == null) break
+                    continue
+                }
                 delay(1_000)
                 val p = player ?: continue
                 val s = session ?: continue

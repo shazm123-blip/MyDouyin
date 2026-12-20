@@ -338,8 +338,21 @@ func (c *Client) Trim() {
 	c.qrMu.Unlock()
 }
 
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+	if c.mediaHTTP != nil && c.mediaHTTP != c.http {
+		c.mediaHTTP.CloseIdleConnections()
+	}
+}
+
 func (c *Client) Close() error {
 	c.Trim()
+	c.CloseIdleConnections()
 	return nil
 }
 

@@ -434,6 +434,15 @@ func (c *Core) closeModeIdleConnections() {
 	}
 }
 
+func closeSharedIdleConnections() {
+	closeDefaultIdleConnections()
+	closeIdleImageConnections()
+	downloadClient.CloseIdleConnections()
+	webdavHTTP.CloseIdleConnections()
+	updateClient.CloseIdleConnections()
+	netproxy.CloseIdleConnections()
+}
+
 // Suspend prepares the core for OS background suspension (iOS): closes pooled
 // idle upstream connections and drops active media headRest streams while
 // keeping registered routes intact for fresh Range requests on resume.
@@ -442,8 +451,7 @@ func (c *Core) Suspend() {
 		c.comp.setSuspended(true)
 	}
 	media.SuspendLoopback()
-	closeDefaultIdleConnections()
-	closeIdleImageConnections()
+	closeSharedIdleConnections()
 	c.closeModeIdleConnections()
 }
 
@@ -457,8 +465,7 @@ func (c *Core) Resume() Info {
 	if c.comp != nil {
 		c.comp.setSuspended(false)
 	}
-	closeDefaultIdleConnections()
-	closeIdleImageConnections()
+	closeSharedIdleConnections()
 	c.closeModeIdleConnections()
 	media.DropIdleConnections()
 
@@ -720,9 +727,8 @@ func (c *Core) Trim(_ int) {
 	c.marketMu.Unlock()
 
 	media.TrimCaches()
-	closeIdleImageConnections()
-	downloadClient.CloseIdleConnections()
-	closeDefaultIdleConnections()
+	closeSharedIdleConnections()
+	c.closeModeIdleConnections()
 	debug.FreeOSMemory()
 }
 

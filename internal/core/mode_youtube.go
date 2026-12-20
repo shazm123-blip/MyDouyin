@@ -1378,8 +1378,15 @@ func (m *ytMode) Trim() {
 	}
 }
 
+func (m *ytMode) CloseIdleConnections() {
+	if closer, ok := m.svc.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func (m *ytMode) Close() {
 	m.Trim()
+	m.CloseIdleConnections()
 }
 
 // WebM has a cue index, not an MP4 sidx. Never feed it to the DASH remuxer.

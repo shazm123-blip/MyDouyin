@@ -2224,6 +2224,17 @@ func (b *biliMode) Trim() {
 	b.shots.clear()
 }
 
+func (b *biliMode) CloseIdleConnections() {
+	if closer, ok := b.svc.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func (b *biliMode) Close() {
+	b.Trim()
+	b.CloseIdleConnections()
+}
+
 func (b *biliMode) invalidatePortBoundCaches() {
 	b.collections.clear()
 	b.shots.clear()

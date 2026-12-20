@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 )
-
-//go:embed builtin/*
-var builtinFS embed.FS
 
 // ErrUnsupported indicates a capability not implemented by a plugin.
 var ErrUnsupported = errors.New("plugin: capability not supported")

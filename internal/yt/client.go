@@ -126,6 +126,19 @@ func (c *Client) Trim() {
 	c.mu.Unlock()
 }
 
+// CloseIdleConnections releases pooled idle HTTP sockets held by this client.
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+	if c.mediaHTTP != nil && c.mediaHTTP != c.http {
+		c.mediaHTTP.CloseIdleConnections()
+	}
+}
+
 func (c *Client) MediaClient() *http.Client { return c.mediaHTTP }
 
 func (c *Client) MediaHeaders() map[string]string {

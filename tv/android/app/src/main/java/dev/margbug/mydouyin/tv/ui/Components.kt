@@ -386,6 +386,7 @@ internal fun coverMemoryBucket(maxDecodeWidthPx: Int, maxDecodeHeightPx: Int, sp
 internal fun coverRequest(
     context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
     speculative: Boolean = false,
+    memoryWrite: Boolean = true,
 ): Any {
     val identity = coverIdentity(activeUrl)
     val proxyIdentity = if (identity == null) nonCkProxyCacheIdentity(activeUrl) else null
@@ -412,6 +413,7 @@ internal fun coverRequest(
                 // Transient or unkeyed requests stay read-only.
                 if (!preview && key == null && proxyIdentity?.diskKey == null) diskCachePolicy(CachePolicy.READ_ONLY)
             }
+            if (!memoryWrite) memoryCachePolicy(CachePolicy.DISABLED)
             if (preview) networkCachePolicy(CachePolicy.DISABLED)
             if (key != null) {
                 if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)

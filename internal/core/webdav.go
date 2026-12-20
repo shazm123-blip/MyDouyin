@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"douyin/internal/davsync"
+	"douyin/internal/netproxy"
 )
 
 // The phone and TV trade their logins with the desktop through a WebDAV
@@ -21,7 +22,10 @@ const webdavTimeout = 40 * time.Second // PBKDF2 twice on a slow TV box and the 
 
 // webdavHTTP goes direct: WebDAV folders are 坚果云 or a NAS on the LAN,
 // not what the overseas proxy is for.
-var webdavHTTP = &http.Client{}
+var webdavHTTP = &http.Client{
+	Transport: netproxy.NewTransport(nil),
+	Timeout:   webdavTimeout,
+}
 
 // webdavConfig is the folder and its account, in <profileDir>/webdav.json
 // as on the desktop, readable by this app only. The password and the

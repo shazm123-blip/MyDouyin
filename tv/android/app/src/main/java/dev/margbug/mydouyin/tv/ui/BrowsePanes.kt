@@ -390,11 +390,7 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
         }
         CompositionLocalProvider(LocalBringIntoViewSpec provides ShelvesPivot) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val vertical = rememberFeedPosition(page.positionKey, shelves.map { it.id })
                 val rows = rememberLazyListState()
-                SaveFeedPosition(vertical) {
-                    if (rows.isScrollInProgress) null else rows.firstVisibleItemIndex to rows.firstVisibleItemScrollOffset
-                }
                 LazyColumn(
                     Modifier
                         .fillMaxSize()
@@ -425,14 +421,7 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean, scope: String) {
-    val rowKey = remember(scope, shelf.id) {
-        if (scope.isBlank() || shelf.id in listOf("history", "continue", "home")) "" else positionDigest(scope + "/" + shelf.id)
-    }
-    val anchor = rememberFeedPosition(rowKey, remember(shelf.items) { shelf.items.map { it.pageId() } })
     val rowState = rememberLazyListState()
-    SaveFeedPosition(anchor) {
-        if (rowState.isScrollInProgress) null else rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset
-    }
     val library = key == vm.feedKey(Mode.YOUTUBE, "library")
     if (library && shelf.id in setOf("FEhistory", "VLWL", "VLLL")) {
         CatalogWindowEffect(vm, key + shelf.id, shelf.items, shelf.cursor,

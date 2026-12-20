@@ -224,12 +224,16 @@ func NewService(cfg Config) (*Service, error) {
 	}, nil
 }
 
-// Close waits briefly for in-flight cloud progress uploads and releases idle
-// connections held by underlying HTTP transports.
-func (s *Service) Close() error {
-	s.waitProgressUploads(1500 * time.Millisecond)
+// CloseIdleConnections releases idle pooled sockets held by underlying HTTP transports.
+func (s *Service) CloseIdleConnections() {
+	if s == nil {
+		return
+	}
 	if s.httpClient != nil {
 		s.httpClient.CloseIdleConnections()
+	}
+	if s.mediaClient != nil {
+		s.mediaClient.CloseIdleConnections()
 	}
 	if s.web != nil {
 		s.web.closeIdleConnections()
@@ -243,6 +247,13 @@ func (s *Service) Close() error {
 	if sc := s.getSidecar(); sc != nil {
 		sc.CloseIdleConnections()
 	}
+}
+
+// Close waits briefly for in-flight cloud progress uploads and releases idle
+// connections held by underlying HTTP transports.
+func (s *Service) Close() error {
+	s.waitProgressUploads(1500 * time.Millisecond)
+	s.CloseIdleConnections()
 	return nil
 }
 

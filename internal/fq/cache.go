@@ -260,10 +260,17 @@ func (c *DiskCache) removeEntryLocked(path string) error {
 	return nil
 }
 
-func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
+func (c *DiskCache) writeEntry(path string, data []byte) error {
 	size := int64(len(data))
+	c.mu.Lock()
+	if !c.enabledLocked() {
+		c.mu.Unlock()
+		return nil
+	}
 	if size > c.limitBytes {
-		return c.removeEntryLocked(path)
+		err := c.removeEntryLocked(path)
+		c.mu.Unlock()
+		return err
 	}
 	prevEl, hadPrev := c.entries[path]
 	delta := size
@@ -273,20 +280,29 @@ func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
 		delta = size - prevSize
 	}
 	if err := c.evictForLocked(delta, path); err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	c.mu.Unlock()
+
+	// Perform atomic file write + fsync outside DiskCache.mu so foreground reads
+	// are never blocked behind background prefetch disk writes.
 	if err := writeFileAtomic(path, data, 0o600); err != nil {
 		return err
 	}
 	now := c.now()
-	_ = os.Chtimes(path, now, now)
-	if hadPrev {
-		c.totalBytes -= prevSize
-		e := prevEl.Value.(*cacheEntry)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.enabledLocked() {
+		return nil
+	}
+	if el, ok := c.entries[path]; ok {
+		e := el.Value.(*cacheEntry)
+		c.totalBytes -= e.size
 		e.size = size
 		e.atime = now
 		e.chtimed = now
-		c.lru.MoveToFront(prevEl)
+		c.lru.MoveToFront(el)
 	} else {
 		e := &cacheEntry{
 			path:    path,
@@ -362,11 +378,12 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 		return nil, false, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil, false, nil
 	}
 	p, err := c.chapterPath(sourceID, bookID, itemID)
+	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
@@ -379,10 +396,14 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 	}
 	var ch ChapterContent
 	if err := json.Unmarshal(raw, &ch); err != nil {
+		c.mu.Lock()
 		_ = c.removeEntryLocked(p)
+		c.mu.Unlock()
 		return nil, false, nil
 	}
+	c.mu.Lock()
 	c.touchLocked(p)
+	c.mu.Unlock()
 	ch.Cached = true
 	return &ch, true, nil
 }
@@ -399,11 +420,12 @@ func (c *DiskCache) PutChapter(sourceID, bookID, itemID string, ch *ChapterConte
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil
 	}
 	p, err := c.chapterPath(sourceID, bookID, itemID)
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -413,7 +435,7 @@ func (c *DiskCache) PutChapter(sourceID, bookID, itemID string, ch *ChapterConte
 	if err != nil {
 		return err
 	}
-	return c.writeEntryLocked(p, data)
+	return c.writeEntry(p, data)
 }
 
 // ListCachedChapters reads all cached chapters belonging to one book.
@@ -478,11 +500,13 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 		return nil, false, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil, false, nil
 	}
 	p, err := c.dirPath(sourceID, bookID)
+	ttl := c.directoryTTL
+	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
@@ -495,13 +519,17 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 	}
 	var dir Directory
 	if err := json.Unmarshal(raw, &dir); err != nil {
+		c.mu.Lock()
 		_ = c.removeEntryLocked(p)
+		c.mu.Unlock()
 		return nil, false, nil
 	}
-	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > c.directoryTTL {
+	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > ttl {
 		return nil, false, nil
 	}
+	c.mu.Lock()
 	c.touchLocked(p)
+	c.mu.Unlock()
 	dir.Cached = true
 	return &dir, true, nil
 }
@@ -515,11 +543,12 @@ func (c *DiskCache) PutDirectory(sourceID, bookID string, dir *Directory) error 
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil
 	}
 	p, err := c.dirPath(sourceID, bookID)
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -532,17 +561,18 @@ func (c *DiskCache) PutDirectory(sourceID, bookID string, dir *Directory) error 
 	if err != nil {
 		return err
 	}
-	return c.writeEntryLocked(p, data)
+	return c.writeEntry(p, data)
 }
 
 // GetFont returns cached font bytes (.ttf or .woff) for fontID.
 func (c *DiskCache) GetFont(fontID, ext string) ([]byte, bool, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil, false, nil
 	}
 	p, err := c.fontPath(fontID, ext)
+	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
@@ -553,7 +583,9 @@ func (c *DiskCache) GetFont(fontID, ext string) ([]byte, bool, error) {
 		}
 		return nil, false, err
 	}
+	c.mu.Lock()
 	c.touchLocked(p)
+	c.mu.Unlock()
 	return raw, true, nil
 }
 
@@ -563,15 +595,16 @@ func (c *DiskCache) PutFont(fontID, ext string, data []byte) error {
 		return nil
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil
 	}
 	p, err := c.fontPath(fontID, ext)
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return c.writeEntryLocked(p, data)
+	return c.writeEntry(p, data)
 }
 
 // Clear removes all cached files under <dir>/cache/.

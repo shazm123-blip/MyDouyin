@@ -115,6 +115,19 @@ func New(cfg Config) *Client {
 	return c
 }
 
+// CloseIdleConnections releases pooled idle HTTP sockets held by this client.
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+	if c.mediaHTTP != nil && c.mediaHTTP != c.http {
+		c.mediaHTTP.CloseIdleConnections()
+	}
+}
+
 func isLoopbackURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {

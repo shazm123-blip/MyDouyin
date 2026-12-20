@@ -516,7 +516,6 @@ private fun DynamicPostHeader(
 @Composable
 private fun DynamicAuthorAvatar(name: String, avatarUrl: String, size: Dp) {
     val accent = LocalAccent.current
-    val loader = LocalImageLoader.current
     val initial = name.trim().take(1).ifEmpty { "B" }
     Box(
         modifier = Modifier
@@ -531,13 +530,13 @@ private fun DynamicAuthorAvatar(name: String, avatarUrl: String, size: Dp) {
             fontWeight = FontWeight.Bold,
             color = TvColors.text,
         )
-        if (avatarUrl.isNotBlank() && loader != null) {
-            AsyncImage(
-                model = avatarUrl,
-                imageLoader = loader,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+        if (avatarUrl.isNotBlank()) {
+            Cover(
+                url = avatarUrl,
                 modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                maxDecodeWidthPx = 128,
+                maxDecodeHeightPx = 128,
             )
         }
     }

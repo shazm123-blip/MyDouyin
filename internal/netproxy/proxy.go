@@ -178,6 +178,13 @@ func ClientWithTimeout(d time.Duration) *http.Client {
 	}
 }
 
+// CloseIdleConnections releases idle sockets held by the shared netproxy transport.
+func CloseIdleConnections() {
+	if streamClient != nil {
+		streamClient.CloseIdleConnections()
+	}
+}
+
 type systemProxies struct {
 	http, https, socks *url.URL
 }

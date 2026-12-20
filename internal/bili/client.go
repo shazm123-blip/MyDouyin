@@ -164,6 +164,19 @@ func New(cfg Config) *Client {
 	return c
 }
 
+// CloseIdleConnections releases idle pooled sockets held by both HTTP transports.
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+	if c.mediaHTTP != nil {
+		c.mediaHTTP.CloseIdleConnections()
+	}
+}
+
 func (c *Client) now() time.Time {
 	if c.nowFn != nil {
 		return c.nowFn()

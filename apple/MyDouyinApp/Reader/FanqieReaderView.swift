@@ -328,17 +328,8 @@ public struct FanqieReaderView: View {
             followTTSPosition(animated: false)
             schedulePrefetch()
         }
-        .onChange(of: store.ttsEngine.currentParagraphIndex) { _, _ in
-            followTTSPosition(animated: true)
-        }
-        .onChange(of: store.ttsEngine.currentParagraphProgress) { _, _ in
-            followTTSPosition(animated: true)
-        }
-        .onChange(of: store.ttsEngine.isSpeakingTitle) { _, _ in
-            followTTSPosition(animated: true)
-        }
-        .onChange(of: store.ttsEngine.isSpeaking) { _, speaking in
-            if speaking {
+        .background {
+            ReaderTTSFollowObserver(engine: store.ttsEngine) {
                 followTTSPosition(animated: true)
             }
         }
@@ -441,7 +432,8 @@ public struct FanqieReaderView: View {
                     .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? theme.ttsAccentColor : theme.textColor)
                     .padding(.bottom, 8)
 
-                ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { idx, para in
+                ForEach(chapter.paragraphs.indices, id: \.self) { idx in
+                    let para = chapter.paragraphs[idx]
                     let speakingThis = activeTTSParagraph == idx
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("　　\(para)")
@@ -1299,3 +1291,23 @@ private struct ReaderPageKeys: UIViewRepresentable {
     func updateUIView(_ view: Responder, context: Context) { view.turn = turn }
 }
 #endif
+
+/// Isolates high-frequency TTS progress observation (4 Hz) into a zero-layout
+/// leaf view so FanqieReaderView.body only re-evaluates when pagination or the
+/// active paragraph changes.
+private struct ReaderTTSFollowObserver: View {
+    let engine: DualEngineTTS
+    let onFollow: () -> Void
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: engine.currentParagraphIndex) { _, _ in onFollow() }
+            .onChange(of: engine.currentParagraphProgress) { _, _ in onFollow() }
+            .onChange(of: engine.isSpeakingTitle) { _, _ in onFollow() }
+            .onChange(of: engine.isSpeaking) { _, speaking in
+                if speaking { onFollow() }
+            }
+    }
+}

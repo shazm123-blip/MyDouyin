@@ -1949,13 +1949,21 @@ class AppViewModel internal constructor(
                 }
                 val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
                 val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
-                page.warmCards(columns * rows * 2, anchor.index).warmParallel(1) cover@{ card ->
+                val firstIndex = if (page.shelves.isNotEmpty()) 0 else anchor.index
+                val isPrimary = job.mode.id == preferred || job.mode == mode
+                val coverLimit = if (isPrimary) minOf(columns * rows * 2, 16) else minOf(columns * rows, 12)
+                page.warmCards(coverLimit, firstIndex).warmParallel(1) cover@{ card ->
                     if (!idle() || job.mode in hiddenModes || claimed()) return@cover
-                    runCatching { prepareCover(app, loader, c, card) }
+                    runCatching { prepareCover(app, loader, c, card, memoryWrite = isPrimary) }
                 }
             }
             val lanes = jobs.groupBy { it.mode }.values.toList()
-            lanes.warmParallel(if (light) 1 else lanes.size) lane@{ group ->
+            val maxLanes = when {
+                light -> 1
+                runCatching { android.os.Process.is64Bit() }.getOrDefault(true) -> minOf(lanes.size, 2)
+                else -> 1
+            }
+            lanes.warmParallel(maxLanes) lane@{ group ->
                 val source = group.first().mode
                 for (job in group) prepare(job)
                 if (light) return@lane
@@ -5602,7 +5610,11 @@ class AppViewModel internal constructor(
     }
 
     fun trimMemory(level: Int) {
-        viewModelScope.launch(Dispatchers.IO) { CoreRuntime.trimMemory(level) }
+        viewModelScope.launch(Dispatchers.IO) {
+            CoreRuntime.trimMemory(level)
+            client?.evictIdleConnections()
+            CoverImages.evictIdleConnections()
+        }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             bridge?.releaseSpiderNow()
             catalogJob?.cancel()
@@ -5610,6 +5622,19 @@ class AppViewModel internal constructor(
             posterJob?.cancel()
             pendingPosters.clear()
             coverJob?.cancel()
+            stagedHistory = null
+            if (page != Page.SETTINGS) disk = null
+            if (channelId != "live") liveGroups = Load.Loading
+            if (page != Page.SEARCH && search.submission != null) {
+                search = search.copy(submission = null, editingResults = false)
+            }
+            if (!isPlayerRemoteState(remote)) {
+                commentsJob?.cancel()
+                comments = null
+                relatedWorksJob?.cancel()
+                relatedWorks = null
+                relatedWorksForId = null
+            }
         }
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()
@@ -5627,11 +5652,16 @@ class AppViewModel internal constructor(
                 activeFeedKey = activeKey,
                 playingFeedKey = playbackQueue?.feedKey,
                 evictInactiveChannels = plan.evictInactiveChannels,
-            )
-            evict.filterNot { it == subscriptionFeedKey || it == creatorKey }.forEach { k ->
+            ).filterNot { it == subscriptionFeedKey || it == creatorKey }
+            val evictedSet = evict.toHashSet()
+            evict.forEach { k ->
                 feeds.remove(k)
                 feedAccessOrder.remove(k)
                 reusedFeeds.remove(k)
+            }
+            val focused = focusedTarget as? FocusedTarget.Card
+            if (focused != null && focused.feedKey in evictedSet) {
+                focusedTarget = FocusedTarget.ContentOther
             }
         }
     }

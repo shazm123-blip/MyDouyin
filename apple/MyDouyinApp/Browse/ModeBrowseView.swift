@@ -52,8 +52,8 @@ public struct ModeBrowseView: View {
     }
 
     @State private var authorWindow = YouTubeWindow()
-    @State private var visibleAuthors: Set<String> = []
-    @State private var visibleSheetAuthors: Set<String> = []
+    @State private var visibleAuthors = VisibilityBox()
+    @State private var visibleSheetAuthors = VisibilityBox()
 
     private var isYouTubeSubscriptions: Bool {
         mode == .youtube && activeChannelID == "subs"
@@ -191,11 +191,6 @@ public struct ModeBrowseView: View {
             if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
                 await store.ensureFeedLoaded(mode: mode, channel: effectiveChannelID)
             }
-        }
-        .onChange(of: visibleAuthors) { _, ids in
-            guard isYouTubeSubscriptions, !showAllYouTubeChannelsSheet else { return }
-            let authors = isCompactLayout ? Array(subscribedYouTubeChannels.prefix(24)) : filteredYouTubeChannels
-            authorWindow.update(store, key: "rail", items: authors, visible: ids, authors: true)
         }
         .onDisappear {
             authorWindow.reset()
@@ -509,7 +504,9 @@ public struct ModeBrowseView: View {
                     subscriptionButton(nil)
                     ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
                         subscriptionButton(ch)
-                            .trackYouTube(ch.stableKey, in: $visibleAuthors)
+                            .trackYouTube(ch.stableKey, in: visibleAuthors) {
+                                updateVisibleAuthors()
+                            }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -632,7 +629,9 @@ public struct ModeBrowseView: View {
                     subscriptionButton(nil, layout: .compact)
                     ForEach(subscribedYouTubeChannels.prefix(24), id: \.stableKey) { ch in
                         subscriptionButton(ch, layout: .compact)
-                            .trackYouTube(ch.stableKey, in: $visibleAuthors)
+                            .trackYouTube(ch.stableKey, in: visibleAuthors) {
+                                updateVisibleAuthors()
+                            }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -658,17 +657,22 @@ public struct ModeBrowseView: View {
         .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 
+    private func updateVisibleAuthors() {
+        guard isYouTubeSubscriptions, !showAllYouTubeChannelsSheet else { return }
+        let authors = isCompactLayout ? Array(subscribedYouTubeChannels.prefix(24)) : filteredYouTubeChannels
+        authorWindow.update(store, key: "rail", items: authors, visible: visibleAuthors.ids, authors: true)
+    }
+
     private var youtubeChannelsSheet: some View {
         NavigationStack {
             List {
                 subscriptionButton(nil, layout: .sheet)
                 ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
                     subscriptionButton(ch, layout: .sheet)
-                        .trackYouTube(ch.stableKey, in: $visibleSheetAuthors)
+                        .trackYouTube(ch.stableKey, in: visibleSheetAuthors) {
+                            authorWindow.update(store, key: "allAuthors", items: filteredYouTubeChannels, visible: visibleSheetAuthors.ids, authors: true)
+                        }
                 }
-            }
-            .onChange(of: visibleSheetAuthors) { _, ids in
-                authorWindow.update(store, key: "allAuthors", items: filteredYouTubeChannels, visible: ids, authors: true)
             }
             .searchable(text: $youtubeChannelFilterText, prompt: "搜索订阅频道")
             .navigationTitle("订阅频道")

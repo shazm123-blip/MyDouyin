@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,12 +117,16 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val baseState = (vm.remote as? RemoteState.Modal)?.returnTo ?: vm.remote
-    val useModeAccent = vm.page == Page.FEED ||
-        baseState == RemoteState.DetailSheet ||
-        baseState == RemoteState.CreatorSheet ||
-        baseState is RemoteState.LongPlayer ||
-        baseState is RemoteState.ShortFeed
+    val useModeAccent by remember(vm) {
+        derivedStateOf {
+            val baseState = (vm.remote as? RemoteState.Modal)?.returnTo ?: vm.remote
+            vm.page == Page.FEED ||
+                baseState == RemoteState.DetailSheet ||
+                baseState == RemoteState.CreatorSheet ||
+                baseState is RemoteState.LongPlayer ||
+                baseState is RemoteState.ShortFeed
+        }
+    }
     MyDouyinTvTheme(
         accent = if (useModeAccent) accentOf(vm.mode, vm.modeInfo(), darkTheme = darkTheme) else brandAccent(darkTheme),
         darkTheme = darkTheme,
@@ -140,14 +145,19 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
                     is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
                     CoreUi.Ready -> ReadyRoot(vm, onExit)
                 }
-                ToastHost(
-                    vm.toast,
-                    onDismiss = vm::dismissToast,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                AppToastOverlay(vm, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
+}
+
+@Composable
+private fun AppToastOverlay(vm: AppViewModel, modifier: Modifier = Modifier) {
+    ToastHost(
+        vm.toast,
+        onDismiss = vm::dismissToast,
+        modifier = modifier,
+    )
 }
 
 @Composable

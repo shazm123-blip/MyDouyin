@@ -185,6 +185,7 @@ import dev.margbug.mydouyin.tv.ui.WATCHED_LABEL
 import dev.margbug.mydouyin.tv.ui.replyThreadKey
 import dev.margbug.mydouyin.tv.ui.stableSlot
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
+import dev.margbug.mydouyin.tv.ui.SleepTimerController
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.StatusMessage
@@ -446,12 +447,13 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     if (!subtitlesOn) return
     var lines by remember { mutableStateOf(emptyList<String>()) }
     val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
-    LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs) {
+    LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs, pb.rate) {
         while (true) {
             val pos = (pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L)
             lines = cues.linesAt(pos, settings.subtitlesBilingual)
             if (!pb.isPlaying) break
-            delay(cues.nextChangeDelayMs(pos))
+            val rate = pb.rate.coerceAtLeast(0.1f)
+            delay((cues.nextChangeDelayMs(pos) / rate).toLong().coerceAtLeast(50L))
         }
     }
     if (lines.isEmpty()) return
@@ -1809,30 +1811,14 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                 }
             }
         } else if (activeTab == DrawerTab.CHAPTERS) {
-            val active = s.chapters.activeChapterIndex(rememberPlaybackPosition(pb, s.sessionId))
-            val target = active.coerceAtLeast(0)
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = target)
-            val focus = remember { FocusRequester() }
-            if (focusChapter) LaunchedEffect(target) {
-                list.scrollToItem(target)
-                withFrameNanos { }
-                focus.requestFocusSafely()
-                focusChapter = false
-            }
-            LazyColumn(
-                state = list, modifier = Modifier.fillMaxWidth().fillMaxHeight(0.42f),
-                verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(8.dp),
-            ) {
-                itemsIndexed(s.chapters) { i, chapter ->
-                    val focusTarget = if (isTv && i == target) Modifier.focusRequester(focus) else Modifier
-                    PillButton(
-                        "${formatTime(chapter.startSec.toLong())}  ${chapter.title}",
-                        { pb.seekTo(chapter.startSec * 1000L); picked() },
-                        modifier = focusTarget.fillMaxWidth().semantics { selected = i == active },
-                        selected = i == active,
-                    )
-                }
-            }
+            DrawerChaptersList(
+                s = s,
+                pb = pb,
+                isTv = isTv,
+                focusChapter = focusChapter,
+                onFocused = { focusChapter = false },
+                picked = ::picked,
+            )
         } else if (activeTab == DrawerTab.COMMENTS) {
             val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
             CommentsListContent(
@@ -2595,7 +2581,16 @@ private fun ShortVideoStage(
                     } else {
                         androidx.compose.ui.layout.ContentScale.Crop
                     }
-                    if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), contentScale = coverScale, alpha = 1f)
+                    if (coverUrl.isNotEmpty()) {
+                        Cover(
+                            coverUrl,
+                            Modifier.fillMaxSize(),
+                            contentScale = coverScale,
+                            alpha = 1f,
+                            maxDecodeWidthPx = 480,
+                            maxDecodeHeightPx = 640,
+                        )
+                    }
                     if (overlay == ShortStageOverlay.ERROR) {
                         Box(Modifier.fillMaxSize().background(Color(0x88000000)))
                     } else {
@@ -2656,7 +2651,9 @@ private fun InfoPanel(
     val card = vm.playbackQueue?.current
     val canOpenCreator = canOpenCreatorPage(s, card)
     val avatarUrl = authorAvatarForPlayer(vm, s, card)
-    val hasProgress = s != null && !s.isLive && (progressState?.value?.durationMs ?: 0L) > 0L
+    val hasProgress by remember(s, progressState) {
+        derivedStateOf { s != null && !s.isLive && (progressState?.value?.durationMs ?: 0L) > 0L }
+    }
     Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
         ShortInfo(
             s,
@@ -2685,13 +2682,8 @@ private fun InfoPanel(
                 }
             }
         }
-        if (vm.sleepTimer.state.isActive) {
-            Text(
-                sleepTimerButtonLabel(vm.sleepTimer.state),
-                style = MaterialTheme.typography.labelLarge,
-                color = LocalAccent.current,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+        if (vm.sleepTimer.isActive) {
+            SleepTimerCountdownLabel(vm.sleepTimer, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.height(28.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2716,6 +2708,54 @@ private fun InfoPanel(
                 addAll(otherButtons.map { it.label })
             }.joinToString(" ")
             KeyHint("← / 菜单", dockLabels) { vm.onKey(KeyInput(RemoteKey.MENU)) }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerCountdownLabel(timer: SleepTimerController, modifier: Modifier = Modifier) {
+    Text(
+        sleepTimerButtonLabel(timer.state),
+        style = MaterialTheme.typography.labelLarge,
+        color = LocalAccent.current,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DrawerChaptersList(
+    s: PlaySession,
+    pb: PlaybackController,
+    isTv: Boolean,
+    focusChapter: Boolean,
+    onFocused: () -> Unit,
+    picked: () -> Unit,
+) {
+    val progressState = rememberPlaybackProgressState(pb, s.sessionId)
+    val active by remember(s.chapters, progressState) {
+        derivedStateOf { s.chapters.activeChapterIndex(progressState.value.positionMs) }
+    }
+    val target = active.coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = target)
+    val focus = remember { FocusRequester() }
+    if (focusChapter) LaunchedEffect(target) {
+        list.scrollToItem(target)
+        withFrameNanos { }
+        focus.requestFocusSafely()
+        onFocused()
+    }
+    LazyColumn(
+        state = list, modifier = Modifier.fillMaxWidth().fillMaxHeight(0.42f),
+        verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(8.dp),
+    ) {
+        itemsIndexed(s.chapters) { i, chapter ->
+            val focusTarget = if (isTv && i == target) Modifier.focusRequester(focus) else Modifier
+            PillButton(
+                "${formatTime(chapter.startSec.toLong())}  ${chapter.title}",
+                { pb.seekTo(chapter.startSec * 1000L); picked() },
+                modifier = focusTarget.fillMaxWidth().semantics { selected = i == active },
+                selected = i == active,
+            )
         }
     }
 }

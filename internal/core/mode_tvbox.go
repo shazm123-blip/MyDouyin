@@ -182,6 +182,12 @@ func (t *tvboxMode) Trim() {
 	t.mu.Unlock()
 }
 
+func (t *tvboxMode) CloseIdleConnections() {
+	if t.svc != nil {
+		t.svc.CloseIdleConnections()
+	}
+}
+
 func (t *tvboxMode) Close() {
 	t.svc.SetAndroidSpider(nil, nil)
 	_ = t.store.Flush()

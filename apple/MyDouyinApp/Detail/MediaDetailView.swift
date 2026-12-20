@@ -15,8 +15,8 @@ public struct MediaDetailView: View {
     @State private var selectedRouteID: String = ""
     @State private var comments: [CoreComment] = []
     @State private var detailWindow = YouTubeWindow()
-    @State private var relatedVisible = Set<String>()
-    @State private var commentVisible = Set<String>()
+    @State private var relatedVisible = VisibilityBox()
+    @State private var commentVisible = VisibilityBox()
     @State private var commentCursor = ""
     @State private var commentTask: Task<Void, Never>?
     @State private var commentFailed = false
@@ -111,11 +111,6 @@ public struct MediaDetailView: View {
         .sheet(isPresented: $showAlbumRuleSheet) {
             ximalayaAlbumRuleSheet
         }
-        .onChange(of: relatedVisible) { _, ids in
-            guard mode == .youtube, let detail else { return }
-            detailWindow.update(store, key: "related:" + card.id, items: detail.related, visible: ids)
-        }
-        .onChange(of: commentVisible) { _, _ in loadCommentsIfNeeded() }
         .onChange(of: commentCursor) { _, _ in loadCommentsIfNeeded() }
         .onDisappear { stopComments() }
         .task(id: card.stableKey) {
@@ -484,7 +479,10 @@ public struct MediaDetailView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: mode.defaultAspectRatio >= 1.3 ? 230 : 132), spacing: 14)], spacing: 16) {
                 ForEach(det.related, id: \.stableKey) { item in
                     MediaCardView(card: item, onSelect: { onOpenRelated(item) })
-                        .trackYouTube(item.stableKey, in: $relatedVisible, enabled: mode == .youtube)
+                        .trackYouTube(item.stableKey, in: relatedVisible, enabled: mode == .youtube) {
+                            guard mode == .youtube, let detail else { return }
+                            detailWindow.update(store, key: "related:" + card.id, items: detail.related, visible: relatedVisible.ids)
+                        }
                 }
             }
         }
@@ -499,7 +497,7 @@ public struct MediaDetailView: View {
     private func loadCommentsIfNeeded(manual: Bool = false) {
         guard mode == .youtube, selectedTab == .comments, let client = store.client,
               commentTask == nil, !commentCursor.isEmpty, let id = detail?.card.id,
-              manual || (!commentFailed && detailWindow.needsComments(store, video: id, ids: comments.map(\.id), visible: commentVisible)) else { return }
+              manual || (!commentFailed && detailWindow.needsComments(store, video: id, ids: comments.map(\.id), visible: commentVisible.ids)) else { return }
         let token = commentCursor
         commentFailed = false
         commentTask = Task {
@@ -559,7 +557,9 @@ public struct MediaDetailView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .trackYouTube(c.id, in: $commentVisible, enabled: mode == .youtube)
+                    .trackYouTube(c.id, in: commentVisible, enabled: mode == .youtube) {
+                        loadCommentsIfNeeded()
+                    }
                 }
                 if mode == .youtube && !commentCursor.isEmpty {
                     if commentFailed {

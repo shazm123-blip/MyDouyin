@@ -285,10 +285,15 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         var networkTask: Task<Void, Never>?
         var alignmentTask: Task<Void, Never>?
         var streamPollTask: Task<Void, Never>?
+        var localAudioFileURL: URL?
 
         func removeStreamObservers() {
             alignmentTask?.cancel()
             alignmentTask = nil
+            if let fileURL = localAudioFileURL {
+                localAudioFileURL = nil
+                try? FileManager.default.removeItem(at: fileURL)
+            }
             if let obs = timeObserver, let player = timeObserverPlayer {
                 player.removeTimeObserver(obs)
             }
@@ -1097,7 +1102,29 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         let initialParaStartMs = cachedAligned ?? serverParaStartMs
         try Task.checkCancellation()
 
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
+        // When no full exact alignment is available yet, download the chapter audio
+        // once to a local temp file so AVPlayer and FanqieAudioAligner share the
+        // same bytes instead of downloading the chapter twice concurrently.
+        let spokenParaCount = self.paragraphs.reduce(0) { $0 + (FanqieAudioAligner.hasSpokenContent($1) ? 1 : 0) }
+        let hasDenseExact = cachedAligned != nil
+            || (!serverParaStartMs.isEmpty && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
+        let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
+        var sharedLocalFileURL: URL?
+        if !hasDenseExact, spokenParaCount >= 2, (play.size <= 0 || play.size <= 24 * 1024 * 1024) {
+            let alignSession = client.session
+            if let downloaded = try? await Self.downloadChapterAudio(from: url, session: alignSession, fileExtension: alignFileExt) {
+                sharedLocalFileURL = downloaded
+            }
+            try Task.checkCancellation()
+        }
+        defer {
+            if !adopted, let fileURL = sharedLocalFileURL {
+                try? FileManager.default.removeItem(at: fileURL)
+            }
+        }
+
+        let playbackURL = sharedLocalFileURL ?? url
+        let asset = AVURLAsset(url: playbackURL, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 60
         let player = AVPlayer(playerItem: item)
@@ -1123,6 +1150,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         self.fallbackNotice = nil
         self.settings.fanqieToneID = toneId
         self.cleanupBox.activeOfficialSessionId = play.sessionId.isEmpty ? nil : play.sessionId
+        self.cleanupBox.localAudioFileURL = sharedLocalFileURL
         adopted = true
         self.activeEngineLabel = "番茄 AI 朗读（\(title)）"
         self.streamPlayer = player
@@ -1146,34 +1174,40 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             self.isSpeakingTitle = self.chapterTimeline.detailedPosition(atMs: 0).isTitle
         }
 
-        // When no full exact alignment is available yet, decode the chapter's audio
-        // envelope in the background and run Viterbi silence-boundary alignment
-        // (~0.5s on Apple Silicon) to lock highlighting tightly to speech.
-        let spokenParaCount = self.paragraphs.reduce(0) { $0 + (FanqieAudioAligner.hasSpokenContent($1) ? 1 : 0) }
-        let hasDenseExact = cachedAligned != nil
-            || (self.chapterTimeline.isExact && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
+        // Decode the chapter's audio envelope in the background and run Viterbi
+        // silence-boundary alignment (~0.5s on Apple Silicon) using the already-
+        // downloaded file when available (or best-effort fallback download).
         if !hasDenseExact, spokenParaCount >= 2 {
             let alignURL = url
+            let predownloadedURL = sharedLocalFileURL
             let alignTitle = self.chapterTitle
             let alignParagraphs = self.paragraphs
             let alignBookId = bookId
             let alignItemId = itemId
             let alignSession = client.session
-            let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
             self.cleanupBox.alignmentTask = Task.detached(priority: .userInitiated) { [weak self, weak player] in
                 for attempt in 0..<2 {
                     do {
                         try Task.checkCancellation()
-                        let (tempURL, response) = try await alignSession.download(from: alignURL)
-                        defer { try? FileManager.default.removeItem(at: tempURL) }
-                        try Task.checkCancellation()
-                        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                            throw URLError(.badServerResponse)
+                        let mediaFileURL: URL
+                        let ownsFile: Bool
+                        if let predownloadedURL, FileManager.default.fileExists(atPath: predownloadedURL.path) {
+                            mediaFileURL = predownloadedURL
+                            ownsFile = false
+                        } else {
+                            mediaFileURL = try await Self.downloadChapterAudio(
+                                from: alignURL,
+                                session: alignSession,
+                                fileExtension: alignFileExt
+                            )
+                            ownsFile = true
                         }
-                        let mediaFileURL = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("fq-align-\(UUID().uuidString).\(alignFileExt)")
-                        try FileManager.default.moveItem(at: tempURL, to: mediaFileURL)
-                        defer { try? FileManager.default.removeItem(at: mediaFileURL) }
+                        defer {
+                            if ownsFile {
+                                try? FileManager.default.removeItem(at: mediaFileURL)
+                            }
+                        }
+                        try Task.checkCancellation()
                         guard let aligned = try await FanqieAudioAligner.alignFile(
                             fileURL: mediaFileURL,
                             chapterTitle: alignTitle,
@@ -1443,6 +1477,27 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                   let current = self.audioPlayer,
                   ObjectIdentifier(current) == finishedID else { return }
             self.advanceParagraph()
+        }
+    }
+
+    nonisolated private static func downloadChapterAudio(
+        from url: URL,
+        session: URLSession,
+        fileExtension: String
+    ) async throws -> URL {
+        let (tempURL, response) = try await session.download(from: url)
+        do {
+            try Task.checkCancellation()
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            let destURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("fq-chapter-\(UUID().uuidString).\(fileExtension)")
+            try FileManager.default.moveItem(at: tempURL, to: destURL)
+            return destURL
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw error
         }
     }
 }

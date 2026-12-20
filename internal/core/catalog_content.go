@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"douyin/internal/fq"
 	"douyin/internal/hg"
 )
 
@@ -55,11 +54,11 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 		}
 	}
 	var mode Mode
-	switch a.(type) {
+	switch v := a.(type) {
 	case *hongguoMode:
 		mode = ModeHongguo
-	case *fanqieMode:
-		mode = ModeFanqie
+	case interface{ catalogContentMode() Mode }:
+		mode = v.catalogContentMode()
 	}
 	return catalogLoadModeCtx(ctx, s, mode, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
 }
@@ -87,37 +86,6 @@ func (h *hongguoMode) detailContent(ctx context.Context, id string) (dramaConten
 		}
 		return v
 	})
-}
-
-type bookContent struct {
-	Book     fq.BookDetail
-	CoverKey string
-}
-
-func (f *fanqieMode) detailContent(ctx context.Context, id string) (bookContent, error) {
-	return catalogContent(ctx, f.e, f, "fanqie-book", id, 30*time.Minute, func() (bookContent, error) {
-		b, err := f.book(ctx, id)
-		return bookContent{b, coverCacheKey(ModeFanqie, id, b.CoverURL)}, err
-	}, func(v bookContent) bool { return v.Book.BookID == id && v.Book.Title != "" }, func(v bookContent) bookContent {
-		b := v.Book
-		// Directory, reading state and signed image/font URLs have separate lifetimes.
-		v.Book = fq.BookDetail{BookSummary: fq.BookSummary{BookID: b.BookID, Title: b.Title, Author: b.Author,
-			Abstract: b.Abstract, Category: b.Category, CreationStatus: b.CreationStatus, Score: b.Score,
-			WordCount: b.WordCount, ChapterCount: b.ChapterCount}, Status: b.Status}
-		return v
-	})
-}
-func (f *fanqieMode) catalogDirectory(ctx context.Context, id string) (fq.Directory, error) {
-	return catalogContent(ctx, f.e, f, "fanqie-directory", id, 10*time.Minute,
-		func() (fq.Directory, error) { return f.directory(ctx, id) },
-		func(v fq.Directory) bool { return (v.BookID == "" || v.BookID == id) && len(v.Chapters) > 0 },
-		func(v fq.Directory) fq.Directory {
-			d := fq.Directory{BookID: id, Chapters: make([]fq.ChapterMeta, len(v.Chapters))}
-			for i, ch := range v.Chapters {
-				d.Chapters[i] = fq.ChapterMeta{ItemID: ch.ItemID, Title: ch.Title, Locked: ch.Locked}
-			}
-			return d
-		})
 }
 
 // Rebind a redacted cover to the current proxy. If native image storage

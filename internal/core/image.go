@@ -366,21 +366,24 @@ func (c *Core) fetchMediaCover(parent context.Context, a adapter, m Mode, id, ra
 			chosen = candidate
 			data, ct, err = c.fetchImage(ctx, a, m, candidate)
 		}
-		if f, ok := a.(*fanqieMode); ok {
+		if f, ok := a.(interface {
+			detailCover(context.Context, string, string) string
+			rememberBookCover(string, string, string)
+		}); ok {
 			// A batched URL can itself be stale. Try the detail source
 			// once without opening the reader or loading a chapter list.
 			fresh := candidate
 			if retryable() {
-				fresh = f.svc.BookDetailCover(ctx, id, raw)
+				fresh = f.detailCover(ctx, id, raw)
 				if fresh != "" && fresh != candidate && fresh != raw && !expiredCover(fresh) && ctx.Err() == nil {
 					chosen = fresh
 					data, ct, err = c.fetchImage(ctx, a, m, fresh)
 				}
 			}
 			if err == nil && ctx.Err() == nil {
-				f.svc.RememberBookCover(id, raw, fresh)
+				f.rememberBookCover(id, raw, fresh)
 				if candidate != "" && candidate != raw && candidate != fresh {
-					f.svc.RememberBookCover(id, candidate, fresh)
+					f.rememberBookCover(id, candidate, fresh)
 				}
 			}
 		}

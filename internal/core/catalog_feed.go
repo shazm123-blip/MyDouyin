@@ -9,9 +9,17 @@ import (
 	"time"
 
 	"douyin/internal/assetcache"
-	"douyin/internal/fq"
 	"douyin/internal/hg"
 )
+
+const (
+	fqChShelf    = "shelf"
+	fqChRecent   = "recent"
+	fqChDiscover = "discover"
+	fqChRank     = "rank"
+)
+
+type predictedCategoryKey struct{}
 
 type tvboxPreviewKey struct{}
 type forceCatalogKey struct{}
@@ -219,7 +227,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	if m == ModeFanqie && q.Channel == "charts" && q.Filter.Get("board") != "" && assetcache.IsSpeculative(ctx) {
 		promote := make(chan struct{})
 		ctx = context.WithValue(ctx, promoteCatalogKey{}, promote)
-		ctx = fq.WithBackground(ctx, promote)
+		ctx = withFanqieBackground(ctx, promote)
 	}
 	category := m == ModeFanqie && q.Channel == "category"
 	if q.Cursor != "" && !category {

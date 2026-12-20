@@ -71,12 +71,18 @@ public struct AsyncCoverImage: View {
             .clipped()
             .contentShape(Rectangle())
         .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
-            if identity != loadedID { image = rendered }
-            loadedID = identity
+            let cached = ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
+            if identity != loadedID {
+                image = cached
+                loadedID = identity
+            } else if let cached, image !== cached {
+                image = cached
+            }
+            if cached != nil { return }
             let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
                                                               previous: previous, maxPixels: maxPixels)
             guard !Task.isCancelled else { return }
-            if let result { image = result }
+            if let result, image !== result { image = result }
         }
     }
 }

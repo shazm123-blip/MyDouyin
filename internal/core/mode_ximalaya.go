@@ -78,6 +78,12 @@ func (x *ximalayaMode) Info(context.Context) ModeInfo {
 	return ModeInfo{Ready: true, SignedIn: x.svc.LoggedIn()}
 }
 
+func (x *ximalayaMode) CloseIdleConnections() {
+	if closer, ok := x.svc.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func (x *ximalayaMode) Close() { _ = x.svc.Close() }
 
 func (x *ximalayaMode) Trim() {

@@ -1070,10 +1070,7 @@ func fetch(client *http.Client, req *http.Request) (*http.Response, error) {
 					continue
 				}
 			} else {
-				b := &idleBody{body: resp.Body, cancel: cancel}
-				b.timer = time.AfterFunc(upstreamIdle, b.expire)
-				b.timer.Stop()
-				resp.Body = b
+				resp.Body = newIdleBody(resp.Body, cancel, upstreamIdle)
 				return resp, nil
 			}
 		}
@@ -1125,8 +1122,64 @@ func PrewarmConnection(ctx context.Context, rawURL string, opts StreamOptions) e
 type idleBody struct {
 	body    io.ReadCloser
 	cancel  context.CancelFunc
-	timer   *time.Timer
-	expired atomic.Bool
+	timeout time.Duration
+
+	// readStart holds time.Now().UnixNano() while inside body.Read, or 0 between reads.
+	readStart atomic.Int64
+	armed     atomic.Bool
+	closed    atomic.Bool
+	expired   atomic.Bool
+
+	mu    sync.Mutex
+	timer *time.Timer
+}
+
+func newIdleBody(body io.ReadCloser, cancel context.CancelFunc, timeout time.Duration) *idleBody {
+	if timeout <= 0 {
+		timeout = upstreamIdle
+	}
+	return &idleBody{body: body, cancel: cancel, timeout: timeout}
+}
+
+func (b *idleBody) arm(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed.Load() || b.expired.Load() {
+		return
+	}
+	if b.timer == nil {
+		b.timer = time.AfterFunc(d, b.onTick)
+	} else {
+		b.timer.Reset(d)
+	}
+	b.armed.Store(true)
+}
+
+func (b *idleBody) onTick() {
+	if b.closed.Load() || b.expired.Load() {
+		return
+	}
+	start := b.readStart.Load()
+	if start != 0 {
+		elapsed := time.Duration(time.Now().UnixNano() - start)
+		if elapsed >= b.timeout {
+			b.expire()
+			return
+		}
+		b.arm(b.timeout - elapsed)
+		return
+	}
+	// Player is idle/paused between reads: disarm to avoid periodic wakeups,
+	// then re-check readStart (Dekker fence) in case Read started concurrently.
+	b.armed.Store(false)
+	if start = b.readStart.Load(); start != 0 {
+		elapsed := time.Duration(time.Now().UnixNano() - start)
+		if elapsed >= b.timeout {
+			b.expire()
+			return
+		}
+		b.arm(b.timeout - elapsed)
+	}
 }
 
 func (b *idleBody) expire() {
@@ -1136,11 +1189,15 @@ func (b *idleBody) expire() {
 
 // Read times only its wait for the stream, not the time between reads,
 // which is the player's: Media Foundation stops reading while its buffer is
-// full.
+// full. Using atomic readStart + lazy timer avoids mutating Go's runtime
+// timer heap on every fast Read().
 func (b *idleBody) Read(p []byte) (int, error) {
-	b.timer.Reset(upstreamIdle)
+	b.readStart.Store(time.Now().UnixNano())
+	if !b.armed.Load() {
+		b.arm(b.timeout)
+	}
 	n, err := b.body.Read(p)
-	b.timer.Stop()
+	b.readStart.Store(0)
 	if err != nil && b.expired.Load() {
 		err = errUpstreamIdle
 	}
@@ -1148,7 +1205,13 @@ func (b *idleBody) Read(p []byte) (int, error) {
 }
 
 func (b *idleBody) Close() error {
-	b.timer.Stop()
+	b.closed.Store(true)
+	b.readStart.Store(0)
+	b.mu.Lock()
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	b.mu.Unlock()
 	err := b.body.Close()
 	b.cancel()
 	return err

@@ -881,6 +881,17 @@ func (r *renrenMode) Trim() {
 	r.danmaku.clear()
 }
 
+func (r *renrenMode) CloseIdleConnections() {
+	if closer, ok := r.svc.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func (r *renrenMode) Close() {
+	r.Trim()
+	r.CloseIdleConnections()
+}
+
 func (r *renrenMode) previewAccount(channel string) (string, bool) {
 	if channel != rrChHome && channel != rrChFilter && channel != rrChRank {
 		r.mu.Lock()

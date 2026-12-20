@@ -83,15 +83,26 @@ class CoreClient(
         .build()
 
     /** Dedicated HTTP client for ExoPlayer media streaming so streams never contend with API or Coil. */
-    val mediaHttp: OkHttpClient by lazy {
+    private val mediaHttpLazy = lazy {
+        val (maxReq, maxPerHost) = mediaHttpDispatcherLimits(is64BitRuntime())
         localHttp.newBuilder()
             .dispatcher(Dispatcher().apply {
-                maxRequests = 32
-                maxRequestsPerHost = 16
+                maxRequests = maxReq
+                maxRequestsPerHost = maxPerHost
             })
             .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
             .pingInterval(0, TimeUnit.MILLISECONDS)
             .build()
+    }
+    val mediaHttp: OkHttpClient by mediaHttpLazy
+
+    /** Evicts idle loopback sockets held by API and media HTTP clients under memory pressure. */
+    fun evictIdleConnections() {
+        runCatching { localHttp.connectionPool.evictAll() }
+        runCatching { http.connectionPool.evictAll() }
+        if (mediaHttpLazy.isInitialized()) {
+            runCatching { mediaHttp.connectionPool.evictAll() }
+        }
     }
 
     fun isCoreUrl(url: HttpUrl): Boolean = url.scheme == api.scheme && url.host == api.host &&
@@ -503,16 +514,28 @@ class CoreClient(
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val EMPTY = ByteArray(0).toRequestBody(null)
 
-        fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
-            .dispatcher(Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 32
-            })
-            .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .pingInterval(0, TimeUnit.MILLISECONDS)
-            .build()
+        fun defaultHttp(is64Bit: Boolean = is64BitRuntime()): OkHttpClient {
+            val (maxReq, maxPerHost) = defaultHttpDispatcherLimits(is64Bit)
+            return OkHttpClient.Builder()
+                .dispatcher(Dispatcher().apply {
+                    maxRequests = maxReq
+                    maxRequestsPerHost = maxPerHost
+                })
+                .connectionPool(ConnectionPool(if (is64Bit) 16 else 8, 60, TimeUnit.SECONDS))
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .pingInterval(0, TimeUnit.MILLISECONDS)
+                .build()
+        }
+
+        internal fun defaultHttpDispatcherLimits(is64Bit: Boolean): Pair<Int, Int> =
+            if (is64Bit) 64 to 32 else 24 to 12
+
+        internal fun mediaHttpDispatcherLimits(is64Bit: Boolean): Pair<Int, Int> =
+            if (is64Bit) 32 to 16 else 16 to 8
+
+        private fun is64BitRuntime(): Boolean =
+            runCatching { android.os.Process.is64Bit() }.getOrDefault(true)
 
         /** `filter` is one URL-encoded `k=v&...` string (contract §6). */
         fun encodeFilter(filter: Map<String, String>): String =

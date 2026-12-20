@@ -57,6 +57,14 @@ struct FeedPositionStore {
     }
 }
 
+/// Non-observable container for scroll-viewport item IDs so visibility churn
+/// during scrolling never invalidates SwiftUI view bodies.
+@MainActor
+public final class VisibilityBox {
+    public var ids: Set<String> = []
+    public init() {}
+}
+
 private struct FeedPositionModifier: ViewModifier {
     let key: String
     let ids: [String]
@@ -68,7 +76,7 @@ private struct FeedPositionModifier: ViewModifier {
     @State private var position = ScrollPosition(idType: String.self)
     @State private var restored = ""
     @State private var width: CGFloat = 0
-    @State private var visible = Set<String>()
+    @State private var visible = VisibilityBox()
     private let storage = FeedPositionStore(defaults: .standard)
 
     func body(content: Content) -> some View {
@@ -76,11 +84,11 @@ private struct FeedPositionModifier: ViewModifier {
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, w in width = w }
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
-                visible = Set($0)
-                onWindow?(visible)
+                visible.ids = Set($0)
+                onWindow?(visible.ids)
             }
             .onChange(of: cursor) { _, _ in
-                if !visible.isEmpty { onWindow?(visible) }
+                if !visible.ids.isEmpty { onWindow?(visible.ids) }
             }
             .task(id: key.isEmpty || ids.isEmpty || width <= 0 ? "" : key) {
                 guard !key.isEmpty, !ids.isEmpty, width > 0, restored != key else { return }
@@ -98,7 +106,7 @@ private struct FeedPositionModifier: ViewModifier {
             }
             .onScrollPhaseChange { _, phase, context in
                 guard phase == .idle, position.isPositionedByUser, !key.isEmpty, restored == key,
-                      let index = ids.firstIndex(where: { visible.contains($0) }) ??
+                      let index = ids.firstIndex(where: { visible.ids.contains($0) }) ??
                         position.viewID(type: String.self).flatMap({ ids.firstIndex(of: $0) }) else { return }
                 let geometry = context.geometry
                 let y = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
@@ -106,7 +114,7 @@ private struct FeedPositionModifier: ViewModifier {
                     storage.save(FeedAnchor(saved: Date(), digest: FeedAnchor.hash(ids[index]), index: index,
                                             width: geometry.containerSize.width, offset: y), for: key)
                 }
-                if y > 0, !visible.isEmpty { onUserScroll?(visible) }
+                if y > 0, !visible.ids.isEmpty { onUserScroll?(visible.ids) }
             }
     }
 }
@@ -114,15 +122,15 @@ private struct FeedPositionModifier: ViewModifier {
 private struct UnpositionedWindow: ViewModifier {
     let cursor: String
     let onWindow: ((Set<String>) -> Void)?
-    @State private var visible = Set<String>()
+    @State private var visible = VisibilityBox()
 
     func body(content: Content) -> some View {
         content.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
-            visible = Set($0)
-            onWindow?(visible)
+            visible.ids = Set($0)
+            onWindow?(visible.ids)
         }
         .onChange(of: cursor) { _, _ in
-            if !visible.isEmpty { onWindow?(visible) }
+            if !visible.ids.isEmpty { onWindow?(visible.ids) }
         }
     }
 }

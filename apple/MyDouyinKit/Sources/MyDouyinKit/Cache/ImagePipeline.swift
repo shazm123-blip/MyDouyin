@@ -124,12 +124,16 @@ public actor ImagePipeline {
         }
         dataInFlight.removeAll()
         Self.markCleared(encodedCache, persist: persistClearFloor)
-        encodedCache.removeAllCachedResponses()
+        Self.urlCacheLock.withLock {
+            encodedCache.removeAllCachedResponses()
+        }
     }
 
     func clearEncodedCache() {
         Self.markCleared(encodedCache, persist: persistClearFloor)
-        encodedCache.removeAllCachedResponses()
+        Self.urlCacheLock.withLock {
+            encodedCache.removeAllCachedResponses()
+        }
     }
 
     nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
@@ -379,6 +383,12 @@ public actor ImagePipeline {
         if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
             return image
         }
+        if let existing = inFlight[flightKey] {
+            if !prefetch && existing.prefetch {
+                inFlight[flightKey]?.prefetch = false
+            }
+            return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
+        }
         let decodeTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
             guard !Task.isCancelled else { return nil }
             return Self.downsample(data: encodedData, maxPixelDimension: bucketPx)
@@ -493,9 +503,9 @@ public actor ImagePipeline {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    // Serialize expiry with replacement for the same cover. URLCache only
-    // synchronizes individual calls, so an old read could remove a new write.
-    private static let coverLocks = (0..<16).map { _ in NSLock() }
+    // Serialize URLCache reads, stores, and removeAllCachedResponses() so
+    // concurrent CFNetwork cache mutations never race or invalidate entries mid-read.
+    private static let urlCacheLock = NSLock()
     private static let clearFloorLock = NSLock()
     private static let persistedClearFloorKey = "MyDouyinKit.ImagePipeline.clearFloor"
     private nonisolated(unsafe) static var clearFloors: [ObjectIdentifier: TimeInterval] = [:]
@@ -549,7 +559,7 @@ public actor ImagePipeline {
         guard let url = URL(string: "https://covers.invalid/\(key)") else { return nil }
         let request = URLRequest(url: url)
         let floor = clearFloor(for: cache)
-        return coverLocks[key.hashValue & 15].withLock {
+        return urlCacheLock.withLock {
             guard let entry = cache.cachedResponse(for: request) else { return nil }
             guard let response = entry.response as? HTTPURLResponse,
                   let value = response.value(forHTTPHeaderField: "X-Cover-Time"),
@@ -560,7 +570,7 @@ public actor ImagePipeline {
                 cache.removeCachedResponse(for: request)
                 return nil
             }
-            return entry.data
+            return Data(entry.data)
         }
     }
 
@@ -572,7 +582,7 @@ public actor ImagePipeline {
         guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                   headerFields: ["X-Cover-Time": String(ts), "Cache-Control": "private, max-age=86400"])
         else { return }
-        coverLocks[key.hashValue & 15].withLock {
+        urlCacheLock.withLock {
             // Abort if clearDiskCache() ran after this fetch began.
             if let expectedClearGen, clearGeneration(for: cache) != expectedClearGen { return }
             let floor = clearFloor(for: cache)

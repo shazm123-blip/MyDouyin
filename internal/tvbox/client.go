@@ -168,16 +168,23 @@ func (c *Client) mediaProxyFor(req *http.Request) (*url.URL, error) {
 	return envProxyFor(req)
 }
 
-func (c *Client) resetProxyConnections() {
-	c.mu.Lock()
-	c.proxyHosts = nil
-	c.mu.Unlock()
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
 	if c.tr != nil {
 		c.tr.CloseIdleConnections()
 	}
 	if c.mediaProxyTr != nil {
 		c.mediaProxyTr.CloseIdleConnections()
 	}
+}
+
+func (c *Client) resetProxyConnections() {
+	c.mu.Lock()
+	c.proxyHosts = nil
+	c.mu.Unlock()
+	c.CloseIdleConnections()
 }
 
 // SetProxyMode updates how external requests use proxies and resets cached

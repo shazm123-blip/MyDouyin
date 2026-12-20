@@ -25,9 +25,11 @@ import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
 import okio.BufferedSource
 import okio.Path.Companion.toOkioPath
 
@@ -50,6 +52,11 @@ object CoverImages {
     internal const val HEIF_DISABLE_THRESHOLD = 3
     internal val heifSupported by lazy { AtomicBoolean(probePlatformHeif()) }
     internal val consecutiveHeifFailures = AtomicInteger(0)
+    private val activeHttpClient = AtomicReference<OkHttpClient?>(null)
+
+    fun evictIdleConnections() {
+        runCatching { activeHttpClient.get()?.connectionPool?.evictAll() }
+    }
 
     private fun probePlatformHeif(): Boolean {
         if (Build.VERSION.SDK_INT < 28) return false
@@ -113,6 +120,7 @@ object CoverImages {
                 }
             }
             .build()
+        activeHttpClient.set(http)
         return ImageLoader.Builder(context)
             .allowRgb565(true)
             .components {

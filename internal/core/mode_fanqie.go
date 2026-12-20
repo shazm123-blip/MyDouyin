@@ -1,3 +1,5 @@
+//go:build !tvcore
+
 package core
 
 import (
@@ -281,16 +283,18 @@ func parseNetscapeCookieLines(raw string) map[string]string {
 
 func (f *fanqieMode) Close() { _ = f.svc.Close() }
 
+func (f *fanqieMode) CloseIdleConnections() {
+	if f.svc != nil {
+		f.svc.CloseIdleConnections()
+	}
+}
+
 func (f *fanqieMode) Trim() {
 	f.books.clear()
 	f.dirs.clear()
 }
 
 const (
-	fqChShelf        = "shelf"
-	fqChRecent       = "recent"
-	fqChDiscover     = "discover"
-	fqChRank         = "rank"
 	fqTOCRoute       = "toc"
 	fqShelfKindNovel = "novel"
 	fqShelfKindComic = "comic"
@@ -653,34 +657,6 @@ func (f *fanqieMode) shelfMeta(b fq.BookDetail) fq.ShelfItem {
 		BookID: b.BookID, SourceID: fq.BuiltinSourceID, Title: b.Title, Author: b.Author,
 		CoverURL: b.CoverURL, Category: b.Category, Score: fq.NormalizeBookScore(b.Score), ChapterTotal: n,
 	}
-}
-
-// ReadChapter is GET /api/v1/fanqie/chapter: one chapter as paragraphs, where
-// it sits in the book, and (for the chapter the book was left on) the
-// paragraph to resume at.
-type ReadChapter struct {
-	BookID     string   `json:"bookId"`
-	BookTitle  string   `json:"bookTitle"`
-	ItemID     string   `json:"itemId"`
-	Title      string   `json:"title"`
-	Index      int      `json:"index"`
-	Total      int      `json:"total"`
-	PrevID     string   `json:"prevId"`
-	NextID     string   `json:"nextId"`
-	Paragraphs []string `json:"paragraphs"`
-	Paragraph  int      `json:"paragraph"`
-	// Locked chapters carry no text; Notice says why. Notice also warns when
-	// the site's private-use font left glyphs undecoded.
-	Locked bool   `json:"locked"`
-	Notice string `json:"notice"`
-}
-
-// ReadProgress is POST /api/v1/fanqie/progress.
-type ReadProgress struct {
-	BookID    string `json:"bookId"`
-	ItemID    string `json:"itemId"`
-	Paragraph int    `json:"paragraph"`
-	Offset    int    `json:"offset,omitempty"`
 }
 
 // Chapter reads itemID of bookID; an empty itemID is where the book was
@@ -1220,3 +1196,91 @@ func (c *Core) fqAudioStream(r *http.Request) (any, error) {
 
 // chapterServer conformance (server.go generic chapter endpoints).
 var _ chapterServer = (*fanqieMode)(nil)
+
+func withFanqieBackground(ctx context.Context, promote <-chan struct{}) context.Context {
+	return fq.WithBackground(ctx, promote)
+}
+
+func (f *fanqieMode) catalogContentMode() Mode { return ModeFanqie }
+
+func (f *fanqieMode) previewAccount(channel string) (string, bool) {
+	switch channel {
+	case fqChDiscover, "hot", "publication", "category", "charts", fqChRank:
+	default:
+		return "", false
+	}
+	st := f.svc.AuthStatus()
+	if st.Expired {
+		return "", false
+	}
+	if st.Authenticated {
+		if st.UserID == "" {
+			return "", false
+		}
+		return st.UserID, true
+	}
+	return "", true
+}
+
+func (f *fanqieMode) publicRecommendationFeed(ctx context.Context, q FeedQuery) (FeedPage, error) {
+	if q.Channel != fqChDiscover || q.Cursor != "" || len(q.Filter) != 0 {
+		return FeedPage{}, errBadRequest("该频道不支持公开推荐")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	rows, err := f.svc.RecommendationPreview(ctx)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	return FeedPage{Items: f.bookCards(rows)}, nil
+}
+
+func (f *fanqieMode) freshCover(ctx context.Context, id, old string) string {
+	if fq.ValidateStrictID(id) != nil {
+		return ""
+	}
+	if it, ok := f.svc.GetShelfItem(fq.BuiltinSourceID, id); ok && it.CoverURL != "" && it.CoverURL != old && !expiredCover(it.CoverURL) {
+		return it.CoverURL
+	}
+	return f.svc.BatchBookCover(ctx, id)
+}
+
+func (f *fanqieMode) detailCover(ctx context.Context, id, raw string) string {
+	return f.svc.BookDetailCover(ctx, id, raw)
+}
+
+func (f *fanqieMode) rememberBookCover(id, old, fresh string) {
+	f.svc.RememberBookCover(id, old, fresh)
+}
+
+type bookContent struct {
+	Book     fq.BookDetail
+	CoverKey string
+}
+
+func (f *fanqieMode) detailContent(ctx context.Context, id string) (bookContent, error) {
+	return catalogContent(ctx, f.e, f, "fanqie-book", id, 30*time.Minute, func() (bookContent, error) {
+		b, err := f.book(ctx, id)
+		return bookContent{b, coverCacheKey(ModeFanqie, id, b.CoverURL)}, err
+	}, func(v bookContent) bool { return v.Book.BookID == id && v.Book.Title != "" }, func(v bookContent) bookContent {
+		b := v.Book
+		// Directory, reading state and signed image/font URLs have separate lifetimes.
+		v.Book = fq.BookDetail{BookSummary: fq.BookSummary{BookID: b.BookID, Title: b.Title, Author: b.Author,
+			Abstract: b.Abstract, Category: b.Category, CreationStatus: b.CreationStatus, Score: b.Score,
+			WordCount: b.WordCount, ChapterCount: b.ChapterCount}, Status: b.Status}
+		return v
+	})
+}
+
+func (f *fanqieMode) catalogDirectory(ctx context.Context, id string) (fq.Directory, error) {
+	return catalogContent(ctx, f.e, f, "fanqie-directory", id, 10*time.Minute,
+		func() (fq.Directory, error) { return f.directory(ctx, id) },
+		func(v fq.Directory) bool { return (v.BookID == "" || v.BookID == id) && len(v.Chapters) > 0 },
+		func(v fq.Directory) fq.Directory {
+			d := fq.Directory{BookID: id, Chapters: make([]fq.ChapterMeta, len(v.Chapters))}
+			for i, ch := range v.Chapters {
+				d.Chapters[i] = fq.ChapterMeta{ItemID: ch.ItemID, Title: ch.Title, Locked: ch.Locked}
+			}
+			return d
+		})
+}

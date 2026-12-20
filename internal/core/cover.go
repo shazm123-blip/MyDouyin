@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"douyin/internal/bili"
-	"douyin/internal/fq"
 	"douyin/internal/yt"
 )
 
@@ -136,16 +135,6 @@ func expiredCover(raw string) bool {
 	q := u.Query()
 	expires, err := strconv.ParseInt(q.Get("x-expires"), 10, 64)
 	return err == nil && q.Has("x-signature") && expires <= time.Now().Unix()
-}
-
-func (f *fanqieMode) freshCover(ctx context.Context, id, old string) string {
-	if fq.ValidateStrictID(id) != nil {
-		return ""
-	}
-	if it, ok := f.svc.GetShelfItem(fq.BuiltinSourceID, id); ok && it.CoverURL != "" && it.CoverURL != old && !expiredCover(it.CoverURL) {
-		return it.CoverURL
-	}
-	return f.svc.BatchBookCover(ctx, id)
 }
 
 func (h *hongguoMode) freshCover(ctx context.Context, id, old string) string {

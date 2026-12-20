@@ -51,20 +51,6 @@ func previewScope(a adapter, channel string) string {
 			}
 			account = id.UserID + "/" + id.BizUserID
 		}
-	case *fanqieMode:
-		switch channel {
-		case fqChDiscover, "hot", "publication", "category", "charts", fqChRank:
-		default:
-			return ""
-		}
-		if st := v.svc.AuthStatus(); st.Expired {
-			return ""
-		} else if st.Authenticated {
-			account = st.UserID
-			if account == "" {
-				return ""
-			}
-		}
 	case *biliMode:
 		switch channel {
 		case biliChHome, biliChHot, biliChPGC:
@@ -126,17 +112,13 @@ func previewFile(dir string, m Mode, channel string) string {
 
 func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview string) (FeedPage, error) {
 	if preview == "public" {
-		f, ok := a.(*fanqieMode)
-		if !ok || m != ModeFanqie || q.Channel != fqChDiscover || q.Cursor != "" || len(q.Filter) != 0 {
+		pub, ok := a.(interface {
+			publicRecommendationFeed(context.Context, FeedQuery) (FeedPage, error)
+		})
+		if !ok || m != ModeFanqie {
 			return FeedPage{}, errBadRequest("该频道不支持公开推荐")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-		defer cancel()
-		rows, err := f.svc.RecommendationPreview(ctx)
-		if err != nil {
-			return FeedPage{}, err
-		}
-		return FeedPage{Items: f.bookCards(rows)}, nil
+		return pub.publicRecommendationFeed(ctx, q)
 	}
 	if preview != "read" && preview != "save" {
 		return a.Feed(ctx, q)

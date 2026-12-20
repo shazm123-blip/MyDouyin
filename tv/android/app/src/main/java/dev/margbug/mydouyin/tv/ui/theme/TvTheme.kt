@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -246,42 +247,44 @@ fun MyDouyinTvTheme(
 ) {
     val palette = if (darkTheme) DarkTvPalette else LightTvPalette
     val tokens = if (darkTheme) BlackHoleDarkTokens else PorcelainLightTokens
-    val colorScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            secondary = Color(0xFF2BD9EC),
-            onSecondary = Color(0xFF061322),
-            tertiary = Color(0xFF5B9BFF),
-            onTertiary = Color(0xFF061322),
-            background = palette.ground,
-            onBackground = palette.text,
-            surface = palette.surface,
-            onSurface = palette.text,
-            surfaceVariant = palette.surfaceHigh,
-            onSurfaceVariant = palette.textDim,
-            inverseSurface = palette.focusPillFill,
-            inverseOnSurface = palette.focusPillText,
-            border = Color(0x36FFFFFF),
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            secondary = Color(0xFF007EA7),
-            onSecondary = Color.White,
-            tertiary = Color(0xFF0131CA),
-            onTertiary = Color.White,
-            background = palette.ground,
-            onBackground = palette.text,
-            surface = palette.surface,
-            onSurface = palette.text,
-            surfaceVariant = palette.surfaceHigh,
-            onSurfaceVariant = palette.textDim,
-            inverseSurface = palette.focusPillFill,
-            inverseOnSurface = palette.focusPillText,
-            border = palette.border,
-        )
+    val colorScheme = remember(accent, darkTheme, onAccent) {
+        if (darkTheme) {
+            darkColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = Color(0xFF2BD9EC),
+                onSecondary = Color(0xFF061322),
+                tertiary = Color(0xFF5B9BFF),
+                onTertiary = Color(0xFF061322),
+                background = palette.ground,
+                onBackground = palette.text,
+                surface = palette.surface,
+                onSurface = palette.text,
+                surfaceVariant = palette.surfaceHigh,
+                onSurfaceVariant = palette.textDim,
+                inverseSurface = palette.focusPillFill,
+                inverseOnSurface = palette.focusPillText,
+                border = Color(0x36FFFFFF),
+            )
+        } else {
+            lightColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = Color(0xFF007EA7),
+                onSecondary = Color.White,
+                tertiary = Color(0xFF0131CA),
+                onTertiary = Color.White,
+                background = palette.ground,
+                onBackground = palette.text,
+                surface = palette.surface,
+                onSurface = palette.text,
+                surfaceVariant = palette.surfaceHigh,
+                onSurfaceVariant = palette.textDim,
+                inverseSurface = palette.focusPillFill,
+                inverseOnSurface = palette.focusPillText,
+                border = palette.border,
+            )
+        }
     }
     MaterialTheme(
         colorScheme = colorScheme,
