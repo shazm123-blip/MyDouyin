@@ -1,3 +1,5 @@
+//go:build !coreheadless
+
 package media
 
 import (

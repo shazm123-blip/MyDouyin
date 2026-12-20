@@ -3,12 +3,9 @@ package core
 import (
 	"context"
 	"net/url"
-	"slices"
-	"strings"
 	"sync"
 
 	"douyin/internal/hub"
-	"douyin/internal/plugin"
 )
 
 // adapter is one mode's way into the core: what the API asks of a mode,
@@ -197,44 +194,27 @@ func (base) SetProxy(string) error                      { return nil }
 func (base) Trim()                                      {}
 func (base) Close()                                     {}
 
+const (
+	coreGroupShortVideo     = "short_video"
+	coreGroupHongguo        = "hongguo"
+	coreGroupVideoCommunity = "video_community"
+	coreGroupVODDrama       = "vod_drama"
+	coreGroupLiveHub        = "live_hub"
+	coreGroupReadListen     = "read_listen"
+)
+
 // modeMeta is each built-in mode's static card; plugin modes build theirs from plugin.Manifest.
 var modeMeta = map[Mode]ModeInfo{
-	ModeTVBox:    {ID: ModeTVBox, Name: "MyTV", Label: "影视", Group: plugin.GroupVODDrama, AccentColor: "#0EA5E9"},
-	ModeBili:     {ID: ModeBili, Name: "MyBili", Label: "B站", Group: plugin.GroupVideoCommunity, AccentColor: "#FB7299"},
-	ModeHongguo:  {ID: ModeHongguo, Name: "MyHongguo", Label: "红果短剧", Group: plugin.GroupHongguo, AccentColor: "#FF4D4F", IsVertical: true},
-	ModeRenren:   {ID: ModeRenren, Name: "MyRenren", Label: "人人视频", Group: plugin.GroupVODDrama, AccentColor: "#00B2FF"},
-	ModeYouTube:  {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", Group: plugin.GroupVideoCommunity, AccentColor: "#FF0033"},
-	ModeDouyin:   {ID: ModeDouyin, Name: "MyMedia", Label: "抖音", Group: plugin.GroupShortVideo, AccentColor: "#FE2C55", IsVertical: true},
-	ModeTikTok:   {ID: ModeTikTok, Name: "MyTikTok", Label: "TikTok", Group: plugin.GroupShortVideo, AccentColor: "#25F4EE", IsVertical: true},
-	ModeLive:     {ID: ModeLive, Name: "MyLive", Label: "聚合直播", Group: plugin.GroupLiveHub, AccentColor: "#10B981"},
-	ModeFanqie:   {ID: ModeFanqie, Name: "MyFanqie", Label: "番茄小说", Group: plugin.GroupReadListen, AccentColor: "#FA541C"},
-	ModeXimalaya: {ID: ModeXimalaya, Name: "MyXimalaya", Label: "喜马拉雅", Group: plugin.GroupReadListen, AccentColor: "#F86442"},
-}
-
-func pluginModeInfo(m plugin.Manifest) ModeInfo {
-	iconURL := ""
-	if len(m.PNGBytes) > 0 || len(m.IconBytes) > 0 {
-		iconURL = "/api/v1/modes/" + m.ID + "/icon"
-	}
-	name := strings.TrimSpace(m.Name)
-	if name == "" {
-		name = strings.TrimSpace(m.Label)
-	}
-	label := strings.TrimSpace(m.Label)
-	if label == "" {
-		label = name
-	}
-	return ModeInfo{
-		ID:           Mode(m.ID),
-		Name:         name,
-		Label:        label,
-		Group:        m.EffectiveGroup(),
-		AccentColor:  m.EffectiveAccent(),
-		IsVertical:   m.IsVertical,
-		Capabilities: slices.Clone(m.Capabilities),
-		IconURL:      iconURL,
-		IsPlugin:     true,
-	}
+	ModeTVBox:    {ID: ModeTVBox, Name: "MyTV", Label: "影视", Group: coreGroupVODDrama, AccentColor: "#0EA5E9"},
+	ModeBili:     {ID: ModeBili, Name: "MyBili", Label: "B站", Group: coreGroupVideoCommunity, AccentColor: "#FB7299"},
+	ModeHongguo:  {ID: ModeHongguo, Name: "MyHongguo", Label: "红果短剧", Group: coreGroupHongguo, AccentColor: "#FF4D4F", IsVertical: true},
+	ModeRenren:   {ID: ModeRenren, Name: "MyRenren", Label: "人人视频", Group: coreGroupVODDrama, AccentColor: "#00B2FF"},
+	ModeYouTube:  {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", Group: coreGroupVideoCommunity, AccentColor: "#FF0033"},
+	ModeDouyin:   {ID: ModeDouyin, Name: "MyMedia", Label: "抖音", Group: coreGroupShortVideo, AccentColor: "#FE2C55", IsVertical: true},
+	ModeTikTok:   {ID: ModeTikTok, Name: "MyTikTok", Label: "TikTok", Group: coreGroupShortVideo, AccentColor: "#25F4EE", IsVertical: true},
+	ModeLive:     {ID: ModeLive, Name: "MyLive", Label: "聚合直播", Group: coreGroupLiveHub, AccentColor: "#10B981"},
+	ModeFanqie:   {ID: ModeFanqie, Name: "MyFanqie", Label: "番茄小说", Group: coreGroupReadListen, AccentColor: "#FA541C"},
+	ModeXimalaya: {ID: ModeXimalaya, Name: "MyXimalaya", Label: "喜马拉雅", Group: coreGroupReadListen, AccentColor: "#F86442"},
 }
 
 // sessionFiles is where each built-in mode that signs in keeps its login, relative to

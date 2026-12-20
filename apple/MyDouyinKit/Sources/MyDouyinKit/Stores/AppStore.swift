@@ -11,7 +11,6 @@ public enum AppDestination: Hashable, Sendable {
     case search
     case mode(AppleMode)
     case downloads
-    case favorites
 }
 
 /// Root @Observable application store shared across macOS 15+, iPadOS 18+, and iOS 18+.
@@ -2191,8 +2190,16 @@ public final class AppStore {
         offlineBooks = await OfflineBookCache.shared.listBooks()
     }
 
+    private var allowsDownloadOnCurrentNetwork: Bool {
+        !preferences.wifiOnlyDownloads || !browsingNetwork.currentPath.isExpensive
+    }
+
     public func enqueueBiliDownload(card: CoreMediaCard, episode: CoreEpisode, quality: String = "") async {
         guard let client else { return }
+        guard allowsDownloadOnCurrentNetwork else {
+            showToast("当前为蜂窝网络，已开启「仅 Wi-Fi 下载」")
+            return
+        }
         do {
             let req = CoreDownloadRequest(
                 source: card.source,
@@ -2216,6 +2223,10 @@ public final class AppStore {
 
     public func cacheFanqieChapters(book: CoreMediaCard, chapters: [CoreEpisode], startIndex: Int, count: Int?) async {
         guard let client else { return }
+        guard allowsDownloadOnCurrentNetwork else {
+            showToast("当前为蜂窝网络，已开启「仅 Wi-Fi 下载」")
+            return
+        }
         let slice: ArraySlice<CoreEpisode>
         if let count {
             let end = min(chapters.count, max(0, startIndex) + count)
@@ -2282,7 +2293,7 @@ public final class AppStore {
     ) {
         fanqiePrefetchTask?.cancel()
         fanqiePrefetchTask = nil
-        guard count > 0, let client else { return }
+        guard count > 0, let client, allowsDownloadOnCurrentNetwork else { return }
         let bookID = currentChapter.bookId.isEmpty ? book.id : currentChapter.bookId
         guard !bookID.isEmpty else { return }
         let plannedIDs = Self.upcomingFanqieChapterIDs(

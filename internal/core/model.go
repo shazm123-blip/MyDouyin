@@ -77,6 +77,8 @@ const (
 	Aspect16x9 = "16:9"
 	Aspect2x3  = "2:3"
 	Aspect3x4  = "3:4"
+	// Aspect1x1 is the square card shape used by audio / radio stations.
+	Aspect1x1  = "1:1"
 	Aspect9x16 = "9:16"
 )
 

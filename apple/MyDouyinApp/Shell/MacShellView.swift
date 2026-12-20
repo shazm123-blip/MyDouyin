@@ -125,14 +125,8 @@ public struct MacShellView: View {
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {
                 MacPlayerContainer(sessionID: session.sessionId) {
-                    if session.appleMode == .hongguo {
-                        HongguoSplitPlayerView(session: session) {
-                            Task { await store.closeVideoPlayer() }
-                        }
-                    } else {
-                        VideoPlayerView(session: session) {
-                            Task { await store.closeVideoPlayer() }
-                        }
+                    VideoPlayerView(session: session) {
+                        Task { await store.closeVideoPlayer() }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -183,7 +177,7 @@ public struct MacShellView: View {
                     openWindow(id: "video-window", value: card)
                 }
             )
-        case .downloads, .favorites:
+        case .downloads:
             DownloadsView()
         }
     }

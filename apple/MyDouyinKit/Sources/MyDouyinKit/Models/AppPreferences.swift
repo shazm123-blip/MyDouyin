@@ -271,7 +271,6 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var warmCatalogsOnLaunch: Bool = true
     public var wifiOnlyDownloads: Bool = true
     public var preferredBiliDownloadQuality: String = ""
-    public var customMacDownloadDirectory: String = ""
     public var danmaku: DanmakuPreferences = DanmakuPreferences()
     public var reader: ReaderSettings = ReaderSettings()
     public var ximalayaAlbumRules: [String: AlbumAudioRule] = [:]
@@ -289,7 +288,6 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
         warmCatalogsOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .warmCatalogsOnLaunch) ?? true
         wifiOnlyDownloads = try c.decodeIfPresent(Bool.self, forKey: .wifiOnlyDownloads) ?? true
         preferredBiliDownloadQuality = try c.decodeIfPresent(String.self, forKey: .preferredBiliDownloadQuality) ?? ""
-        customMacDownloadDirectory = try c.decodeIfPresent(String.self, forKey: .customMacDownloadDirectory) ?? ""
         danmaku = try c.decodeIfPresent(DanmakuPreferences.self, forKey: .danmaku) ?? DanmakuPreferences()
         reader = try c.decodeIfPresent(ReaderSettings.self, forKey: .reader) ?? ReaderSettings()
         ximalayaAlbumRules = try c.decodeIfPresent([String: AlbumAudioRule].self, forKey: .ximalayaAlbumRules) ?? [:]

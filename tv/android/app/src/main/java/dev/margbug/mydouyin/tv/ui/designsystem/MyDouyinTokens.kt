@@ -91,39 +91,6 @@ val BlackHoleDarkTokens = MyDouyinColorTokens(
     cardShadow = Color.Transparent,
 )
 
-/** Always-dark cinema surface tokens for Media Detail & Video Players. */
-object CinemaColors {
-    val stage = Color(0xFF000000)
-    val panel = Color(0xFF090D16)
-    val surface = Color(0xFF111622)
-    val elevated = Color(0xFF192131)
-    val textPrimary = Color(0xF0FFFFFF)
-    val textSecondary = Color(0xA6FFFFFF)
-    val hairline = Color(0x22FFFFFF)
-}
-
-/** 4dp spacing grid shared across Phone, Tablet, and future TV. */
-object MyDouyinSpace {
-    val xs = 4.dp
-    val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
-    val xl = 20.dp
-    val xxl = 24.dp
-    val section = 32.dp
-}
-
-/** Continuous radius scale matching iOS Theme.Radius + Android Option A dock. */
-object MyDouyinRadius {
-    val badge = 6.dp
-    val tile = 10.dp
-    val control = 12.dp
-    val card = 14.dp
-    val group = 16.dp
-    val sheet = 24.dp
-    val dock = 31.dp
-}
-
 /** Independent 3-theme reader paper palette (decoupled from global Light/Dark). */
 enum class ReaderPaperTheme(
     val id: String,
@@ -236,17 +203,6 @@ fun modeAccentFor(mode: Mode, info: ModeInfo?, darkTheme: Boolean): Color {
 
 fun onModeAccentInkFor(mode: Mode, darkTheme: Boolean): Color =
     BuiltInModeAccents[mode.id]?.onFill(darkTheme) ?: Color.White
-
-/** Subtle dark cinema canvas mood tint derived from mode for Media Detail. */
-fun detailMoodCanvasFor(mode: Mode): Color = when (mode) {
-    Mode.HONGGUO, Mode.DOUYIN, Mode.YOUTUBE -> Color(0xFF120A0E)
-    Mode.RENREN, Mode.TVBOX -> Color(0xFF0B111C)
-    Mode.DONGPIAN -> Color(0xFF0E0E1C)
-    Mode.BILI -> Color(0xFF140B11)
-    Mode.LIVE, Mode.TIKTOK -> Color(0xFF0A1411)
-    Mode.FANQIE, Mode.XIMALAYA -> Color(0xFF120D0B)
-    else -> Color(0xFF101218)
-}
 
 val LocalMyDouyinColors = staticCompositionLocalOf { BlackHoleDarkTokens }
 val LocalOnAccent = staticCompositionLocalOf { Color.White }

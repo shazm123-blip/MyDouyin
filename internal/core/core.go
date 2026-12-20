@@ -28,7 +28,6 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
-	"douyin/internal/plugin"
 )
 
 // VideoDecodeLimit is one size/rate combination verified by Android MediaCodec.
@@ -58,8 +57,8 @@ type Config struct {
 	DisablePlugins  bool             `json:"disablePlugins,omitempty"`
 	DisableWebView  bool             `json:"disableWebView,omitempty"`
 	PreserveEnv     bool             `json:"preserveEnv,omitempty"`
-	ConfigDir       string           `json:"-"`
-	Plugins         *plugin.Registry `json:"-"`
+	ConfigDir       string          `json:"-"`
+	Plugins         *pluginRegistry `json:"-"`
 }
 
 // Info is what startCore returns.
@@ -75,18 +74,18 @@ type Info struct {
 type Core struct {
 	cfg         Config
 	env         *env
-	plugins     *plugin.Registry
+	plugins     *pluginRegistry
 	ownsPlugins bool
 
 	marketMu sync.Mutex
-	market   []plugin.MarketItem // the last market fetched, for installs by id
+	market   []pluginMarketItem // the last market fetched, for installs by id
 
 	modesMu        sync.Mutex
 	pluginSyncGen  atomic.Uint64
 	baseModes      []Mode
 	allowedPlugins []Mode
 	modes          map[Mode]*lazyMode
-	pluginModes    map[Mode]plugin.Manifest
+	pluginModes    map[Mode]pluginManifestInfo
 	modeList       []Mode
 	info           Info
 
@@ -95,8 +94,8 @@ type Core struct {
 	profileMu sync.RWMutex
 
 	api        *http.Server
-	apiLn      net.Listener
 	apiHandler atomic.Pointer[http.Handler]
+	apiLn      net.Listener
 	remote *http.Server
 	// remotePort is the phone remote's port on every interface.
 	remotePort string
@@ -201,23 +200,9 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	if len(cfg.EnabledModes) > 0 && slices.Contains(baseModes, ModeTVBox) {
 		seedDefaultTVBoxSubscription(profileDir)
 	}
-	reg := cfg.Plugins
-	ownsPlugins := false
-	if reg == nil && (!cfg.DisablePlugins || len(allowedPlugins) > 0) {
-		pluginsDir := plugin.DefaultPluginsDir(configDir)
-		if cfg.DisablePlugins {
-			// Load only embedded built-in plugins (e.g. dongpian); skip external disk plugins and market.
-			pluginsDir = ""
-		}
-		reg, err = plugin.NewRegistry(plugin.RegistryOptions{
-			PluginsDir: pluginsDir,
-			ProfileDir: profileDir,
-			ProxyURL:   strings.TrimSpace(settings.Get().ProxyURL),
-		})
-		if err != nil {
-			return nil, err
-		}
-		ownsPlugins = true
+	reg, ownsPlugins, err := initCorePlugins(cfg, configDir, profileDir, allowedPlugins, strings.TrimSpace(settings.Get().ProxyURL))
+	if err != nil {
+		return nil, err
 	}
 	c := &Core{
 		cfg:            cfg,
@@ -226,7 +211,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		baseModes:      baseModes,
 		allowedPlugins: allowedPlugins,
 		modes:          map[Mode]*lazyMode{},
-		pluginModes:    map[Mode]plugin.Manifest{},
+		pluginModes:    map[Mode]pluginManifestInfo{},
 		modeList:       append([]Mode(nil), baseModes...),
 		remoteKey:      randHex(6),
 		hidden:         openHidden(filepath.Join(dataDir, "hub-hidden.json")),
@@ -588,7 +573,7 @@ func (c *Core) invalidatePortBoundCaches() {
 }
 
 // Plugins returns the core's dynamic plugin registry.
-func (c *Core) Plugins() *plugin.Registry { return c.plugins }
+func (c *Core) Plugins() *pluginRegistry { return c.plugins }
 
 // Close is an alias for Stop.
 func (c *Core) Close() error {
@@ -637,101 +622,11 @@ func (c *Core) Stop() {
 	}
 	c.profileMu.Lock()
 	c.resetModes()
-	if c.plugins != nil {
-		_ = c.plugins.Close()
-	}
+	c.closePlugins()
 	c.profileMu.Unlock()
 	unregisterEnvCore(c.env)
 	if c.env.hub != nil {
 		_ = c.env.hub.Flush()
-	}
-}
-
-// syncPluginModes reconciles c.modes, c.modeList, and hub sources with c.plugins.Manifests().
-// It never opens plugin instances so unloaded plugins stay lazy.
-func (c *Core) syncPluginModes() {
-	if c.plugins == nil {
-		return
-	}
-	gen := c.plugins.Generation()
-	if gen != 0 && c.pluginSyncGen.Load() == gen {
-		return
-	}
-	manifests := c.plugins.Manifests()
-	var stale []*lazyMode
-
-	c.modesMu.Lock()
-	base := c.baseModes
-	if len(base) == 0 {
-		base = builtinModes
-	}
-	nextList := make([]Mode, 0, len(base)+len(manifests))
-	nextList = append(nextList, base...)
-	seen := make(map[Mode]bool, len(manifests))
-	for _, m := range manifests {
-		id := strings.TrimSpace(m.ID)
-		if id == "" {
-			continue
-		}
-		mode := Mode(id)
-		if constructors[mode] != nil {
-			continue
-		}
-		if c.cfg.DisablePlugins && !slices.Contains(c.allowedPlugins, mode) {
-			continue
-		}
-		seen[mode] = true
-		c.pluginModes[mode] = m
-		if l, exists := c.modes[mode]; !exists || l == nil {
-			pid := id
-			c.modes[mode] = &lazyMode{
-				mode: mode,
-				newFn: func(e *env) (adapter, error) {
-					return newPluginMode(e, c.plugins, pid)
-				},
-			}
-		} else if a := l.loaded(); a != nil {
-			if pm, ok := a.(*pluginMode); ok {
-				if cur := c.plugins.Loaded(id); cur == nil || cur != pm.inst {
-					stale = append(stale, l)
-				}
-			}
-		}
-		nextList = append(nextList, mode)
-		hub.RegisterSource(hub.Source(id), m.Label)
-	}
-	for oldMode := range c.pluginModes {
-		if !seen[oldMode] {
-			delete(c.pluginModes, oldMode)
-			if l := c.modes[oldMode]; l != nil {
-				stale = append(stale, l)
-				delete(c.modes, oldMode)
-			}
-			hub.UnregisterSource(hub.Source(oldMode))
-		}
-	}
-	if len(c.cfg.EnabledModes) > 0 {
-		ordered := make([]Mode, 0, len(nextList))
-		for _, want := range c.cfg.EnabledModes {
-			if slices.Contains(nextList, want) && !slices.Contains(ordered, want) {
-				ordered = append(ordered, want)
-			}
-		}
-		for _, m := range nextList {
-			if !slices.Contains(ordered, m) {
-				ordered = append(ordered, m)
-			}
-		}
-		nextList = ordered
-	}
-	c.modeList = nextList
-	if gen != 0 {
-		c.pluginSyncGen.Store(gen)
-	}
-	c.modesMu.Unlock()
-
-	for _, l := range stale {
-		l.reset()
 	}
 }
 
@@ -773,7 +668,7 @@ func (c *Core) lazyModeOf(m Mode) *lazyMode {
 	return l
 }
 
-func (c *Core) pluginManifest(m Mode) (plugin.Manifest, bool) {
+func (c *Core) pluginManifest(m Mode) (pluginManifestInfo, bool) {
 	c.modesMu.Lock()
 	pm, ok := c.pluginModes[m]
 	c.modesMu.Unlock()

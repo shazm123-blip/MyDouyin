@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"douyin/internal/bili"
-	"douyin/internal/dy"
 )
 
 // qualityRank orders the definitions internal/dy and internal/tiktok name a
@@ -175,7 +174,7 @@ func openSettings(path string) *settingsStore {
 		}
 	}
 	st.s.HiddenDouyinChannels, _ = dyHiddenChannels(st.s.HiddenDouyinChannels)
-	st.s.HiddenDouyinPickTabs, _ = dy.NormalizeHiddenTabs(st.s.HiddenDouyinPickTabs)
+	st.s.HiddenDouyinPickTabs, _ = normalizeDouyinHiddenTabs(st.s.HiddenDouyinPickTabs)
 	if st.s.TikTokRegion == "" { // saved empty before it had a default
 		st.s.TikTokRegion = defaultSettings.TikTokRegion
 	}
@@ -349,7 +348,7 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 		return old, old, err
 	}
 	next.HiddenDouyinChannels = hiddenDY
-	next.HiddenDouyinPickTabs, err = dy.NormalizeHiddenTabs(next.HiddenDouyinPickTabs)
+	next.HiddenDouyinPickTabs, err = normalizeDouyinHiddenTabs(next.HiddenDouyinPickTabs)
 	if err != nil {
 		return old, old, errBadRequest(err.Error())
 	}

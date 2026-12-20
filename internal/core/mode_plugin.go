@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package core
 
 import (
@@ -30,9 +32,6 @@ const (
 	pluginCoreLiveOpenTimeout     = 12 * time.Second
 	pluginCoreVodOpenTimeout      = 15 * time.Second
 	pluginCoreFallbackOpenTimeout = 5 * time.Second
-
-	// Aspect1x1 is the square card shape used by audio / radio stations.
-	Aspect1x1 = "1:1"
 )
 
 var (
@@ -1854,6 +1853,18 @@ func extractPluginCookie(raw []byte) (string, error) {
 func (p *pluginMode) Logout(ctx context.Context) error {
 	p.Trim()
 	return p.inst.Logout(ctx)
+}
+
+func (m *pluginMode) previewAccount(channel string) (string, bool) {
+	if m.mode != ModeDongpian {
+		return "", false
+	}
+	switch channel {
+	case "home", "movie", "series", "anime", "variety", "calendar":
+		return "", true
+	default:
+		return "", false
+	}
 }
 
 // modeIcon serves GET /api/v1/modes/{mode}/icon.

@@ -3,11 +3,9 @@ package dev.margbug.mydouyin.tv.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -83,10 +81,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
@@ -845,28 +839,6 @@ private fun PhoneRemoteModal(vm: AppViewModel) {
             }
             if (vm.remoteWebUrl.isNotEmpty()) PillButton("重新获取地址", vm::refreshRemoteUrl)
         }
-    }
-}
-
-// The creator and SSO pages usually supply a PNG, while some poll results already contain the URL.
-internal fun douyinLoginUri(code: String): Uri? {
-    val target = if (code.startsWith("data:image/")) {
-        val base64 = decodeDataImageBase64(code) ?: return null
-        runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            val width = bitmap.width
-            val height = bitmap.height
-            val pixels = IntArray(width * height)
-            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-            QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, pixels)))).text
-        }.getOrNull() ?: return null
-    } else code
-    val uri = Uri.parse(target)
-    return when (uri.scheme?.lowercase()) {
-        "https" -> Uri.parse("snssdk1128://webview?url=" + Uri.encode(target))
-        "snssdk1128", "snssdk2329", "aweme" -> uri
-        else -> null
     }
 }
 

@@ -15,9 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 )
+
+// skipDefaultMarketFetch is set by tests to avoid live CDN/GitHub fetches.
+var skipDefaultMarketFetch bool
 
 const (
 	// DefaultMarketURL is the official MyDouyin Plugin Market index on R2 CDN.
@@ -288,7 +290,7 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 		}
 	}
 
-	if !testing.Testing() {
+	if !skipDefaultMarketFetch {
 		if idx, err := FetchMarketIndex(ctx, hc, DefaultMarketURL); err == nil {
 			merge(idx.Plugins)
 		} else if idx, gerr := FetchMarketIndex(ctx, hc, GitHubMarketURL); gerr == nil {

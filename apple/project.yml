@@ -34,6 +34,7 @@ settings:
       LLVM_LTO: YES_THIN
       SWIFT_OPTIMIZATION_LEVEL: -Osize
       SWIFT_COMPILATION_MODE: wholemodule
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
 
 targets:
   MyDouyinMac:

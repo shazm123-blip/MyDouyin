@@ -101,6 +101,7 @@ module MyDouyinCore {
     export *
     link "resolv"
     link framework "CoreFoundation"
+    link framework "JavaScriptCore"
     link framework "Security"
 }
 EOF

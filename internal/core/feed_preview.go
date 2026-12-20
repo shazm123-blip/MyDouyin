@@ -100,15 +100,6 @@ func previewScope(a adapter, channel string) string {
 		} else if ytPersonalPage(channel) {
 			return ""
 		}
-	case *pluginMode:
-		if v.mode != ModeDongpian {
-			return ""
-		}
-		switch channel {
-		case "home", "movie", "series", "anime", "variety", "calendar":
-		default:
-			return ""
-		}
 	case previewProvider:
 		var ok bool
 		if account, ok = v.previewAccount(channel); !ok {

@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,6 +65,26 @@ func MyDouyinCoreRequest(method, target, auth *C.char, body unsafe.Pointer, size
 	return serveRequest(nil, C.GoString(method), target, auth, body, size, status, length)
 }
 
+type embeddedRecorder struct {
+	code   int
+	header http.Header
+	body   bytes.Buffer
+}
+
+func newEmbeddedRecorder() *embeddedRecorder {
+	return &embeddedRecorder{code: http.StatusOK, header: make(http.Header)}
+}
+
+func (r *embeddedRecorder) Header() http.Header { return r.header }
+func (r *embeddedRecorder) WriteHeader(code int) {
+	if code > 0 {
+		r.code = code
+	}
+}
+func (r *embeddedRecorder) Write(p []byte) (int, error) {
+	return r.body.Write(p)
+}
+
 func serveRequest(imageCtx context.Context, method string, target, auth *C.char, body unsafe.Pointer, size C.int, status, length *C.int) (out *C.char) {
 	defer func() {
 		if recover() != nil {
@@ -112,11 +131,11 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 	}
 	req.Header.Set("Authorization", C.GoString(auth))
 	req.Header.Set("Content-Type", "application/json")
-	res := httptest.NewRecorder()
+	res := newEmbeddedRecorder()
 	c.ServeEmbedded(res, req)
 	if imageCtx != nil && imageCtx.Err() != nil {
 		return nil
 	}
-	*status, *length = C.int(res.Code), C.int(res.Body.Len())
-	return (*C.char)(C.CBytes(res.Body.Bytes()))
+	*status, *length = C.int(res.code), C.int(res.body.Len())
+	return (*C.char)(C.CBytes(res.body.Bytes()))
 }

@@ -21,7 +21,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"douyin/internal/assetcache"
-	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -1487,18 +1486,6 @@ func (c *Core) changeAccount(r *http.Request, change func(accountSwitcher, conte
 	return accountsResponse{Accounts: afterAccounts}, nil
 }
 
-func dyPicksFilter(tabs []dy.Tab) FilterGroup {
-	opts := make([]FilterOption, 0, len(tabs))
-	for _, t := range tabs {
-		v := ""
-		if t.ID != 0 {
-			v = strconv.Itoa(t.ID)
-		}
-		opts = append(opts, FilterOption{Value: v, Label: t.Name})
-	}
-	return FilterGroup{Key: "tab", Label: "分类", Options: opts}
-}
-
 func dirBytes(root string) int64 {
 	if root == "" {
 		return 0
@@ -1643,7 +1630,7 @@ type settingsResponse struct {
 }
 
 func (c *Core) getSettings(*http.Request) (any, error) {
-	return settingsResponse{c.env.settings.Get(), dyPicksFilter(dy.Tabs).Options}, nil
+	return settingsResponse{c.env.settings.Get(), douyinPickTabOptions()}, nil
 }
 
 func (c *Core) putSettings(r *http.Request) (any, error) {
@@ -1652,7 +1639,7 @@ func (c *Core) putSettings(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s, err := c.applySettings(raw)
-	return settingsResponse{s, dyPicksFilter(dy.Tabs).Options}, err
+	return settingsResponse{s, douyinPickTabOptions()}, err
 }
 
 // applySettings patches the settings and hands a changed proxy to the
@@ -1675,12 +1662,10 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 		c.env.resizeCache()
 	}
 	if old.ProxyURL != cur.ProxyURL {
-		if c.plugins != nil {
-			_ = c.plugins.SetProxy(cur.ProxyURL)
-		}
+		c.setPluginsProxy(cur.ProxyURL)
 		for _, l := range c.snapshotLazyModes() {
 			if a := l.loaded(); a != nil {
-				if _, isPlugin := a.(*pluginMode); !isPlugin {
+				if !isPluginAdapter(a) {
 					_ = a.SetProxy(cur.ProxyURL)
 				}
 			}

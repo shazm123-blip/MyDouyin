@@ -19,9 +19,7 @@ import (
 	"time"
 
 	"douyin/internal/companion"
-	"douyin/internal/dy"
 	"douyin/internal/hub"
-	"douyin/internal/tvbox"
 )
 
 // companionState is the TV's side of the desktop companion: the client, its
@@ -722,9 +720,6 @@ func isAdditiveOrSettingsPath(rel string) bool {
 // user may have added on this device alone (#872).
 const tvboxStatePath = "Douyin/tvbox/tvbox-state.json"
 
-// douyinLoginsPath is where Douyin's other accounts come in (#787).
-const douyinLoginsPath = "Douyin/" + dy.LoginsFile
-
 func extractCompanionSnapshotData(files []companion.File) ([]companion.File, companionDesktopSettings, error) {
 	valid := make([]companion.File, 0, len(files))
 	var ds companionDesktopSettings
@@ -847,12 +842,7 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 	// Close may flush local state. Do it before mutating any profile file.
 	c.profileMu.Lock()
 	defer func() {
-		if c.plugins != nil {
-			_ = c.plugins.Close()
-			_ = c.plugins.Reload()
-			c.syncPluginModes()
-			c.env.settings.updateAllModes(c.allModes())
-		}
+		c.reloadPlugins()
 		c.profileMu.Unlock()
 	}()
 	c.resetModes()
@@ -909,7 +899,7 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 			continue
 		}
 		if rel == douyinLoginsPath {
-			if err := mergeDouyinLogins(root, dy.ParseLogins(f.Data)); err != nil {
+			if err := mergeDouyinLoginsData(root, f.Data); err != nil {
 				return n, managed, setProxy, setTTS, err
 			}
 			n++
@@ -936,62 +926,6 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		setTTS = st
 	}
 	return n, managed, setProxy, setTTS, nil
-}
-
-// mergeDouyinLogins merges the accounts another device keeps into this
-// one's: its logins are the newer, and accounts only here stay (#787).
-func mergeDouyinLogins(root string, incoming []dy.SavedLogin) error {
-	file := filepath.Join(root, filepath.FromSlash(douyinLoginsPath))
-	var kept []dy.SavedLogin
-	if b, err := os.ReadFile(file); err == nil {
-		kept = dy.ParseLogins(b)
-	}
-	merged := dy.MergeLogins(kept, incoming)
-	if len(merged) == 0 {
-		return nil
-	}
-	b, err := json.Marshal(merged)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(file, b)
-}
-
-// importTVBoxState writes the synced TVBox state over file, keeping the
-// network-drive libraries only this device has (#872). The synced bytes land
-// unchanged when there are none.
-func importTVBoxState(file string, synced []byte) error {
-	var cur, in tvbox.State
-	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &cur) == nil && len(cur.Libraries) > 0 &&
-		json.Unmarshal(synced, &in) == nil {
-		if libs := tvbox.MergeLibraries(cur.Libraries, in.Libraries); !slices.Equal(libs, in.Libraries) {
-			in.Libraries = libs
-			merged, err := json.MarshalIndent(in, "", "  ")
-			if err != nil {
-				return err
-			}
-			synced = merged
-		}
-	}
-	return writeFileAtomic(file, synced)
-}
-
-// keepDouyinLogin keeps the login cookies.json holds among the accounts
-// before next, another login's cookies.json, replaces it.
-func keepDouyinLogin(root string, next []byte) error {
-	b, err := os.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
-	if err != nil {
-		return nil
-	}
-	var cur, incoming []dy.Cookie
-	if json.Unmarshal(b, &cur) != nil || !dy.LoggedIn(cur) {
-		return nil
-	}
-	_ = json.Unmarshal(next, &incoming)
-	if dy.SessionOf(cur) == dy.SessionOf(incoming) {
-		return nil
-	}
-	return mergeDouyinLogins(root, []dy.SavedLogin{{Cookies: cur}})
 }
 
 // importPath allows only the desktop's own data: a clean relative path in

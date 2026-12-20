@@ -72,15 +72,6 @@ data class TvCinemaPrefs(
     val earcPassthrough: Boolean = true,
     val frameRateMatch: FrameRateMatchMode = FrameRateMatchMode.SEAMLESS,
     val hongguoSplitLayout: Boolean = true,
-    val subtitleFontScale: Float = 1.0f,
-    val subtitleBottomMarginDp: Int = 36,
-    val subtitleOutline: Boolean = true,
-    val danmakuAreaFraction: Float = 0.5f,
-    val danmakuOpacity: Float = 0.85f,
-    val danmakuFontScale: Float = 1.0f,
-    val danmakuSpeedScale: Float = 1.0f,
-    val danmakuBlockTopBottom: Boolean = false,
-    val danmakuBlockColored: Boolean = false,
 ) {
     companion object {
         private const val PREFS_NAME = "tv_cinema_prefs"
@@ -91,15 +82,6 @@ data class TvCinemaPrefs(
                 earcPassthrough = sp.getBoolean("earc_passthrough", true),
                 frameRateMatch = FrameRateMatchMode.fromId(sp.getString("frame_rate_match", null)),
                 hongguoSplitLayout = sp.getBoolean("hongguo_split_layout", true),
-                subtitleFontScale = sp.getFloat("subtitle_font_scale", 1.0f).coerceIn(0.75f, 1.6f),
-                subtitleBottomMarginDp = sp.getInt("subtitle_bottom_margin_dp", 36).coerceIn(12, 120),
-                subtitleOutline = sp.getBoolean("subtitle_outline", true),
-                danmakuAreaFraction = sp.getFloat("danmaku_area_fraction", 0.5f).coerceIn(0.25f, 0.85f),
-                danmakuOpacity = sp.getFloat("danmaku_opacity", 0.85f).coerceIn(0.25f, 1.0f),
-                danmakuFontScale = sp.getFloat("danmaku_font_scale", 1.0f).coerceIn(0.75f, 1.5f),
-                danmakuSpeedScale = sp.getFloat("danmaku_speed_scale", 1.0f).coerceIn(0.6f, 1.6f),
-                danmakuBlockTopBottom = sp.getBoolean("danmaku_block_top_bottom", false),
-                danmakuBlockColored = sp.getBoolean("danmaku_block_colored", false),
             )
         }
 
@@ -108,15 +90,6 @@ data class TvCinemaPrefs(
                 .putBoolean("earc_passthrough", prefs.earcPassthrough)
                 .putString("frame_rate_match", prefs.frameRateMatch.id)
                 .putBoolean("hongguo_split_layout", prefs.hongguoSplitLayout)
-                .putFloat("subtitle_font_scale", prefs.subtitleFontScale)
-                .putInt("subtitle_bottom_margin_dp", prefs.subtitleBottomMarginDp)
-                .putBoolean("subtitle_outline", prefs.subtitleOutline)
-                .putFloat("danmaku_area_fraction", prefs.danmakuAreaFraction)
-                .putFloat("danmaku_opacity", prefs.danmakuOpacity)
-                .putFloat("danmaku_font_scale", prefs.danmakuFontScale)
-                .putFloat("danmaku_speed_scale", prefs.danmakuSpeedScale)
-                .putBoolean("danmaku_block_top_bottom", prefs.danmakuBlockTopBottom)
-                .putBoolean("danmaku_block_colored", prefs.danmakuBlockColored)
                 .apply()
         }
     }

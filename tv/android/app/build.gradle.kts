@@ -101,8 +101,11 @@ android {
             "DebugProbesKt.bin",
             "META-INF/*.version",
             "META-INF/LICENSE*",
+            "META-INF/**/LICENSE*",
             "META-INF/NOTICE*",
+            "META-INF/**/NOTICE*",
             "META-INF/*.kotlin_module",
+            "kotlin/*.kotlin_builtins",
             "kotlin/**/*.kotlin_builtins",
         )
     }
