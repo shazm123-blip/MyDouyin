@@ -268,6 +268,65 @@ public struct MediaCardView: View {
     }
 }
 
+public struct EpisodeGroupBar: View {
+    public let totalCount: Int
+    public let groupSize: Int
+    @Binding public var selectedGroup: Int
+    public let accentColor: Color
+    public let onAccentColor: Color
+    public let inactiveBackground: Color
+    public let inactiveForeground: Color
+    public var horizontalPadding: CGFloat = 0
+
+    public init(
+        totalCount: Int,
+        groupSize: Int,
+        selectedGroup: Binding<Int>,
+        accentColor: Color,
+        onAccentColor: Color,
+        inactiveBackground: Color,
+        inactiveForeground: Color,
+        horizontalPadding: CGFloat = 0
+    ) {
+        self.totalCount = totalCount
+        self.groupSize = max(1, groupSize)
+        self._selectedGroup = selectedGroup
+        self.accentColor = accentColor
+        self.onAccentColor = onAccentColor
+        self.inactiveBackground = inactiveBackground
+        self.inactiveForeground = inactiveForeground
+        self.horizontalPadding = horizontalPadding
+    }
+
+    public var body: some View {
+        let groupCount = max(1, (totalCount + groupSize - 1) / groupSize)
+        let safeGroup = min(max(0, selectedGroup), groupCount - 1)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(0..<groupCount, id: \.self) { g in
+                    let from = g * groupSize + 1
+                    let to = min(totalCount, (g + 1) * groupSize)
+                    let active = g == safeGroup
+                    Button {
+                        selectedGroup = g
+                    } label: {
+                        Text("\(from)-\(to)")
+                            .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(active ? onAccentColor : inactiveForeground)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: PlatformMetrics.minPillHeight)
+                            .contentShape(Capsule())
+                            .background(active ? accentColor : inactiveBackground, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, horizontalPadding)
+        }
+    }
+}
+
 public struct ToastOverlay: View {
     public let message: String?
 

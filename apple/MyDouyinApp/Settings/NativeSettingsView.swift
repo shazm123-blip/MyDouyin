@@ -29,6 +29,7 @@ public struct NativeSettingsView: View {
     @State private var qrLoginMode: AppleMode?
     @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
+    @State private var pendingLogoutMode: AppleMode?
     @State private var showClearCacheConfirm = false
     @State private var clearingCache = false
     @State private var cacheRefreshGen = 0
@@ -78,6 +79,31 @@ public struct NativeSettingsView: View {
         .sheet(item: $cookieImportMode) { mode in
             CookieImportSheet(mode: mode)
         }
+        .confirmationDialog(
+            "退出登录？",
+            isPresented: Binding(
+                get: { pendingLogoutMode != nil },
+                set: { if !$0 { pendingLogoutMode = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingLogoutMode
+        ) { mode in
+            Button("退出 \(mode.displayName) 登录", role: .destructive) {
+                pendingLogoutMode = nil
+                Task {
+                    do {
+                        try await store.client?.logout(mode: mode)
+                        await store.refreshAuthAndSettings()
+                        store.showToast("已退出 \(mode.displayName) 登录")
+                    } catch {
+                        store.showToast(error.localizedDescription)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { pendingLogoutMode = nil }
+        } message: { mode in
+            Text("退出后需要重新登录 \(mode.displayName) 才能同步云端记录和收藏。")
+        }
         .task {
             await store.refreshAuthAndSettings()
         }
@@ -98,6 +124,31 @@ public struct NativeSettingsView: View {
         }
         .sheet(item: $cookieImportMode) { mode in
             CookieImportSheet(mode: mode)
+        }
+        .confirmationDialog(
+            "退出登录？",
+            isPresented: Binding(
+                get: { pendingLogoutMode != nil },
+                set: { if !$0 { pendingLogoutMode = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingLogoutMode
+        ) { mode in
+            Button("退出 \(mode.displayName) 登录", role: .destructive) {
+                pendingLogoutMode = nil
+                Task {
+                    do {
+                        try await store.client?.logout(mode: mode)
+                        await store.refreshAuthAndSettings()
+                        store.showToast("已退出 \(mode.displayName) 登录")
+                    } catch {
+                        store.showToast(error.localizedDescription)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { pendingLogoutMode = nil }
+        } message: { mode in
+            Text("退出后需要重新登录 \(mode.displayName) 才能同步云端记录和收藏。")
         }
         .task {
             await store.refreshAuthAndSettings()
@@ -310,10 +361,7 @@ public struct NativeSettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.green)
                         Button("退出登录", role: .destructive) {
-                            Task {
-                                try? await store.client?.logout(mode: mode)
-                                await store.refreshAuthAndSettings()
-                            }
+                            pendingLogoutMode = mode
                         }
                         .buttonStyle(.bordered)
                     } else {
@@ -368,7 +416,7 @@ public struct NativeSettingsView: View {
     private func cacheSize(_ bytes: Int64) -> String {
         bytes < 1_048_576
             ? MediaFormatting.byteCount(bytes)
-            : String(format: "%.1f MiB", Double(bytes) / 1_048_576)
+            : String(format: "%.1f MB", Double(bytes) / 1_048_576)
     }
 
     @ViewBuilder
@@ -397,18 +445,18 @@ public struct NativeSettingsView: View {
                 }
             )) {
                 ForEach(Set(CoreSettings.cacheOptions + [store.coreSettings.cacheMiB]).sorted(), id: \.self) { size in
-                    Text("\(size) MiB" + (size == CoreSettings.defaultCacheMiB ? "（默认）" : "")).tag(size)
+                    Text("\(size) MB" + (size == CoreSettings.defaultCacheMiB ? "（默认）" : "")).tag(size)
                 }
                 Text("自定义…").tag(-1)
             }
             .alert("自定义通用缓存", isPresented: $editingCache) {
-                TextField("256–8192 MiB", text: $cacheSizeText)
+                TextField("256–8192 MB", text: $cacheSizeText)
                 Button("取消", role: .cancel) {}
                 Button("保存") {
                     if let size = Int(cacheSizeText) { Task { await store.setCacheLimit(size) } }
                 }.disabled(!(256...8192).contains(Int(cacheSizeText) ?? 0))
             } message: {
-                Text("请输入 256 至 8192 之间的整数，单位为 MiB。")
+                Text("请输入 256 至 8192 之间的整数（单位：MB）。")
             }
             DisclosureGroup {
                 if let usage = cacheDetails {
@@ -532,6 +580,7 @@ private struct WebDAVConfigEditor: View {
     @State private var user = ""
     @State private var password = ""
     @State private var passphrase = ""
+    @State private var isTesting = false
 
     var body: some View {
         Group {
@@ -545,20 +594,32 @@ private struct WebDAVConfigEditor: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                 : AnyLayout(HStackLayout(spacing: 10))
             buttonLayout {
-                Button("保存并测试") {
+                Button {
                     Task { await saveAndTest() }
+                } label: {
+                    if isTesting {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("测试中…")
+                        }
+                    } else {
+                        Text("保存并测试")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(isTesting)
 
                 Button("立即上传") {
                     Task { await store.syncWebDAVNow(upload: true) }
                 }
                 .buttonStyle(.bordered)
+                .disabled(isTesting)
 
                 Button("云端拉取") {
                     Task { await store.syncWebDAVNow(upload: false) }
                 }
                 .buttonStyle(.bordered)
+                .disabled(isTesting)
             }
 
             if !store.lastSyncNotice.isEmpty {
@@ -575,7 +636,9 @@ private struct WebDAVConfigEditor: View {
     }
 
     private func saveAndTest() async {
-        guard let client = store.client else { return }
+        guard !isTesting, let client = store.client else { return }
+        isTesting = true
+        defer { isTesting = false }
         do {
             _ = try await client.updateWebDAV(CoreWebDAVPatch(
                 url: url.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -596,13 +659,16 @@ private struct WebDAVConfigEditor: View {
 private struct ProxyConfigEditor: View {
     @Environment(AppStore.self) private var store
     @State private var proxyText = ""
+    @State private var isApplying = false
 
     var body: some View {
         Group {
             TextField("留空跟随系统代理（例如 http://127.0.0.1:7890）", text: $proxyText)
-            Button("应用代理（仅对 YouTube 生效）") {
+            Button {
                 Task {
-                    guard let client = store.client else { return }
+                    guard !isApplying, let client = store.client else { return }
+                    isApplying = true
+                    defer { isApplying = false }
                     let trimmed = proxyText.trimmingCharacters(in: .whitespacesAndNewlines)
                     do {
                         let updated = try await client.updateSettings(["proxyUrl": .string(trimmed)])
@@ -612,8 +678,18 @@ private struct ProxyConfigEditor: View {
                         store.showToast(error.localizedDescription)
                     }
                 }
+            } label: {
+                if isApplying {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("正在应用…")
+                    }
+                } else {
+                    Text("应用代理（仅对 YouTube 生效）")
+                }
             }
             .buttonStyle(.bordered)
+            .disabled(isApplying)
         }
         .onAppear {
             proxyText = store.coreSettings.proxyUrl
@@ -701,7 +777,7 @@ private struct PureGoQRLoginSheet: View {
         guard let client = store.client else { return }
         canRetry = false
         qrCGImage = nil
-        statusText = "正在向 Go 内核请求二维码…"
+        statusText = "正在获取登录二维码…"
         do {
             let started = try await client.startQR(mode: mode)
             qrStart = started
@@ -726,9 +802,9 @@ private struct PureGoQRLoginSheet: View {
                     dismiss()
                     return
                 case "scanned":
-                    statusText = "已扫码，请在手机上点击确认…"
+                    statusText = "已扫码，请在手机上确认登录…"
                 case "expired", "failed":
-                    statusText = poll.message.isEmpty ? "二维码已过期，请点击重新获取" : poll.message
+                    statusText = poll.message.isEmpty ? "二维码已过期，请重新获取" : poll.message
                     canRetry = true
                     return
                 default:
@@ -830,6 +906,7 @@ private struct AccountModeDetailView: View {
     let onStartQR: () -> Void
     let onStartSMS: () -> Void
     let onImportCookie: () -> Void
+    @State private var confirmLogout = false
 
     private var status: CoreAuthState? {
         store.authStatus.modes[mode.rawValue]
@@ -851,10 +928,23 @@ private struct AccountModeDetailView: View {
             Section("账号操作") {
                 if let status, status.signedIn {
                     Button("退出登录", role: .destructive) {
-                        Task {
-                            try? await store.client?.logout(mode: mode)
-                            await store.refreshAuthAndSettings()
+                        confirmLogout = true
+                    }
+                    .confirmationDialog("退出 \(mode.displayName) 登录？", isPresented: $confirmLogout, titleVisibility: .visible) {
+                        Button("退出登录", role: .destructive) {
+                            Task {
+                                do {
+                                    try await store.client?.logout(mode: mode)
+                                    await store.refreshAuthAndSettings()
+                                    store.showToast("已退出 \(mode.displayName) 登录")
+                                } catch {
+                                    store.showToast(error.localizedDescription)
+                                }
+                            }
                         }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("退出后需要重新登录才能同步云端记录和收藏。")
                     }
                 } else {
                     if mode != .fanqie {
@@ -899,7 +989,7 @@ private struct PureGoSMSLoginSheet: View {
     @State private var verifying = false
     @State private var codeSent = false
     @State private var cooldown = 0
-    @State private var statusText = "输入手机号获取官方短信验证码登录（纯 Go 通道，零 WebView）。"
+    @State private var statusText = "输入手机号获取官方短信验证码登录。"
     @State private var errorText: String?
     @State private var captchaRequired = false
     @State private var cooldownTask: Task<Void, Never>?
@@ -993,7 +1083,7 @@ private struct PureGoSMSLoginSheet: View {
 
     private func sendCode() async {
         guard let client = store.client else {
-            errorText = "本地内核尚未就绪"
+            errorText = "本机服务尚未就绪"
             return
         }
         sending = true
@@ -1024,7 +1114,7 @@ private struct PureGoSMSLoginSheet: View {
 
     private func verifyCode() async {
         guard let client = store.client else {
-            errorText = "本地内核尚未就绪"
+            errorText = "本机服务尚未就绪"
             return
         }
         verifying = true

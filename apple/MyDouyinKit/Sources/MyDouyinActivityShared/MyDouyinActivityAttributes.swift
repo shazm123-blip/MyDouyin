@@ -1,4 +1,17 @@
 import Foundation
+
+/// Pure-Swift sRGB color conversion shared between the main app, Live Activity extension,
+/// and unit tests without pulling SwiftUI into non-UI contexts.
+public enum ActivityColorMath {
+    public static func sRGBComponents(hex: UInt32) -> (red: Double, green: Double, blue: Double) {
+        (
+            red: Double((hex >> 16) & 0xFF) / 255.0,
+            green: Double((hex >> 8) & 0xFF) / 255.0,
+            blue: Double(hex & 0xFF) / 255.0
+        )
+    }
+}
+
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
 

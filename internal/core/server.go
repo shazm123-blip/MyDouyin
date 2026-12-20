@@ -38,11 +38,13 @@ type endpoint func(*http.Request) (any, error)
 // The body is read first, so a slow upload does not hold up an import.
 func (c *Core) usingModes(fn endpoint) endpoint {
 	return func(r *http.Request) (any, error) {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
-		if err != nil {
-			return nil, errBadRequest("请求没有传完：" + err.Error())
+		if r.Body != nil && r.Body != http.NoBody && ((r.Method != http.MethodGet && r.Method != http.MethodHead) || r.ContentLength != 0) {
+			body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+			if err != nil {
+				return nil, errBadRequest("请求没有传完：" + err.Error())
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		c.profileMu.RLock()
 		defer c.profileMu.RUnlock()
 		return fn(r)

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/atomicfile"
 	"douyin/internal/netproxy"
 )
 
@@ -169,20 +170,16 @@ func New(cfg Config) *Client {
 	hc := cfg.Client
 	var mediaHC *http.Client
 	if hc == nil {
-		tr := &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   10 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			ForceAttemptHTTP2:     true,
-			ResponseHeaderTimeout: 15 * time.Second,
-			MaxIdleConns:          32,
-			MaxIdleConnsPerHost:   16,
-			IdleConnTimeout:       60 * time.Second,
-		}
+		var proxyFn func(*http.Request) (*url.URL, error)
 		if !cfg.Direct {
-			tr.Proxy = http.ProxyFromEnvironment
+			proxyFn = http.ProxyFromEnvironment
 		}
+		tr := netproxy.NewTransport(proxyFn)
+		tr.DialContext = (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext
+		tr.ResponseHeaderTimeout = 15 * time.Second
 		hc = &http.Client{
 			Transport: tr,
 			Timeout:   20 * time.Second,
@@ -244,18 +241,7 @@ func writeAtomic0600(path string, data []byte) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%d.tmp", path, time.Now().UnixNano())
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o600)
 }
 
 func (c *Client) loadState() {

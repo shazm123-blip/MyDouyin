@@ -27,6 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"douyin/internal/atomicfile"
 	"douyin/internal/hub"
 )
 
@@ -131,14 +132,7 @@ func (s *Server) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return atomicfile.Write(p, b, 0o600)
 }
 
 // Start listens on the LAN and answers discovery.

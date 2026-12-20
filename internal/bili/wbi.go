@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/atomicfile"
 )
 
 // wbiMixinTab is the official 32-byte permutation applied to img_key + sub_key.
@@ -149,15 +151,11 @@ func (c *Client) saveDevice(b3, b4 string) {
 	if path == "" || b3 == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	raw, err := json.MarshalIndent(deviceFingerprint{Buvid3: b3, Buvid4: b4}, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_ = atomicfile.Write(path, raw, 0o600)
 }
 
 // ensureBuvid fetches buvid3/buvid4 from /x/frontend/finger/spi at most once

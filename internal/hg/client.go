@@ -428,7 +428,7 @@ func cloneDefaultHTTPTransport() *http.Transport {
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
 		tr = dt.Clone()
 	} else {
-		tr = &http.Transport{}
+		tr = netproxy.NewTransport(nil)
 	}
 	if tr.MaxIdleConns < 32 {
 		tr.MaxIdleConns = 32

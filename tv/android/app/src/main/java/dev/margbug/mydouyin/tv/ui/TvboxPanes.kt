@@ -347,41 +347,16 @@ private fun SourceInputField(
     onDone: () -> Unit = {},
     onValueChange: (String) -> Unit,
 ) {
-    val accent = LocalAccent.current
-    var focused by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(if (focused) TvColors.surfaceHigh else TvColors.ground, RoundedCornerShape(10.dp))
-                .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 24.dp)
-                    .onFocusChanged { focused = it.isFocused },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.text),
-                cursorBrush = SolidColor(accent),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-                keyboardActions = KeyboardActions(onDone = { onDone() }),
-                decorationBox = { field ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) {
-                            Text(placeholder, color = TvColors.textFaint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        field()
-                    }
-                },
-            )
-        }
-    }
+    TvTextField(
+        label = label,
+        value = value,
+        placeholder = placeholder,
+        onValueChange = onValueChange,
+        keyboardType = keyboardType,
+        imeAction = imeAction,
+        onDone = onDone,
+        unfocusedBorderColor = Color.Transparent,
+    )
 }
 
 enum class SourceGroup(val kind: String, val title: String, val action: String, val impact: String) {

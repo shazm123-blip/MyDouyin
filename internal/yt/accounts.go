@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"douyin/internal/atomicfile"
 )
 
 const accountsFilename = "youtube-accounts.json"
@@ -116,14 +118,7 @@ func (c *Client) saveAccounts(f savedAccountsFile) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, b, 0o600)
 }
 
 // Accounts are the saved logins in the order they were added, the active one marked.

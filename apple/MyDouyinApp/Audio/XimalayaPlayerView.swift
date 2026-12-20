@@ -273,6 +273,7 @@ private struct XimalayaTimelineBar: View {
                 }
             )
             .tint(tint)
+            .accessibilityLabel("播放进度")
 
             HStack {
                 Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))

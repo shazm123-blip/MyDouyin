@@ -104,54 +104,18 @@ private fun WebDavField(
     secret: Boolean = false,
     onValueChange: (String) -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.dim)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(if (focused) TvColors.surfaceHigh else colors.field, shape)
-                .border(
-                    width = if (focused) TvDims.focusBorder else 1.dp,
-                    color = if (focused) TvColors.focusRing else TvColors.border,
-                    shape = shape,
-                )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = { onValueChange(it.take(512)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 24.dp)
-                    .onFocusChanged { focused = it.isFocused },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text),
-                cursorBrush = SolidColor(colors.accent),
-                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (secret) KeyboardType.Password else keyboard,
-                    imeAction = ImeAction.Next,
-                    autoCorrectEnabled = false,
-                ),
-                decorationBox = { field ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) {
-                            Text(
-                                placeholder,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.faint,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        field()
-                    }
-                },
-            )
-        }
-    }
+    TvTextField(
+        label = label,
+        value = value,
+        placeholder = placeholder,
+        onValueChange = onValueChange,
+        keyboardType = keyboard,
+        secret = secret,
+        maxLength = 512,
+        accent = colors.accent,
+        labelColor = colors.dim,
+        textColor = colors.text,
+        placeholderColor = colors.faint,
+        containerColor = colors.field,
+    )
 }

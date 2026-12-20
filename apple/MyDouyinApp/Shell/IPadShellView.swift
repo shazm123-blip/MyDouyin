@@ -228,7 +228,7 @@ public struct IPadShellView: View {
                 ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya)).id(visits[.mode(.ximalaya)])
             }
 
-            Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search) {
+            Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search, role: .search) {
                 SearchNavigationContainer().id(visits[.search])
             }
 

@@ -351,6 +351,7 @@ private struct AuxiliaryVideoSurface: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(screen.expanded)
+                        .accessibilityLabel(screen.isFloating ? "取消悬浮置顶" : "悬浮置顶小窗")
                         .help("悬浮置顶小窗 (⌥⌘F)")
                     }
                     .padding(.horizontal, 16)
@@ -405,6 +406,7 @@ private struct AuxiliaryVideoSurface: View {
                                     .frame(height: 32)
                                     .background(.white.opacity(0.14), in: Capsule())
                             }
+                            .accessibilityLabel("播放倍速")
                             MacVideoScreenButton()
                         }
                     }

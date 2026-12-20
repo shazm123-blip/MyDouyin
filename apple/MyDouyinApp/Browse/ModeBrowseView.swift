@@ -5,6 +5,7 @@ public struct ModeBrowseView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .caption2) private var channelLabelWidth: CGFloat = 56
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -162,7 +163,7 @@ public struct ModeBrowseView: View {
             ToolbarItemGroup(placement: .automatic) {
                 if isYouTubeSubscriptions && !subscribedYouTubeChannels.isEmpty && !isCompactLayout {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                             showYouTubeChannelSidebar.toggle()
                         }
                     } label: {
@@ -311,11 +312,15 @@ public struct ModeBrowseView: View {
                         }
                         .scrollTargetLayout()
                     } else if visibleShelves.isEmpty && page.items.isEmpty && !loading {
-                        ContentUnavailableView(
-                            "暂无内容",
-                            systemImage: mode.sfSymbol,
-                            description: Text("下拉或点击刷新重新获取 \(mode.displayName) 内容")
-                        )
+                        ContentUnavailableView {
+                            Label("暂无内容", systemImage: mode.sfSymbol)
+                        } description: {
+                            #if os(macOS)
+                            Text("刷新以重新获取 \(mode.displayName) 内容")
+                            #else
+                            Text("下拉或轻点刷新重新获取 \(mode.displayName) 内容")
+                            #endif
+                        }
                         .padding(.top, 60)
                     }
                 } else if let message = store.browseErrors[fKey] {
@@ -648,7 +653,7 @@ public struct ModeBrowseView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("查看全部订阅频道")
         }
-        .background(Color.appCanvasPrimary)
+        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 
     private var youtubeChannelsSheet: some View {
@@ -749,7 +754,7 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 10)
         }
-        .background(Color.appCanvasPrimary)
+        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 
     private func filterBar(_ groups: [CoreFilterGroup]) -> some View {
@@ -794,6 +799,6 @@ public struct ModeBrowseView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 8)
         }
-        .background(Color.appCanvasPrimary)
+        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 }

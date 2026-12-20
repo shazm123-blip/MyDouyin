@@ -18,6 +18,7 @@ struct MyDouyinAppleApp: App {
         #if os(macOS)
         Window("MyMedia", id: "main") {
             MacShellView()
+                .frame(minWidth: 960, minHeight: 620)
                 .focusedSceneValue(store.videoEngine)
                 .environment(store)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { store.updateCatalogSize($0) }
@@ -44,7 +45,15 @@ struct MyDouyinAppleApp: App {
                 Button("立即同步 WebDAV") {
                     Task { await store.syncWebDAVNow(upload: false) }
                 }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .keyboardShortcut("s", modifiers: [.command, .option, .shift])
+
+                Button("刷新离线缓存与历史") {
+                    Task {
+                        await store.refreshHistory()
+                        await store.refreshDownloads()
+                    }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
             }
 
             MacPlaybackMenu(store: store)
@@ -57,6 +66,7 @@ struct MyDouyinAppleApp: App {
         WindowGroup("视频窗口", id: "video-window", for: CoreMediaCard.self) { $card in
             if let card {
                 MacAuxiliaryPlayerWindow(card: card)
+                    .frame(minWidth: 560, minHeight: 360)
                     .environment(store)
             }
         }

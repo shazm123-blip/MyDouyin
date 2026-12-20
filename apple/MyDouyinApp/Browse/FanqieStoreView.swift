@@ -317,7 +317,11 @@ struct FanqieStoreView: View {
                         Text("阅读榜").tag(false); Text("新书榜").tag(true)
                     }.pickerStyle(.segmented).frame(maxWidth: 145)
                 } else if !charts.isEmpty {
-                    Text("点击切换分榜").font(.caption).foregroundStyle(.secondary)
+                    #if os(macOS)
+                    Text("点按切换分榜").font(.caption).foregroundStyle(.secondary)
+                    #else
+                    Text("轻点切换分榜").font(.caption).foregroundStyle(.secondary)
+                    #endif
                 }
             }
         case .shelf:
@@ -427,7 +431,11 @@ struct FanqieStoreView: View {
 
     private var emptyHint: String {
         if !search.isEmpty { return "试试其他书名或作者" }
-        if section == .shelf { return comics ? "登录后可同步番茄收藏的漫剧" : "在书籍详情中点击「加入书架」" }
+        #if os(macOS)
+        if section == .shelf { return comics ? "登录后可同步番茄收藏的漫剧" : "在书籍详情中点按「加入书架」" }
+        #else
+        if section == .shelf { return comics ? "登录后可同步番茄收藏的漫剧" : "在书籍详情中轻点「加入书架」" }
+        #endif
         return section == .category ? "试试其他筛选条件" : "下拉刷新或去书城看看"
     }
 

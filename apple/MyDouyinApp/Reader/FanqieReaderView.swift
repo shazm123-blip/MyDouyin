@@ -52,6 +52,13 @@ public struct FanqieReaderView: View {
     }
 
     private var settings: ReaderSettings { store.preferences.reader }
+    private var turnTipText: String {
+        #if os(macOS)
+        settings.pageTurnMode == .verticalScroll ? "点按正文打开阅读菜单" : "左右翻页 · 点按中央打开阅读菜单"
+        #else
+        settings.pageTurnMode == .verticalScroll ? "轻点正文打开阅读菜单" : "左右翻页 · 轻点中央打开阅读菜单"
+        #endif
+    }
     private var theme: ReaderPaperTheme {
         settings.autoNightDarkTheme && systemScheme == .dark && !settings.paperTheme.isDark ? .charcoal : settings.paperTheme
     }
@@ -178,7 +185,7 @@ public struct FanqieReaderView: View {
                 if showTip && !showHUD && chapter != nil && !isLoading && (settings.pageTurnMode == .verticalScroll || !pages.isEmpty) {
                     VStack {
                         Spacer()
-                        Text(settings.pageTurnMode == .verticalScroll ? "轻点正文打开阅读菜单" : "左右翻页 · 轻点中央打开阅读菜单")
+                        Text(turnTipText)
                             .font(.footnote.weight(.medium))
                             .padding(.horizontal, 16).padding(.vertical, 12)
                             .adaptiveChrome(.regularMaterial, in: Capsule())
@@ -408,7 +415,7 @@ public struct FanqieReaderView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD.toggle() }
                     }
                 Color.clear
                     .contentShape(Rectangle())
@@ -481,7 +488,7 @@ public struct FanqieReaderView: View {
         .scrollPosition(id: $scrollParagraph, anchor: .top)
         .modifier(pageActions())
         .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD.toggle() }
         }
     }
 

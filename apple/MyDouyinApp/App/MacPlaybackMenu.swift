@@ -24,6 +24,13 @@ struct MacPlaybackMenu: Commands {
         return .inactive
     }
 
+    private var canMute: Bool {
+        switch target {
+        case .video, .auxiliary: true
+        case .inactive, .audio, .narration: false
+        }
+    }
+
     var body: some Commands {
         CommandMenu("播放") {
             item(.toggle, "播放 / 暂停")
@@ -32,6 +39,13 @@ struct MacPlaybackMenu: Commands {
             item(.previous, "上一集")
             item(.next, "下一集")
             Divider()
+            Button((player?.isMuted ?? false) ? "取消静音" : "静音") {
+                guard let player, canMute else { return }
+                if NSApp.currentEvent?.type == .keyDown, NSApp.keyWindow?.firstResponder is NSText { return }
+                player.toggleMute()
+            }
+            .keyboardShortcut("m", modifiers: [.option, .command])
+            .disabled(!canMute)
             item(.danmaku, store.preferences.danmaku.enabled ? "关闭弹幕" : "开启弹幕")
             item(.sidebar, "切换选集与分季侧栏")
         }

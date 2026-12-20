@@ -10,14 +10,19 @@ struct MyDouyinLiveActivityBundle: WidgetBundle {
     }
 }
 
+private extension Color {
+    init(activityHex hex: UInt32) {
+        let c = ActivityColorMath.sRGBComponents(hex: hex)
+        self.init(.sRGB, red: c.red, green: c.green, blue: c.blue, opacity: 1.0)
+    }
+}
+
 /// Zero-App-Groups Live Activity supporting Dynamic Island (Compact, Minimal + 28pt landscape circle, Expanded)
 /// and Lock Screen / StandBy for Ximalaya / Fanqie TTS audio and Bilibili / Fanqie offline downloads.
 struct MyDouyinLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MyDouyinActivityAttributes.self) { context in
             LockScreenLiveActivityView(context: context)
-                .activityBackgroundTint(.black.opacity(0.84))
-                .activitySystemActionForegroundColor(.white)
                 .widgetURL(deepLinkURL(for: context.attributes.kind))
         } dynamicIsland: { context in
             DynamicIsland {
@@ -135,11 +140,7 @@ struct MyDouyinLiveActivityWidget: Widget {
     }
 
     private func accentColor(_ context: ActivityViewContext<MyDouyinActivityAttributes>) -> Color {
-        let hex = context.state.accentHex
-        let r = Double((hex >> 16) & 0xFF) / 255.0
-        let g = Double((hex >> 8) & 0xFF) / 255.0
-        let b = Double(hex & 0xFF) / 255.0
-        return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
+        Color(activityHex: context.state.accentHex)
     }
 }
 
@@ -147,8 +148,7 @@ private struct CompactLeadingView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
     var body: some View {
-        let hex = context.state.accentHex
-        let tint = Color(.sRGB, red: Double((hex >> 16) & 0xFF) / 255.0, green: Double((hex >> 8) & 0xFF) / 255.0, blue: Double(hex & 0xFF) / 255.0, opacity: 1.0)
+        let tint = Color(activityHex: context.state.accentHex)
         Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
@@ -159,6 +159,15 @@ private struct CompactTrailingView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
     var body: some View {
+        if #available(iOS 27.0, *) {
+            AdaptiveCompactTrailingView(context: context)
+        } else {
+            standardTrailing
+        }
+    }
+
+    @ViewBuilder
+    private var standardTrailing: some View {
         if context.attributes.kind == .audio,
            context.state.isPlaying,
            let start = context.state.timerStartDate,
@@ -178,13 +187,39 @@ private struct CompactTrailingView: View {
     }
 }
 
+@available(iOS 27.0, *)
+private struct AdaptiveCompactTrailingView: View {
+    let context: ActivityViewContext<MyDouyinActivityAttributes>
+    @Environment(\.isDynamicIslandLimitedInWidth) private var limitedWidth
+
+    var body: some View {
+        if limitedWidth {
+            MinimalLiveActivityView(context: context)
+        } else if context.attributes.kind == .audio,
+                  context.state.isPlaying,
+                  let start = context.state.timerStartDate,
+                  let end = context.state.timerEndDate,
+                  end > start {
+            Text(timerInterval: start...end, countsDown: true)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: 44, alignment: .trailing)
+        } else {
+            Text(context.state.trailingText)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+    }
+}
+
 /// Strictly fits inside a 28pt circular badge (including iPhone landscape limited-width Dynamic Island).
 private struct MinimalLiveActivityView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
     var body: some View {
-        let hex = context.state.accentHex
-        let tint = Color(.sRGB, red: Double((hex >> 16) & 0xFF) / 255.0, green: Double((hex >> 8) & 0xFF) / 255.0, blue: Double(hex & 0xFF) / 255.0, opacity: 1.0)
+        let tint = Color(activityHex: context.state.accentHex)
         ZStack {
             Circle()
                 .stroke(tint.opacity(0.28), lineWidth: 2)
@@ -202,22 +237,23 @@ private struct MinimalLiveActivityView: View {
 
 private struct LockScreenLiveActivityView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let hex = context.state.accentHex
-        let tint = Color(.sRGB, red: Double((hex >> 16) & 0xFF) / 255.0, green: Double((hex >> 8) & 0xFF) / 255.0, blue: Double(hex & 0xFF) / 255.0, opacity: 1.0)
+        let tint = Color(activityHex: context.state.accentHex)
+        let isDark = scheme == .dark
         HStack(spacing: 12) {
             Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
-                .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(tint.opacity(isDark ? 0.2 : 0.14), in: ContainerRelativeShape())
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(context.state.title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer()
                     if context.attributes.kind == .audio,
@@ -227,17 +263,17 @@ private struct LockScreenLiveActivityView: View {
                        end > start {
                         Text(timerInterval: start...end, countsDown: true)
                             .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.secondary)
                             .frame(minWidth: 42, alignment: .trailing)
                     } else {
                         Text(context.state.trailingText)
                             .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Text(context.state.subtitle)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if context.attributes.kind == .audio,
                    context.state.isPlaying,
@@ -260,7 +296,7 @@ private struct LockScreenLiveActivityView: View {
                 Link(destination: URL(string: "mydouyin://audio/toggle")!) {
                     Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
+                        .foregroundStyle(isDark ? Color(red: 0.07, green: 0.07, blue: 0.08) : .white)
                         .frame(width: 34, height: 34)
                         .background(tint, in: Circle())
                 }
@@ -268,5 +304,7 @@ private struct LockScreenLiveActivityView: View {
             }
         }
         .padding(14)
+        .activityBackgroundTint(isDark ? Color.black.opacity(0.84) : Color.white.opacity(0.92))
+        .activitySystemActionForegroundColor(isDark ? .white : .primary)
     }
 }

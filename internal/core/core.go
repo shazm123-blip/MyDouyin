@@ -721,6 +721,7 @@ func (c *Core) Trim(_ int) {
 
 	media.TrimCaches()
 	closeIdleImageConnections()
+	downloadClient.CloseIdleConnections()
 	closeDefaultIdleConnections()
 	debug.FreeOSMemory()
 }

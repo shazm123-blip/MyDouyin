@@ -1491,31 +1491,16 @@ public struct VideoPlayerView: View {
 
         VStack(alignment: .leading, spacing: 12) {
             if needsGrouping {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(0..<groupCount, id: \.self) { g in
-                            let from = g * episodeGroupSize + 1
-                            let to = min(total, (g + 1) * episodeGroupSize)
-                            let active = g == safeGroup
-                            Button {
-                                episodeGroupIndex = g
-                            } label: {
-                                Text("\(from)-\(to)")
-                                    .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
-                                    .foregroundStyle(active ? accentMode.onAccentColor(for: .dark) : Color.theaterInkPrimary)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: PlatformMetrics.minPillHeight)
-                                    .contentShape(Capsule())
-                                    .background(
-                                        active ? Color(hex: accentMode.darkAccentHex) : Color.white.opacity(0.09),
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
+                EpisodeGroupBar(
+                    totalCount: total,
+                    groupSize: episodeGroupSize,
+                    selectedGroup: $episodeGroupIndex,
+                    accentColor: Color(hex: accentMode.darkAccentHex),
+                    onAccentColor: accentMode.onAccentColor(for: .dark),
+                    inactiveBackground: Color.white.opacity(0.09),
+                    inactiveForeground: Color.theaterInkPrimary,
+                    horizontalPadding: 16
+                )
             }
 
             if numericTiles {
@@ -1700,7 +1685,7 @@ public struct VideoPlayerView: View {
 
     private var danmakuQuickSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Toggle("开启弹幕（默认关闭）", isOn: Binding(
+            Toggle("开启弹幕", isOn: Binding(
                 get: { store.preferences.danmaku.enabled },
                 set: { store.preferences.danmaku.enabled = $0 }
             ))
@@ -1843,7 +1828,7 @@ public struct VideoPlayerView: View {
                     subtitleChoices
                 }
 
-                Section("弹幕设置（默认关闭）") {
+                Section("弹幕设置") {
                     Toggle("显示弹幕", isOn: Binding(
                         get: { store.preferences.danmaku.enabled },
                         set: { store.preferences.danmaku.enabled = $0 }

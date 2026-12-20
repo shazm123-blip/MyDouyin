@@ -257,6 +257,7 @@ data class DmInbox(val conversations: List<DmConversation> = emptyList())
 @Serializable
 data class DmThread(val conversation: DmConversation, val messages: List<DmMessage> = emptyList())
 
+@Immutable
 @Serializable
 data class ChannelTab(val id: String, val title: String, val kind: ChannelKind = ChannelKind.SHELVES)
 
@@ -267,9 +268,11 @@ data class ChannelsResponse(
     val all: List<ChannelTab> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class FilterOption(val value: String, val label: String)
 
+@Immutable
 @Serializable
 data class FilterGroup(val key: String, val label: String, val options: List<FilterOption> = emptyList())
 
@@ -321,6 +324,7 @@ data class Episode(
     val watched: Boolean = false,
 )
 
+@Immutable
 @Serializable
 data class Route(val id: String, val name: String = "", val episodes: List<Episode> = emptyList())
 
@@ -352,6 +356,7 @@ data class PostBlock(
 @Serializable
 data class PostBody(val title: String = "", val blocks: List<PostBlock>, val images: List<String> = emptyList())
 
+@Immutable
 @Serializable
 data class Detail(
     @Serializable(with = OptionalCardSerializer::class)
@@ -538,6 +543,7 @@ data class InteractRequest(
     val authorId: String = "",
 )
 
+@Immutable
 @Serializable
 data class Comment(
     val id: String,
@@ -552,6 +558,7 @@ data class Comment(
     val replyTo: String = "",
 )
 
+@Immutable
 @Serializable
 data class CommentReply(
     val author: String = "",
@@ -566,6 +573,7 @@ data class CommentReply(
 @Serializable
 data class CommentPage(val items: List<Comment> = emptyList(), val nextCursor: String = "", val hasMore: Boolean = false)
 
+@Immutable
 @Serializable
 data class SearchSection(
     val source: Mode,
@@ -696,6 +704,7 @@ data class DiskEntry(
 @Serializable
 data class DiskListing(val entries: List<DiskEntry> = emptyList())
 
+@Immutable
 @Serializable
 data class LiveChannel(
     val id: String,
@@ -705,6 +714,7 @@ data class LiveChannel(
     val group: String = "",
 )
 
+@Immutable
 @Serializable
 data class LiveGroup(val name: String, val channels: List<LiveChannel> = emptyList())
 

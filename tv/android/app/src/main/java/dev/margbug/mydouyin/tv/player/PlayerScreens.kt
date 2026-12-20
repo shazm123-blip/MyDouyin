@@ -1109,8 +1109,6 @@ private fun CinemaTechBadgeRow(video: VideoTechBadges, audio: AudioOutputBadge) 
 @Composable
 private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.LongPlayer, pointerSeekMs: Long?, controlsModifier: Modifier, onPointerSeek: (Long?) -> Unit) {
     val pb = vm.playback
-    val pos = rememberPlaybackPosition(pb, s.sessionId)
-    val dur = pb.durationMs()
     val preview = (state.phase as? LongPhase.SeekPreview)?.offsetSec
     Box(Modifier.fillMaxSize()) {
         Row(
@@ -1142,59 +1140,12 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                     }
                 }
             } else {
-                val shown = pointerSeekMs ?: if (preview != null) (pos + preview * 1000L).coerceIn(0, dur.coerceAtLeast(0)) else pos
-                if (preview != null) {
-                    Text(
-                        "${if (preview >= 0) "+" else ""}${preview}s → ${formatTime(shown / 1000)}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = LocalAccent.current,
-                    )
-                }
-                val hover = remember { MutableInteractionSource() }
-                val lit = hover.collectIsHoveredAsState().value || pointerSeekMs != null
-                val accent = LocalAccent.current
-                val fraction = (shown.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f)
-                Canvas(
-                    Modifier.fillMaxWidth().height(32.dp).hoverable(hover)
-                        .semantics {
-                            contentDescription = "播放进度"
-                            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                            setProgress {
-                                vm.showPlayerChrome()
-                                pb.seekTo((it.coerceIn(0f, 1f) * dur).toLong())
-                                true
-                            }
-                        },
-                ) {
-                    val thick = (if (lit) 6.dp else 4.dp).toPx()
-                    val top = center.y - thick / 2
-                    val corner = CornerRadius(thick / 2)
-                    drawRoundRect(Color(0x44FFFFFF), Offset(0f, top), Size(size.width, thick), corner)
-                    drawRoundRect(accent, Offset(0f, top), Size(size.width * fraction, thick), corner)
-                    drawChapterMarks(s.chapters, dur)
-                    if (lit) {
-                        val thumbR = 8.dp.toPx()
-                        val cx = (size.width * fraction).coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
-                        drawCircle(accent, thumbR, Offset(cx, center.y))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${formatTime(shown / 1000)} / ${formatTime(dur / 1000)}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    s.chapters.getOrNull(s.chapters.activeChapterIndex(shown))?.let {
-                        Text(" · ${it.title}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (pb.speed != 1f) Text("  ${pb.speed}×", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
-                    if (!pb.isPlaying && !pb.buffering && !pb.switching && !vm.isAutoAdvancing) Text("  ❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim, maxLines = 1, softWrap = false)
-                    if (vm.sleepTimer.state.isActive) {
-                        Text("  ${sleepTimerButtonLabel(vm.sleepTimer.state)}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
-                    }
-                }
+                PlayerChromeProgressSection(
+                    vm = vm,
+                    s = s,
+                    preview = preview,
+                    pointerSeekMs = pointerSeekMs,
+                )
             }
             FlowRow(
                 Modifier.padding(top = 10.dp),
@@ -1224,6 +1175,72 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                     KeyHint("↑", quickHint) { vm.onKey(KeyInput(RemoteKey.UP)) }
                 }
             }
+        }
+    }
+}
+
+/** Leaf scope for 4 Hz playback position reads so PlayerChrome's title bar and key hints do not recompose. */
+@Composable
+private fun PlayerChromeProgressSection(
+    vm: AppViewModel,
+    s: PlaySession,
+    preview: Int?,
+    pointerSeekMs: Long?,
+) {
+    val pb = vm.playback
+    val pos = rememberPlaybackPosition(pb, s.sessionId)
+    val dur = pb.durationMs()
+    val shown = pointerSeekMs ?: if (preview != null) (pos + preview * 1000L).coerceIn(0, dur.coerceAtLeast(0)) else pos
+    if (preview != null) {
+        Text(
+            "${if (preview >= 0) "+" else ""}${preview}s → ${formatTime(shown / 1000)}",
+            style = MaterialTheme.typography.headlineSmall,
+            color = LocalAccent.current,
+        )
+    }
+    val hover = remember { MutableInteractionSource() }
+    val lit = hover.collectIsHoveredAsState().value || pointerSeekMs != null
+    val accent = LocalAccent.current
+    val fraction = (shown.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f)
+    Canvas(
+        Modifier.fillMaxWidth().height(32.dp).hoverable(hover)
+            .semantics {
+                contentDescription = "播放进度"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress {
+                    vm.showPlayerChrome()
+                    pb.seekTo((it.coerceIn(0f, 1f) * dur).toLong())
+                    true
+                }
+            },
+    ) {
+        val thick = (if (lit) 6.dp else 4.dp).toPx()
+        val top = center.y - thick / 2
+        val corner = CornerRadius(thick / 2)
+        drawRoundRect(Color(0x44FFFFFF), Offset(0f, top), Size(size.width, thick), corner)
+        drawRoundRect(accent, Offset(0f, top), Size(size.width * fraction, thick), corner)
+        drawChapterMarks(s.chapters, dur)
+        if (lit) {
+            val thumbR = 8.dp.toPx()
+            val cx = (size.width * fraction).coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
+            drawCircle(accent, thumbR, Offset(cx, center.y))
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "${formatTime(shown / 1000)} / ${formatTime(dur / 1000)}",
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+        )
+        s.chapters.getOrNull(s.chapters.activeChapterIndex(shown))?.let {
+            Text(" · ${it.title}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        }
+        if (pb.speed != 1f) Text("  ${pb.speed}×", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
+        if (!pb.isPlaying && !pb.buffering && !pb.switching && !vm.isAutoAdvancing) Text("  ❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim, maxLines = 1, softWrap = false)
+        if (vm.sleepTimer.state.isActive) {
+            Text("  ${sleepTimerButtonLabel(vm.sleepTimer.state)}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = LocalAccent.current, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -1330,8 +1347,6 @@ internal fun drawerTabs(s: PlaySession, hasSeasons: Boolean = s.source == Mode.H
 private fun TopQuickBar(vm: AppViewModel, s: PlaySession, modifier: Modifier) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
-    val pos = rememberPlaybackPosition(pb, s.sessionId)
-    val dur = pb.durationMs()
     val currentEpPos = currentEpisodeListIndex(s.episodes, s.currentEpisodeIndex)
     val hasPrevEp = s.episodes.size > 1 && currentEpPos > 0
     val hasNextEp = s.episodes.size > 1 && currentEpPos < s.episodes.lastIndex
@@ -1378,19 +1393,7 @@ private fun TopQuickBar(vm: AppViewModel, s: PlaySession, modifier: Modifier) {
         ) {
             Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(s.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                val epText = if (s.episodes.size > 1) "第 ${currentEpPos + 1} / ${s.episodes.size} 集" else ""
-                val timeText = if (!s.isLive && dur > 0L) "${formatTime(pos / 1000)} / ${formatTime(dur / 1000)}" else ""
-                val meta = listOf(epText, timeText, s.subtitle, s.author).filter { it.isNotEmpty() }.joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Text(
-                        meta,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = TvColors.textDim,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                TopQuickBarMetaText(pb = pb, s = s, currentEpPos = currentEpPos)
             }
             CinemaTechBadgeRow(pb.videoBadges, pb.audioBadge)
         }
@@ -1539,9 +1542,9 @@ private fun LiveErrorOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(message, color = TvColors.danger, fontSize = 16.sp)
+        Text(message, color = TvColors.danger, style = MaterialTheme.typography.titleSmall)
         if (isTv) {
-            Text("按确认键重新连接", color = TvColors.textDim, fontSize = 13.sp)
+            Text("按确认键重新连接", color = TvColors.textDim, style = MaterialTheme.typography.bodySmall)
         }
         PillButton("重试", onRetry, if (isTv) Modifier.focusRequester(retryFocus) else Modifier, selected = true)
     }
@@ -1997,14 +2000,64 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
 }
 
 @Composable
+private fun TopQuickBarMetaText(pb: PlaybackController, s: PlaySession, currentEpPos: Int) {
+    val pos = rememberPlaybackPosition(pb, s.sessionId)
+    val dur = pb.durationMs()
+    val epText = if (s.episodes.size > 1) "第 ${currentEpPos + 1} / ${s.episodes.size} 集" else ""
+    val timeText = if (!s.isLive && dur > 0L) "${formatTime(pos / 1000)} / ${formatTime(dur / 1000)}" else ""
+    val meta = listOf(epText, timeText, s.subtitle, s.author).filter { it.isNotEmpty() }.joinToString(" · ")
+    if (meta.isNotEmpty()) {
+        Text(
+            meta,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            color = TvColors.textDim,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun SeasonWorkCard(card: MediaCard, modifier: Modifier, onClick: () -> Unit) {
+    PosterWorkRowCard(
+        card = card,
+        modifier = modifier.width(236.dp),
+        shape = RoundedCornerShape(12.dp),
+        titleText = card.title.ifBlank { card.id },
+        titleStyle = MaterialTheme.typography.bodyMedium,
+        subText = when {
+            card.totalEpisodes > 0 -> "共 ${card.totalEpisodes} 集"
+            card.subtitle.isNotEmpty() -> card.subtitle
+            else -> ""
+        },
+        subStyle = MaterialTheme.typography.labelSmall,
+        scoreColor = TvColors.textDim,
+        badgeAlpha = 0.32f,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun PosterWorkRowCard(
+    card: MediaCard,
+    modifier: Modifier,
+    shape: RoundedCornerShape,
+    titleText: String,
+    titleStyle: androidx.compose.ui.text.TextStyle,
+    subText: String,
+    subStyle: androidx.compose.ui.text.TextStyle,
+    scoreColor: Color,
+    badgeAlpha: Float,
+    onClick: () -> Unit,
+) {
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     dev.margbug.mydouyin.tv.ui.TvSurface(
         onClick = onClick,
         onFocus = { focused = it },
-        modifier = modifier.width(236.dp),
-        shape = RoundedCornerShape(12.dp),
+        modifier = modifier,
+        shape = shape,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(8.dp),
@@ -2031,7 +2084,7 @@ private fun SeasonWorkCard(card: MediaCard, modifier: Modifier, onClick: () -> U
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .background(
-                                        if (focused) TvColors.focusText.copy(alpha = 0.14f) else accent.copy(alpha = 0.32f),
+                                        if (focused) TvColors.focusText.copy(alpha = 0.14f) else accent.copy(alpha = badgeAlpha),
                                         RoundedCornerShape(4.dp),
                                     )
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -2041,29 +2094,25 @@ private fun SeasonWorkCard(card: MediaCard, modifier: Modifier, onClick: () -> U
                             Text(
                                 card.score,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (focused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim,
+                                color = if (focused) TvColors.focusText.copy(alpha = 0.78f) else scoreColor,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
                 Text(
-                    card.title.ifBlank { card.id },
-                    style = MaterialTheme.typography.bodyMedium,
+                    titleText,
+                    style = titleStyle,
                     color = if (focused) TvColors.focusText else TvColors.text,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val sub = when {
-                    card.totalEpisodes > 0 -> "共 ${card.totalEpisodes} 集"
-                    card.subtitle.isNotEmpty() -> card.subtitle
-                    else -> ""
-                }
-                if (sub.isNotEmpty()) {
+                if (subText.isNotEmpty()) {
                     Text(
-                        sub,
-                        style = MaterialTheme.typography.labelSmall,
+                        subText,
+                        style = subStyle,
                         color = if (focused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim,
                         maxLines = 1,
                         softWrap = false,
@@ -2978,78 +3027,18 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession, interactive: Boolean = 
 
 @Composable
 private fun RelatedWorkRow(card: MediaCard, modifier: Modifier, onClick: () -> Unit) {
-    val accent = LocalAccent.current
-    var focused by remember { mutableStateOf(false) }
-    dev.margbug.mydouyin.tv.ui.TvSurface(
-        onClick = onClick,
-        onFocus = { focused = it },
+    PosterWorkRowCard(
+        card = card,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Cover(
-                LocalCoverUrl.current(card),
-                Modifier.size(width = 48.dp, height = 64.dp).clip(RoundedCornerShape(6.dp)),
-                maxDecodeWidthPx = 160,
-                maxDecodeHeightPx = 214,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (card.badge.isNotEmpty() || card.score.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (card.badge.isNotEmpty()) {
-                            Text(
-                                card.badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (focused) TvColors.focusText else Color.White,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .background(
-                                        if (focused) TvColors.focusText.copy(alpha = 0.14f) else accent.copy(alpha = 0.28f),
-                                        RoundedCornerShape(4.dp),
-                                    )
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                        if (card.score.isNotEmpty()) {
-                            Text(
-                                card.score,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (focused) TvColors.focusText.copy(alpha = 0.8f) else Color(0xFFFFC53D),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                Text(
-                    card.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (focused) TvColors.focusText else TvColors.text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val meta = cardMeta(card)
-                if (meta.isNotEmpty()) {
-                    Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (focused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
+        titleText = card.title,
+        titleStyle = MaterialTheme.typography.labelLarge,
+        subText = cardMeta(card),
+        subStyle = MaterialTheme.typography.bodySmall,
+        scoreColor = Color(0xFFFFC53D),
+        badgeAlpha = 0.28f,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -3634,11 +3623,9 @@ private fun ActionDock(
 ) {
     val first = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
-    val snap = progressState?.value
-    val durationMs = snap?.durationMs ?: 0L
-    val positionMs = pointerSeekState.value ?: (snap?.positionMs ?: 0L)
-    val canSeek = durationMs > 0L && onSeek != null
-    val accent = LocalAccent.current
+    val canSeek by remember(progressState, onSeek) {
+        derivedStateOf { (progressState?.value?.durationMs ?: 0L) > 0L && onSeek != null }
+    }
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     // As wide as its widest button, capped to the available width so 「画质 1080P · 倍速 1.25×」 is never cut.
     Column(
@@ -3653,33 +3640,25 @@ private fun ActionDock(
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (canSeek) {
-            val fraction = (positionMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    "进度 ${formatTime(positionMs / 1000)} / ${formatTime(durationMs / 1000)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TvColors.textDim,
-                    maxLines = 1,
-                )
-                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                    val corner = CornerRadius(size.height / 2f)
-                    drawRoundRect(Color(0x44FFFFFF), Offset.Zero, size, corner)
-                    drawRoundRect(accent, Offset.Zero, Size(size.width * fraction, size.height), corner)
-                }
-            }
+        if (canSeek && progressState != null && onSeek != null) {
+            ActionDockSeekReadout(progressState = progressState, pointerSeekState = pointerSeekState)
             PillButton(
                 "快退 ${SHORT_SEEK_STEP_SEC}s",
-                { onSeek(shortSeekTarget(positionMs, durationMs, -SHORT_SEEK_STEP_SEC)) },
+                {
+                    val snap = progressState.value
+                    val pos = pointerSeekState.value ?: snap.positionMs
+                    onSeek(shortSeekTarget(pos, snap.durationMs, -SHORT_SEEK_STEP_SEC))
+                },
                 Modifier.fillMaxWidth().focusRequester(first),
                 leading = "«",
             )
             PillButton(
                 "快进 ${SHORT_SEEK_STEP_SEC}s",
-                { onSeek(shortSeekTarget(positionMs, durationMs, SHORT_SEEK_STEP_SEC)) },
+                {
+                    val snap = progressState.value
+                    val pos = pointerSeekState.value ?: snap.positionMs
+                    onSeek(shortSeekTarget(pos, snap.durationMs, SHORT_SEEK_STEP_SEC))
+                },
                 Modifier.fillMaxWidth(),
                 leading = "»",
             )
@@ -3699,6 +3678,35 @@ private fun ActionDock(
         repeat(3) {
             withFrameNanos { }
             if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+    }
+}
+
+/** Leaf scope for 4 Hz seek progress readout so ActionDock buttons do not recompose. */
+@Composable
+private fun ActionDockSeekReadout(
+    progressState: State<PlaybackProgress>,
+    pointerSeekState: State<Long?>,
+) {
+    val snap = progressState.value
+    val durationMs = snap.durationMs
+    val positionMs = pointerSeekState.value ?: snap.positionMs
+    val accent = LocalAccent.current
+    val fraction = (positionMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "进度 ${formatTime(positionMs / 1000)} / ${formatTime(durationMs / 1000)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = TvColors.textDim,
+            maxLines = 1,
+        )
+        Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+            val corner = CornerRadius(size.height / 2f)
+            drawRoundRect(Color(0x44FFFFFF), Offset.Zero, size, corner)
+            drawRoundRect(accent, Offset.Zero, Size(size.width * fraction, size.height), corner)
         }
     }
 }

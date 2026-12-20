@@ -6,6 +6,8 @@ import AppKit
 
 public struct DownloadsView: View {
     @Environment(AppStore.self) private var store
+    @State private var pendingDeleteBook: CachedBookSummary?
+    @State private var pendingDeleteDownload: CoreDownloadItem?
 
     public init() {}
 
@@ -90,11 +92,7 @@ public struct DownloadsView: View {
                             .clipShape(Capsule())
 
                             Button(role: .destructive) {
-                                Task {
-                                    store.cancelFanqiePrefetch()
-                                    await OfflineBookCache.shared.removeBook(bookId: book.bookId)
-                                    await store.refreshDownloads()
-                                }
+                                pendingDeleteBook = book
                             } label: {
                                 Image(systemName: "trash")
                                     .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
@@ -109,6 +107,53 @@ public struct DownloadsView: View {
             }
         }
         .navigationTitle("离线缓存与下载")
+        .confirmationDialog(
+            "删除离线书籍？",
+            isPresented: Binding(
+                get: { pendingDeleteBook != nil },
+                set: { if !$0 { pendingDeleteBook = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeleteBook
+        ) { book in
+            Button("删除「\(book.bookTitle)」的离线章节", role: .destructive) {
+                pendingDeleteBook = nil
+                Task {
+                    store.cancelFanqiePrefetch()
+                    await OfflineBookCache.shared.removeBook(bookId: book.bookId)
+                    await store.refreshDownloads()
+                    store.showToast("已删除离线书籍")
+                }
+            }
+            Button("取消", role: .cancel) { pendingDeleteBook = nil }
+        } message: { book in
+            Text("将释放 \(MediaFormatting.byteCount(book.sizeBytes)) 空间，阅读进度与书签会保留。")
+        }
+        .confirmationDialog(
+            "删除离线视频？",
+            isPresented: Binding(
+                get: { pendingDeleteDownload != nil },
+                set: { if !$0 { pendingDeleteDownload = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeleteDownload
+        ) { item in
+            Button("删除「\(item.title)」", role: .destructive) {
+                pendingDeleteDownload = nil
+                Task {
+                    do {
+                        try await store.client?.deleteDownload(jobId: item.jobId)
+                        await store.refreshDownloads()
+                        store.showToast("已删除下载任务")
+                    } catch {
+                        store.showToast(error.localizedDescription)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { pendingDeleteDownload = nil }
+        } message: { item in
+            Text("删除后将移除已下载的本地文件（\(MediaFormatting.byteCount(item.bytesDone))）。")
+        }
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -175,26 +220,31 @@ public struct DownloadsView: View {
             } else if item.phase == .active {
                 Button("取消") {
                     Task {
-                        try? await store.client?.cancelDownload(jobId: item.jobId)
-                        await store.refreshDownloads()
+                        do {
+                            try await store.client?.cancelDownload(jobId: item.jobId)
+                            await store.refreshDownloads()
+                        } catch {
+                            store.showToast(error.localizedDescription)
+                        }
                     }
                 }
                 .buttonStyle(.bordered)
             } else {
                 Button("重试") {
                     Task {
-                        try? await store.client?.retryDownload(jobId: item.jobId)
-                        await store.refreshDownloads()
+                        do {
+                            try await store.client?.retryDownload(jobId: item.jobId)
+                            await store.refreshDownloads()
+                        } catch {
+                            store.showToast(error.localizedDescription)
+                        }
                     }
                 }
                 .buttonStyle(.bordered)
             }
 
             Button(role: .destructive) {
-                Task {
-                    try? await store.client?.deleteDownload(jobId: item.jobId)
-                    await store.refreshDownloads()
-                }
+                pendingDeleteDownload = item
             } label: {
                 Image(systemName: "trash")
                     .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)

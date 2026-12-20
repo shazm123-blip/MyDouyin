@@ -64,6 +64,7 @@ func pluginCoreDirectClient() *http.Client {
 				TLSClientConfig: &tls.Config{
 					CipherSuites: pluginCoreCipherSuites(),
 				},
+				TLSHandshakeTimeout:   10 * time.Second,
 				ResponseHeaderTimeout: 10 * time.Second,
 				MaxIdleConns:          32,
 				MaxIdleConnsPerHost:   32,

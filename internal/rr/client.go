@@ -58,20 +58,16 @@ type Client struct {
 
 // New constructs a Renren Video client using cfg.
 func New(cfg Config) *Client {
-	tr := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		ResponseHeaderTimeout: 15 * time.Second,
-		MaxIdleConns:          32,
-		MaxIdleConnsPerHost:   16,
-		IdleConnTimeout:       60 * time.Second,
-	}
+	var proxyFn func(*http.Request) (*url.URL, error)
 	if !cfg.Direct {
-		tr.Proxy = http.ProxyFromEnvironment
+		proxyFn = http.ProxyFromEnvironment
 	}
+	tr := netproxy.NewTransport(proxyFn)
+	tr.DialContext = (&net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.ResponseHeaderTimeout = 15 * time.Second
 	hc := &http.Client{
 		Transport: tr,
 		Timeout:   20 * time.Second,

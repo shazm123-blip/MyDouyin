@@ -395,14 +395,11 @@ type dlRun struct {
 	bytes   int64
 }
 
-var downloadClient = &http.Client{Transport: &http.Transport{
-	Proxy:                 func(r *http.Request) (*url.URL, error) { return netproxy.EnvProxy(r.URL) },
-	ForceAttemptHTTP2:     true,
-	MaxIdleConns:          32,
-	MaxIdleConnsPerHost:   16,
-	ResponseHeaderTimeout: 60 * time.Second,
-	IdleConnTimeout:       60 * time.Second,
-}}
+var downloadClient = func() *http.Client {
+	tr := netproxy.NewTransport(func(r *http.Request) (*url.URL, error) { return netproxy.EnvProxy(r.URL) })
+	tr.ResponseHeaderTimeout = 60 * time.Second
+	return &http.Client{Transport: tr}
+}()
 
 // get fetches u, or its n bytes from off when n > 0.
 func (r *dlRun) get(u string, off, n int64) (*http.Response, error) {

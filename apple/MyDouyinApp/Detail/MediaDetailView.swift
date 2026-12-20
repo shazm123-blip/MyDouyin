@@ -75,7 +75,7 @@ public struct MediaDetailView: View {
                     }
                 } else if let det = detail {
                     // Tab switcher
-                    Picker("", selection: $selectedTab) {
+                    Picker("详情分页", selection: $selectedTab) {
                         ForEach(DetailTab.allCases.filter {
                             if $0 == .related && mode == .fanqie { return !det.related.isEmpty }
                             return $0 != .episodes || !wideVideo || det.routes.contains { $0.episodes.count > 1 }
@@ -84,6 +84,7 @@ public struct MediaDetailView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityLabel("详情分页")
                     .frame(maxWidth: 420)
 
                     switch selectedTab {
@@ -382,30 +383,15 @@ public struct MediaDetailView: View {
             }()
 
             if needsGrouping {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(0..<groupCount, id: \.self) { g in
-                            let from = g * groupSize + 1
-                            let to = min(episodes.count, (g + 1) * groupSize)
-                            let active = g == safeGroup
-                            Button {
-                                episodeGroupIndex = g
-                            } label: {
-                                Text("\(from)-\(to)")
-                                    .font(.caption.weight(active ? .semibold : .regular).monospacedDigit())
-                                    .foregroundStyle(active ? mode.onAccentColor(for: scheme) : .primary)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: PlatformMetrics.minPillHeight)
-                                    .contentShape(Capsule())
-                                    .background(
-                                        active ? mode.accentColor(for: scheme) : Color.appSurfaceControl,
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                EpisodeGroupBar(
+                    totalCount: episodes.count,
+                    groupSize: groupSize,
+                    selectedGroup: $episodeGroupIndex,
+                    accentColor: mode.accentColor(for: scheme),
+                    onAccentColor: mode.onAccentColor(for: scheme),
+                    inactiveBackground: Color.appSurfaceControl,
+                    inactiveForeground: .primary
+                )
             }
 
             let minColWidth: CGFloat = mode == .fanqie || wideVideo ? 220 : 124
@@ -660,8 +646,11 @@ public struct MediaDetailView: View {
     private func toggleCollect(_ det: CoreDetail) async {
         guard let client = store.client else { return }
         let next = !det.collected
-        if let updated = try? await client.interact(CoreInteraction(source: det.card.source, id: det.card.id, action: .collect, on: next)) {
+        do {
+            let updated = try await client.interact(CoreInteraction(source: det.card.source, id: det.card.id, action: .collect, on: next))
             detail?.collected = updated.collected
+        } catch {
+            store.showToast(error.localizedDescription)
         }
     }
 }
