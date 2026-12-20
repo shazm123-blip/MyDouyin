@@ -209,6 +209,33 @@ public actor ImagePipeline {
         return parts.url?.absoluteString
     }
 
+    // Upgrade a local-only preview binding (from background bindPreview) into
+    // a foreground display binding so uncached covers repair on demand instead
+    // of sticking on 404 placeholders when carried over into live feeds.
+    nonisolated static func displayCoverURL(_ raw: String) -> String {
+        guard let url = URL(string: raw),
+              thumbnailMode(url) == .preview,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              var items = parts.queryItems else {
+            return raw
+        }
+        let source = items.first(where: { $0.name == "source" })?.value ?? ""
+        let cover = items.first(where: { $0.name == "cover" })?.value ?? ""
+        guard !cover.isEmpty else { return raw }
+        if ["hongguo", "fanqie", "ximalaya"].contains(source) {
+            items.removeAll { $0.name == "preview" }
+            parts.queryItems = items
+            return parts.url?.absoluteString ?? raw
+        }
+        if (source == "bili" || source == "youtube"),
+           !items.contains(where: { $0.name == "repair" && $0.value == "1" }) {
+            items.append(URLQueryItem(name: "repair", value: "1"))
+            parts.queryItems = items
+            return parts.url?.absoluteString ?? raw
+        }
+        return raw
+    }
+
     // Fill encoded storage only. The foreground decodes just the viewport.
     func warmPublicPoster(_ card: CoreMediaCard) async -> Bool {
         #if canImport(MyDouyinCore)
@@ -318,7 +345,11 @@ public actor ImagePipeline {
 
         // Coalesce encoded fetches across pixel buckets so concurrent views at
         // different resolutions share one network/core fetch and downsample independently.
-        let dataFlightKey = "\(flightScope)\(source)|\(cacheID)"
+        // Keep local speculative prefetches in their own flight namespace so visible
+        // foreground cells never block behind Go's single-slot warmSlot or inherit
+        // a throttled/cancelled speculative nil.
+        let initialEndpoint = endpoint
+        let dataFlightKey = "\(prefetch && local ? "prefetch|" : "")\(flightScope)\(source)|\(cacheID)"
         let dataFlight: DataFlight
         if var existing = dataInFlight[dataFlightKey] {
             if !prefetch && existing.prefetch {
@@ -378,6 +409,12 @@ public actor ImagePipeline {
         }
 
         guard let encodedData = await receiveData(dataFlight, flightKey: dataFlightKey), !Task.isCancelled else {
+            // If the embedded Go core rebound its port/token while a foreground
+            // image request was in flight, re-resolve once against the new endpoint.
+            if direct, !prefetch, mode != .preview, !Task.isCancelled,
+               let current = endpoint, current != initialEndpoint {
+                return await loadImage(rawURL: rawURL, source: source, maxPixelDimension: maxPixelDimension, prefetch: false)
+            }
             return nil
         }
         if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
@@ -620,16 +657,34 @@ public actor ImagePipeline {
         return upstream
     }
 
+    nonisolated static func rebindLocalImageURL(_ proxy: URL, to endpoint: CoreEndpoint, base: URL) -> URL? {
+        guard NetworkPrivacy.isCoreAddress(proxy), proxy.path == "/api/v1/image",
+              var comps = URLComponents(url: proxy, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        comps.scheme = base.scheme
+        comps.host = base.host
+        comps.port = base.port
+        var items = (comps.queryItems ?? []).filter { $0.name != "token" }
+        items.append(URLQueryItem(name: "token", value: endpoint.token))
+        comps.queryItems = items
+        return comps.url
+    }
+
     private func resolveURL(rawURL: String, source: String) -> URL? {
-        // Keep the media ID for renewal. Rebuild stale proxies below without
-        // copying their credentials to a different endpoint.
+        // Keep the media ID and poster cache parameters across port/token rebinds
+        // (e.g. after iOS background resume) without double-wrapping loopback URLs.
         if let endpoint, let base = URL(string: endpoint.apiBaseUrl),
            let proxy = URL(string: rawURL), NetworkPrivacy.isCoreAddress(proxy),
-           proxy.scheme == base.scheme, proxy.host == base.host, proxy.port == base.port,
-           proxy.path == "/api/v1/image",
-           URLComponents(url: proxy, resolvingAgainstBaseURL: false)?.queryItems?
-            .contains(where: { $0.name == "token" && $0.value == endpoint.token }) == true {
-            return proxy
+           proxy.path == "/api/v1/image" {
+            if proxy.scheme == base.scheme, proxy.host == base.host, proxy.port == base.port,
+               URLComponents(url: proxy, resolvingAgainstBaseURL: false)?.queryItems?
+                .contains(where: { $0.name == "token" && $0.value == endpoint.token }) == true {
+                return proxy
+            }
+            if let rebound = Self.rebindLocalImageURL(proxy, to: endpoint, base: base) {
+                return rebound
+            }
         }
         let candidate = Self.unwrapProxyURL(rawURL)
         guard let parsed = URL(string: candidate) else { return nil }

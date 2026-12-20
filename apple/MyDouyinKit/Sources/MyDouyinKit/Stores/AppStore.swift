@@ -1225,6 +1225,9 @@ public final class AppStore {
             let intact = sameCatalog || window == nil || (head != nil && window?.items.first?.stableKey == head?.items.first?.stableKey)
             if intact, hasFeedRequest(key) {
                 feedRequests[key]?.speculative = false
+                if let existingPreview = feedPreviews[key] {
+                    feedPreviews[key] = existingPreview.upgradingPreviewCovers()
+                }
                 return feedRequests[key]?.task
             }
             if intact, window != nil, browseErrors[key] == nil, let loaded = feedLoadedAt[key],
@@ -1435,14 +1438,20 @@ public final class AppStore {
             guard !Task.isCancelled else { return }
             if needsPreview, var preview = try? await client.recommendations(mode: mode, channel: channel, filter: filters, previewOnly: true, prefetch: prefetch),
                !preview.items.isEmpty || !preview.shelves.isEmpty || !preview.filters.isEmpty, !Task.isCancelled, self?.feedRequests[key]?.id == id {
-                // If a foreground visit adopted the warmup, obtain only the
-                // current local image bindings and cursor hint, never a new list.
-                if prefetch, preview.warmFresh, self?.launchRequests[key] != id {
-                    guard let display = try? await client.recommendations(mode: mode, channel: channel,
-                        filter: filters, previewOnly: true), !Task.isCancelled, self?.feedRequests[key]?.id == id else { return }
-                    preview = display
+                // If a foreground visit adopted the warmup, upgrade preview=1
+                // bindings to display-repairable bindings (even when stale).
+                if prefetch, self?.launchRequests[key] != id {
+                    if preview.warmFresh,
+                       let display = try? await client.recommendations(mode: mode, channel: channel,
+                           filter: filters, previewOnly: true),
+                       !Task.isCancelled, self?.feedRequests[key]?.id == id {
+                        preview = display
+                    } else {
+                        preview = preview.upgradingPreviewCovers()
+                    }
                 }
                 if self?.launchRequests[key] != id, let self {
+                    preview = preview.upgradingPreviewCovers()
                     // Compatibility with older native-only snapshots. The new
                     // core provides an ID-bound poster for every drama channel.
                     if mode == .hongguo {
@@ -1456,7 +1465,7 @@ public final class AppStore {
                     }
                     self.fillPosters(preview)
                 }
-                if catalog && preview.warmFresh && !preview.positionKey.isEmpty {
+                if catalog && preview.warmFresh && !preview.positionKey.isEmpty && self?.launchRequests[key] != id {
                     self?.saveHead(preview, feed: key, filters: filters)
                 }
                 self?.feedPreviews[key] = preview
@@ -1570,8 +1579,8 @@ public final class AppStore {
                     if self.protectedRequests.contains(id) && !acquireCursor &&
                         !(catalog && previous == nil && !page.positionKey.isEmpty && page.positionKey == preview?.positionKey) {
                         // Preserve a live window during interaction without severing pagination
-                        // when promoting a cursorless disk preview into feedByModeChannel.
-                        if self.feedByModeChannel[key] == nil, var kept = preview {
+                        // or keeping local-only preview=1 cover URLs when promoting into feedByModeChannel.
+                        if self.feedByModeChannel[key] == nil, var kept = preview?.upgradingPreviewCovers(from: page) {
                             if kept.nextCursor.isEmpty && page.hasMore {
                                 if !page.nextCursor.isEmpty {
                                     kept.nextCursor = page.nextCursor
@@ -1621,6 +1630,9 @@ public final class AppStore {
             case .failure where self.launchRequests[key] == id:
                 if !protectFirstPage { self.feedPreviews[key] = nil }
             case .failure(let error):
+                if let currentPreview = self.feedPreviews[key] {
+                    self.feedPreviews[key] = currentPreview.upgradingPreviewCovers()
+                }
                 if self.protectedRequests.contains(id) { return }
                 self.browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
                     ? "无法连接本机服务，请重新连接。" : error.localizedDescription
@@ -2892,6 +2904,7 @@ extension CoreFeedPage {
         let ranks = items.first?.badge == "TOP 1" ? Set(items.map(\.badge)) : []
         for card in cached.items where !ranks.contains(card.badge) && !card.isLive && card.source == items.first?.source && seen.insert(card.stableKey).inserted {
             var row = card
+            row.cover = ImagePipeline.displayCoverURL(row.cover)
             if !ranks.isEmpty && card.source == "hongguo" && card.badge.hasPrefix("TOP ") {
                 row.badge = "TOP \(result.items.count + 1)"
             }
@@ -2899,6 +2912,40 @@ extension CoreFeedPage {
             if result.items.count == limit { break }
         }
         return result.items.count > items.count ? result : nil
+    }
+
+    /// Upgrade local-only preview=1 cover URLs (from background bindPreview)
+    /// into display-repairable URLs, preferring fresh covers from `live` when available.
+    public func upgradingPreviewCovers(from live: CoreFeedPage? = nil) -> CoreFeedPage {
+        var freshCovers: [String: String] = [:]
+        if let live {
+            for card in live.items where !card.cover.isEmpty {
+                freshCovers[card.stableKey] = ImagePipeline.displayCoverURL(card.cover)
+            }
+            for shelf in live.shelves {
+                for card in shelf.items where !card.cover.isEmpty {
+                    freshCovers[card.stableKey] = ImagePipeline.displayCoverURL(card.cover)
+                }
+            }
+        }
+        func upgraded(_ card: CoreMediaCard) -> CoreMediaCard {
+            var copy = card
+            if let fresh = freshCovers[card.stableKey], !fresh.isEmpty {
+                copy.cover = fresh
+            } else {
+                copy.cover = ImagePipeline.displayCoverURL(card.cover)
+            }
+            return copy
+        }
+        var copy = self
+        if let hero = copy.hero { copy.hero = upgraded(hero) }
+        copy.items = copy.items.map(upgraded)
+        copy.shelves = copy.shelves.map { shelf in
+            var s = shelf
+            s.items = s.items.map(upgraded)
+            return s
+        }
+        return copy
     }
 
     /// Retain the visible window only within the same account and filter scope.
@@ -2919,8 +2966,12 @@ extension CoreFeedPage {
         if keepRows, !positionKey.isEmpty, positionKey == preview.positionKey {
             let fresh = Dictionary(items.map { ($0.stableKey, $0) }, uniquingKeysWith: { first, _ in first })
             var seen = Set<String>()
-            updated.items = preview.items.compactMap {
-                seen.insert($0.stableKey).inserted ? fresh[$0.stableKey] ?? $0 : nil
+            updated.items = preview.items.compactMap { card in
+                guard seen.insert(card.stableKey).inserted else { return nil }
+                if let liveCard = fresh[card.stableKey] { return liveCard }
+                var upgraded = card
+                upgraded.cover = ImagePipeline.displayCoverURL(card.cover)
+                return upgraded
             }
             updated.items += items.filter { seen.insert($0.stableKey).inserted }
         } else {

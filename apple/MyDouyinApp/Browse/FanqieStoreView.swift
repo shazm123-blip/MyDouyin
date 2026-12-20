@@ -418,7 +418,7 @@ struct FanqieStoreView: View {
 
     private func cover(_ book: CoreMediaCard) -> some View {
         Color.clear.aspectRatio(0.75, contentMode: .fit)
-            .overlay { AsyncCoverImage(url: book.cover, source: book.source, maxPixels: 420) }
+            .overlay { AsyncCoverImage(url: book.cover, source: book.source, mediaID: book.id, maxPixels: 420) }
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .accessibilityHidden(true)
     }

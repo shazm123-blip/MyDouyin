@@ -279,3 +279,62 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     #expect(books.count == 1)
     #expect(books[0].bookId == "../escape")
 }
+
+@Test func rebindLocalImageURLPreservesPublicPosterParamsWithoutDoubleWrapping() throws {
+    let ck = String(repeating: "a", count: 64)
+    let legacy = String(repeating: "b", count: 64)
+    let staleSnapshot = try #require(URL(string: "http://127.0.0.1:41001/api/v1/image?cache=thumb-v1&ck=\(ck)&cover=7276384138653862966&legacy=\(legacy)&source=fanqie&token=old-tok"))
+    let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:52002", token: "new-tok")
+    let base = try #require(URL(string: endpoint.apiBaseUrl))
+
+    let rebound = try #require(ImagePipeline.rebindLocalImageURL(staleSnapshot, to: endpoint, base: base))
+    #expect(rebound.port == 52002)
+    #expect(rebound.path == "/api/v1/image")
+    let query = Dictionary(uniqueKeysWithValues: (URLComponents(url: rebound, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    #expect(query["token"] == "new-tok")
+    #expect(query["cache"] == "thumb-v1")
+    #expect(query["ck"] == ck)
+    #expect(query["cover"] == "7276384138653862966")
+    #expect(query["legacy"] == legacy)
+    #expect(query["source"] == "fanqie")
+    #expect(query["url"] == nil)
+}
+
+@Test func preservingOrderAndUpgradingPreviewCoversStripPreviewFlagFromPublicPosters() {
+    let ck1 = String(repeating: "1", count: 64)
+    let ck2 = String(repeating: "2", count: 64)
+    let previewURL1 = "http://127.0.0.1:50000/api/v1/image?cache=thumb-v1&ck=\(ck1)&cover=1001&preview=1&source=fanqie&token=tok"
+    let previewURL2 = "http://127.0.0.1:50000/api/v1/image?cache=thumb-v1&ck=\(ck2)&cover=1002&preview=1&source=fanqie&token=tok"
+    let liveURL2 = "http://127.0.0.1:50000/api/v1/image?cache=thumb-v1&ck=\(ck2)&cover=1002&source=fanqie&token=tok&url=https%3A%2F%2Fcdn.example%2F2.heic"
+    let previewCard1 = CoreMediaCard(source: "fanqie", id: "1001", title: "旧书一", cover: previewURL1)
+    let previewCard2 = CoreMediaCard(source: "fanqie", id: "1002", title: "旧书二", cover: previewURL2)
+    let liveCard2 = CoreMediaCard(source: "fanqie", id: "1002", title: "旧书二", cover: liveURL2)
+    let liveCard3 = CoreMediaCard(source: "fanqie", id: "1003", title: "新书三", cover: "http://127.0.0.1:50000/api/v1/image?cache=thumb-v1&ck=\(String(repeating: "3", count: 64))&cover=1003&source=fanqie&token=tok")
+
+    var previewPage = CoreFeedPage()
+    previewPage.items = [previewCard1, previewCard2]
+    previewPage.positionKey = "fanqie-discover-key"
+    var livePage = CoreFeedPage()
+    livePage.items = [liveCard2, liveCard3]
+    livePage.positionKey = "fanqie-discover-key"
+
+    let merged = livePage.preservingOrder(of: previewPage, keepRows: true)
+    #expect(merged.items.count == 3)
+    // Carried-over previewCard1 (absent from randomized live discover) must NOT retain preview=1.
+    #expect(merged.items[0].id == "1001")
+    #expect(!merged.items[0].cover.contains("preview=1"))
+    #expect(merged.items[0].cover.contains("cache=thumb-v1"))
+    #expect(merged.items[0].cover.contains("cover=1001"))
+    // Matching card uses live URL directly.
+    #expect(merged.items[1].cover == liveURL2)
+
+    let promoted = previewPage.upgradingPreviewCovers(from: livePage)
+    #expect(!promoted.items[0].cover.contains("preview=1"))
+    #expect(promoted.items[1].cover == liveURL2)
+
+    // Bili preview=1 gains repair=1 when upgraded.
+    let biliPreview = "http://127.0.0.1:50000/api/v1/image?cache=thumb-v1&ck=\(ck1)&cover=BV1xx411c7mD&preview=1&source=bili&token=tok"
+    let upgradedBili = ImagePipeline.displayCoverURL(biliPreview)
+    #expect(upgradedBili.contains("repair=1"))
+    #expect(upgradedBili.contains("preview=1"))
+}
