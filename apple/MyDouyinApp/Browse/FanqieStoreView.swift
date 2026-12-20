@@ -291,7 +291,7 @@ struct FanqieStoreView: View {
                     Spacer()
                     Picker("读者", selection: $gender) {
                         Text("全部").tag("-1"); Text("男频").tag("1"); Text("女频").tag("0")
-                    }.pickerStyle(.segmented).frame(maxWidth: 186)
+                    }.pickerStyle(.segmented).frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 186)
                 }.frame(minHeight: 44)
             }
         case .charts:
@@ -316,7 +316,7 @@ struct FanqieStoreView: View {
                 if !board.isEmpty {
                     Picker("榜单", selection: $newBooks) {
                         Text("阅读榜").tag(false); Text("新书榜").tag(true)
-                    }.pickerStyle(.segmented).frame(maxWidth: 145)
+                    }.pickerStyle(.segmented).frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 145)
                 } else if !charts.isEmpty {
                     #if os(macOS)
                     Text("点按切换分榜").font(.caption).foregroundStyle(.secondary)
@@ -328,7 +328,7 @@ struct FanqieStoreView: View {
         case .shelf:
             Picker("收藏类型", selection: $comics) {
                 Text("小说").tag(false); Text("漫剧").tag(true)
-            }.pickerStyle(.segmented).frame(maxWidth: 180).padding(.top, 6)
+            }.pickerStyle(.segmented).frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 180).padding(.top, 6)
         case .history:
             EmptyView()
         }

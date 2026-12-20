@@ -11,6 +11,7 @@ public struct MacShellView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appearsActive) private var appearsActive
 
     @State private var selection: AppDestination? = .home
     @State private var rootVisit = UUID()
@@ -53,7 +54,11 @@ public struct MacShellView: View {
                                 Text(mode.displayName)
                             } icon: {
                                 Image(systemName: mode.sfSymbol)
-                                    .foregroundStyle(isSelected ? Color.white : mode.accentColor(for: scheme))
+                                    .foregroundStyle(
+                                        isSelected
+                                            ? (appearsActive ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
+                                            : mode.accentColor(for: scheme)
+                                    )
                             }
                             .tag(AppDestination.mode(mode))
                         }

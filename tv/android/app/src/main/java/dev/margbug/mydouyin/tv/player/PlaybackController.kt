@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.tv.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.SystemClock
@@ -229,6 +230,7 @@ class PlaybackController(
     private val listener = object : Player.Listener {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             positionRevision++
+            syncMediaSessionState()
             if (reason == Player.DISCONTINUITY_REASON_SEEK && renderedFirstFrame) {
                 interruptPrefetch()
                 loadSegmentFor(newPosition.positionMs)
@@ -242,12 +244,14 @@ class PlaybackController(
                     ended = false
                     onPlayingStarted()
                 }
+                syncMediaSessionState()
             }
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!switching) {
                 this@PlaybackController.playWhenReady = playWhenReady
                 if (!playWhenReady) isPlaying = false
+                syncMediaSessionState()
             }
         }
         override fun onPlaybackStateChanged(state: Int) {
@@ -257,12 +261,14 @@ class PlaybackController(
             if (state == Player.STATE_ENDED) fireEnded()
             checkLiveStall(state, player?.playWhenReady == true)
             refreshAudioAndVideoBadges()
+            syncMediaSessionState()
         }
         override fun onTracksChanged(tracks: Tracks) {
             refreshAudioAndVideoBadges()
         }
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             refreshAudioAndVideoBadges()
+            syncMediaSessionState()
         }
         override fun onRenderedFirstFrame() {
             onFirstFrameRendered()
@@ -804,6 +810,7 @@ class PlaybackController(
             it.playWhenReady = false
         }
         isPlaying = false
+        syncMediaSessionState()
         if (!switching && !endedFired) reportProgress(flush = true)
     }
 
@@ -938,13 +945,13 @@ class PlaybackController(
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(memInfo) }
-        val lowRamBudget = isLowRamBudget(
+        val isLive = session?.isLive == true
+        val load = createLoadControl(
+            isLive = isLive,
             isLowRamDevice = am?.isLowRamDevice == true,
             totalMemBytes = memInfo.totalMem,
             is64Bit = android.os.Process.is64Bit(),
         )
-        val isLive = session?.isLive == true
-        val load = createLoadControl(isLive, lowRamBudget)
         builtForLive = isLive
         val cinema = cinemaPrefs()
         return ExoPlayer.Builder(context, renderers)
@@ -968,15 +975,13 @@ class PlaybackController(
                             override fun onPlay() {
                                 if (session != null) {
                                     resumePlaying = true
-                                    playWhenReady = true
-                                    it.playWhenReady = true
+                                    playWhenReady(true)
                                 }
                             }
 
                             override fun onPause() {
                                 resumePlaying = false
-                                playWhenReady = false
-                                it.playWhenReady = false
+                                playWhenReady(false)
                             }
 
                             override fun onSkipToNext() = onSkip(1)
@@ -985,25 +990,63 @@ class PlaybackController(
                             override fun onFastForward() = seekBy(10)
                             override fun onRewind() = seekBy(-10)
                         })
-                        setPlaybackState(
-                            PlaybackState.Builder()
-                                .setActions(
-                                    PlaybackState.ACTION_PLAY or
-                                        PlaybackState.ACTION_PAUSE or
-                                        PlaybackState.ACTION_PLAY_PAUSE or
-                                        PlaybackState.ACTION_SKIP_TO_NEXT or
-                                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                                        PlaybackState.ACTION_SEEK_TO or
-                                        PlaybackState.ACTION_FAST_FORWARD or
-                                        PlaybackState.ACTION_REWIND,
-                                )
-                                .setState(PlaybackState.STATE_PLAYING, 0L, 1f)
-                                .build(),
-                        )
-                        isActive = true
                     }
+                    syncMediaSessionMetadata(session)
+                    syncMediaSessionState()
                 }
             }
+    }
+
+    private fun syncMediaSessionMetadata(s: PlaySession?) {
+        val ms = mediaSession ?: return
+        runCatching {
+            if (s == null) {
+                ms.setMetadata(null)
+                return
+            }
+            val mb = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
+            if (s.author.isNotBlank()) {
+                mb.putString(MediaMetadata.METADATA_KEY_ARTIST, s.author)
+            }
+            if (!s.isLive && s.durationSec > 0) {
+                mb.putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationSec.toLong() * 1000L)
+            }
+            ms.setMetadata(mb.build())
+        }
+    }
+
+    private fun syncMediaSessionState() {
+        val ms = mediaSession ?: return
+        val p = player
+        runCatching {
+            val state = when {
+                p == null || session == null -> PlaybackState.STATE_STOPPED
+                error != null || p.playerError != null -> PlaybackState.STATE_ERROR
+                p.playbackState == Player.STATE_BUFFERING -> PlaybackState.STATE_BUFFERING
+                p.isPlaying -> PlaybackState.STATE_PLAYING
+                p.playbackState == Player.STATE_ENDED -> PlaybackState.STATE_STOPPED
+                else -> PlaybackState.STATE_PAUSED
+            }
+            val pos = p?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            val speed = if (state == PlaybackState.STATE_PLAYING) rate else 0f
+            ms.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(
+                        PlaybackState.ACTION_PLAY or
+                            PlaybackState.ACTION_PAUSE or
+                            PlaybackState.ACTION_PLAY_PAUSE or
+                            PlaybackState.ACTION_SKIP_TO_NEXT or
+                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                            PlaybackState.ACTION_SEEK_TO or
+                            PlaybackState.ACTION_FAST_FORWARD or
+                            PlaybackState.ACTION_REWIND,
+                    )
+                    .setState(state, pos, speed)
+                    .build(),
+            )
+            ms.isActive = session != null && state != PlaybackState.STATE_STOPPED && state != PlaybackState.STATE_ERROR
+        }
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
@@ -1012,6 +1055,8 @@ class PlaybackController(
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
         p.prepare()
+        syncMediaSessionMetadata(s)
+        syncMediaSessionState()
     }
 
     private fun mediaSource(s: PlaySession): MediaSource {
@@ -1380,9 +1425,12 @@ class PlaybackController(
         /** How near its end an episode counts as played through, as core's hg.EpisodeTail (#745). */
         const val EPISODE_TAIL_MS = 5_000L
         const val LOW_RAM_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
+        const val BIT32_HIGH_RAM_TARGET_BUFFER_BYTES = 24 * 1024 * 1024
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val LOW_RAM_TOTAL_MEM_BYTES = 2_200L * 1024L * 1024L
         const val VOD_BACK_BUFFER_MS = 10_000
+        const val LOW_RAM_VOD_BACK_BUFFER_MS = 2_000
+        const val BIT32_HIGH_RAM_VOD_BACK_BUFFER_MS = 4_000
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
@@ -1397,7 +1445,37 @@ class PlaybackController(
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
 
+        internal fun bufferBudgetFor(
+            isLowRamDevice: Boolean,
+            totalMemBytes: Long,
+            is64Bit: Boolean,
+        ): Pair<Int, Int> {
+            val strictLowRam = isLowRamDevice || totalMemBytes in 1L..LOW_RAM_TOTAL_MEM_BYTES
+            return when {
+                strictLowRam -> LOW_RAM_TARGET_BUFFER_BYTES to LOW_RAM_VOD_BACK_BUFFER_MS
+                !is64Bit -> BIT32_HIGH_RAM_TARGET_BUFFER_BYTES to BIT32_HIGH_RAM_VOD_BACK_BUFFER_MS
+                else -> DEFAULT_TARGET_BUFFER_BYTES to VOD_BACK_BUFFER_MS
+            }
+        }
+
         internal fun createLoadControl(isLive: Boolean, lowRamBudget: Boolean): DefaultLoadControl =
+            createLoadControl(
+                isLive = isLive,
+                targetBytes = targetBufferBytes(lowRamBudget),
+                vodBackBufferMs = if (lowRamBudget) LOW_RAM_VOD_BACK_BUFFER_MS else VOD_BACK_BUFFER_MS,
+            )
+
+        internal fun createLoadControl(
+            isLive: Boolean,
+            isLowRamDevice: Boolean,
+            totalMemBytes: Long,
+            is64Bit: Boolean,
+        ): DefaultLoadControl {
+            val (targetBytes, backMs) = bufferBudgetFor(isLowRamDevice, totalMemBytes, is64Bit)
+            return createLoadControl(isLive = isLive, targetBytes = targetBytes, vodBackBufferMs = backMs)
+        }
+
+        private fun createLoadControl(isLive: Boolean, targetBytes: Int, vodBackBufferMs: Int): DefaultLoadControl =
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     if (isLive) 4_000 else 10_000,
@@ -1405,8 +1483,8 @@ class PlaybackController(
                     500,
                     1_500,
                 )
-                .setBackBuffer(if (isLive) 0 else VOD_BACK_BUFFER_MS, false)
-                .setTargetBufferBytes(targetBufferBytes(lowRamBudget))
+                .setBackBuffer(if (isLive) 0 else vodBackBufferMs, false)
+                .setTargetBufferBytes(targetBytes)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
 

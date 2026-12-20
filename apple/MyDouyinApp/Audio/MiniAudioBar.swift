@@ -2,7 +2,7 @@ import MyDouyinKit
 import SwiftUI
 
 #if os(iOS)
-@available(iOS 26.1, *)
+@available(iOS 26.0, *)
 struct AudioTabAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let onExpand: () -> Void

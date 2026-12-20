@@ -335,6 +335,7 @@ public struct EpisodeGroupBar: View {
 
 public struct ToastOverlay: View {
     public let message: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(message: String?) {
         self.message = message
@@ -351,7 +352,17 @@ public struct ToastOverlay: View {
                 .overlay(Capsule().strokeBorder(Color.appHairline, lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .padding(.bottom, 20)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+public extension View {
+    func toastHost(_ message: String?, bottomInset: CGFloat = 0) -> some View {
+        overlay(alignment: .bottom) {
+            ToastOverlay(message: message)
+                .padding(.bottom, bottomInset)
+                .allowsHitTesting(false)
         }
     }
 }

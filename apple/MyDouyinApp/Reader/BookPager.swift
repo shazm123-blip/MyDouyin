@@ -61,7 +61,9 @@ final class BookLayout {
         footerTitleAttrs = [.font: titleFont, .foregroundColor: secondaryInk, .paragraphStyle: titlePara]
 
         let width = floor(size.width - inset * 2)
-        let height = floor(size.height - 68)
+        // Reserve top padding (20pt) + scaled footer line height + breathing gap so
+        // Accessibility Dynamic Type (AX1–AX5) footers never collide with book prose.
+        let height = max(120, floor(size.height - 20 - 20 - max(28, ceil(footerLineHeight))))
         let points = settings.fontSize * scale
         let base = UIFont.systemFont(ofSize: points)
         let font: UIFont

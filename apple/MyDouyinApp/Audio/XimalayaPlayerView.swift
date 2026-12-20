@@ -24,35 +24,38 @@ public struct XimalayaPlayerView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(spacing: 22) {
-                if let session {
-                    Spacer(minLength: 8)
+            GeometryReader { geo in
+                let artSize = min(240, max(140, min(geo.size.width - 72, geo.size.height * 0.34)))
+                ScrollView {
+                    VStack(spacing: 20) {
+                        if let session {
+                            Spacer(minLength: 4)
 
-                    AsyncCoverImage(url: session.cover, source: session.source, maxPixels: 680)
-                        .frame(width: 240, height: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .shadow(color: .black.opacity(engine.isPlaying ? 0.25 : 0.12), radius: engine.isPlaying ? 24 : 10, y: 10)
-                        .scaleEffect(reduceMotion ? 1.0 : (engine.isPlaying ? 1.03 : 0.95))
-                        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78), value: engine.isPlaying)
+                            AsyncCoverImage(url: session.cover, source: session.source, mediaID: session.id, maxPixels: 640)
+                                .frame(width: artSize, height: artSize)
+                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                .shadow(color: .black.opacity(engine.isPlaying ? 0.25 : 0.12), radius: engine.isPlaying ? 24 : 10, y: 10)
+                                .scaleEffect(reduceMotion ? 1.0 : (engine.isPlaying ? 1.03 : 0.95))
+                                .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78), value: engine.isPlaying)
 
-                    VStack(spacing: 6) {
-                        Text(session.subtitle.isEmpty ? session.title : session.subtitle)
-                            .font(.title3.weight(.bold))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                        Text([session.title, session.author].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if let errMsg = engine.errorMessage, !errMsg.isEmpty {
-                            Label(errMsg, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 4)
-                        }
-                    }
-                    .padding(.horizontal, 24)
+                            VStack(spacing: 6) {
+                                Text(session.subtitle.isEmpty ? session.title : session.subtitle)
+                                    .font(.title3.weight(.bold))
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                Text([session.title, session.author].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                if let errMsg = engine.errorMessage, !errMsg.isEmpty {
+                                    Label(errMsg, systemImage: "exclamationmark.triangle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.semanticError(for: scheme))
+                                        .multilineTextAlignment(.center)
+                                        .padding(.top, 4)
+                                }
+                            }
+                            .padding(.horizontal, 24)
 
                     // Scrubber
                     XimalayaTimelineBar(
@@ -179,6 +182,7 @@ public struct XimalayaPlayerView: View {
 
                         AirPlayRouteButton()
                             .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("隔空播放")
                     }
                     .padding(.top, 4)
 
@@ -187,82 +191,87 @@ public struct XimalayaPlayerView: View {
                     ContentUnavailableView("当前没有正在收听的有声书", systemImage: "headphones")
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            }
             .navigationTitle("正在收听")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("收起") { onClose() }
                 }
             }
-            .sheet(isPresented: $showTranscript) {
-                transcriptSheet
+            .navigationDestination(isPresented: $showTranscript) {
+                transcriptList
             }
-            .sheet(isPresented: $showEpisodes) {
-                episodesSheet
+            .navigationDestination(isPresented: $showEpisodes) {
+                episodesList
             }
+            .toastHost(store.toastMessage, bottomInset: 16)
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)
         #endif
     }
 
-    private var transcriptSheet: some View {
-        NavigationStack {
-            List(Array(engine.transcriptCues.enumerated()), id: \.offset) { idx, cue in
-                Button {
-                    engine.seek(to: cue.startSec)
-                } label: {
+    private var transcriptList: some View {
+        List(Array(engine.transcriptCues.enumerated()), id: \.offset) { idx, cue in
+            let current = idx == engine.activeCueIndex
+            Button {
+                engine.seek(to: cue.startSec)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(MediaFormatting.duration(Int(cue.startSec)))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Text(cue.primaryText)
                             .font(.body)
-                            .fontWeight(idx == engine.activeCueIndex ? .semibold : .regular)
-                            .foregroundStyle(idx == engine.activeCueIndex ? Color.accentColor : .primary)
+                            .fontWeight(current ? .semibold : .regular)
+                            .foregroundStyle(current ? Color.accentColor : .primary)
                     }
-                    .padding(.vertical, 4)
+                    Spacer(minLength: 4)
+                    if current {
+                        Image(systemName: "waveform")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
             }
-            .navigationTitle("音频文稿")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showTranscript = false }
-                }
-            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(current ? .isSelected : [])
         }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 460)
-        #endif
+        .navigationTitle("音频文稿")
     }
 
-    private var episodesSheet: some View {
-        NavigationStack {
-            List(session?.episodes ?? []) { ep in
-                Button {
-                    showEpisodes = false
-                    if let session {
-                        Task { await store.playXimalaya(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id) }
-                    }
-                } label: {
-                    HStack {
-                        Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
-                            .fontWeight(ep.index == session?.currentEpisodeIndex ? .bold : .regular)
-                            .foregroundStyle(ep.index == session?.currentEpisodeIndex ? Color.accentColor : .primary)
-                        Spacer()
+    private var episodesList: some View {
+        List(session?.episodes ?? []) { ep in
+            let current = ep.index == session?.currentEpisodeIndex
+            Button {
+                showEpisodes = false
+                if let session {
+                    Task { await store.playXimalaya(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id) }
+                }
+            } label: {
+                HStack {
+                    Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
+                        .fontWeight(current ? .bold : .regular)
+                        .foregroundStyle(current ? Color.accentColor : .primary)
+                    Spacer()
+                    if current {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .navigationTitle("专辑选集")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showEpisodes = false }
-                }
-            }
+            .accessibilityAddTraits(current ? .isSelected : [])
         }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 460)
-        #endif
+        .navigationTitle("专辑选集")
     }
 }
 

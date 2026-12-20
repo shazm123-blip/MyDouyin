@@ -87,6 +87,11 @@ public extension Color {
     static func semanticWarning(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
     }
+
+    /// WCAG AA (>= 5.0:1) semantic error ink safe on Light (#FFFFFF/#F2F2F7) & Dark surfaces.
+    static func semanticError(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xFF453A) : Color(hex: 0xC41E15)
+    }
 }
 
 public extension AppleMode {

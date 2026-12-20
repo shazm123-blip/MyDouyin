@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/bits"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,10 +105,18 @@ const (
 	mkvProbeTimeout = 20 * time.Second
 
 	// A seek back replays the last few segments from RAM rather than the
-	// netdisk: at most mkvSegCacheLen of them, mkvSegCacheBytes in all.
-	mkvSegCacheLen   = 3
-	mkvSegCacheBytes = 96 << 20
+	// netdisk: at most mkvSegCacheLen of them, mkvSegCacheBudget() in all.
+	mkvSegCacheLen      = 3
+	mkvSegCacheBytes    = 96 << 20
+	mkvSegCacheBytesMob = 12 << 20
 )
+
+func mkvSegCacheBudget() int {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return mkvSegCacheBytesMob
+	}
+	return mkvSegCacheBytes
+}
 
 // ErrNeedsExternalPlayer is returned for a stream the built-in player cannot
 // play right, such as an MKV whose only audio is TrueHD or DTS, or whose video
@@ -659,11 +668,22 @@ func (p *mkvPlan) runRemux(idx int, job *mkvRemux) {
 	for _, f := range p.cache {
 		size += len(f.data)
 	}
-	for len(p.cache) > 1 && (len(p.cache) > mkvSegCacheLen || size > mkvSegCacheBytes) {
+	limit := mkvSegCacheBudget()
+	for len(p.cache) > 1 && (len(p.cache) > mkvSegCacheLen || size > limit) {
 		size -= len(p.cache[0].data)
 		p.cache[0] = mkvFragment{}
 		p.cache = p.cache[1:]
 	}
+}
+
+func (p *mkvPlan) trimCache() {
+	if p == nil {
+		return
+	}
+	p.cacheMu.Lock()
+	clear(p.cache)
+	p.cache = nil
+	p.cacheMu.Unlock()
 }
 
 // ---------------------------------------------------------------------------

@@ -201,8 +201,8 @@ object RemoteMachine {
         is UiIntent.OpenModal -> Transition(RemoteState.Modal(intent.kind, state))
         UiIntent.CloseModal -> (state as? RemoteState.Modal)?.let(::closeModal) ?: Transition(state)
         UiIntent.ClosePlayer -> when (state) {
-            is RemoteState.LongPlayer -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
-            is RemoteState.ShortFeed -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
+            is RemoteState.LongPlayer -> Transition(state.returnTo, closePlayerEffects(state.returnTo))
+            is RemoteState.ShortFeed -> Transition(state.returnTo, closePlayerEffects(state.returnTo))
             else -> Transition(state)
         }
         UiIntent.OpenReader -> if (state is RemoteState.Reader) Transition(state.copy(overlay = ReaderOverlay.NONE)) else Transition(RemoteState.Reader(returnTarget(state)))
@@ -333,7 +333,7 @@ object RemoteMachine {
                         Transition(state, if (input.repeat == 0) listOf(step(state.live, -1)) else emptyList())
                     RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
                         Transition(state, if (input.repeat == 0) listOf(step(state.live, +1)) else emptyList())
-                    RemoteKey.BACK -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
+                    RemoteKey.BACK -> Transition(state.returnTo, closePlayerEffects(state.returnTo))
                 }
             }
             LongPhase.Boost2x -> when {
@@ -399,7 +399,7 @@ object RemoteMachine {
                         RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
                         RemoteKey.FAST_FORWARD -> Transition(state, listOf(Effect.SeekBy(SEEK_STEP_SEC)))
                         RemoteKey.REWIND -> Transition(state, listOf(Effect.SeekBy(-SEEK_STEP_SEC)))
-                        RemoteKey.BACK -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
+                        RemoteKey.BACK -> Transition(state.returnTo, closePlayerEffects(state.returnTo))
                         RemoteKey.RIGHT -> Transition(state)
                     }
                 }
@@ -466,6 +466,10 @@ object RemoteMachine {
     private fun direction(key: RemoteKey) = if (key == RemoteKey.LEFT) -1 else 1
 
     private fun step(live: Boolean, delta: Int): Effect = if (live) Effect.ChannelStep(delta) else Effect.VideoStep(delta)
+
+    private fun closePlayerEffects(returnTo: RemoteState): List<Effect> =
+        if (returnTo is RemoteState.Browse) listOf(Effect.ClosePlayer, focusOf(returnTo))
+        else listOf(Effect.ClosePlayer)
 
     private fun focusOf(state: RemoteState.Browse): Effect =
         if (state == RemoteState.BrowseRail) Effect.FocusRail else Effect.FocusContent

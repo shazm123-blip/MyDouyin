@@ -223,6 +223,7 @@ func TestServiceBatchScoreEnrichmentCacheAndShelfPersistence(t *testing.T) {
 	}
 
 	// 5. Restarting Service reloads persisted scores from disk cache and shelf store without network.
+	_ = svc.Close()
 	svc2, err := NewService(makeCfg())
 	if err != nil {
 		t.Fatalf("NewService 2: %v", err)

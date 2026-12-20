@@ -7,15 +7,21 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"runtime"
 
 	"github.com/gen2brain/h265/heic"
 )
 
-// maxCoverPixels bounds the picture heicToJPEG decodes, 64 MB as RGBA, as
-// decodeNativeImage bounds the desktop's: the core runs on the TV.
-const maxCoverPixels = 16 << 20
+// maxCoverPixels bounds the picture heicToJPEG decodes (2048x2048 = 16 MB RGBA),
+// matching validPublicPoster so 32-bit Android TV stays well within GOMEMLIMIT.
+const maxCoverPixels = 4 << 20
 
-var heicTranscodeSm = make(chan struct{}, 2)
+var heicTranscodeSm = func() chan struct{} {
+	if runtime.GOARCH == "arm" {
+		return make(chan struct{}, 1)
+	}
+	return make(chan struct{}, 2)
+}()
 
 // heicToJPEG re-encodes a HEIC cover as JPEG, or returns nil when it does not
 // decode, and the route serves the original bytes as before.

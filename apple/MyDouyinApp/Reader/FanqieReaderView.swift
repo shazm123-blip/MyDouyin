@@ -228,6 +228,7 @@ public struct FanqieReaderView: View {
                         .transition(.opacity)
                 }
             }
+            .toastHost(store.toastMessage, bottomInset: 24)
             .onChange(of: geo.size, initial: true) { _, newSize in
                 containerSize = newSize
                 safeAreaInsets = geo.safeAreaInsets

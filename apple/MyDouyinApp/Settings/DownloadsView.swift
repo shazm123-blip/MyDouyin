@@ -100,7 +100,7 @@ public struct DownloadsView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.semanticError(for: scheme))
                             .accessibilityLabel("删除离线书本")
                         }
                     }
@@ -191,7 +191,7 @@ public struct DownloadsView: View {
                 } else {
                     Text(item.error.isEmpty ? "下载失败" : item.error)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.semanticError(for: scheme))
                         .lineLimit(1)
                 }
             }
@@ -252,7 +252,7 @@ public struct DownloadsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.red)
+            .foregroundStyle(Color.semanticError(for: scheme))
             .accessibilityLabel("删除下载任务")
         }
         .padding(.vertical, 4)

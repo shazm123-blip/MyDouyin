@@ -135,17 +135,21 @@ type bookScoreDiskState struct {
 	Scores  map[string]bookScoreEntry `json:"scores"`
 }
 
+const scorePersistDelay = 3 * time.Second
+
 // bookScoreCache keeps a bounded in-memory + disk cache of built-in Fanqie book
 // ratings (bookID -> normalized score) plus a short-lived in-memory negative
 // cache for books confirmed to have no score yet.
 type bookScoreCache struct {
-	mu         sync.RWMutex
-	persistMu  sync.Mutex
-	persistGen uint64
-	path       string
-	now        func() time.Time
-	entries    map[string]bookScoreEntry
-	neg        map[string]int64
+	mu           sync.RWMutex
+	persistMu    sync.Mutex
+	persistGen   uint64
+	flushedGen   uint64
+	persistTimer *time.Timer
+	path         string
+	now          func() time.Time
+	entries      map[string]bookScoreEntry
+	neg          map[string]int64
 }
 
 func newBookScoreCache(dir string, now func() time.Time) *bookScoreCache {
@@ -272,40 +276,102 @@ func (c *bookScoreCache) PutBatch(scores map[string]string) {
 	if len(c.neg) > scoreCacheMaxEntries {
 		c.pruneLocked()
 	}
-	var snapshot []byte
-	var gen uint64
 	if dirty {
 		c.pruneLocked()
 		c.persistGen++
-		gen = c.persistGen
-		if c.path != "" {
-			st := bookScoreDiskState{
-				Version: 1,
-				Scores:  c.entries,
-			}
-			snapshot, _ = json.Marshal(st)
+		if c.path != "" && c.persistTimer == nil {
+			c.persistTimer = time.AfterFunc(scorePersistDelay, c.Flush)
 		}
 	}
-	path := c.path
 	c.mu.Unlock()
+}
 
-	if len(snapshot) > 0 && path != "" {
-		c.persistMu.Lock()
-		c.mu.RLock()
-		current := c.persistGen == gen
-		c.mu.RUnlock()
-		if current {
-			_ = writeFileAtomic(path, snapshot, 0o600)
-		}
-		c.persistMu.Unlock()
+// Flush synchronously writes any pending dirty score entries to disk.
+func (c *bookScoreCache) Flush() {
+	if c == nil {
+		return
 	}
+	c.mu.Lock()
+	if c.persistTimer != nil {
+		c.persistTimer.Stop()
+		c.persistTimer = nil
+	}
+	if c.path == "" || c.persistGen == c.flushedGen {
+		c.mu.Unlock()
+		return
+	}
+	gen := c.persistGen
+	path := c.path
+	st := bookScoreDiskState{
+		Version: 1,
+		Scores:  c.entries,
+	}
+	snapshot, err := json.Marshal(st)
+	c.mu.Unlock()
+	if err != nil || len(snapshot) == 0 {
+		return
+	}
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
+	c.mu.RLock()
+	current := c.persistGen == gen
+	c.mu.RUnlock()
+	if !current {
+		return
+	}
+	if writeCacheFileNoSync(path, snapshot, 0o600) == nil {
+		c.mu.Lock()
+		if c.persistGen == gen {
+			c.flushedGen = gen
+		}
+		c.mu.Unlock()
+	}
+}
+
+func writeCacheFileNoSync(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (c *bookScoreCache) Clear() error {
 	c.mu.Lock()
+	if c.persistTimer != nil {
+		c.persistTimer.Stop()
+		c.persistTimer = nil
+	}
 	clear(c.entries)
 	clear(c.neg)
 	c.persistGen++
+	c.flushedGen = c.persistGen
 	gen := c.persistGen
 	path := c.path
 	c.mu.Unlock()

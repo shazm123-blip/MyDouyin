@@ -263,7 +263,7 @@ class RemoteMachineTest {
         assertEquals(ShortPhase.FEED_PLAYING, (d.state as RemoteState.ShortFeed).phase)
         d.down(BACK)
         assertEquals(RemoteState.BrowseContent, d.state)
-        assertEquals(listOf(Effect.ClosePlayer), d.effects)
+        assertEquals(listOf(Effect.ClosePlayer, Effect.FocusContent), d.effects)
     }
 
     @Test

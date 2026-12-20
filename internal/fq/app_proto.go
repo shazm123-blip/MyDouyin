@@ -423,11 +423,15 @@ func decryptChapterContent(contentB64 string, contentKey []byte, compressStatus 
 		return nil, err
 	}
 	if compressStatus == 1 {
+		const maxChapterDecompBytes = 8 << 20
 		zr, err := gzip.NewReader(bytes.NewReader(plain))
 		if err == nil {
-			decomp, rerr := io.ReadAll(zr)
+			decomp, rerr := io.ReadAll(io.LimitReader(zr, maxChapterDecompBytes+1))
 			_ = zr.Close()
 			if rerr == nil {
+				if len(decomp) > maxChapterDecompBytes {
+					return nil, fmt.Errorf("fq: decompressed chapter exceeds limit")
+				}
 				plain = decomp
 			}
 		}

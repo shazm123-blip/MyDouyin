@@ -28,6 +28,7 @@ func TestServiceCacheDirSeparationAndClearCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.scoreCache.PutBatch(map[string]string{"1001": "9.2"})
+	svc.scoreCache.Flush()
 
 	if _, err := os.Stat(filepath.Join(cacheDir, "cache", "1001", "ch1.json")); err != nil {
 		t.Fatalf("expected chapter in cacheDir: %v", err)

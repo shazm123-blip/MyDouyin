@@ -112,6 +112,19 @@ class CoreClient(
     fun imageUrl(url: String, source: Mode): String {
         val parsed = url.toHttpUrlOrNullSafe() ?: return url
         if (isCoreUrl(parsed)) return url
+        // Rebind stale loopback /api/v1/image URLs (e.g. from persisted history or
+        // after core restart on a new port) instead of double-wrapping them into ?url=.
+        if ((parsed.host == "127.0.0.1" || parsed.host == "localhost" || parsed.host == "::1") &&
+            parsed.encodedPath == "/api/v1/image"
+        ) {
+            return parsed.newBuilder()
+                .scheme(api.scheme)
+                .host(api.host)
+                .port(api.port)
+                .removeAllQueryParameters("token")
+                .build()
+                .toString()
+        }
         return v1("image").addQueryParameter("url", url).addQueryParameter("source", source.id).build().toString()
     }
 

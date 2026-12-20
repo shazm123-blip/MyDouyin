@@ -70,11 +70,15 @@ public struct IPadShellView: View {
 
     public var body: some View {
         let hasActiveAudio = store.audioEngine.hasActiveSession || store.ttsEngine.isSpeaking
+        let toastBottomInset: CGFloat = sizeClass == .compact
+            ? (hasActiveAudio ? 156 : 96)
+            : (hasActiveAudio ? 84 : 20)
         ZStack(alignment: .bottom) {
             tabContent(hasActiveAudio: hasActiveAudio)
 
             ToastOverlay(message: store.toastMessage)
-                .padding(.bottom, sizeClass == .compact ? 88 : 16)
+                .padding(.bottom, toastBottomInset)
+                .allowsHitTesting(false)
         }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack {
@@ -85,6 +89,7 @@ public struct IPadShellView: View {
                         }
                     }
             }
+            .toastHost(store.toastMessage, bottomInset: 16)
         }
         .onChange(of: selectedTab) { _, tab in
             switch tab {
@@ -116,6 +121,7 @@ public struct IPadShellView: View {
                         }
                     }
             }
+            .toastHost(store.toastMessage, bottomInset: 16)
         }
         .onChange(of: store.showDownloadsDestination) { _, open in
             if open {
@@ -275,6 +281,19 @@ public struct IPadShellView: View {
                         store.activeAudioExpanded = true
                     }
                 }
+        } else if #available(iOS 26.0, *) {
+            if hasActiveAudio {
+                baseTabView
+                    .tabBarMinimizeBehavior(.onScrollDown)
+                    .tabViewBottomAccessory {
+                        AudioTabAccessory() {
+                            store.activeAudioExpanded = true
+                        }
+                    }
+            } else {
+                baseTabView
+                    .tabBarMinimizeBehavior(.onScrollDown)
+            }
         } else {
             baseTabView
                 .safeAreaInset(edge: .bottom, spacing: 0) {

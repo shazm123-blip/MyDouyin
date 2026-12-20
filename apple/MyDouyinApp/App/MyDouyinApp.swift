@@ -76,6 +76,7 @@ struct MyDouyinAppleApp: App {
         Settings {
             NativeSettingsView()
                 .environment(store)
+                .toastHost(store.toastMessage, bottomInset: 12)
         }
 
         // Persistent macOS Menu Bar Extra for Ximalaya & Fanqie TTS audio controls

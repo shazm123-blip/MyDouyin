@@ -695,7 +695,7 @@ public struct VideoPlayerView: View {
             #endif
         }
         .background(Color.theaterCanvas)
-        .overlay { ToastOverlay(message: store.toastMessage).allowsHitTesting(false) }
+        .toastHost(store.toastMessage, bottomInset: 16)
         .onChange(of: voiceOver) { _, enabled in
             if enabled { showHUD = true }
             scheduleHUDAutoHide()
@@ -1085,7 +1085,8 @@ public struct VideoPlayerView: View {
                 .font(.system(size: min(skipIconSize, 48), weight: .medium))
                 .overlay(Text("\(step)").font(.caption2.bold()).offset(y: 2))
                 .frame(width: 52, height: 52)
-                .background(.black.opacity(0.45), in: Circle())
+                .background(.black.opacity(0.62), in: Circle())
+                .contentShape(Circle())
         }
         .accessibilityLabel(forward ? "快进 \(step) 秒" : "快退 \(step) 秒")
     }
@@ -1348,11 +1349,11 @@ public struct VideoPlayerView: View {
                         } label: {
                             Text(store.preferences.danmaku.enabled ? "弹幕：开" : "弹幕：关")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkSecondary)
+                                .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkPrimary.opacity(0.88))
                                 .padding(.horizontal, 10)
                                 .frame(minHeight: PlatformMetrics.minPillHeight)
                                 .contentShape(Capsule())
-                                .background(.white.opacity(0.14), in: Capsule())
+                                .background(store.preferences.danmaku.enabled ? Color.white.opacity(0.14) : Color.black.opacity(0.55), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }

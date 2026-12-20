@@ -28,11 +28,30 @@ func newDefaultVODCachePool() *vodCachePool {
 	return newVODCachePool(vodGlobalCacheLimit, vodRouteCacheLimit, vodCacheChunkSize)
 }
 
-// TrimCaches evicts all buffered VOD proxy chunks and drops idle upstream
-// proxy connections to return memory promptly under mobile/TV memory pressure.
+// TrimCaches evicts all buffered VOD proxy chunks and active MKV segment caches,
+// and drops idle upstream proxy connections to return memory promptly under
+// mobile/TV memory pressure.
 func TrimCaches() {
 	defaultVODCache.clearAll()
+	localProxy.trimRouteCaches()
 	DropIdleConnections()
+}
+
+func (p *streamProxy) trimRouteCaches() {
+	if p == nil {
+		return
+	}
+	p.mu.RLock()
+	plans := make([]*mkvPlan, 0, len(p.routes))
+	for _, r := range p.routes {
+		if r != nil && r.mkvPlan != nil {
+			plans = append(plans, r.mkvPlan)
+		}
+	}
+	p.mu.RUnlock()
+	for _, plan := range plans {
+		plan.trimCache()
+	}
 }
 
 func (p *vodCachePool) clearAll() {

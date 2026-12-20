@@ -194,7 +194,7 @@ public struct HubHomeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         let meta = buildHeroMeta(card)
                         Text(meta.isEmpty ? mode.displayName : meta)
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.92))
                             .lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,7 +227,7 @@ public struct HubHomeView: View {
                 mode.accentColor(for: .dark)
                 AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 256, alignment: .center)
                     .scaleEffect(1.35).blur(radius: 30)
-                LinearGradient(colors: [.black.opacity(0.34), .black.opacity(0.79)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: [.black.opacity(0.58), .black.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -510,7 +510,7 @@ public struct HubHomeView: View {
                             Label("已登录", systemImage: "checkmark.circle.fill")
                                 .labelStyle(.iconOnly)
                                 .font(.caption2)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.semanticSuccess(for: scheme))
                         }
                     }
                 }

@@ -253,6 +253,7 @@ func (s *Service) CloseIdleConnections() {
 // connections held by underlying HTTP transports.
 func (s *Service) Close() error {
 	s.waitProgressUploads(1500 * time.Millisecond)
+	s.scoreCache.Flush()
 	s.CloseIdleConnections()
 	return nil
 }
