@@ -2,19 +2,38 @@ package core
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
-	"unique"
+	"sync"
+	"weak"
 )
 
-// Identical immutable card data is shared across channels and filters within
-// one account and endpoint. A changed card creates a new version, leaving
-// older pages untouched. Handles disappear with the last referencing page.
-type cardVersion struct {
-	namespace string
-	body      string
+// Only pages own templates. The index cannot keep a card (or its private
+// fields) alive after eviction. A late cleanup cannot delete a replacement.
+var cardTemplates sync.Map // version digest -> weak.Pointer[MediaCard]
+
+func sharedCard(version string, card MediaCard) *MediaCard {
+	for {
+		if old, ok := cardTemplates.Load(version); ok {
+			if c := old.(weak.Pointer[MediaCard]).Value(); c != nil {
+				return c
+			}
+			cardTemplates.CompareAndDelete(version, old)
+			continue
+		}
+		c := cloneCard(card)
+		ref := weak.Make(&c)
+		if _, loaded := cardTemplates.LoadOrStore(version, ref); !loaded {
+			runtime.AddCleanup(&c, func(key string) {
+				cardTemplates.CompareAndDelete(key, ref)
+			}, version)
+			return &c
+		}
+	}
 }
+
 type pageCard struct {
-	version         unique.Handle[cardVersion]
+	version         string
 	card            *MediaCard // immutable template without per-list badge/subtitle/progress
 	badge, subtitle string
 	progress        int
@@ -93,7 +112,7 @@ func cloneFilters(groups []FilterGroup) []FilterGroup {
 	return out
 }
 
-func shareCards(namespace string, rows []MediaCard, dedup map[unique.Handle[cardVersion]]*MediaCard) []pageCard {
+func shareCards(namespace string, rows []MediaCard) []pageCard {
 	if rows == nil {
 		return nil
 	}
@@ -104,22 +123,14 @@ func shareCards(namespace string, rows []MediaCard, dedup map[unique.Handle[card
 		card.Badge, card.Subtitle, card.ProgressSec = "", "", 0
 		// The complete page has already passed JSON encoding.
 		b, _ := json.Marshal(card)
-		h := unique.Make(cardVersion{namespace, string(b)})
-		ref.version = h
-		tmpl := dedup[h]
-		if tmpl == nil {
-			copied := cloneCard(card)
-			tmpl = &copied
-			dedup[h] = tmpl
-		}
-		ref.card = tmpl
+		ref.version = catalogKey(namespace, string(b))
+		ref.card = sharedCard(ref.version, card)
 	}
 	return refs
 }
 
 func shareFeed(namespace string, p FeedPage) *sharedFeed {
-	dedup := make(map[unique.Handle[cardVersion]]*MediaCard, len(p.Items))
-	f := &sharedFeed{items: shareCards(namespace, p.Items, dedup), shelves: make([][]pageCard, len(p.Shelves))}
+	f := &sharedFeed{items: shareCards(namespace, p.Items), shelves: make([][]pageCard, len(p.Shelves))}
 	hdr := p
 	hdr.Items = nil
 	if hdr.Hero != nil {
@@ -129,7 +140,7 @@ func shareFeed(namespace string, p FeedPage) *sharedFeed {
 	hdr.Filters = cloneFilters(hdr.Filters)
 	hdr.Shelves = slices.Clone(p.Shelves)
 	for i := range p.Shelves {
-		f.shelves[i] = shareCards(namespace, p.Shelves[i].Items, dedup)
+		f.shelves[i] = shareCards(namespace, p.Shelves[i].Items)
 		hdr.Shelves[i].Items = nil
 	}
 	f.header = hdr

@@ -19,6 +19,9 @@ import (
 // Only redacted projections reach disk. Full pages, including signed links
 // and pagination state, are scoped to this adapter session and API endpoint.
 type catalogCache struct {
+	// Writers for a provider serialize its disk state. No disk I/O under mu.
+	publicationBarrier  sync.RWMutex
+	publishers          sync.Map // Mode -> *sync.Mutex
 	cardIndex           sync.Map // Mode -> *batchIndex for the last active scope
 	mu                  sync.Mutex
 	disk                *assetcache.Store
@@ -104,10 +107,23 @@ func (s *catalogCache) invalidateDetails(m Mode) {
 	}
 }
 
+func (s *catalogCache) beginPublication(mode Mode) func() {
+	v, _ := s.publishers.LoadOrStore(mode, new(sync.Mutex))
+	writer := v.(*sync.Mutex)
+	writer.Lock()
+	s.publicationBarrier.RLock()
+	return func() {
+		s.publicationBarrier.RUnlock()
+		writer.Unlock()
+	}
+}
+
 func (s *catalogCache) reset() {
 	if s == nil {
 		return
 	}
+	s.publicationBarrier.Lock()
+	defer s.publicationBarrier.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
@@ -130,6 +146,8 @@ func (s *catalogCache) resetMode(m Mode) {
 		s.reset()
 		return
 	}
+	s.publicationBarrier.Lock()
+	defer s.publicationBarrier.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()
@@ -276,6 +294,16 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 		if shouldSave && pack != nil && ttl() > 0 && len(encoded) <= 2<<20 {
 			page = pack(result)
 		}
+		// Wait for older writes before checking ownership. A forced reload
+		// or reset while queued must fence this completion, too.
+		if shouldSave && publish != nil {
+			end := s.beginPublication(mode)
+			defer end()
+			if !valid() || ctx.Err() != nil {
+				err = context.Canceled
+				shouldSave = false
+			}
+		}
 		s.mu.Lock()
 		if s.loading[key] != f {
 			f.superseded = true
@@ -288,14 +316,14 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 				if !f.predicted || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
 					s.putModeLocked(mode, key, encoded, ttl(), page)
 				}
-				if publish != nil {
-					publish(result, encoded)
-				}
 			}
 		}
 		f.data, f.err = encoded, err
 		close(f.done)
 		s.mu.Unlock()
+		if err == nil && shouldSave && publish != nil {
+			publish(result, encoded)
+		}
 		if err != nil {
 			return zero, err
 		}

@@ -367,11 +367,11 @@ public struct NativeSettingsView: View {
     @ViewBuilder
     private var storageAndAboutSections: some View {
         Section("存储与缓存") {
-            Toggle("启动时分批预加载", isOn: Binding(
+            Toggle("自动预加载目录和封面", isOn: Binding(
                 get: { store.preferences.warmCatalogsOnLaunch },
                 set: { store.preferences.warmCatalogsOnLaunch = $0 }
             ))
-            Text("启动时准备各平台页面，浏览时预加载前方两屏，快滑时临时增至三屏。蜂窝网络和低数据模式下也会使用流量。低电量模式下暂停。")
+            Text("启动和浏览时会提前加载其他平台的推荐、分类和前方两到三屏内容。蜂窝网络和低数据模式下也会使用流量，低电量模式下暂停。关闭后仍可正常打开页面和翻页。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("自动分配封面与页面缓存", isOn: Binding(
                 get: { store.coreSettings.adaptiveCache },

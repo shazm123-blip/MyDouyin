@@ -118,8 +118,74 @@ func decodeFlags(f uint8) (unused, flat bool) {
 }
 
 func (s *Store) indexDir() string  { return filepath.Join(s.dir, indexSubdir) }
-func (s *Store) snapPath() string  { return filepath.Join(s.dir, indexSubdir, snapFileName) }
-func (s *Store) walPath() string   { return filepath.Join(s.dir, indexSubdir, walFileName) }
+func (s *Store) dirtyPath() string { return filepath.Join(s.indexDir(), "dirty") }
+
+// One marker per writing session. A crash between rename and WAL persistence
+// forces reconciliation on next index initialization, not on clean restarts.
+func (s *Store) markMutation() error {
+	if s.marked.Load() {
+		return nil
+	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if s.marked.Load() {
+		return nil
+	}
+	if err := os.MkdirAll(s.indexDir(), 0700); err != nil {
+		return err
+	}
+	// Cold reads can promote an object before the full index is loaded.
+	// An inherited marker must survive a cold Close until a scan repairs it.
+	f, err := os.OpenFile(s.dirtyPath(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		if err := f.Close(); err != nil {
+			return err
+		}
+		s.createdMarker.Store(true)
+	} else if !os.IsExist(err) {
+		return err
+	}
+	s.marked.Store(true)
+	return nil
+}
+
+func (s *Store) removeObjects() error {
+	root := filepath.Clean(s.dir)
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == root {
+			if !entry.IsDir() {
+				return ErrMiss
+			}
+			return nil
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if filepath.Dir(path) != root || len(name) != 2 {
+				return filepath.SkipDir
+			}
+			_, hi := hexNibble(name[0])
+			_, lo := hexNibble(name[1])
+			if !hi || !lo {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		key := strings.TrimPrefix(name, "p-")
+		_, object := parseKey(key)
+		if object || (strings.HasPrefix(name, ".asset-") && strings.HasSuffix(name, ".tmp")) {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) snapPath() string { return filepath.Join(s.dir, indexSubdir, snapFileName) }
+func (s *Store) walPath() string  { return filepath.Join(s.dir, indexSubdir, walFileName) }
 func (s *Store) bucketDir(b byte) string {
 	return filepath.Join(s.dir, hexByteNames[b])
 }
@@ -185,6 +251,14 @@ func readSnapGen(path string) (uint32, bool) {
 // loadPersistentIndex reads snap + matching-generation wal if present and valid.
 // Returns (records, snapGen, needCompact, ok).
 func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, bool, bool) {
+	if _, err := os.Stat(s.dirtyPath()); !os.IsNotExist(err) && !s.createdMarker.Load() {
+		// A successful scan and clean Close retire the inherited marker
+		// even when this session never writes a new object.
+		if err == nil {
+			s.marked.Store(true)
+		}
+		return nil, 0, false, false
+	}
 	raw, err := os.ReadFile(s.snapPath())
 	if err != nil {
 		return nil, 0, false, false
@@ -366,7 +440,7 @@ func (s *Store) scanDisk() ([]indexRecord, bool) {
 		name, speculative := strings.CutPrefix(rawName, "p-")
 		digest, ok := parseKey(name)
 		if !ok {
-			if strings.HasPrefix(rawName, ".") && strings.HasSuffix(rawName, ".tmp") {
+			if strings.HasPrefix(rawName, ".asset-") && strings.HasSuffix(rawName, ".tmp") {
 				if err := os.Remove(filepath.Join(dir, rawName)); err != nil && !os.IsNotExist(err) {
 					return false
 				}
@@ -527,14 +601,25 @@ func (s *Store) runIndexFlush() {
 		s.mu.Unlock()
 
 		s.persistMu.Lock()
+		var err error
 		if compact {
-			if err := s.writeSnapFile(snapRecords, gen); err == nil {
+			err = s.writeSnapFile(snapRecords, gen)
+			if err == nil {
 				_ = os.Remove(s.walPath())
 			}
 		} else if len(ops) > 0 {
-			_ = s.appendWALFile(ops, gen)
+			err = s.appendWALFile(ops, gen)
 		}
 		s.persistMu.Unlock()
+		if err != nil {
+			// Retry with a full snapshot on the next mutation or Close.
+			// Do not spin on a full or temporarily unavailable volume.
+			s.mu.Lock()
+			s.stats.WriteErrors++
+			s.needCompact, s.indexDirty, s.indexFlushing = true, true, false
+			s.mu.Unlock()
+			return
+		}
 	}
 }
 
@@ -543,7 +628,7 @@ func (s *Store) writeSnapFile(records []indexRecord, snapGen uint32) error {
 	return atomicfile.Write(s.snapPath(), data, 0o600)
 }
 
-func (s *Store) appendWALFile(ops []walOp, snapGen uint32) error {
+func (s *Store) appendWALFile(ops []walOp, snapGen uint32) (err error) {
 	if err := os.MkdirAll(s.indexDir(), 0o700); err != nil {
 		return err
 	}
@@ -567,7 +652,11 @@ func (s *Store) appendWALFile(ops []walOp, snapGen uint32) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -585,11 +674,11 @@ func (s *Store) appendWALFile(ops []walOp, snapGen uint32) error {
 	return err
 }
 
-func (s *Store) flushSnapSync() {
+func (s *Store) flushSnapSync() bool {
 	s.mu.Lock()
 	if !s.indexed || !s.indexDirty || s.dir == "" {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	s.snapGen++
 	gen := s.snapGen
@@ -602,9 +691,15 @@ func (s *Store) flushSnapSync() {
 
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
-	if err := s.writeSnapFile(records, gen); err == nil {
-		_ = os.Remove(s.walPath())
+	if err := s.writeSnapFile(records, gen); err != nil {
+		s.mu.Lock()
+		s.stats.WriteErrors++
+		s.indexDirty = true
+		s.mu.Unlock()
+		return false
 	}
+	_ = os.Remove(s.walPath())
+	return true
 }
 
 // buildListsLocked rebuilds unusedLRU, usedLRU, and savedList from s.index in

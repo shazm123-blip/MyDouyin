@@ -177,8 +177,10 @@ struct FanqieStoreView: View {
                     } else if request.channel == "category" || request.channel == "charts" {
                         let target = request, cursor = page.nextCursor
                         Task {
-                            guard target == request, cursor == page.nextCursor, !loading, failure == nil else { return }
-                            await load(more: true, prefetch: true)
+                            await store.runCatalogRequest(prefetch: true) {
+                                guard target == request, cursor == page.nextCursor, !loading, failure == nil else { return }
+                                await load(more: true, prefetch: true)
+                            }
                         }
                     }
                 }

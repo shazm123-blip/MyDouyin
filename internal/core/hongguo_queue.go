@@ -46,8 +46,7 @@ func (h *hongguoMode) markPlayed(ctx context.Context, scope, id string) {
 	}
 	s := h.e.catalog
 	key := catalogKey(scope, id)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.beginPublication(ModeHongguo)()
 	if previewScope(h, hgChRecommend) != scope {
 		return
 	}
@@ -61,7 +60,7 @@ func (h *hongguoMode) markPlayed(ctx context.Context, scope, id string) {
 	list = slices.DeleteFunc(list, func(v hgPlayed) bool { return v.Key == key })
 	list = append(list, hgPlayed{key, s.now()})
 	raw, err := json.Marshal(list[max(0, len(list)-128):])
-	if err == nil && s.disk.Put(catalogKey("hg-played", scope), raw) {
+	if err == nil && s.disk.PutContext(ctx, catalogKey("hg-played", scope), raw) {
 		s.hgLastPlayed = list[len(list)-1]
 		feed := feedIdentity(ModeHongguo, FeedQuery{Channel: hgChRecommend}, scope)
 		for i, page := range s.hgStaged {
@@ -96,8 +95,7 @@ func (s *catalogCache) pendingDramas(ctx context.Context, scope string, cards []
 // Only the next cursor of the current successful first page may extend
 // the queue. A late page after refresh, logout or cache reset is ignored.
 func (s *catalogCache) advanceDramas(ctx context.Context, key, scope, cursor string, p FeedPage) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.beginPublication(ModeHongguo)()
 	if s.hgNext != catalogKey(key, cursor) || ctx.Err() != nil {
 		return
 	}
@@ -125,7 +123,7 @@ func (s *catalogCache) advanceDramas(ctx context.Context, key, scope, cursor str
 	s.extendDramaSnapshot(ctx, key, scope, items)
 }
 
-// Caller holds s.mu and has validated the active scope and queue.
+// Caller holds the Hongguo publication lock and has validated the active scope and queue.
 func (s *catalogCache) extendDramaSnapshot(ctx context.Context, key, scope string, items []MediaCard) {
 	prior, err := s.readSnapshot(ctx, ModeHongguo, key, scope)
 	if err != nil {
@@ -134,6 +132,6 @@ func (s *catalogCache) extendDramaSnapshot(ctx context.Context, key, scope strin
 	rows := s.pendingDramas(ctx, scope, append(prior.Items, items...))
 	prior.Items = rows[max(0, len(rows)-hgPendingLimit):]
 	if ctx.Err() == nil {
-		s.writeSnapshot(ModeHongguo, key, prior)
+		s.writeSnapshotContext(ctx, ModeHongguo, key, prior)
 	}
 }

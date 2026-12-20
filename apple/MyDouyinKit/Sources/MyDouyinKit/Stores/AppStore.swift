@@ -49,7 +49,7 @@ public final class AppStore {
     public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
     @ObservationIgnored var feedNow: () -> Date = { Date() }
     private var feedLoadedAt: [String: Date] = [:]
-    private var feedRequests: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
     // A paged window can lose its head. Never use that window as a new visit's first page.
     private struct HeadKey: Hashable {
         let feed: String
@@ -123,15 +123,20 @@ public final class AppStore {
     @ObservationIgnored private var runningLaunchBatch = false
     private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
-    @ObservationIgnored private var launchRequests: [String: UUID] = [:]
+    @ObservationIgnored private let idleGate = CatalogIdleGate()
+    @ObservationIgnored private var auxiliaryWarmups: [UUID: Task<Void, Never>] = [:]
+    private var launchRequests: [String: UUID] = [:]
     @ObservationIgnored private var inBackground = false
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
     private static let maxCachedFeeds = 8
     private nonisolated static let maxItemsPerFeed = 300
 
-    public init() {
-        if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
+    private let preferenceDefaults: UserDefaults
+
+    public init(preferenceDefaults: UserDefaults = .standard) {
+        self.preferenceDefaults = preferenceDefaults
+        if let data = preferenceDefaults.data(forKey: Self.preferencesKey),
            let decoded = try? CoreJSON.decoder().decode(AppLocalPreferences.self, from: data) {
             self.preferences = decoded
         } else {
@@ -143,6 +148,7 @@ public final class AppStore {
             Task { @MainActor [weak self] in
                 guard let self, self.lastNetworkPolicy != policy else { return }
                 self.lastNetworkPolicy = policy
+                self.idleGate.wake()
                 guard self.launchWarmup != nil else { return }
                 self.stopLaunchWarmup()
                 self.scheduleLaunchWarmup()
@@ -153,12 +159,38 @@ public final class AppStore {
 
     deinit { browsingNetwork.cancel() }
 
+    // These requests are not owned by a feed. Keep them cancellable when
+    // their view disappears or the user disables automatic preloading.
+    public func runCatalogRequest(prefetch: Bool, _ work: @escaping @MainActor () async -> Void) async {
+        guard !Task.isCancelled else { return }
+        guard prefetch else { await work(); return }
+        guard allowsCatalogPrefetch else { return }
+        let id = UUID()
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await work()
+        }
+        trackPrefetch(task, id: id)
+        defer { releasePrefetch(id) }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    // A shelf can transfer its running request to an explicit expansion.
+    func trackPrefetch(_ task: Task<Void, Never>, id: UUID) {
+        auxiliaryWarmups[id] = task
+    }
+
+    func releasePrefetch(_ id: UUID) {
+        auxiliaryWarmups[id] = nil
+    }
+
     // Lightweight directory only. Book pages use stricter launch and quota checks.
     public func prepareBookCategories() async {
         guard let client, !Task.isCancelled else { return }
-        guard allowsCatalogPrefetch else { return }
-        _ = try? await client.recommendations(mode: .fanqie, channel: "category", filter: ["gender": "-1"],
-                                             previewOnly: false, prefetch: true)
+        await runCatalogRequest(prefetch: true) {
+            _ = try? await client.recommendations(mode: .fanqie, channel: "category", filter: ["gender": "-1"],
+                                                 previewOnly: false, prefetch: true)
+        }
     }
 
     // The user controls catalog preloading in the app. Neither the
@@ -176,7 +208,8 @@ public final class AppStore {
     }
 
     private var allowsCatalogPrefetch: Bool {
-        CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        preferences.warmCatalogsOnLaunch && !inBackground &&
+            CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready && !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
     private var allowsDramaPrefetch: Bool {
@@ -185,7 +218,7 @@ public final class AppStore {
 
     /// Fill missing categories when entering Hongguo after a skipped or interrupted warmup.
     public func prepareDramaCategories() async {
-        guard let client else { return }
+        guard let client, allowsDramaPrefetch else { return }
         let revision = recommendationRevision[.hongguo]
         for channel in ["live_action", "comic"] {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
@@ -209,13 +242,15 @@ public final class AppStore {
         guard self.client === client, allowsDramaPrefetch, activeChannelByMode[.hongguo] == channel,
               feedByModeChannel[key]?.positionKey == page.positionKey,
               feedByModeChannel[key]?.nextDrama(after: card)?.id == next.id else { return }
-        _ = try? await client.warmDrama(id: next.id, channel: channel, positionKey: page.positionKey)
+        await runCatalogRequest(prefetch: true) {
+            _ = try? await client.warmDrama(id: next.id, channel: channel, positionKey: page.positionKey)
+        }
     }
 
     // Foreground consumers take ownership of a running page. The optional
     // category request only populates Go's cache, never the selected feed.
     @ObservationIgnored private var catalogSize = CGSize(width: 390, height: 800)
-    @ObservationIgnored private var quietUntil = ContinuousClock.now
+    private var quietUntil = ContinuousClock.now
     @ObservationIgnored private var lookahead = FeedLookahead()
     @ObservationIgnored private var windowCovers = Set<String>()
     @ObservationIgnored private var coverTail = CoverTail()
@@ -259,16 +294,13 @@ public final class AppStore {
     }
 
     private func waitForIdle() async -> Bool {
-        // A temporary foreground activity suspends the current slot. Returning
-        // false would discard the rest of the queue until the next app launch.
-        while !Task.isCancelled && !inBackground && preferences.warmCatalogsOnLaunch {
-            // A path policy change restarts the queue without polling.
-            if CatalogNetworkPolicy(browsingNetwork.currentPath) != .ready { return false }
-            if canPrepare(), ContinuousClock.now >= quietUntil,
-               !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) { return true }
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return false }
+        await idleGate.wait {
+            guard !inBackground, preferences.warmCatalogsOnLaunch,
+                  CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready else { return .stop }
+            guard catalogPauseReason == nil,
+                  !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) else { return .blocked }
+            return .readyAfter(quietUntil)
         }
-        return false
     }
 
     // Jobs use the normal request owner for primary pages. Secondary feeds stay
@@ -645,11 +677,13 @@ public final class AppStore {
               browseErrors[key] == nil, !hasFeedRequest(key),
               (activeFiltersByFeed[key] ?? [:]).isEmpty,
               let task = startFeedRequest(mode: mode, channel: channel, prefetch: true) else { return nil }
-        launchRequests[key] = feedRequests[key]?.id
         return task
     }
 
     func stopLaunchWarmup() {
+        for task in auxiliaryWarmups.values { task.cancel() }
+        auxiliaryWarmups.removeAll()
+        idleGate.wake()
         cancelWindowImages()
         windowCovers.removeAll()
         lookahead = FeedLookahead()
@@ -661,6 +695,12 @@ public final class AppStore {
             feedPreviews[key] = nil
         }
         launchRequests.removeAll()
+        if !preferences.warmCatalogsOnLaunch {
+            preparedModes.removeAll()
+            for (key, request) in feedRequests where request.speculative {
+                feedRequests.removeValue(forKey: key)?.task.cancel()
+            }
+        }
     }
 
     /// Opening a catalog may also warm the other provider when launch warmup was skipped.
@@ -1038,6 +1078,7 @@ public final class AppStore {
         guard !Task.isCancelled else { return }
         catalogInteraction()
         launchRequests[key] = nil
+        feedRequests[key]?.speculative = false
         if !forceRefresh {
             if hasFeedRequest(key) { return }
             if feedByModeChannel[key] != nil {
@@ -1080,7 +1121,13 @@ public final class AppStore {
 
     public func loadMoreFeed(mode: AppleMode, channel: String, retry: Bool = false, automatic: Bool = false) async {
         let key = feedKey(mode: mode, channel: channel)
-        guard !Task.isCancelled, !hasFeedRequest(key),
+        guard !Task.isCancelled else { return }
+        if !automatic, hasFeedRequest(key) {
+            launchRequests[key] = nil
+            feedRequests[key]?.speculative = false
+            return
+        }
+        guard !hasFeedRequest(key),
               let current = feedByModeChannel[key], current.hasMore, !current.nextCursor.isEmpty,
               retry || loadMoreErrors[key] == nil else { return }
         if automatic, mode == .hongguo, mode.supportsPreview(channel), canPrepare() {
@@ -1104,6 +1151,7 @@ public final class AppStore {
     ) -> Task<Void, Never>? {
         guard let client else { return nil }
         let key = feedKey(mode: mode, channel: channel)
+        guard !prefetch || (preferences.warmCatalogsOnLaunch && !inBackground) else { return nil }
         let filters = activeFiltersByFeed[key] ?? [:]
         let recommendations = current == nil && (mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel))
         let needsPreview = recommendations && feedByModeChannel[key] == nil && feedPreviews[key] == nil
@@ -1150,7 +1198,9 @@ public final class AppStore {
                     self?.touchFeedLRU(key)
                 }
             }
-            if prefetch { await bookPreview?.value }
+            if prefetch, let bookPreview {
+                await withTaskCancellationHandler { await bookPreview.value } onCancel: { bookPreview.cancel() }
+            }
             guard !Task.isCancelled else { bookPreview?.cancel(); return }
             defer { bookPreview?.cancel() }
             let protectFirstPage = recommendations && mode.usesScreenWindow && mode.supportsPreview(channel)
@@ -1251,7 +1301,9 @@ public final class AppStore {
                     ? "无法连接本机服务，请重新连接。" : error.localizedDescription
             }
         }
-        feedRequests[key] = (id, task)
+        feedRequests[key] = (id, task, prefetch)
+        // Visible-window continuations retain retry UI even when requested early.
+        if prefetch && current == nil { launchRequests[key] = id }
         return task
     }
 
@@ -2129,7 +2181,7 @@ public final class AppStore {
 
     private func savePreferences() {
         if let data = try? CoreJSON.encoder().encode(preferences) {
-            UserDefaults.standard.set(data, forKey: Self.preferencesKey)
+            preferenceDefaults.set(data, forKey: Self.preferencesKey)
         }
     }
 

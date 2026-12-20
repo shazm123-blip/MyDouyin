@@ -214,6 +214,7 @@ public struct MacAuxiliaryPlayerWindow: View {
                         onClose: { dismissWindow() }
                     )
                 }
+                .focusedSceneValue(engine)
                 .navigationTitle(localSession.title)
             } else if let errorText {
                 ContentUnavailableView {
@@ -716,18 +717,22 @@ struct MacVolumeControl: View {
 
         keysMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = self.player?.window,
-                  event.window === window || (event.window == nil && window.isKeyWindow),
-                  window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return event }
+                  window.isKeyWindow, event.window == nil || event.window === window,
+                  window.attachedSheet == nil else { return event }
 
+            let editing = window.firstResponder is NSText
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             let ch = event.charactersIgnoringModifiers?.lowercased()
 
             // ⌥⌘F toggles floating pin in windowed mode.
-            if mods == [.command, .option], ch == "f" {
+            if mods == [.command, .option], ch == "f", !editing {
                 if !event.isARepeat { self.toggleFloating() }
                 return nil
             }
-            guard mods.isEmpty else { return event }
+            guard MacPlaybackCommand.acceptsPlayerKey(
+                modifiers: mods, editing: editing, fullKeyboardAccess: NSApp.isFullKeyboardAccessEnabled,
+                exitingTheater: self.expanded && event.keyCode == 53
+            ) else { return event }
 
             switch event.keyCode {
             case 49: // Space

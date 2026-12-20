@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
+import androidx.compose.runtime.snapshotFlow
 import coil3.ImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -12,10 +13,24 @@ import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+// A blocked lane observes Compose state without a timer. When only the
+// interaction grace period remains, sleep to its deadline and recheck it.
+internal suspend fun awaitCatalogIdle(now: () -> Long, deadline: () -> Long?) {
+    while (true) {
+        val until = deadline() ?: snapshotFlow(deadline).filterNotNull().first()
+        val remaining = until - now()
+        if (remaining <= 0) return
+        delay(remaining)
+    }
+}
 
 internal enum class WarmNetwork { OFF, LIGHT, FULL }
 

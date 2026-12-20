@@ -1222,7 +1222,7 @@ class AppViewModel internal constructor(
         val request: PlayRequest, val startAtSec: Int?, val playWhenReady: Boolean,
         val beforeOpen: (() -> Unit)?, val autoAdvance: Boolean = false,
     )
-    private var pendingPlay: PendingPlay? = null
+    private var pendingPlay by mutableStateOf<PendingPlay?>(null)
 
     /** True while an automatic end-of-playback transition is loading or buffering the next item. */
     var isAutoAdvancing by mutableStateOf(false)
@@ -1766,7 +1766,7 @@ class AppViewModel internal constructor(
     private var catalogJob: Job? = null
     private var warmingDrama: DramaWarmup? = null
     private var coverJob: Job? = null
-    private var catalogQuietUntil = 0L
+    private var catalogQuietUntil by mutableStateOf(0L)
 
     fun toggleLaunchCatalogs() {
         launchCatalogs = !launchCatalogs
@@ -1790,9 +1790,11 @@ class AppViewModel internal constructor(
             val preferred = modePreferences.all["lastMode"] as? String ?: history.valueOrNull?.firstOrNull()?.source?.id
             val jobs = runCatching { c.warmPlan(preferred, light) }.getOrNull() ?: return@launch
             suspend fun idle(): Boolean {
-                while (catalogQuietUntil > SystemClock.elapsedRealtime() || playback.session != null || pendingPlay != null ||
-                    feeds.values.any { it.load == Load.Loading || it.loadingMore || it.refreshing }
-                ) delay(350)
+                awaitCatalogIdle(SystemClock::elapsedRealtime) {
+                    if (playback.session != null || pendingPlay != null ||
+                        feeds.values.any { it.load == Load.Loading || it.loadingMore || it.refreshing }
+                    ) null else catalogQuietUntil
+                }
                 ensureActive()
                 return !activityStopped && launchCatalogs && client === c && app.warmNetwork() == network
             }

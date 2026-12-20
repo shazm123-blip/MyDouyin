@@ -18,6 +18,7 @@ struct MyDouyinAppleApp: App {
         #if os(macOS)
         Window("MyMedia", id: "main") {
             MacShellView()
+                .focusedSceneValue(store.videoEngine)
                 .environment(store)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { store.updateCatalogSize($0) }
                 .task { await store.bootstrap() }
@@ -46,58 +47,7 @@ struct MyDouyinAppleApp: App {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
             }
 
-            CommandMenu("播放") {
-                Button("播放 / 暂停") {
-                    if store.activeVideoSession != nil {
-                        store.videoEngine.togglePlayPause()
-                    } else if store.audioEngine.hasActiveSession {
-                        store.audioEngine.togglePlayPause()
-                    } else if store.ttsEngine.isSpeaking {
-                        store.ttsEngine.togglePause()
-                    }
-                }
-                .keyboardShortcut("p", modifiers: [.command])
-
-                Button("快退 \(store.preferences.seekStepSeconds) 秒") {
-                    if store.activeVideoSession != nil {
-                        store.videoEngine.skip(by: -Double(store.preferences.seekStepSeconds))
-                    } else if store.audioEngine.hasActiveSession {
-                        store.audioEngine.skip(by: -Double(store.preferences.seekStepSeconds))
-                    }
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [.command])
-
-                Button("快进 \(store.preferences.seekStepSeconds) 秒") {
-                    if store.activeVideoSession != nil {
-                        store.videoEngine.skip(by: Double(store.preferences.seekStepSeconds))
-                    } else if store.audioEngine.hasActiveSession {
-                        store.audioEngine.skip(by: Double(store.preferences.seekStepSeconds))
-                    }
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [.command])
-
-                Button("上一集") {
-                    Task { await store.stepVideoEpisode(delta: -1) }
-                }
-                .keyboardShortcut("[", modifiers: [.command])
-
-                Button("下一集") {
-                    Task { await store.stepVideoEpisode(delta: 1) }
-                }
-                .keyboardShortcut("]", modifiers: [.command])
-
-                Divider()
-
-                Button(store.preferences.danmaku.enabled ? "关闭弹幕" : "开启弹幕") {
-                    store.preferences.danmaku.enabled.toggle()
-                }
-                .keyboardShortcut("d", modifiers: [.command])
-
-                Button("切换选集与分季侧栏") {
-                    store.togglePlayerSidePane()
-                }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
-            }
+            MacPlaybackMenu(store: store)
         }
         .onChange(of: scenePhase) { _, phase in
             handleScenePhase(phase)

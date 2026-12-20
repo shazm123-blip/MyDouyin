@@ -252,3 +252,83 @@ assert.equal(plays, 1)
 `)
 	})
 }
+
+func TestWebHongguoProgressFollowsActiveEpisode(t *testing.T) {
+	runPlayerScript(t, `
+card.source = 'hongguo'
+const reports = []
+const episodes = [{index:0, id:'9223372036854775807', title:'第一集'}, {index:1, id:'ep-2', title:'第二集'}]
+Element.prototype.querySelector = () => null
+globalThis.fetch = async (path, opts) => {
+  if (path.includes('/detail?')) return reply({card})
+  if (path.endsWith('/play')) {
+    const index = JSON.parse(opts.body).episodeIndex
+    return reply({...card, sessionId:'play-'+index, streamUrl:'/clip.mp4',
+      currentEpisodeIndex:index, episodes})
+  }
+  if (path.endsWith('/progress')) {
+    const {sessionId, episodeIndex, episodeId, positionSec} = JSON.parse(opts.body)
+    reports.push([sessionId, episodeIndex, episodeId, positionSec])
+  }
+  return reply({})
+}
+const root = new Element()
+await openItem(root, card, outer.signal)
+videos[0].currentTime = 35
+videos[0].dispatchEvent(new Event('seeked'))
+videos[0].currentTime = 36
+function findButton(node, title) {
+  if (node.children[0] === title) return node
+  for (const child of node.children) {
+    if (!(child instanceof Element)) continue
+    const match = findButton(child, title)
+    if (match) return match
+  }
+}
+const second = findButton(root, '第二集')
+assert.ok(second)
+second.dispatchEvent(new Event('click'))
+await tick()
+videos[1].currentTime = 40
+videos[1].dispatchEvent(new Event('pause'))
+videos[1].currentTime = 42
+document.hidden = true
+document.dispatchEvent(new Event('visibilitychange'))
+videos[1].currentTime = 43
+outer.abort()
+assert.deepEqual(reports, [
+  ['play-0', 0, '9223372036854775807', 35],
+  ['play-0', 0, '9223372036854775807', 36],
+  ['play-1', 1, 'ep-2', 40],
+  ['play-1', 1, 'ep-2', 42],
+  ['play-1', 1, 'ep-2', 43],
+])
+`)
+}
+
+func TestWebProgressOmitsUnverifiedEpisodeID(t *testing.T) {
+	runPlayerScript(t, `
+const reports = []
+let episodes
+globalThis.fetch = async (path, opts) => {
+  if (path.includes('/detail?')) return reply({card, routes:[{id:'route', episodes:[{index:0, id:'old-id'}]}]})
+  if (path.endsWith('/play')) return reply({...card, sessionId:'active', streamUrl:'/clip.mp4',
+    currentEpisodeIndex:0, episodes})
+  if (path.endsWith('/progress')) reports.push(JSON.parse(opts.body))
+  return reply({})
+}
+for (const [source, rows] of [
+  ['hongguo', []], ['hongguo', [{index:1, id:'stale'}]], ['hongguo', [{index:0, id:' '}]],
+  ['hongguo', [{index:0, id:1234}]], ['bili', [{index:0, id:'BV-test'}]],
+]) {
+  episodes = rows
+  card.source = source
+  const page = new AbortController()
+  await openItem(new Element(), card, page.signal)
+  videos.at(-1).currentTime = 12
+  page.abort()
+}
+assert.deepEqual(reports.map(r => r.source), ['hongguo', 'hongguo', 'hongguo', 'hongguo', 'bili'])
+for (const report of reports) assert.ok(!('episodeId' in report))
+`)
+}

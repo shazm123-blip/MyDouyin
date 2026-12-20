@@ -1,0 +1,22 @@
+package webclient_test
+
+import "testing"
+
+func TestAuditHongguoProgress(t *testing.T) {
+	runPlayerScript(t, `
+card.source = "hongguo"
+let report
+globalThis.fetch = async (path, opts) => {
+  if (path.includes('/detail?')) return reply({card})
+  if (path.endsWith('/play')) return reply({...card,sessionId:'active',streamUrl:'/clip.mp4',
+    currentEpisodeIndex:0,episodes:[{index:0,id:'episode-1'}]})
+  if (path.endsWith('/progress')) report = JSON.parse(opts.body)
+  return reply({})
+}
+await openItem(new Element(), card, outer.signal)
+videos[0].currentTime = 35
+outer.abort()
+assert.equal(report.positionSec, 35)
+assert.equal(report.episodeId, 'episode-1')
+`)
+}

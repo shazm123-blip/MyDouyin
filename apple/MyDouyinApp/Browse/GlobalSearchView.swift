@@ -302,28 +302,30 @@ public struct GlobalSearchView: View {
         failedPages.remove(id)
         pageTasks[id] = Task {
             defer { if !Task.isCancelled { pageTasks[id] = nil } }
-            do {
-                let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor, prefetch: prefetch)
-                guard !Task.isCancelled, let index = sections.firstIndex(where: { $0.id == id }) else { return }
-                guard let page = response.sections.first(where: { $0.id == id }), page.error.isEmpty else {
-                    failedPages.insert(id)
-                    return
+            await store.runCatalogRequest(prefetch: prefetch) {
+                do {
+                    let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor, prefetch: prefetch)
+                    guard !Task.isCancelled, let index = sections.firstIndex(where: { $0.id == id }) else { return }
+                    guard let page = response.sections.first(where: { $0.id == id }), page.error.isEmpty else {
+                        failedPages.insert(id)
+                        return
+                    }
+                    guard sections[index].nextCursor == section.nextCursor else { return }
+                    var merged = sections[index]
+                    merged.appendPage(page)
+                    if mode == .youtube && merged.items.count > 300 {
+                        merged.items.removeFirst(merged.items.count - 300)
+                    }
+                    if prefetch && selectedMode == nil {
+                        // Keep the positions of the other search providers stable.
+                        bufferedResults = merged
+                        prepareResults()
+                    } else {
+                        sections[index] = merged
+                    }
+                } catch {
+                    if !Task.isCancelled { failedPages.insert(id) }
                 }
-                guard sections[index].nextCursor == section.nextCursor else { return }
-                var merged = sections[index]
-                merged.appendPage(page)
-                if mode == .youtube && merged.items.count > 300 {
-                    merged.items.removeFirst(merged.items.count - 300)
-                }
-                if prefetch && selectedMode == nil {
-                    // Keep the positions of the other search providers stable.
-                    bufferedResults = merged
-                    prepareResults()
-                } else {
-                    sections[index] = merged
-                }
-            } catch {
-                if !Task.isCancelled { failedPages.insert(id) }
             }
         }
     }

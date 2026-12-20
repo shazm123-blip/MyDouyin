@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -399,18 +400,7 @@ func decodePictureBytes(data []byte, maxEdge int, across bool) (*ui.Bitmap, []by
 		if nerr != nil {
 			return nil, nil, err
 		}
-		var buf bytes.Buffer
-		if isOpaqueRGBA(rgba) {
-			err = jpeg.Encode(&buf, rgba, &jpeg.Options{Quality: 84})
-		} else {
-			err = png.Encode(&buf, rgba)
-		}
-		if err == nil {
-			if bmp, derr := ui.DecodeBitmap(buf.Bytes()); derr == nil {
-				return bmp, buf.Bytes(), nil
-			}
-		}
-		return ui.NewBitmap(rgba), nil, nil
+		return encodeThumbnail(rgba, 84)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPicturePixels {
 		return nil, nil, fmt.Errorf("cover dimensions exceed limit: %dx%d", cfg.Width, cfg.Height)
@@ -423,23 +413,44 @@ func decodePictureBytes(data []byte, maxEdge int, across bool) (*ui.Bitmap, []by
 		}
 		return bmp, data, nil
 	}
+	// ImageIO can subsample before allocating a full Go image. Keep the
+	// validated size and use the portable decoder if ImageIO declines it.
+	if runtime.GOOS == "darwin" && (format == "jpeg" || format == "png" || format == "webp") {
+		if thumb, err := decodeNativeImage(data, max(w, h)); err == nil {
+			if thumb.Bounds().Size() != image.Pt(w, h) {
+				// ImageIO can round the short side differently from fitPicture.
+				thumb = scaleThumbnail(thumb, w, h)
+			}
+			return encodeThumbnail(thumb, 82)
+		}
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
 	}
+	return encodeThumbnail(scaleThumbnail(img, w, h), 82)
+}
+
+func scaleThumbnail(img image.Image, w, h int) *image.RGBA {
 	small := image.NewRGBA(image.Rect(0, 0, w, h))
 	if w == img.Bounds().Dx() && h == img.Bounds().Dy() {
 		draw.Copy(small, image.Point{}, img, img.Bounds(), draw.Src, nil)
 	} else {
 		draw.ApproxBiLinear.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
 	}
+	return small
+}
+
+func encodeThumbnail(small *image.RGBA, quality int) (*ui.Bitmap, []byte, error) {
+	var err error
 	// Re-encode the downscaled image so ui.DecodeBitmap keeps only compact
 	// compressed bytes and ReleasePixels can drop 100% of CPU RGBA pixels.
 	var buf bytes.Buffer
-	if format == "jpeg" || isOpaqueRGBA(small) {
-		err = jpeg.Encode(&buf, small, &jpeg.Options{Quality: 82})
+	if isOpaqueRGBA(small) {
+		err = jpeg.Encode(&buf, small, &jpeg.Options{Quality: quality})
 	} else {
-		err = png.Encode(&buf, small)
+		encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+		err = encoder.Encode(&buf, small)
 	}
 	if err == nil {
 		if bmp, derr := ui.DecodeBitmap(buf.Bytes()); derr == nil {

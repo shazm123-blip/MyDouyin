@@ -66,7 +66,7 @@ private final class FeedProtocol: URLProtocol, @unchecked Sendable {
 @MainActor
 struct FeedFilterTests {
     @MainActor private final class Fixture {
-        let store = AppStore()
+        let store: AppStore
         let key = "bili::home"
         var held: FeedProtocol?
         var holdNext = false
@@ -75,7 +75,8 @@ struct FeedFilterTests {
         var previews: [String] = []
         var cachePolicies: [String] = []
 
-        init() throws {
+        init(defaults: UserDefaults = .standard) throws {
+            store = AppStore(preferenceDefaults: defaults)
             store.replaceClient(try Self.client())
             FeedProtocol.handle = { [weak self] request in
                 guard let self else { return }
@@ -198,6 +199,34 @@ struct FeedFilterTests {
             #expect(buffer.shown == 2 && !buffer.hasMore)
             #expect(buffer.items.map(\.id) == ["1", "2"])
             #expect(calls.filter { $0 == id + "|next" }.count == 1)
+        }
+    }
+
+    @Test func shelfOptOutCancelsOnlyUnclaimedPages() async throws {
+        for adopt in [false, true] {
+            let suite = "ShelfOptOut-" + UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let f = try Fixture(defaults: defaults)
+            let data = Data(#"{"id":"VLWL","items":[{"source":"youtube","id":"1"}],"cursor":"VLWL|next","hasMore":true}"#.utf8)
+            let buffer = YouTubeShelfWindow(try JSONDecoder().decode(CoreShelf.self, from: data))
+            f.holdNext = true
+            let first = try #require(buffer.load(f.store, prefetch: true))
+            try await f.waitForRequest()
+            if adopt { buffer.expand(f.store) }
+            f.store.preferences.warmCatalogsOnLaunch = false
+            f.held?.finish(payload: #"{"items":[{"source":"youtube","id":"2"}],"hasMore":false}"#)
+            await first.value
+            #expect(!buffer.failed && !buffer.loading)
+            #expect(buffer.items.count == (adopt ? 2 : 1))
+            #expect(buffer.shown == buffer.items.count)
+            #expect(f.requests.count == 1)
+            if !adopt {
+                #expect(buffer.load(f.store, prefetch: true) == nil)
+                buffer.expand(f.store)
+                await buffer.load(f.store, prefetch: false)?.value
+                #expect(f.requests.count == 2 && buffer.shown == 2)
+            }
         }
     }
 
@@ -660,6 +689,50 @@ struct FeedFilterTests {
         #expect(f.requests.count == 2)
         #expect(f.store.feedPreviews["hongguo::live_action"] == nil)
         #expect(f.store.feedByModeChannel["hongguo::live_action"] != nil)
+    }
+
+    @Test func optOutPreservesAnAdoptedFeedRequest() async throws {
+        let suite = "WarmupTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try Fixture(defaults: defaults)
+        f.holdNext = true
+        let work = try #require(f.store.beginLaunchFeed(.hongguo, channel: "comic"))
+        try await f.waitForRequest()
+        await f.store.selectChannel(mode: .hongguo, channelID: "comic")
+        f.store.preferences.warmCatalogsOnLaunch = false
+        #expect(!work.isCancelled)
+        f.held?.finish()
+        await work.value
+        #expect(f.requests.count == 1)
+        #expect(f.store.feedByModeChannel["hongguo::comic"]?.items.count == 1)
+    }
+
+    @Test func optOutStopsUnclaimedWorkButAllowsForegroundAndPaging() async throws {
+        let suite = "WarmupTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try Fixture(defaults: defaults)
+        f.holdNext = true
+        let unused = try #require(f.store.beginLaunchFeed(.fanqie, channel: "discover"))
+        try await f.waitForRequest()
+        f.store.preferences.warmCatalogsOnLaunch = false
+        await unused.value
+        #expect(unused.isCancelled)
+        #expect(f.store.catalogPreloadStatus == "已关闭")
+        var started: [String] = []
+        await f.store.runCatalogRequest(prefetch: true) { started.append("prefetch") }
+        await f.store.runCatalogRequest(prefetch: false) { started.append("manual") }
+        #expect(started == ["manual"])
+        let count = f.requests.count
+        f.store.prepareRecommendations(entering: .bili)
+        await f.store.prepareBookCategories()
+        await f.store.prepareDramaCategories()
+        #expect(f.store.beginLaunchFeed(.hongguo, channel: "comic") == nil)
+        #expect(f.store.loadingFeedKeys.isEmpty && f.requests.count == count)
+        await f.store.ensureFeedLoaded(mode: .bili, channel: "home")
+        await f.store.loadMoreFeed(mode: .bili, channel: "home")
+        #expect(f.requests.count == count + 2)
     }
 
     @Test func launchWarmupPreferenceMigratesAndKeepsOptOut() throws {

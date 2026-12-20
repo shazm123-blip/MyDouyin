@@ -187,9 +187,15 @@ type Store struct {
 	// Lock ordering: bucketMu[b] -> mu (never reverse, never hold two buckets).
 	// initMu serializes one-time index loading outside mu.
 	// persistMu serializes disk writes to .index/snap and .index/wal outside mu.
-	bucketMu  [256]sync.RWMutex
-	initMu    sync.Mutex
-	persistMu sync.Mutex
+	// Clear exclusively owns the filesystem, including unindexed objects.
+	// Never hold this across a network fetch or while waiting for consumers.
+	files         sync.RWMutex
+	marked        atomic.Bool
+	createdMarker atomic.Bool
+	closeOnce     sync.Once
+	bucketMu      [256]sync.RWMutex
+	initMu        sync.Mutex
+	persistMu     sync.Mutex
 
 	rootReady   atomic.Bool
 	bucketReady [256]atomic.Bool
@@ -205,6 +211,7 @@ type Store struct {
 	pending           map[[32]byte]*flight
 	warm              map[[32]byte][]byte
 	generation        uint64
+	clearEpoch        uint64
 	nextSeq           uint64
 	closed            bool
 
@@ -309,6 +316,10 @@ func (s *Store) ensureIndexed() bool {
 		s.mu.Unlock()
 		return true
 	}
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
 	if fromScan {
 		s.snapGen++
 	} else {
@@ -372,7 +383,7 @@ func (s *Store) ensureIndexed() bool {
 	if s.stats.Used > s.policy.Limit {
 		victims = append(victims, s.trimLocked([32]byte{}, false, 0)...)
 	}
-	if (fromScan && len(s.index) > 0) || truncatedWAL || len(deleted) > 0 || len(s.walPending) > 0 {
+	if (fromScan && (len(s.index) > 0 || s.marked.Load())) || truncatedWAL || len(deleted) > 0 || len(s.walPending) > 0 {
 		s.scheduleCompactLocked()
 	}
 	s.mu.Unlock()
@@ -566,6 +577,14 @@ func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expe
 // promote moves an unused speculative entry to the foreground pool via atomic
 // rename (and migrates legacy flat files into their bucket when !policy.Flat).
 func (s *Store) promote(key string, digest [32]byte) {
+	// The rename changes the path recorded by the last snapshot even if
+	// this process never asks for a complete index.
+	if err := s.markMutation(); err != nil {
+		s.mu.Lock()
+		s.stats.WriteErrors++
+		s.mu.Unlock()
+		return
+	}
 	targetFlat := s.policy.Flat
 	if !targetFlat {
 		_ = s.ensureBucketDir(digest[0])
@@ -647,6 +666,8 @@ func (s *Store) verifyPayload(key string, raw []byte) ([]byte, bool) {
 // When consumeWarm is true (normal Get), a warm buffer hit consumes the buffer
 // and promotes speculative entries if !speculative.
 func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool) (data []byte, stale bool) {
+	s.files.RLock()
+	defer s.files.RUnlock()
 	if s.dir == "" {
 		return nil, false
 	}
@@ -807,6 +828,7 @@ func (s *Store) read(key string, digest [32]byte, speculative, consumeWarm bool)
 // If expectedFlight != nil, commit succeeds only while s.pending[digest] == expectedFlight
 // and resolves the flight before releasing the wait barrier.
 func (s *Store) writeObject(
+	ctx context.Context,
 	key string,
 	digest [32]byte,
 	data []byte,
@@ -815,7 +837,9 @@ func (s *Store) writeObject(
 	hasDeps bool,
 	expectedFlight *flight,
 ) (written bool, fenced bool) {
-	if len(data) == 0 || int64(len(data)) > s.policy.MaxEntry {
+	s.files.RLock()
+	defer s.files.RUnlock()
+	if ctx.Err() != nil || len(data) == 0 || int64(len(data)) > s.policy.MaxEntry {
 		return false, false
 	}
 	size := charge(int64(len(data)) + sha256.Size)
@@ -856,6 +880,16 @@ func (s *Store) writeObject(
 		}
 	}
 	s.mu.Unlock()
+
+	if ctx.Err() != nil {
+		return false, false
+	}
+	if err := s.markMutation(); err != nil {
+		s.mu.Lock()
+		s.stats.WriteErrors++
+		s.mu.Unlock()
+		return false, false
+	}
 
 	// Off-lock checksum and temporary file creation (no per-file fsync).
 	buf := make([]byte, sha256.Size+len(data))
@@ -909,7 +943,7 @@ func (s *Store) writeObject(
 
 	s.bucketMu[b].Lock()
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || ctx.Err() != nil {
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
 		_ = os.Remove(tmp)
@@ -923,11 +957,6 @@ func (s *Store) writeObject(
 			return false, true
 		}
 		speculative = expectedFlight.unused
-	} else if !hasDeps {
-		if f := s.pending[digest]; f != nil {
-			delete(s.pending, digest)
-			f.cancel()
-		}
 	}
 
 	prior := s.index[digest]
@@ -959,7 +988,7 @@ func (s *Store) writeObject(
 			}
 		}
 	}
-	if s.stats.Used+size > s.policy.Limit {
+	if ctx.Err() != nil || s.stats.Used+size > s.policy.Limit {
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
 		_ = os.Remove(tmp)
@@ -1023,8 +1052,12 @@ func (s *Store) writeObject(
 		saved:  nowNano,
 		used:   nowNano,
 	})
-	if expectedFlight != nil {
+	// Fence an older fetch only after a successful explicit commit.
+	if f := s.pending[digest]; f != nil {
 		delete(s.pending, digest)
+		if f != expectedFlight {
+			f.cancel()
+		}
 	}
 	s.mu.Unlock()
 
@@ -1055,13 +1088,14 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 		s.mu.Unlock()
 		return nil, context.Canceled
 	}
+	epoch := s.clearEpoch
 	s.mu.Unlock()
 
 	speculative := IsSpeculative(ctx)
 	data, stale := s.read(key, digest, speculative, true)
 
 	s.mu.Lock()
-	if s.closed || ctx.Err() != nil {
+	if s.closed || ctx.Err() != nil || epoch != s.clearEpoch {
 		s.mu.Unlock()
 		return nil, context.Canceled
 	}
@@ -1120,7 +1154,7 @@ func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight,
 	defer f.cancel()
 	data, ok, err := fetch(ctx)
 	if err == nil && ok {
-		written, fenced := s.writeObject(key, digest, data, false, nil, false, f)
+		written, fenced := s.writeObject(ctx, key, digest, data, false, nil, false, f)
 		s.mu.Lock()
 		if fenced {
 			data, err = nil, context.Canceled
@@ -1148,6 +1182,8 @@ func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight,
 }
 
 func (s *Store) Stats() Stats {
+	s.files.RLock()
+	defer s.files.RUnlock()
 	s.ensureIndexed()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1164,76 +1200,65 @@ func (s *Store) cancelLocked() {
 }
 
 func (s *Store) Clear() error {
+	s.files.Lock()
+	defer s.files.Unlock()
 	s.mu.Lock()
-	s.cancelLocked()
-	s.mu.Unlock()
-
-	if !s.ensureIndexed() {
+	if s.closed || s.dir == "" {
+		s.mu.Unlock()
 		return ErrMiss
 	}
-
-	// Snapshot entries by bucket, then remove under each bucket lock so no
-	// concurrent write can race with Clear.
-	s.mu.Lock()
+	s.clearEpoch++
 	s.cancelLocked()
-	byBucket := make(map[byte][]evictTarget)
-	for _, n := range s.index {
-		byBucket[n.digest[0]] = append(byBucket[n.digest[0]], evictTarget{
-			digest: n.digest,
-			path:   s.nodePath(n),
-			seq:    n.seq,
-		})
-	}
 	s.mu.Unlock()
-
-	incomplete := false
-	for b, items := range byBucket {
-		s.bucketMu[b].Lock()
-		for _, item := range items {
-			if err := os.Remove(item.path); err != nil && !os.IsNotExist(err) {
-				incomplete = true
-				continue
-			}
-			s.mu.Lock()
-			if cur := s.index[item.digest]; cur != nil && cur.seq == item.seq {
-				_ = s.detachLocked(cur)
-			}
-			s.mu.Unlock()
-		}
-		s.bucketMu[b].Unlock()
-	}
-
-	s.mu.Lock()
-	remaining := len(s.index)
-	var clearGen uint32
-	if remaining == 0 {
-		s.snapGen++
-		clearGen = s.snapGen
-		s.walPending = nil
-		s.walOps = 0
-		s.needCompact = false
-		s.indexDirty = false
-	}
-	s.mu.Unlock()
-
 	s.indexWg.Wait()
-	if remaining == 0 && s.dir != "" {
-		s.persistMu.Lock()
-		if err := s.writeSnapFile(nil, clearGen); err == nil {
-			_ = os.Remove(s.walPath())
-		}
-		s.persistMu.Unlock()
+	if err := s.markMutation(); err != nil {
+		return err
 	}
-	if incomplete || remaining > 0 {
-		return errors.New("asset cache: incomplete removal")
+
+	// The snapshot/WAL may have missed a rename. Do not use them as a
+	// deletion manifest. Walk only recognized object paths in this pool.
+	err := s.removeObjects()
+	s.mu.Lock()
+	s.stats.Evictions += int64(len(s.index))
+	s.stats.Used, s.stats.Unused = 0, 0
+	s.index, s.deletedBeforeInit = nil, nil
+	s.usedLRU, s.unusedLRU, s.savedList = lruList{}, lruList{}, savedList{}
+	s.indexed = err == nil
+	s.snapGen++
+	gen := s.snapGen
+	s.walPending, s.walOps = nil, 0
+	s.needCompact, s.indexDirty = false, true
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if err := s.writeSnapFile(nil, gen); err != nil {
+		return err
+	}
+	if err := os.Remove(s.walPath()); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
 
 func (s *Store) Close() {
+	s.closeOnce.Do(s.closeStore)
+}
+
+func (s *Store) closeStore() {
 	s.mu.Lock()
 	s.closed = true
 	s.cancelLocked()
+	s.mu.Unlock()
+
+	s.wg.Wait()
+	s.files.Lock()
+	defer s.files.Unlock()
+	s.indexWg.Wait()
+	s.mu.Lock()
 	indexed := s.indexed
 	preWAL := s.walPending
 	if !indexed {
@@ -1241,17 +1266,22 @@ func (s *Store) Close() {
 	}
 	s.mu.Unlock()
 
-	s.wg.Wait()
-	s.indexWg.Wait()
-
 	if indexed {
-		s.flushSnapSync()
+		if s.flushSnapSync() && s.marked.Load() {
+			_ = os.Remove(s.dirtyPath())
+		}
 	} else if len(preWAL) > 0 && s.dir != "" {
 		// Preserve promotions/deletes/touches observed during cold reads
 		// when a persistent snapshot already exists on disk.
 		s.persistMu.Lock()
 		if snapGen, ok := readSnapGen(s.snapPath()); ok {
-			_ = s.appendWALFile(preWAL, snapGen)
+			if err := s.appendWALFile(preWAL, snapGen); err != nil {
+				s.mu.Lock()
+				s.stats.WriteErrors++
+				s.mu.Unlock()
+			} else if s.createdMarker.Load() {
+				_ = os.Remove(s.dirtyPath())
+			}
 		}
 		s.persistMu.Unlock()
 	}
@@ -1268,25 +1298,15 @@ func (s *Store) PutContext(ctx context.Context, key string, data []byte) bool {
 	if !ok {
 		return false
 	}
-	// Cancel any in-flight fetch immediately before off-lock write I/O.
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return false
-	}
-	if f := s.pending[digest]; f != nil {
-		delete(s.pending, digest)
-		f.cancel()
-	}
-	s.mu.Unlock()
-
-	written, _ := s.writeObject(key, digest, data, IsSpeculative(ctx), nil, false, nil)
+	written, _ := s.writeObject(ctx, key, digest, data, IsSpeculative(ctx), nil, false, nil)
 	return written
 }
 
 // Resize serializes quota changes with writes. Lowering the limit also
 // reclaims old files that have not been opened in this process yet.
 func (s *Store) Resize(limit int64) {
+	s.files.RLock()
+	defer s.files.RUnlock()
 	s.mu.Lock()
 	if s.closed || limit <= 0 || limit == s.policy.Limit {
 		s.mu.Unlock()
@@ -1427,6 +1447,9 @@ func (s *Store) PutManifest(key string, data []byte, dependencies []string) bool
 }
 
 func (s *Store) PutManifestContext(ctx context.Context, key string, data []byte, dependencies []string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	digest, ok := parseKey(key)
 	if !ok {
 		return false
@@ -1439,7 +1462,7 @@ func (s *Store) PutManifestContext(ctx context.Context, key string, data []byte,
 		}
 		deps[i] = d
 	}
-	written, _ := s.writeObject(key, digest, data, IsSpeculative(ctx), deps, true, nil)
+	written, _ := s.writeObject(ctx, key, digest, data, IsSpeculative(ctx), deps, true, nil)
 	return written
 }
 

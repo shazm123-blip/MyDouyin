@@ -4,6 +4,8 @@ import SwiftUI
 public struct ModeBrowseView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var channelLabelWidth: CGFloat = 56
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -486,33 +488,10 @@ public struct ModeBrowseView: View {
 
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    youtubeChannelRow(
-                        title: "全部订阅",
-                        avatarURL: "",
-                        cardID: "all",
-                        hasNew: false,
-                        isLive: false,
-                        isAll: true,
-                        selected: selectedYouTubeChannelID.isEmpty
-                    ) {
-                        selectSubscription("")
-                    }
+                    subscriptionButton(nil)
                     ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
-                        let isSelected = selectedYouTubeChannelID == ch.authorId
-                        let hasNew = ch.extra["hasNew"]?.boolValue == true
-                        let isLive = ch.isLive || ch.extra["isLive"]?.boolValue == true
-                        youtubeChannelRow(
-                            title: ch.title,
-                            avatarURL: ch.cover,
-                            cardID: ch.id,
-                            hasNew: hasNew,
-                            isLive: isLive,
-                            isAll: false,
-                            selected: isSelected
-                        ) {
-                            selectSubscription(ch.authorId)
-                        }
-                        .trackYouTube(ch.stableKey, in: $visibleAuthors)
+                        subscriptionButton(ch)
+                            .trackYouTube(ch.stableKey, in: $visibleAuthors)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -522,90 +501,120 @@ public struct ModeBrowseView: View {
         .background(Color.appCanvasPrimary)
     }
 
-    private func youtubeChannelRow(
-        title: String,
-        avatarURL: String,
-        cardID: String,
-        hasNew: Bool,
-        isLive: Bool,
-        isAll: Bool,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if isAll {
-                    ZStack {
-                        Circle()
-                            .fill(Color.accentColor.opacity(selected ? 0.24 : 0.14))
-                        Image(systemName: "rectangle.stack.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+    private enum SubscriptionLayout { case sidebar, compact, sheet }
+
+    private func subscriptionButton(_ channel: CoreMediaCard?, layout: SubscriptionLayout = .sidebar) -> some View {
+        let inSheet = layout == .sheet
+        let status = YouTubeChannelStatus(channel: channel, selectedID: selectedYouTubeChannelID)
+        let title = channel?.title ?? "全部订阅"
+        let largeText = dynamicTypeSize.isAccessibilitySize
+        return Button {
+            selectSubscription(channel?.authorId ?? "")
+            if inSheet { showAllYouTubeChannelsSheet = false }
+        } label: {
+            if layout == .compact {
+                VStack(spacing: 5) {
+                    channelAvatar(channel, size: 44)
+                        .overlay {
+                            if status.isSelected {
+                                Circle().stroke(Color.accentColor, lineWidth: 2)
+                            }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if !largeText { channelIndicators(status) }
+                        }
+                    if largeText { channelIndicators(status) }
+                    Text(channel == nil ? "全部" : title)
+                        .font(.caption2.weight(status.isSelected ? .semibold : .regular))
+                        .foregroundStyle(status.isSelected ? Color.accentColor : .primary)
+                        .lineLimit(largeText ? 2 : 1)
+                        .frame(width: channelLabelWidth)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 8) {
+                    channelAvatar(channel, size: inSheet ? 32 : 28)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.subheadline.weight(status.isSelected ? .semibold : .regular))
+                            .lineLimit(largeText ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if largeText { channelIndicators(status) }
                     }
-                    .frame(width: 28, height: 28)
-                } else {
-                    AsyncCoverImage(
-                        url: avatarURL,
-                        source: AppleMode.youtube.rawValue,
-                        mediaID: cardID,
-                        maxPixels: 96,
-                        alignment: .center
-                    )
-                    .frame(width: 28, height: 28)
-                    .clipShape(Circle())
+                    Spacer(minLength: 0)
+                    if !largeText { channelIndicators(status) }
+                    if status.isSelected {
+                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                    }
                 }
-                Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if isLive || hasNew {
-                    Circle()
-                        .fill(isLive ? Color.red : Color.accentColor)
-                        .frame(width: 6, height: 6)
-                }
+                .padding(.horizontal, inSheet ? 0 : 10)
+                .padding(.vertical, inSheet ? 0 : 7)
+                .frame(maxWidth: .infinity, minHeight: PlatformMetrics.minTouchTarget, alignment: .leading)
+                .background(
+                    status.isSelected && !inSheet ? Color.accentColor.opacity(0.16) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                selected ? Color.accentColor.opacity(0.16) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(status.accessibilityValue))
+        .accessibilityAddTraits(status.isSelected ? .isSelected : [])
+    }
+
+    private func channelAvatar(_ channel: CoreMediaCard?, size: CGFloat) -> some View {
+        Group {
+            if let channel {
+                AsyncCoverImage(
+                    url: channel.cover,
+                    source: AppleMode.youtube.rawValue,
+                    mediaID: channel.id,
+                    maxPixels: size == 44 ? 120 : 96,
+                    alignment: .center
+                )
+            } else {
+                ZStack {
+                    Circle().fill(Color.accentColor.opacity(0.16))
+                    Image(systemName: "rectangle.stack.fill")
+                        .font(.system(size: size * 0.45))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func channelIndicators(_ status: YouTubeChannelStatus) -> some View {
+        if status.isLive || status.hasNew {
+            HStack(spacing: 3) {
+                if status.isLive {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.red)
+                }
+                if status.hasNew {
+                    Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                }
+            }
+            .padding(3)
+            .background(Color.appCanvasPrimary, in: Capsule())
+            .accessibilityHidden(true)
+        }
     }
 
     private var compactYouTubeChannelStrip: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    compactChannelAvatar(
-                        title: "全部",
-                        avatarURL: "",
-                        cardID: "all",
-                        hasNew: false,
-                        isLive: false,
-                        isAll: true,
-                        selected: selectedYouTubeChannelID.isEmpty
-                    ) {
-                        selectSubscription("")
-                    }
+                HStack(alignment: .top, spacing: 12) {
+                    subscriptionButton(nil, layout: .compact)
                     ForEach(subscribedYouTubeChannels.prefix(24), id: \.stableKey) { ch in
-                        compactChannelAvatar(
-                            title: ch.title,
-                            avatarURL: ch.cover,
-                            cardID: ch.id,
-                            hasNew: ch.extra["hasNew"]?.boolValue == true,
-                            isLive: ch.isLive || ch.extra["isLive"]?.boolValue == true,
-                            isAll: false,
-                            selected: selectedYouTubeChannelID == ch.authorId
-                        ) {
-                            selectSubscription(ch.authorId)
-                        }
-                        .trackYouTube(ch.stableKey, in: $visibleAuthors)
+                        subscriptionButton(ch, layout: .compact)
+                            .trackYouTube(ch.stableKey, in: $visibleAuthors)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -629,111 +638,13 @@ public struct ModeBrowseView: View {
         .background(Color.appCanvasPrimary)
     }
 
-    private func compactChannelAvatar(
-        title: String,
-        avatarURL: String,
-        cardID: String,
-        hasNew: Bool,
-        isLive: Bool,
-        isAll: Bool,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                ZStack(alignment: .bottomTrailing) {
-                    Group {
-                        if isAll {
-                            ZStack {
-                                Circle().fill(Color.accentColor.opacity(0.16))
-                                Image(systemName: "rectangle.stack.fill")
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        } else {
-                            AsyncCoverImage(
-                                url: avatarURL,
-                                source: AppleMode.youtube.rawValue,
-                                mediaID: cardID,
-                                maxPixels: 120,
-                                alignment: .center
-                            )
-                            .clipShape(Circle())
-                        }
-                    }
-                    .frame(width: 44, height: 44)
-                    .overlay {
-                        Circle()
-                            .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2)
-                    }
-                    if isLive || hasNew {
-                        Circle()
-                            .fill(isLive ? Color.red : Color.accentColor)
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(Color.appCanvasPrimary, lineWidth: 1.5))
-                    }
-                }
-                Text(title)
-                    .font(.caption2.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.accentColor : .primary)
-                    .lineLimit(1)
-                    .frame(width: 56)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
     private var youtubeChannelsSheet: some View {
         NavigationStack {
             List {
-                Button {
-                    selectSubscription("")
-                    showAllYouTubeChannelsSheet = false
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "rectangle.stack.fill")
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 32, height: 32)
-                        Text("全部订阅")
-                            .fontWeight(selectedYouTubeChannelID.isEmpty ? .semibold : .regular)
-                        Spacer()
-                        if selectedYouTubeChannelID.isEmpty {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
+                subscriptionButton(nil, layout: .sheet)
                 ForEach(filteredYouTubeChannels, id: \.stableKey) { ch in
-                    let isSelected = selectedYouTubeChannelID == ch.authorId
-                    let hasNew = ch.extra["hasNew"]?.boolValue == true
-                    Button {
-                        selectSubscription(ch.authorId)
-                        showAllYouTubeChannelsSheet = false
-                    } label: {
-                        HStack(spacing: 12) {
-                            AsyncCoverImage(
-                                url: ch.cover,
-                                source: ch.source,
-                                mediaID: ch.id,
-                                maxPixels: 96,
-                                alignment: .center
-                            )
-                            .frame(width: 32, height: 32)
-                            .clipShape(Circle())
-                            Text(ch.title)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer()
-                            if hasNew {
-                                Circle()
-                                    .fill(Color.accentColor)
-                                    .frame(width: 7, height: 7)
-                            }
-                            if isSelected {
-                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                            }
-                        }
-                    }
-                    .trackYouTube(ch.stableKey, in: $visibleSheetAuthors)
+                    subscriptionButton(ch, layout: .sheet)
+                        .trackYouTube(ch.stableKey, in: $visibleSheetAuthors)
                 }
             }
             .onChange(of: visibleSheetAuthors) { _, ids in

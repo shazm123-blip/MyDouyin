@@ -34,7 +34,9 @@ public final class YouTubeWindow {
         let authorsInView = authors ? items.filter { visible.contains($0.stableKey) } + tail : []
         images = Task(priority: .utility) { [weak store] in
             guard let store else { return }
-            await store.prepareYouTubeImages(tail, authors: authorsInView, localOnly: localOnly)
+            await store.runCatalogRequest(prefetch: true) {
+                await store.prepareYouTubeImages(tail, authors: authorsInView, localOnly: localOnly)
+            }
         }
         return !localOnly && plan.needsPage
     }
@@ -57,6 +59,7 @@ public final class YouTubeShelfWindow {
     public let window = YouTubeWindow()
     private var reveal = false
     private var task: Task<Void, Never>?
+    private var taskID: UUID?
     public var hasMore: Bool { !cursor.isEmpty || items.count > shown }
     public var history: Bool { id == "FEhistory" }
 
@@ -71,6 +74,7 @@ public final class YouTubeShelfWindow {
         window.reset()
         task?.cancel()
         task = nil
+        taskID = nil
         loading = false
         reveal = false
     }
@@ -88,21 +92,33 @@ public final class YouTubeShelfWindow {
 
     public func expand(_ store: AppStore) {
         if shown < items.count { revealBufferedItems(); return }
+        if task?.isCancelled == true { stop() }
+        if let taskID { store.releasePrefetch(taskID) }
         reveal = true
         load(store, prefetch: false)
     }
 
     @discardableResult
     func load(_ store: AppStore, prefetch: Bool) -> Task<Void, Never>? {
-        guard let client = store.client, !loading, !cursor.isEmpty, !prefetch || !history else { return task }
+        guard !prefetch || (!history && store.preferences.warmCatalogsOnLaunch) else { return nil }
+        guard let client = store.client, !loading, !cursor.isEmpty else { return task }
+        let requestID = UUID()
+        taskID = requestID
         let token = cursor
         let revision = store.recommendationRevision[.youtube]
         loading = true
         failed = false
         task = Task(priority: prefetch ? .utility : nil) { [weak self] in
             defer {
-                if !Task.isCancelled { self?.loading = false; self?.task = nil; self?.reveal = false }
+                if prefetch { store.releasePrefetch(requestID) }
+                if self?.taskID == requestID {
+                    self?.loading = false
+                    self?.task = nil
+                    self?.taskID = nil
+                    self?.reveal = false
+                }
             }
+            guard !Task.isCancelled else { return }
             do {
                 let page = try await client.feed(mode: .youtube, channel: "library", cursor: token, prefetch: prefetch)
                 guard let self, !Task.isCancelled, store.client === client,
@@ -117,6 +133,7 @@ public final class YouTubeShelfWindow {
                 if !Task.isCancelled { self?.failed = true }
             }
         }
+        if prefetch, let task { store.trackPrefetch(task, id: requestID) }
         return task
     }
 }

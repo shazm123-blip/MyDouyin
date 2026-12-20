@@ -158,6 +158,20 @@ func (s *catalogCache) writeSnapshot(m Mode, key string, h feedPreview) bool {
 	return s.writeSnapshotContext(context.Background(), m, key, h)
 }
 func (s *catalogCache) writeSnapshotContext(ctx context.Context, m Mode, key string, h feedPreview) bool {
+	return s.publishSnapshot(ctx, m, key, h, 0)
+}
+
+// Saved bounds the lifetime of the projection even if the server confirms it
+// unchanged. Only a successful, complete first page can advance Validated.
+func (h feedPreview) warmAt(now time.Time, ttl time.Duration) bool {
+	at := h.Saved
+	if h.Validated.After(at) && !h.Validated.After(now) {
+		at = h.Validated
+	}
+	return !now.Before(h.Saved) && now.Sub(h.Saved) < 24*time.Hour && now.Sub(at) < ttl
+}
+
+func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration) bool {
 	plain, err := json.Marshal(h)
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
 		return false
@@ -165,9 +179,14 @@ func (s *catalogCache) writeSnapshotContext(ctx context.Context, m Mode, key str
 	// Reuse the prior page even after restart. Don't renew the persisted
 	// lifetime of an unchanged projection at each launch.
 	if old, err := s.readSnapshot(ctx, m, key, h.Scope); err == nil && !h.Saved.Before(old.Saved) && h.Saved.Sub(old.Saved) < 24*time.Hour {
-		old.Saved = h.Saved
+		prior := old
+		old.Saved, old.Validated = h.Saved, h.Validated
 		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
-			return true
+			if verifyTTL <= 0 || prior.warmAt(h.Saved, verifyTTL) {
+				return true
+			}
+			// Reuse immutable card packs and only refresh the manifest.
+			h.Validated, h.Saved = h.Saved, prior.Saved
 		}
 	}
 	index := s.batchesFor(m, h.Scope)

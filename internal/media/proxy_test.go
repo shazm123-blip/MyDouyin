@@ -1186,51 +1186,85 @@ func TestStreamProxyLoopbackSelfProbeFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("IPv6 loopback candidate serves streams when available", func(t *testing.T) {
-		ln6, err := net.Listen("tcp6", "[::1]:0")
-		if err != nil {
-			t.Skipf("IPv6 loopback unavailable in this environment: %v", err)
-		}
-		_ = ln6.Close()
-
-		var opened []net.Listener
-		var attempts int
+	t.Run("all binds fail without probing", func(t *testing.T) {
+		unavailable := errors.New("loopback bind unavailable")
+		var networks []string
 		p := &streamProxy{
-			routes: make(map[string]*proxyRoute),
-			client: upstream.Client(),
 			listenFn: func(network, address string) (net.Listener, error) {
-				ln, err := net.Listen(network, address)
-				if err == nil {
-					opened = append(opened, ln)
-				}
-				return ln, err
+				networks = append(networks, network)
+				return nil, fmt.Errorf("%s: %w", address, unavailable)
 			},
-			probeFn: func(addr string) error {
-				attempts++
-				if attempts <= 2 {
-					return errors.New("ipv4 loopback blocked")
-				}
-				return probeLoopbackProxy(addr, time.Second)
-			},
+			probeFn: func(string) error { t.Fatal("probed an unbound address"); return nil },
 		}
-		t.Cleanup(func() {
-			for _, ln := range opened {
-				_ = ln.Close()
-			}
-		})
-
-		pu, rel, err := p.register(context.Background(), upstream.URL+"/clip.mp4", nil, true)
-		if err != nil {
-			t.Fatalf("register on IPv6 fallback: %v", err)
-		}
-		defer rel()
-		if !strings.HasPrefix(p.listenAddr(), "[::1]:") {
-			t.Fatalf("expected IPv6 loopback addr, got %q", p.listenAddr())
-		}
-		if got := getText(t, pu); got != payload {
-			t.Fatalf("IPv6 fallback stream payload = %q, want %q", got, payload)
+		err := p.ensureStarted()
+		if !errors.Is(err, unavailable) || !strings.Contains(err.Error(), "127.0.0.1:0") ||
+			strings.Join(networks, ",") != "tcp4,tcp4,tcp6" || p.probeStatus() != "stopped" {
+			t.Fatalf("all binds failed: networks=%v status=%q err=%v", networks, p.probeStatus(), err)
 		}
 	})
+
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("IPv6 fallback with high port busy=%t", busy), func(t *testing.T) {
+			ln6, err := net.Listen("tcp6", "[::1]:0")
+			if err != nil {
+				t.Skipf("IPv6 loopback unavailable in this environment: %v", err)
+			}
+			t.Cleanup(func() { _ = ln6.Close() })
+			var binds4, probes4 int
+			p := &streamProxy{
+				routes: make(map[string]*proxyRoute),
+				client: upstream.Client(),
+				listenFn: func(network, address string) (net.Listener, error) {
+					if network == "tcp6" && address == "[::1]:0" {
+						return ln6, nil
+					}
+					if network != "tcp4" {
+						t.Fatalf("unexpected candidate %s %s", network, address)
+					}
+					binds4++
+					if busy && binds4 == 2 {
+						return nil, errors.New("simulated high port busy")
+					}
+					// Keep the actual high port out of the test's success criteria.
+					ln, err := net.Listen("tcp4", "127.0.0.1:0")
+					if err == nil {
+						t.Cleanup(func() { _ = ln.Close() })
+					}
+					return ln, err
+				},
+				probeFn: func(addr string) error {
+					host, _, err := net.SplitHostPort(addr)
+					if err != nil {
+						return err
+					}
+					if net.ParseIP(host).To4() != nil {
+						probes4++
+						return errors.New("ipv4 loopback blocked")
+					}
+					return probeLoopbackProxy(addr, time.Second)
+				},
+			}
+			pu, rel, err := p.register(t.Context(), upstream.URL+"/clip.mp4", nil, true)
+			if err != nil {
+				t.Fatalf("register on IPv6 fallback: %v", err)
+			}
+			defer rel()
+			wantProbes := 2
+			if busy {
+				wantProbes--
+			}
+			status := p.probeStatus()
+			if binds4 != 2 || probes4 != wantProbes || p.listenAddr() != ln6.Addr().String() ||
+				!strings.HasPrefix(status, "ok; startup=fallback=") ||
+				strings.Count(status, "ipv4 loopback blocked") != wantProbes ||
+				strings.Contains(status, "listen=simulated high port busy") != busy {
+				t.Fatalf("binds=%d probes=%d addr=%q status=%q", binds4, probes4, p.listenAddr(), status)
+			}
+			if got := getText(t, pu); got != payload {
+				t.Fatalf("IPv6 fallback stream payload = %q, want %q", got, payload)
+			}
+		})
+	}
 }
 
 // #408: a slow VOD stream actively trickle-feeding bytes must complete

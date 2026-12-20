@@ -1,0 +1,125 @@
+package core
+
+import (
+	"encoding/json"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"douyin/internal/assetcache"
+)
+
+func TestAuditRevalidatedPage(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	a := &catalogFixture{mode: ModeBili, account: "test"}
+	q := FeedQuery{Channel: "rank"}
+	a.load = func(int, FeedQuery) (FeedPage, error) {
+		return FeedPage{Items: []MediaCard{{Source: a.mode, ID: "1", Title: "same"}}}, nil
+	}
+	for step, minute := range []int{0, 16, 17} {
+		e := catalogEnv(t, dir)
+		e.catalog.now = func() time.Time { return now.Add(time.Duration(minute) * time.Minute) }
+		ctx := assetcache.Speculative(t.Context())
+		p, err := e.cachedFeed(ctx, a.mode, a, q, "read", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.WarmFresh {
+			if _, err = e.cachedFeed(ctx, a.mode, a, q, "save", "prefer"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writes := e.catalog.disk.Stats().Writes
+		t.Logf("minute=%d local=%d fresh=%v fetches=%d writes=%d", minute, len(p.Items), p.WarmFresh, a.feeds.Load(), writes)
+		if len(p.Items) != []int{0, 1, 1}[step] || p.WarmFresh != (step == 2) ||
+			a.feeds.Load() != []int32{1, 2, 2}[step] || writes != []int64{2, 1, 0}[step] {
+			t.Errorf("unexpected cache/revalidation behavior at minute %d", minute)
+		}
+		e.catalog.disk.Close()
+	}
+}
+
+func TestAuditPublicationLock(t *testing.T) {
+	s := catalogEnv(t, t.TempDir()).catalog
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = catalogLoad(t.Context(), s, "a", func() time.Duration { return time.Minute }, false, func() bool { return true },
+			func() (int, error) { return 1, nil }, func(int) bool { return true }, func(int, []byte) { close(entered); <-release }, nil)
+	}()
+	<-entered
+	if s.mu.TryLock() {
+		s.mu.Unlock()
+	} else {
+		t.Error("unrelated hit needs mutex held during publication")
+	}
+	close(release)
+	<-done
+}
+
+func TestAuditTemplateSharing(t *testing.T) {
+	p := FeedPage{Items: []MediaCard{{Source: ModeBili, ID: "shared", Title: "repeated"}}}
+	versions := map[any]bool{}
+	templates := map[*MediaCard]bool{}
+	for range 90 {
+		r := shareFeed("same-account", p).items[0]
+		versions[r.version] = true
+		templates[r.card] = true
+	}
+	t.Logf("versions=%d templates=%d", len(versions), len(templates))
+	if len(versions) != 1 || len(templates) != 1 {
+		t.Error("cross-page version reuse differs from template reuse")
+	}
+}
+
+func TestAuditHeapSample(t *testing.T) {
+	p := FeedPage{}
+	for i := range 200 {
+		p.Items = append(p.Items, MediaCard{Source: ModeBili, ID: strconv.Itoa(i), Title: "repeated", Extra: map[string]any{"part": i}})
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := catalogEnv(t, t.TempDir()).catalog
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := range 90 {
+		s.putModeLocked(ModeBili, strconv.Itoa(i), raw, time.Hour, shareFeed("same-account", p))
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("entries=%d charged=%d heapDelta=%d", len(s.entries), s.stats.Bytes, int64(after.HeapAlloc)-int64(before.HeapAlloc))
+	if len(s.entries) != 90 {
+		t.Fatalf("heap sample evicted pages: %d remain", len(s.entries))
+	}
+	runtime.KeepAlive(s)
+	runtime.KeepAlive(p)
+
+	// Use the same page sizes and number of cards but make all templates
+	// distinct. Reuse of the high-duplication result would be misleading.
+	s.reset()
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := range 90 {
+		for j := range p.Items {
+			p.Items[j].Title = "page-" + strconv.Itoa(100+i)
+		}
+		page, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.putModeLocked(ModeBili, strconv.Itoa(i), page, time.Hour, shareFeed("same-account", p))
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("distinct entries=%d charged=%d heapDelta=%d", len(s.entries), s.stats.Bytes, int64(after.HeapAlloc)-int64(before.HeapAlloc))
+	if len(s.entries) != 90 || s.entries["0"].page.items[0].card == s.entries["1"].page.items[0].card {
+		t.Fatal("distinct content was evicted or incorrectly shared")
+	}
+	runtime.KeepAlive(s)
+	runtime.KeepAlive(p)
+}

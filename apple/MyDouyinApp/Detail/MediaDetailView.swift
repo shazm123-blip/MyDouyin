@@ -505,15 +505,17 @@ public struct MediaDetailView: View {
         commentFailed = false
         commentTask = Task {
             defer { if !Task.isCancelled { commentTask = nil } }
-            do {
-                let page = try await client.comments(mode: .youtube, id: id, cursor: token, prefetch: !manual)
-                guard !Task.isCancelled, token == commentCursor, detail?.card.id == id, store.client === client else { return }
-                var seen = Set(comments.map(\.id))
-                let fresh = page.items.filter { seen.insert($0.id).inserted }
-                comments.append(contentsOf: fresh)
-                if comments.count > 300 { comments.removeFirst(comments.count - 300) }
-                commentCursor = page.hasMore && page.nextCursor != token && !fresh.isEmpty ? page.nextCursor : ""
-            } catch { if !Task.isCancelled { commentFailed = true } }
+            await store.runCatalogRequest(prefetch: !manual) {
+                do {
+                    let page = try await client.comments(mode: .youtube, id: id, cursor: token, prefetch: !manual)
+                    guard !Task.isCancelled, token == commentCursor, detail?.card.id == id, store.client === client else { return }
+                    var seen = Set(comments.map(\.id))
+                    let fresh = page.items.filter { seen.insert($0.id).inserted }
+                    comments.append(contentsOf: fresh)
+                    if comments.count > 300 { comments.removeFirst(comments.count - 300) }
+                    commentCursor = page.hasMore && page.nextCursor != token && !fresh.isEmpty ? page.nextCursor : ""
+                } catch { if !Task.isCancelled { commentFailed = true } }
+            }
         }
     }
 

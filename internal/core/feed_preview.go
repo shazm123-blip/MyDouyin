@@ -16,11 +16,12 @@ import (
 
 // Display-only first screens, scoped to the active account. Never replay a cursor, playback token or loopback URL.
 type feedPreview struct {
-	Scope   string
-	Saved   time.Time
-	Items   []MediaCard
-	Shelves []Shelf
-	Filters []FilterGroup `json:",omitempty"`
+	Scope     string
+	Saved     time.Time
+	Validated time.Time `json:",omitzero"`
+	Items     []MediaCard
+	Shelves   []Shelf
+	Filters   []FilterGroup `json:",omitempty"`
 }
 
 type previewProvider interface {

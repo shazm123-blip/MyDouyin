@@ -294,8 +294,9 @@ func TestConcurrentStressRace(t *testing.T) {
 	for w := range workers {
 		wg.Go(func() {
 			ctx := context.Background()
-			payload := make([]byte, 2048)
 			for i := range opsPerWorker {
+				// A stale hit can refresh asynchronously after Get returns.
+				payload := make([]byte, 2048)
 				id := (w*17 + i) % 120
 				k := key(id + 1)
 				payload[0] = byte(w)

@@ -51,7 +51,7 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 		}
 		raw, err := json.Marshal(contentRecord[T]{s.now(), redact(v)})
 		if err == nil && safeCatalogJSON(raw) {
-			s.disk.Put(key, raw)
+			s.disk.PutContext(ctx, key, raw)
 		}
 	}
 	var mode Mode

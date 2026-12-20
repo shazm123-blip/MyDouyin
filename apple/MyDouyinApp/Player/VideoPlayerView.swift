@@ -802,6 +802,9 @@ public struct VideoPlayerView: View {
                 detail = try? await client.detail(card: session.asCard)
             }
         }
+        // MacVideoScreen owns bare keys on macOS and yields to editing and
+        // Full Keyboard Access. A second responder here would bypass it.
+        #if !os(macOS)
         .focusable()
         .onKeyPress(.space) {
             engine.togglePlayPause()
@@ -831,9 +834,6 @@ public struct VideoPlayerView: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            #if os(macOS)
-            if screen.expanded { screen.toggle(); return .handled }
-            #endif
             if showCatalogSheet {
                 showCatalogSheet = false
             } else if showLandscapeSidePane {
@@ -843,6 +843,7 @@ public struct VideoPlayerView: View {
             }
             return .handled
         }
+        #endif
     }
 
     private func syncCatalogDefaults() {
@@ -1192,7 +1193,9 @@ public struct VideoPlayerView: View {
                             .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    #if !os(macOS)
                     .keyboardShortcut("b", modifiers: [.command, .shift])
+                    #endif
                 }
 
                 if !isCompactWidth {

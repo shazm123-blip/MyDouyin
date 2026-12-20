@@ -100,7 +100,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 					if queue {
 						p.Items = s.pendingDramas(ctx, scope, p.Items)
 					}
-					return e.bindPreview(FeedPage{WarmFresh: assetcache.IsSpeculative(ctx) && age < pageTTL(m, q), PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
+					return e.bindPreview(FeedPage{WarmFresh: assetcache.IsSpeculative(ctx) && p.warmAt(s.now(), pageTTL(m, q)), PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}), nil
 				}
 			}
 			return FeedPage{}, nil
@@ -247,14 +247,18 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			rows := s.pendingDramas(ctx, scope, snapshot.Items)
 			snapshot.Items = rows[:min(hgPendingLimit, len(rows))]
 		}
-		if s.writeSnapshotContext(ctx, m, key, snapshot) {
+		verifyTTL := time.Duration(0)
+		if restored.IsZero() && !queue && m != ModeTVBox {
+			verifyTTL = pageTTL(m, q)
+		}
+		if s.publishSnapshot(ctx, m, key, snapshot, verifyTTL) {
 			if queue {
 				s.hgNext = catalogKey(key, p.NextCursor)
 			}
 			if !personal && !assetcache.IsSpeculative(ctx) {
 				pointer := catalogKey("last-page", string(m))
 				if old, err := s.disk.Get(ctx, pointer, nil); err != nil || string(old) != key || !s.disk.Fresh(pointer) {
-					s.disk.Put(pointer, []byte(key))
+					s.disk.PutContext(ctx, pointer, []byte(key))
 				}
 			}
 			if m == ModeTVBox {

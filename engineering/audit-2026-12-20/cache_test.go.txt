@@ -1,0 +1,63 @@
+package assetcache
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestAuditLostJournal(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, policy())
+	if !s.Put(key(1), []byte("base")) {
+		t.Fatal("seed")
+	}
+	s.Close()
+	s = New(dir, policy())
+	if !s.Put(key(2), []byte("new")) {
+		t.Fatal("publish")
+	}
+	s.indexWg.Wait()
+	// Simulate a process exit after publishing the object, before the WAL entry reached disk.
+	if err := os.Truncate(s.walPath(), walHeaderLen); err != nil {
+		t.Fatal(err)
+	}
+	r := New(dir, policy())
+	used := r.Stats().Used
+	t.Logf("recovered usage=%d", used)
+	if used != 8192 {
+		t.Errorf("usage %d, want both objects", used)
+	}
+	if err := r.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	next := New(dir, policy())
+	defer next.Close()
+	b, err := next.Get(t.Context(), key(2), nil)
+	t.Logf("cold probe after Clear=%q err=%v", b, err)
+	if !errors.Is(err, ErrMiss) || b != nil {
+		t.Error("cleared object still readable")
+	}
+	if _, err := os.Stat(filepath.Join(dir, key(2)[:2], key(2))); !os.IsNotExist(err) {
+		t.Error("untracked object survived successful Clear")
+	}
+}
+
+func TestAuditCancelledPut(t *testing.T) {
+	s := New(t.TempDir(), policy())
+	defer s.Close()
+	if !s.Put(key(1), []byte("current")) {
+		t.Fatal("seed")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ok := s.PutContext(ctx, key(1), []byte("cancelled"))
+	b, err := s.Get(t.Context(), key(1), nil)
+	t.Logf("put=%v data=%q", ok, b)
+	if ok || err != nil || string(b) != "current" {
+		t.Error("cancelled writer replaced entry")
+	}
+}

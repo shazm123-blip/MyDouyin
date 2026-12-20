@@ -193,6 +193,8 @@ function trackProgress(video, session, card, episodeIndex, episode, signal) {
   if (ref && !Number.isSafeInteger(ref)) {
     ref = /^\d+$/.test(episode.id) && Number(episode.id) === ref ? JSON.rawJSON?.(episode.id) : undefined
   }
+  // After a catalog trim Hongguo needs the active episode ID to save offline.
+  const episodeId = source === 'hongguo' && typeof episode?.id === 'string' && episode.id.trim() ? episode.id : undefined
   let last = -1
   function report(flush) {
     const positionSec = Math.floor(video.currentTime)
@@ -200,7 +202,7 @@ function trackProgress(video, session, card, episodeIndex, episode, signal) {
     last = positionSec
     const durationSec = Number.isFinite(video.duration) ? Math.floor(video.duration) : session.durationSec
     const body = {
-      source, id, sessionId, positionSec, durationSec, episodeIndex, ref, finished: video.ended, flush,
+      source, id, sessionId, positionSec, durationSec, episodeIndex, episodeId, ref, finished: video.ended, flush,
       card: {
         source, id, title: session.title || card.title, author: session.author || card.author,
         authorId: session.authorId || card.authorId, cover: session.cover || card.cover,

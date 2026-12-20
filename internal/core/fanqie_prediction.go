@@ -105,8 +105,7 @@ func (s *catalogCache) noteCategory(ctx context.Context, a adapter, q FeedQuery,
 		return
 	}
 	key := catalogKey("fq-visits-v1", scope)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.beginPublication(ModeFanqie)()
 	h := s.categoryHistory(ctx, key)
 	now, filter := s.now(), q.Filter.Encode()
 	for _, v := range h.Visits {
@@ -118,14 +117,16 @@ func (s *catalogCache) noteCategory(ctx context.Context, a adapter, q FeedQuery,
 	h.Visits = h.Visits[max(0, len(h.Visits)-4):]
 	h.Issued = false
 	if raw, err := json.Marshal(h); err == nil && ctx.Err() == nil && scope == previewScope(a, q.Channel) {
-		s.disk.Put(key, raw)
+		s.disk.PutContext(ctx, key, raw)
 	}
 }
 
-// Caller holds s.mu. Leave space for foreground data below the 90% disk
+// Leave space for foreground data below the 90% disk
 // eviction threshold and avoid issuing requests under memory pressure.
 func (s *catalogCache) canWarmCategory() bool {
 	stats := s.disk.Stats()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return !s.now().Before(s.categoryActiveUntil) && stats.Used*5 < stats.Limit*4 && s.stats.Bytes*5 < s.limit*4
 }
 
@@ -134,8 +135,7 @@ func (s *catalogCache) claimCategory(ctx context.Context, scope string) url.Valu
 		return nil
 	}
 	key := catalogKey("fq-visits-v1", scope)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.beginPublication(ModeFanqie)()
 	h := s.categoryHistory(ctx, key)
 	filter := h.predict()
 	if filter == "" || !h.Visits[len(h.Visits)-1].At.Before(s.started) {
@@ -151,7 +151,7 @@ func (s *catalogCache) claimCategory(ctx context.Context, scope string) url.Valu
 	// An unused prediction cannot trigger a download on every subsequent boot.
 	h.Issued = true
 	raw, err := json.Marshal(h)
-	if err != nil || ctx.Err() != nil || !s.disk.Put(key, raw) {
+	if err != nil || ctx.Err() != nil || !s.disk.PutContext(ctx, key, raw) {
 		return nil
 	}
 	return v
@@ -190,8 +190,8 @@ func (e *env) prepareCategory(ctx context.Context, a adapter, directory string, 
 		if directory != feedIdentity(ModeFanqie, FeedQuery{Channel: "category", Filter: group}, scope) {
 			return bookWarmResult{}
 		}
-		s.mu.Lock()
 		allowed := s.canWarmCategory()
+		s.mu.Lock()
 		paused := s.now().Before(s.categoryActiveUntil)
 		s.mu.Unlock()
 		if !allowed {
