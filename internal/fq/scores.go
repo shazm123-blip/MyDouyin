@@ -139,11 +139,13 @@ type bookScoreDiskState struct {
 // ratings (bookID -> normalized score) plus a short-lived in-memory negative
 // cache for books confirmed to have no score yet.
 type bookScoreCache struct {
-	mu      sync.RWMutex
-	path    string
-	now     func() time.Time
-	entries map[string]bookScoreEntry
-	neg     map[string]int64
+	mu         sync.RWMutex
+	persistMu  sync.Mutex
+	persistGen uint64
+	path       string
+	now        func() time.Time
+	entries    map[string]bookScoreEntry
+	neg        map[string]int64
 }
 
 func newBookScoreCache(dir string, now func() time.Time) *bookScoreCache {
@@ -267,9 +269,15 @@ func (c *bookScoreCache) PutBatch(scores map[string]string) {
 			c.neg[id] = nowUnix
 		}
 	}
+	if len(c.neg) > scoreCacheMaxEntries {
+		c.pruneLocked()
+	}
 	var snapshot []byte
+	var gen uint64
 	if dirty {
 		c.pruneLocked()
+		c.persistGen++
+		gen = c.persistGen
 		if c.path != "" {
 			st := bookScoreDiskState{
 				Version: 1,
@@ -282,7 +290,14 @@ func (c *bookScoreCache) PutBatch(scores map[string]string) {
 	c.mu.Unlock()
 
 	if len(snapshot) > 0 && path != "" {
-		_ = writeFileAtomic(path, snapshot, 0o600)
+		c.persistMu.Lock()
+		c.mu.RLock()
+		current := c.persistGen == gen
+		c.mu.RUnlock()
+		if current {
+			_ = writeFileAtomic(path, snapshot, 0o600)
+		}
+		c.persistMu.Unlock()
 	}
 }
 
@@ -290,11 +305,20 @@ func (c *bookScoreCache) Clear() error {
 	c.mu.Lock()
 	clear(c.entries)
 	clear(c.neg)
+	c.persistGen++
+	gen := c.persistGen
 	path := c.path
 	c.mu.Unlock()
 	if path != "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		c.persistMu.Lock()
+		defer c.persistMu.Unlock()
+		c.mu.RLock()
+		current := c.persistGen == gen
+		c.mu.RUnlock()
+		if current {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil

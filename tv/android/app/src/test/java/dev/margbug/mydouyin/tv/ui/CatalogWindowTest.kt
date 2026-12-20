@@ -154,4 +154,12 @@ class CatalogWindowTest {
         val page2Offset = window.stableSlot(window.lastIndex) + 1
         assertEquals(CARD_LIMIT + 10, page2Offset)
     }
+
+    @Test fun feedPageParsesCachedAtFromCoreJson() {
+        val decoded = dev.margbug.mydouyin.tv.core.CoreJson.decodeFromString(
+            FeedPage.serializer(),
+            """{"positionKey":"home","cachedAt":1700000123,"items":[]}""",
+        )
+        assertEquals(1700000123L, decoded.cachedAt)
+    }
 }

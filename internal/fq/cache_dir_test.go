@@ -1,9 +1,11 @@
 package fq
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestServiceCacheDirSeparationAndClearCache(t *testing.T) {
@@ -48,5 +50,32 @@ func TestServiceCacheDirSeparationAndClearCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cacheDir, scoreCacheFileName)); !os.IsNotExist(err) {
 		t.Fatalf("ClearCache did not remove scoreCache file: %v", err)
+	}
+}
+
+func TestScoreCacheNegativeBatchPruningAndClearFencing(t *testing.T) {
+	dir := t.TempDir()
+	sc := newBookScoreCache(dir, time.Now)
+	negBatch := make(map[string]string, scoreCacheMaxEntries+40)
+	for i := range scoreCacheMaxEntries + 40 {
+		negBatch[fmt.Sprintf("neg-%d", i)] = ""
+	}
+	sc.PutBatch(negBatch)
+	sc.mu.Lock()
+	negCount := len(sc.neg)
+	sc.mu.Unlock()
+	if negCount > scoreCacheMaxEntries {
+		t.Fatalf("negative-only PutBatch exceeded scoreCacheMaxEntries: got %d, want <= %d", negCount, scoreCacheMaxEntries)
+	}
+
+	sc.PutBatch(map[string]string{"pos-1": "9.5"})
+	if err := sc.Clear(); err != nil {
+		t.Fatalf("scoreCache Clear failed: %v", err)
+	}
+	if _, ok := sc.Get("pos-1"); ok {
+		t.Fatal("expected cache miss after scoreCache Clear")
+	}
+	if _, err := os.Stat(filepath.Join(dir, scoreCacheFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected scoreCache file removed after Clear: %v", err)
 	}
 }

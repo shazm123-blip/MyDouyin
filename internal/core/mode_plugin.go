@@ -1223,6 +1223,9 @@ func (p *pluginMode) rememberPlay(variantID string, meta pluginPlayMeta) {
 		return
 	}
 	p.mu.Lock()
+	if len(p.activePlays) >= 256 {
+		clear(p.activePlays)
+	}
 	p.activePlays[variantID] = meta
 	p.mu.Unlock()
 }

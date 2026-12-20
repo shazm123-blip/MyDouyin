@@ -183,7 +183,11 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 					}
 					fresh := p.warmAt(s.now(), pageTTL(m, q))
 					hasRows := !queue || len(p.Items) > 0
-					page := FeedPage{WarmFresh: hasRows && (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
+					cachedAt := p.Saved
+					if p.Validated.After(cachedAt) {
+						cachedAt = p.Validated
+					}
+					page := FeedPage{WarmFresh: hasRows && (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, CachedAt: cachedAt.Unix(), Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
 					if queue && page.WarmFresh && !assetcache.IsSpeculative(ctx) {
 						page.NeedsCursor = !p.Complete && len(page.Items) > 0
 					}
@@ -230,6 +234,9 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		if window && err == nil && valid() {
 			s.advanceWindow(ctx, m, key, q.Cursor, p)
 		}
+		if err == nil {
+			p.CachedAt = s.now().Unix()
+		}
 		return p, err
 	}
 	ttl := pageTTL(m, q)
@@ -267,7 +274,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 				if age := s.now().Sub(snap.Saved); age >= 0 && age < ttl {
 					diskDirHit = true
 					ttl -= age
-					return FeedPage{Filters: snap.Filters}, nil
+					return FeedPage{Filters: snap.Filters, CachedAt: snap.Saved.Unix()}, nil
 				}
 			}
 		}
@@ -297,6 +304,13 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 						ttl = min(ttl, 24*time.Hour-age)
 					}
 				}
+			}
+		}
+		if err == nil {
+			if !restored.IsZero() {
+				p.CachedAt = restored.Unix()
+			} else {
+				p.CachedAt = s.now().Unix()
 			}
 		}
 		return p, err

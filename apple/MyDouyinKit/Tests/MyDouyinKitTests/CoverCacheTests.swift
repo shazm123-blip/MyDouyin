@@ -202,6 +202,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     await images.storeEncodedCover(try makeSamplePNG(), key: key)
     #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) != nil)
     await images.clearDiskCache()
+    #expect(await images.diskUsageBytes == 0)
     #expect(images.memoryCover(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixels: 256) == nil)
     #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) == nil)
 }
@@ -226,4 +227,55 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     #expect(exactHit === decoded)
     #expect(smallerHit === decoded)
     #expect(previewHit === decoded)
+}
+
+@Test func clearDiskCacheBlocksStalePreClearStoreAndAllowsFreshSameURL() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let png = try makeSamplePNG(width: 32, height: 32)
+    let key = String(repeating: "f", count: 64)
+    await images.storeEncodedCover(png, key: key)
+    #expect(await images.diskUsageBytes > 0)
+
+    await images.clearDiskCache()
+    #expect(await images.diskUsageBytes == 0)
+    #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) == nil)
+
+    // Re-storing the exact same key after clear must NOT be blocked by stale pre-clear dedup metadata.
+    await images.storeEncodedCover(png, key: key)
+    #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) != nil)
+}
+
+@Test func resolveURLPreservesCoverDigestAcrossStaleLoopbackPort() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42111", token: "fresh-tok")
+    await images.configure(endpoint: endpoint, embedded: false)
+
+    let key = String(repeating: "c", count: 64)
+    await images.storeEncodedCover(try makeSamplePNG(width: 48, height: 48), key: key)
+
+    // Simulate a card serialized before a port/token restart.
+    let staleURL = "http://127.0.0.1:39999/api/v1/image?cover=42&source=hongguo&ck=\(key)&token=old-tok"
+    let decoded = await images.loadImage(rawURL: staleURL, source: "hongguo", maxPixelDimension: 256)
+    #expect(decoded != nil)
+    #expect(images.memoryCover(rawURL: staleURL, source: "hongguo", maxPixels: 256) === decoded)
+}
+
+@Test func offlineBookCacheSanitizesTraversalAndReservedMetaComponents() async {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = OfflineBookCache(rootDir: dir)
+    let ch = CoreReadChapter(bookId: "../escape", bookTitle: "Sneaky", itemId: "_meta", title: "Ch", index: 0, total: 1, paragraphs: ["body"])
+    #expect(await cache.saveChapter(ch, author: "Author", cover: ""))
+    // Must never escape rootDir and must not collide with _meta.json.
+    let parentEscape = dir.deletingLastPathComponent().appendingPathComponent("escape")
+    #expect(!FileManager.default.fileExists(atPath: parentEscape.path))
+    let loaded = await cache.chapter(bookId: "../escape", itemId: "_meta")
+    #expect(loaded?.paragraphs == ["body"])
+    let books = await cache.listBooks()
+    #expect(books.count == 1)
+    #expect(books[0].bookId == "../escape")
 }

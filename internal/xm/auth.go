@@ -1002,6 +1002,9 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 	if len(c.history) > maxLocalHistory {
 		c.history = c.history[:maxLocalHistory]
 	}
+	if c.cloudHistLookup.albumID == entry.AlbumID {
+		c.cloudHistLookup = cloudHistLookup{}
+	}
 	_ = c.saveHistoryLocked()
 	sess := c.session
 	c.mu.Unlock()
@@ -1080,6 +1083,11 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 	if confirm.SyncPoint == nil || int64(*confirm.SyncPoint) <= 0 {
 		return errors.New("xm: history sync was not confirmed by the server")
 	}
+	c.mu.Lock()
+	if c.cloudHistLookup.albumID == entry.AlbumID {
+		c.cloudHistLookup = cloudHistLookup{}
+	}
+	c.mu.Unlock()
 	return nil
 }
 
@@ -1115,9 +1123,10 @@ func (c *Client) HistoryEntryFor(ctx context.Context, albumID string) (HistoryEn
 	// Flipping between episodes of one album would otherwise re-query every
 	// time; the freshest value it can answer is what the player itself will
 	// merge seconds later anyway.
+	now := c.now()
 	c.mu.Lock()
 	hit := c.cloudHistLookup
-	fresh := hit.uid == uid && hit.albumID == albumID && time.Since(hit.at) < 30*time.Second
+	fresh := hit.uid == uid && hit.albumID == albumID && now.Sub(hit.at) >= 0 && now.Sub(hit.at) < 30*time.Second
 	c.mu.Unlock()
 	if fresh {
 		return hit.entry, hit.found, nil
@@ -1126,7 +1135,7 @@ func (c *Client) HistoryEntryFor(ctx context.Context, albumID string) (HistoryEn
 	if err == nil {
 		c.mu.Lock()
 		if c.session.UID == uid {
-			c.cloudHistLookup = cloudHistLookup{uid: uid, albumID: albumID, entry: entry, found: found, at: time.Now()}
+			c.cloudHistLookup = cloudHistLookup{uid: uid, albumID: albumID, entry: entry, found: found, at: c.now()}
 		}
 		c.mu.Unlock()
 	}

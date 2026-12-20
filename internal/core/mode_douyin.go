@@ -1990,6 +1990,7 @@ func (m *dyMode) Close() {
 type cursorPages[T any] struct {
 	pending sync.WaitGroup // a canceled request's pager can still save refreshed cookies
 	mu      sync.Mutex
+	gen     uint64
 	m       map[string]*pagerSlot[T]
 	order   []string
 }
@@ -2007,10 +2008,15 @@ func newCursorPages[T any]() *cursorPages[T] { return &cursorPages[T]{m: map[str
 // from a pager start makes. next is "" after the last page.
 func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start func() dy.Pager[T]) (items []T, next string, err error) {
 	var slot *pagerSlot[T]
+	var gen uint64
 	if cursor == "" {
+		p.mu.Lock()
+		gen = p.gen
+		p.mu.Unlock()
 		slot = &pagerSlot[T]{next: start()}
 	} else {
 		p.mu.Lock()
+		gen = p.gen
 		slot = p.m[cursor]
 		delete(p.m, cursor)
 		p.mu.Unlock()
@@ -2031,10 +2037,18 @@ func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start fun
 	})
 	// A pager stays where it was when a fetch fails, so its cursor goes back for the
 	// next try: dropping it answered every retry 列表已过期 and the list never grew (#267).
+	// Ignore re-insertion if clear() bumped p.gen (e.g., account switch or logout).
 	keep := func() {
 		if cursor != "" {
 			p.mu.Lock()
-			p.m[cursor] = slot
+			if p.gen == gen {
+				p.m[cursor] = slot
+				p.order = append(p.order, cursor)
+				for len(p.order) > keepPagers {
+					delete(p.m, p.order[0])
+					p.order = p.order[1:]
+				}
+			}
 			p.mu.Unlock()
 		}
 	}
@@ -2054,11 +2068,15 @@ func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start fun
 	}
 	next = key + "#" + randHex(6)
 	p.mu.Lock()
-	p.m[next] = slot
-	p.order = append(p.order, next)
-	for len(p.order) > keepPagers {
-		delete(p.m, p.order[0])
-		p.order = p.order[1:]
+	if p.gen == gen {
+		p.m[next] = slot
+		p.order = append(p.order, next)
+		for len(p.order) > keepPagers {
+			delete(p.m, p.order[0])
+			p.order = p.order[1:]
+		}
+	} else {
+		next = ""
 	}
 	p.mu.Unlock()
 	return a.items, next, nil
@@ -2066,6 +2084,7 @@ func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start fun
 
 func (p *cursorPages[T]) clear() {
 	p.mu.Lock()
+	p.gen++
 	clear(p.m)
 	p.order = nil
 	p.mu.Unlock()

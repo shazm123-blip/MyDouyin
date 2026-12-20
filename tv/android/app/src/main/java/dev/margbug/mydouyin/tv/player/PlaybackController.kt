@@ -1020,9 +1020,11 @@ class PlaybackController(
         return MergingMediaSource(true, video, audio)
     }
 
-    internal fun cancelMediaPrefetch() {
-        mediaPrefetchJob?.cancel()
+    internal fun cancelMediaPrefetch(): Job? {
+        val job = mediaPrefetchJob
         mediaPrefetchJob = null
+        job?.cancel()
+        return job
     }
 
     private fun interruptPrefetch() {
@@ -1060,7 +1062,11 @@ class PlaybackController(
         mediaPrefetchJob = scope.launch(Dispatchers.IO) {
             MediaDiskCache.prefetchProgressiveHead(context, upstream, session) {
                 cancelled.set(true)
-                activeCall.getAndSet(null)?.cancel()
+                val call = activeCall.getAndSet(null)
+                if (call != null) {
+                    runCatching { core.mediaHttp.dispatcher.executorService.execute { call.cancel() } }
+                        .onFailure { call.cancel() }
+                }
             }
         }
     }
@@ -1260,6 +1266,7 @@ class PlaybackController(
 
     internal var lastProgressReport: Job? = null
         private set
+    private var lastWatchNextJob: Job? = null
     private var lastWatchNextSyncMs = 0L
     private var lastWatchNextKey = ""
 
@@ -1315,7 +1322,9 @@ class PlaybackController(
         }
         lastProgressReport = saved
         if (syncWatchNext) {
-            scope.launch(Dispatchers.IO) {
+            val previousWatchNext = lastWatchNextJob
+            lastWatchNextJob = scope.launch(Dispatchers.IO) {
+                previousWatchNext?.join()
                 val poster = WatchNextManager.sanitizePosterUri(card.cover)
                 WatchNextManager.sync(context, report, poster)
             }

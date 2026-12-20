@@ -42,6 +42,10 @@ struct FeedPositionStore {
         return (0..<86400).contains(Date().timeIntervalSince(entry.saved))
     }
 
+    func clear() {
+        defaults.removeObject(forKey: name)
+    }
+
     func save(_ entry: FeedAnchor, for key: String) {
         guard !key.isEmpty else { return }
         var records = entries.filter { entry.saved.timeIntervalSince($0.value.saved) < 86400 }
@@ -98,8 +102,10 @@ private struct FeedPositionModifier: ViewModifier {
                         position.viewID(type: String.self).flatMap({ ids.firstIndex(of: $0) }) else { return }
                 let geometry = context.geometry
                 let y = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                storage.save(FeedAnchor(saved: Date(), digest: FeedAnchor.hash(ids[index]), index: index,
-                                        width: geometry.containerSize.width, offset: y), for: key)
+                if restoreSaved {
+                    storage.save(FeedAnchor(saved: Date(), digest: FeedAnchor.hash(ids[index]), index: index,
+                                            width: geometry.containerSize.width, offset: y), for: key)
+                }
                 if y > 0, !visible.isEmpty { onUserScroll?(visible) }
             }
     }

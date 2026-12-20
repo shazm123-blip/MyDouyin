@@ -52,15 +52,20 @@ public struct HubHomeView: View {
     }
 
     public var body: some View {
-        #if os(iOS)
-        if sizeClass == .compact {
-            phoneHome
-        } else {
+        Group {
+            #if os(iOS)
+            if sizeClass == .compact {
+                phoneHome
+            } else {
+                wideHome
+            }
+            #else
             wideHome
+            #endif
         }
-        #else
-        wideHome
-        #endif
+        .onChange(of: store.accountEpoch) { _, _ in
+            historyOrder = nil
+        }
     }
 
     #if os(iOS)

@@ -32,7 +32,7 @@ func cacheShares(os string, size int) (covers, pages int64) {
 	}
 	native := 50
 	if os == "android" {
-		native = 192
+		native = 64
 	}
 	available := int64(size-native) << 20
 	pages = available / 3 &^ 4095
@@ -94,13 +94,22 @@ func saveCacheShares(cacheDir string, size int, covers, pages int64) {
 
 func (e *env) resizeCache() {
 	e.cacheMu.Lock()
+	e.budgetGen++
+	gen := e.budgetGen
 	e.learning = cacheLearning{}
 	covers, pages := cacheShares(runtime.GOOS, e.settings.Get().CacheMiB)
 	e.allocateLocked(covers, pages)
 	path := cacheSplitPath(e.cacheDir)
 	e.cacheMu.Unlock()
 	if path != "" {
-		_ = os.Remove(path)
+		e.splitFileMu.Lock()
+		e.cacheMu.Lock()
+		same := e.budgetGen == gen
+		e.cacheMu.Unlock()
+		if same {
+			_ = os.Remove(path)
+		}
+		e.splitFileMu.Unlock()
 	}
 }
 
@@ -197,10 +206,13 @@ func (e *env) rebalance() {
 	if e.thumbnails == nil || e.catalog == nil || e.catalog.disk == nil {
 		return
 	}
+	e.cacheMu.Lock()
+	gen := e.budgetGen
+	e.cacheMu.Unlock()
 	// Read store stats outside e.cacheMu so cold index loads never block settings updates.
 	art, page := e.thumbnails.Stats(), e.catalog.disk.Stats()
 	e.cacheMu.Lock()
-	if !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
+	if e.budgetGen != gen || !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
 		e.cacheMu.Unlock()
 		return
 	}
@@ -214,6 +226,13 @@ func (e *env) rebalance() {
 	cacheDir := e.cacheDir
 	e.cacheMu.Unlock()
 	if changed {
-		saveCacheShares(cacheDir, sizeMiB, covers, pages)
+		e.splitFileMu.Lock()
+		e.cacheMu.Lock()
+		same := e.budgetGen == gen
+		e.cacheMu.Unlock()
+		if same {
+			saveCacheShares(cacheDir, sizeMiB, covers, pages)
+		}
+		e.splitFileMu.Unlock()
 	}
 }

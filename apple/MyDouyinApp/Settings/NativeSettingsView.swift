@@ -30,7 +30,10 @@ public struct NativeSettingsView: View {
     @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
     @State private var showClearCacheConfirm = false
+    @State private var clearingCache = false
+    @State private var cacheRefreshGen = 0
     @State private var showClearBooksConfirm = false
+    @State private var clearingBooks = false
 
     public init() {}
 
@@ -42,7 +45,7 @@ public struct NativeSettingsView: View {
                 Task { await refreshCacheUsage() }
             }
             .onChange(of: store.finishedCatalogBatch) { _, done in
-                if done { Task { await refreshCacheUsage() } }
+                if done && !clearingCache { Task { await refreshCacheUsage() } }
             }
     }
 
@@ -341,6 +344,9 @@ public struct NativeSettingsView: View {
     }
 
     private func refreshCacheUsage() async {
+        guard !clearingCache else { return }
+        cacheRefreshGen &+= 1
+        let gen = cacheRefreshGen
         preloadStatus = store.catalogPreloadStatus
         guard let client = store.client else {
             cacheDetails = nil
@@ -349,7 +355,7 @@ public struct NativeSettingsView: View {
         }
         let usage = try? await client.cacheUsage()
         let imageBytes = await ImagePipeline.shared.diskUsageBytes
-        guard !Task.isCancelled, store.client === client else { return }
+        guard !Task.isCancelled, !clearingCache, cacheRefreshGen == gen, store.client === client else { return }
         cacheDetails = usage
         guard let usage else {
             cacheUsageText = "暂不可用"
@@ -421,17 +427,19 @@ public struct NativeSettingsView: View {
             .monospacedDigit()
             Text("包含已写入磁盘的预热数据。仅在内存中的内容、播放缓存和主动下载另计。")
                 .font(.footnote).foregroundStyle(.secondary)
-            Button("释放图片与内存缓存") {
-                Task {
-                    await ImagePipeline.shared.clearMemory()
-                    await CoreRuntime.shared.trim(level: 15)
-                    store.showToast("已释放内存缓存")
-                    await refreshCacheUsage()
+            Button(role: .destructive) {
+                showClearCacheConfirm = true
+            } label: {
+                if clearingCache {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在清理通用磁盘缓存…")
+                    }
+                } else {
+                    Text("清理全部通用磁盘缓存")
                 }
             }
-            Button("清理全部通用磁盘缓存", role: .destructive) {
-                showClearCacheConfirm = true
-            }
+            .disabled(clearingCache)
             .confirmationDialog(
                 "清理全部通用磁盘缓存？",
                 isPresented: $showClearCacheConfirm,
@@ -439,12 +447,16 @@ public struct NativeSettingsView: View {
             ) {
                 Button("清理全部缓存", role: .destructive) {
                     Task {
+                        clearingCache = true
+                        cacheRefreshGen &+= 1
+                        defer { clearingCache = false }
                         do {
                             let usage = try await store.clearAllCaches(scope: "all")
                             let imageBytes = await ImagePipeline.shared.diskUsageBytes
                             cacheDetails = usage
                             nativeImageBytes = imageBytes
                             cacheUsageText = cacheSize(usage.usedBytes + imageBytes)
+                            preloadStatus = store.catalogPreloadStatus
                             store.showToast("已清理全部通用缓存")
                         } catch {
                             store.showToast("清理缓存失败：\(error.localizedDescription)")
@@ -455,14 +467,33 @@ public struct NativeSettingsView: View {
             } message: {
                 Text("将清空页面快照、封面和阅读临时缓存，不影响登录账号、观看进度、离线书籍与主动下载。")
             }
+            Button("仅释放运行内存（不删磁盘缓存）") {
+                Task {
+                    await ImagePipeline.shared.clearMemory()
+                    store.trimInactiveFeeds()
+                    await CoreRuntime.shared.trim(level: 15)
+                    store.showToast("已释放运行内存（磁盘占用不变）")
+                    await refreshCacheUsage()
+                }
+            }
             LabeledContent("番茄离线书籍占用", value: MediaFormatting.byteCount(
                 store.offlineBooks.reduce(0) { $0 + $1.sizeBytes }
             ))
             .monospacedDigit()
             .task { await store.refreshOfflineBooks() }
-            Button("清空番茄离线书籍缓存", role: .destructive) {
+            Button(role: .destructive) {
                 showClearBooksConfirm = true
+            } label: {
+                if clearingBooks {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在清空离线书籍缓存…")
+                    }
+                } else {
+                    Text("清空番茄离线书籍缓存")
+                }
             }
+            .disabled(clearingBooks)
             .confirmationDialog(
                 "清空所有已缓存的离线章节？",
                 isPresented: $showClearBooksConfirm,
@@ -470,6 +501,9 @@ public struct NativeSettingsView: View {
             ) {
                 Button("清空离线书籍缓存", role: .destructive) {
                     Task {
+                        clearingBooks = true
+                        defer { clearingBooks = false }
+                        store.cancelFanqiePrefetch()
                         await OfflineBookCache.shared.clearAll()
                         await store.refreshOfflineBooks()
                         store.showToast("已清空番茄离线缓存")

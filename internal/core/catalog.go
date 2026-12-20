@@ -78,10 +78,43 @@ func newCatalogCacheWithLimit(dir string, pages int64) *catalogCache {
 		Limit: pages, MaxEntry: 2 << 20, Fresh: 24 * time.Hour, Retain: 7 * 24 * time.Hour, Flat: true,
 	}), now: time.Now, started: time.Now(), limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
 }
+// stripTrailingNLWriter forwards writes to w while holding back a single
+// trailing '\n' so json.NewEncoder(w).Encode(v) produces the exact bytes of
+// json.Marshal(v) without allocating a full-sized intermediate buffer.
+type stripTrailingNLWriter struct {
+	w         interface{ Write([]byte) (int, error) }
+	pendingNL bool
+}
+
+func (s *stripTrailingNLWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if n == 0 {
+		return 0, nil
+	}
+	if s.pendingNL {
+		if _, err := s.w.Write([]byte{'\n'}); err != nil {
+			return 0, err
+		}
+		s.pendingNL = false
+	}
+	if p[n-1] == '\n' {
+		s.pendingNL = true
+		p = p[:n-1]
+	}
+	if len(p) > 0 {
+		if _, err := s.w.Write(p); err != nil {
+			return 0, err
+		}
+	}
+	return n, nil
+}
+
 func catalogKey(parts ...string) string {
-	b, _ := json.Marshal(parts)
-	digest := sha256.Sum256(b)
-	return hex.EncodeToString(digest[:])
+	h := sha256.New()
+	w := stripTrailingNLWriter{w: h}
+	_ = json.NewEncoder(&w).Encode(parts)
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
 }
 func (s *catalogCache) metrics() catalogStats {
 	s.mu.Lock()
@@ -156,6 +189,23 @@ func (s *catalogCache) reset() {
 	}
 	s.publicationBarrier.Lock()
 	defer s.publicationBarrier.Unlock()
+	s.resetLocked()
+}
+
+func (s *catalogCache) clearDisk() error {
+	if s == nil {
+		return nil
+	}
+	s.publicationBarrier.Lock()
+	defer s.publicationBarrier.Unlock()
+	s.resetLocked()
+	if s.disk == nil {
+		return nil
+	}
+	return s.disk.Clear()
+}
+
+func (s *catalogCache) resetLocked() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disk.DropPreload()

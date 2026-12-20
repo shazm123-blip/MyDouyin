@@ -1596,11 +1596,8 @@ func (c *Core) clearCacheLocked(scope string) error {
 	}
 	if scope == "all" || scope == "pages" {
 		if c.env.catalog != nil {
-			c.env.catalog.reset()
-			if c.env.catalog.disk != nil {
-				if err := c.env.catalog.disk.Clear(); err != nil && err != assetcache.ErrMiss {
-					record(err)
-				}
+			if err := c.env.catalog.clearDisk(); err != nil && err != assetcache.ErrMiss {
+				record(err)
 			}
 		}
 		if c.env.cacheDir != "" {

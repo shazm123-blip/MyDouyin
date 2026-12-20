@@ -362,9 +362,15 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
 			promoteIfForeground := func() {
 				if !assetcache.IsSpeculative(ctx) {
-					// Promote a previously speculative manifest out of the 15% unused pool
-					// without performing a redundant payload read or inflating hit stats.
+					// Promote a previously speculative manifest AND its referenced
+					// batch packs out of the 15% unused pool without reading payloads
+					// or inflating hit stats.
 					s.disk.Promote(key)
+					for packKey, ok := range available {
+						if ok && packKey != "" {
+							s.disk.Promote(packKey)
+						}
+					}
 				}
 			}
 			if verifyTTL > 0 && h.Validated.After(prior.Validated) && h.Validated.After(prior.Saved) {
@@ -494,6 +500,13 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		}
 		page.Batches[batches[""]] = id
 		index.remember(id, nil, ids)
+	}
+	if !assetcache.IsSpeculative(ctx) {
+		for _, packKey := range page.Batches {
+			if packKey != "" {
+				s.disk.Promote(packKey)
+			}
+		}
 	}
 	data, err := json.Marshal(page)
 	return err == nil && s.disk.PutManifestContext(ctx, key, encodeManifest(data), page.Batches)

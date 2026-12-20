@@ -87,4 +87,30 @@ class SharedThumbnailTest {
             }
         }
     }
+
+    @Test fun nonCkLoopbackUrlsNeverPersistTokensAndAlignPrefetchMemoryKey() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val unsignedLive = "http://127.0.0.1:8111/api/v1/image?source=youtube&url=https%3A%2F%2Fyt3.ggpht.com%2Favatar.jpg&token=tok1"
+        val unsignedPrefetch = "http://127.0.0.1:9222/api/v1/image?source=youtube&url=https%3A%2F%2Fyt3.ggpht.com%2Favatar.jpg&token=tok2&prefetch=1"
+        val liveReq = coverRequest(ctx, unsignedLive, 320, 180, speculative = false) as ImageRequest
+        val warmReq = coverRequest(ctx, unsignedPrefetch, 0, 0, speculative = true) as ImageRequest
+        assertEquals(liveReq.memoryCacheKey, warmReq.memoryCacheKey)
+        assertNotNull(liveReq.diskCacheKey)
+        assertEquals(liveReq.diskCacheKey, warmReq.diskCacheKey)
+        assertFalse(liveReq.diskCacheKey!!.contains("tok1"))
+        assertFalse(liveReq.diskCacheKey!!.contains("8111"))
+
+        val signed = "http://127.0.0.1:8111/api/v1/image?source=hongguo&url=https%3A%2F%2Fcdn.test%2Fa.jpg%3Fx-expires%3D12345&token=tok1"
+        val signedReq = coverRequest(ctx, signed, 320, 180, speculative = false) as ImageRequest
+        assertEquals(coil3.request.CachePolicy.DISABLED, signedReq.diskCachePolicy)
+        assertNull(signedReq.diskCacheKey)
+    }
+
+    @Test fun fanqieWarmupUsesPortraitPosterBounds() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val digest = "e".repeat(64)
+        val url = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&source=fanqie&cover=42&ck=$digest&token=t"
+        val warm = coverRequest(ctx, url, 0, 0, speculative = true) as ImageRequest
+        assertEquals(coil3.size.Size(480, 640), warm.sizeResolver.size())
+    }
 }

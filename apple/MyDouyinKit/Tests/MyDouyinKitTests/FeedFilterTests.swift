@@ -1306,6 +1306,50 @@ struct FeedFilterTests {
         #expect(f.store.activeChannelByMode[.youtube] == "home")
         f.store.replaceClient(nil)
     }
+
+    @Test func clearAllCachesCancelsActiveFeedAndBumpsNonceWithoutBumpingAccountEpoch() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .bili, channel: "home")
+        let initialEpoch = f.store.accountEpoch
+        let initialNonce = f.store.cacheClearedNonce
+        f.holdNext = true
+        let inflight = f.store.enterFeed(mode: .bili, channel: "home")
+        try await f.waitForRequest()
+        FeedProtocol.handle = { r in
+            r.finish(payload: #"{"ok":true}"#)
+        }
+        defer { FeedProtocol.handle = nil }
+        try await f.store.clearAllCaches()
+        f.held?.finish(payload: #"{"items":[{"source":"bili","id":"stale-after-clear"}]}"#)
+        await inflight?.value
+
+        #expect(f.store.accountEpoch == initialEpoch)
+        #expect(f.store.cacheClearedNonce == initialNonce + 1)
+        #expect(f.store.feedByModeChannel[key] == nil)
+        #expect(f.store.feedPreviews[key] == nil)
+    }
+
+    @Test func feedLoadedAtAdoptsCachedAtFromGoCore() async throws {
+        let f = try Fixture()
+        let key = f.store.feedKey(mode: .bili, channel: "home")
+        let expiredTimestamp = Int64(Date().timeIntervalSince1970) - 3600
+        var liveCalls = 0
+        FeedProtocol.handle = { r in
+            if r.query("preview") == "read" {
+                r.finish(payload: #"{"items":[]}"#)
+            } else {
+                liveCalls += 1
+                r.finish(payload: #"{"items":[{"source":"bili","id":"v\#(liveCalls)"}],"cachedAt":\#(expiredTimestamp)}"#)
+            }
+        }
+        defer { FeedProtocol.handle = nil }
+        await f.store.enterFeed(mode: .bili, channel: "home")?.value
+        #expect(liveCalls == 1)
+        #expect(f.store.feedByModeChannel[key]?.items.map(\.id) == ["v1"])
+        // Because Go reported cachedAt 1 hour ago, re-entering immediately treats the entry as expired instead of resetting TTL to now.
+        await f.store.enterFeed(mode: .bili, channel: "home")?.value
+        #expect(liveCalls == 2)
+    }
 }
 
 @Test func catalogOrderUpdatesOnlySurvivingCardsAndKeepsLiveCursor() {

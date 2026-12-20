@@ -1186,10 +1186,11 @@ class AppViewModel internal constructor(
             webdav = view
             if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return@launch
             runCatching { c.webdavRestore() }.onSuccess {
-                webDavDirty = false
                 refreshHistory()
                 refreshAuth()
                 loadModes()
+                invalidateAllModes()
+                webDavDirty = false
             }
         }
     }
@@ -1560,6 +1561,14 @@ class AppViewModel internal constructor(
             postJob?.cancel()
             dynamicPost = null
         }
+        if (prev == RemoteState.DetailSheet && t.state is RemoteState.Browse) {
+            detail = null
+            relatedWorks = null
+            relatedWorksForId = null
+        }
+        if (prev == RemoteState.CreatorSheet && t.state is RemoteState.Browse) {
+            creator = null
+        }
         if (prev is RemoteState.Modal &&
             (prev.kind == ModalKind.CONTEXT_MENU || prev.kind == ModalKind.DYNAMIC_POST) &&
             t.state == RemoteState.BrowseContent && restoreFocusKey == null
@@ -1733,6 +1742,14 @@ class AppViewModel internal constructor(
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
         closeCompanionManual()
+        if (remote == RemoteState.DetailSheet) {
+            detail = null
+            relatedWorks = null
+            relatedWorksForId = null
+        }
+        if (remote == RemoteState.CreatorSheet) {
+            creator = null
+        }
         if (remote == RemoteState.DetailSheet || remote == RemoteState.CreatorSheet || remote is RemoteState.ModePicker || remote is RemoteState.Browse) remote = RemoteState.BrowseContent
     }
 
@@ -1829,21 +1846,30 @@ class AppViewModel internal constructor(
         posterJob?.cancel()
         pendingPosters.clear()
         coverJob?.cancel()
+        channelsJob?.cancel()
+        // Drop active feed entries upfront so in-flight loadFeed/refreshFeed jobs
+        // fail their ownership checks and cannot repopulate memory after clear.
+        feeds.clear()
+        feedAccessOrder.clear()
+        reusedFeeds.clear()
+        knownChannels.clear()
+        clearPrefetched()
         viewModelScope.launch {
-            val result = runCatching {
-                c.clearCache("all")
+            val coreResult = runCatching { c.clearCache("all") }
+            val coilResult = runCatching {
                 withContext(Dispatchers.IO) {
                     imageLoader?.memoryCache?.clear()
                     imageLoader?.diskCache?.clear()
                 }
             }
+            invalidateAllModes(restartWarmup = page != Page.SETTINGS)
             clearingCache = false
             cacheUsageVersion++
-            if (result.isSuccess) {
-                invalidateAllModes()
+            val failure = coreResult.exceptionOrNull() ?: coilResult.exceptionOrNull()
+            if (failure == null) {
                 showToast("已清理全部通用缓存")
             } else {
-                showToast("清理缓存失败：${result.exceptionOrNull()?.let { errorOf(it).message } ?: "请稍后重试"}", ToastLevel.ERROR)
+                showToast("清理缓存失败：${errorOf(failure).message}", ToastLevel.ERROR)
             }
         }
     }
@@ -1851,10 +1877,11 @@ class AppViewModel internal constructor(
     fun clearVideoCache() {
         if (clearingCache) return
         clearingCache = true
-        playback.cancelMediaPrefetch()
+        val prefetchJob = playback.cancelMediaPrefetch()
         clearPrefetched()
         viewModelScope.launch {
-            MediaDiskCache.clear()
+            prefetchJob?.join()
+            MediaDiskCache.clear(getApplication())
             clearingCache = false
             cacheUsageVersion++
             showToast("已清理点播视频缓存")
@@ -2167,6 +2194,11 @@ class AppViewModel internal constructor(
 
     fun feedKey(m: Mode, channel: String) = catalogFeedKey(m, channel)
 
+    private fun effectiveLoadedAt(page: FeedPage, now: Long = System.currentTimeMillis()): Long {
+        val cachedMs = page.cachedAt * 1000L
+        return if (page.cachedAt > 0L && cachedMs <= now) cachedMs else now
+    }
+
     fun ensureFeed(m: Mode, channel: String, prefetch: Boolean = false) {
         val key = feedKey(m, channel)
         val st = feeds[key]
@@ -2174,7 +2206,7 @@ class AppViewModel internal constructor(
             loadFeed(m, channel, st?.filter ?: emptyMap(), prefetch, explicit = false)
         } else if (st.load is Load.Ready && !st.refreshing && supportsFeedPreview(m, channel) &&
             (st.loadedAt > 0 || m == Mode.HONGGUO || m == Mode.FANQIE) &&
-            System.currentTimeMillis() - st.loadedAt >= catalogLifetimeMs(m, channel, st.filter)
+            (System.currentTimeMillis() - st.loadedAt) !in 0L until catalogLifetimeMs(m, channel, st.filter)
         ) {
             refreshFeed(m, channel)
         }
@@ -2208,7 +2240,7 @@ class AppViewModel internal constructor(
             feeds[key] = r.fold(
                 { page ->
                     val updated = if (reusableCatalog(m, channel)) page.withCatalogTail(current.load.valueOrNull) else page
-                    current.refreshed(updated).copy(loadedAt = System.currentTimeMillis(), lastPageSize = 0)
+                    current.refreshed(updated).copy(loadedAt = effectiveLoadedAt(page), lastPageSize = 0)
                 },
                 {
                     showError(it)
@@ -2272,7 +2304,7 @@ class AppViewModel internal constructor(
                 if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty() ||
                         (m == Mode.FANQIE && preview.filters.isNotEmpty()))) {
                     if (!prefetch && preview.warmFresh && preview.positionKey.isNotEmpty()) {
-                        feeds[key] = pending.refreshed(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview).copy(loadedAt = System.currentTimeMillis())
+                        feeds[key] = pending.refreshed(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview).copy(loadedAt = effectiveLoadedAt(preview))
                         return@launch
                     }
                     owner = pending.copy(load = Load.Ready(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview), refreshing = true)
@@ -2312,7 +2344,7 @@ class AppViewModel internal constructor(
                         explicit -> page
                         else -> page.preservingOrder(owner.load.valueOrNull, catalog || acquireCursor)
                     }
-                    (if (acquireCursor) owner.copy(interacted = false) else owner).refreshed(updated).copy(batchId = null, loadedAt = System.currentTimeMillis())
+                    (if (acquireCursor) owner.copy(interacted = false) else owner).refreshed(updated).copy(batchId = null, loadedAt = effectiveLoadedAt(page))
                 },
                 { error ->
                     if (!owner.refreshing) pending.copy(load = Load.Failed(errorOf(error)))
@@ -2492,13 +2524,13 @@ class AppViewModel internal constructor(
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
     }
 
-    private fun invalidateAllModes() {
+    private fun invalidateAllModes(restartWarmup: Boolean = true) {
         knownChannels.clear()
         channelsJob?.cancel()
         subscriptionId = ""
         clearPrefetched()
         imageLoader?.memoryCache?.clear()
-        restartCatalogs()
+        if (restartWarmup) restartCatalogs()
         feeds.clear()
         feedAccessOrder.clear()
         reusedFeeds.clear()
@@ -5086,10 +5118,10 @@ class AppViewModel internal constructor(
                     "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）".also { webDavDirty = false }
                     else -> {
                         val n = c.webdavRestore().logins
-                        webDavDirty = false
                         refreshAuth()
                         loadModes()
                         invalidateAllModes()
+                        webDavDirty = false
                         "已从 WebDAV 恢复 $n 个登录文件"
                     }
                 }
@@ -5573,6 +5605,11 @@ class AppViewModel internal constructor(
         viewModelScope.launch(Dispatchers.IO) { CoreRuntime.trimMemory(level) }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             bridge?.releaseSpiderNow()
+            catalogJob?.cancel()
+            warmingDrama = null
+            posterJob?.cancel()
+            pendingPosters.clear()
+            coverJob?.cancel()
         }
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()

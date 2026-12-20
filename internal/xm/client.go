@@ -344,6 +344,7 @@ func (c *Client) Trim() {
 	c.mu.Lock()
 	clear(c.recordDesc)
 	clear(c.pageCatID)
+	c.cloudHistLookup = cloudHistLookup{}
 	c.mu.Unlock()
 
 	c.qrMu.Lock()

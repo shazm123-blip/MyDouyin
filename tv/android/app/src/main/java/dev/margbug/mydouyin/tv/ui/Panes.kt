@@ -1280,6 +1280,7 @@ internal fun cacheUsageText(coreBytes: Long, coverBytes: Long): String {
 
 @Composable
 private fun CacheUsageRow(vm: AppViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val loader = vm.imageLoader
     val client = vm.client
     val saved = vm.confirmedSettings
@@ -1304,7 +1305,10 @@ private fun CacheUsageRow(vm: AppViewModel) {
             "暂不可用"
         }
         videoUsage = cacheUsageText(
-            withContext(Dispatchers.IO) { dev.margbug.mydouyin.tv.player.MediaDiskCache.cachedBytes() },
+            withContext(Dispatchers.IO) {
+                dev.margbug.mydouyin.tv.player.MediaDiskCache.initialize(context)
+                dev.margbug.mydouyin.tv.player.MediaDiskCache.cachedBytes()
+            },
             0L,
         )
     }

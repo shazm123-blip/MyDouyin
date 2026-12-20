@@ -127,7 +127,7 @@ object CoverImages {
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("covers-v2").toOkioPath())
-                    .maxSizeBytes(192L * 1024 * 1024)
+                    .maxSizeBytes(64L * 1024 * 1024)
                     .build()
             }
             .crossfade(true)

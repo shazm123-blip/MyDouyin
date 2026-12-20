@@ -715,6 +715,9 @@ func (x *ximalayaMode) setActiveTrack(albumID, trackID string) {
 		return
 	}
 	x.mu.Lock()
+	if len(x.activeTracks) >= 512 {
+		clear(x.activeTracks)
+	}
 	x.activeTracks[albumID] = trackID
 	x.mu.Unlock()
 }
@@ -1135,6 +1138,7 @@ func (x *ximalayaMode) QRStart(ctx context.Context) (QRStart, error) {
 func (x *ximalayaMode) resetAccountState() {
 	x.bundles.clear()
 	x.mu.Lock()
+	clear(x.activeTracks)
 	clear(x.emptyRanks)
 	clear(x.lastReport)
 	clear(x.quotaTracks)

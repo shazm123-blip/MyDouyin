@@ -721,6 +721,8 @@ func (s *Store) Promote(key string) {
 	if !ok {
 		return
 	}
+	s.files.RLock()
+	defer s.files.RUnlock()
 	s.mu.Lock()
 	n := s.index[digest]
 	need := !s.closed && n != nil && n.unused && !n.busy
@@ -1211,6 +1213,20 @@ func (s *Store) writeObject(
 		return false, false
 	}
 	if s.closed {
+		if prior != nil && s.nodePath(prior) == dst {
+			// The in-place rename overwrote prior's file before we remove dst;
+			// detach prior so closeStore() never persists a ghost entry.
+			if prior.unused {
+				s.unusedLRU.remove(prior)
+				s.stats.Unused -= prior.size
+			} else {
+				s.unlinkUsedLocked(prior)
+			}
+			s.savedList.remove(prior)
+			s.stats.Used -= prior.size
+			delete(s.index, digest)
+			delete(s.warm, digest)
+		}
 		s.mu.Unlock()
 		_ = os.Remove(dst)
 		s.bucketMu[b].Unlock()
@@ -1428,6 +1444,10 @@ func (s *Store) Clear() error {
 	}
 	s.clearEpoch++
 	s.cancelLocked()
+	// Discard pending WAL/compaction work so runIndexFlush exits immediately
+	// without writing stale ops right before Clear replaces the snapshot.
+	s.walPending, s.walOps = nil, 0
+	s.needCompact, s.indexDirty = false, false
 	s.mu.Unlock()
 	s.indexWg.Wait()
 	if err := s.markMutation(); err != nil {
@@ -1435,8 +1455,8 @@ func (s *Store) Clear() error {
 	}
 
 	// The snapshot/WAL may have missed a rename. Do not use them as a
-	// deletion manifest. Walk only recognized object paths in this pool.
-	err := s.removeObjects()
+	// deletion manifest. Detach only recognized object paths in this pool.
+	trashDirs, err := s.removeObjects()
 	s.mu.Lock()
 	s.stats.Evictions += int64(len(s.index))
 	s.stats.Used, s.stats.Unused = 0, 0
@@ -1448,7 +1468,23 @@ func (s *Store) Clear() error {
 	gen := s.snapGen
 	s.walPending, s.walOps = nil, 0
 	s.needCompact, s.indexDirty = false, true
+	asyncCleanup := !s.closed && len(trashDirs) > 0
+	if asyncCleanup {
+		s.wg.Add(1)
+	}
 	s.mu.Unlock()
+	if asyncCleanup {
+		go func(dirs []string) {
+			defer s.wg.Done()
+			for _, d := range dirs {
+				_ = os.RemoveAll(d)
+			}
+		}(trashDirs)
+	} else {
+		for _, d := range trashDirs {
+			_ = os.RemoveAll(d)
+		}
+	}
 	if err != nil {
 		return err
 	}

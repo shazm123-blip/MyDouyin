@@ -133,6 +133,7 @@ type FeedPage struct {
 	NeedsCursor bool          `json:"needsCursor,omitempty"`
 	WarmFresh   bool          `json:"warmFresh,omitempty"`
 	PositionKey string        `json:"positionKey,omitempty"`
+	CachedAt    int64         `json:"cachedAt,omitempty"`
 	Hero        *MediaCard    `json:"hero"`
 	Shelves     []Shelf       `json:"shelves"`
 	Items       []MediaCard   `json:"items"`

@@ -627,29 +627,31 @@ public struct MediaDetailView: View {
         loadError = nil
         isLoading = true
         defer { isLoading = false }
-        do {
-            var det = try await client.detail(card: card)
-            if det.card.cover.isEmpty { det.card.cover = card.cover }
-            detail = det
-            selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
-            if wideVideo && episodes.count <= 1 {
-                if let collection = det.routes.first(where: { $0.episodes.count > 1 }) {
-                    selectedRouteID = collection.id
-                } else {
-                    selectedTab = .related
+        await store.runCatalogRequest(prefetch: false) {
+            do {
+                var det = try await client.detail(card: card)
+                if det.card.cover.isEmpty { det.card.cover = card.cover }
+                detail = det
+                selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
+                if wideVideo && episodes.count <= 1 {
+                    if let collection = det.routes.first(where: { $0.episodes.count > 1 }) {
+                        selectedRouteID = collection.id
+                    } else {
+                        selectedTab = .related
+                    }
                 }
+                let resumePos = episodes.firstIndex(where: { $0.index == det.resumeEpisodeIndex }) ?? 0
+                episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
+                    forPosition: resumePos, totalCount: episodes.count
+                )
+                if mode != .fanqie, let page = try? await client.comments(mode: mode, id: det.card.id) {
+                    guard !Task.isCancelled, detail?.card.id == det.card.id else { return }
+                    comments = page.items
+                    if mode == .youtube { commentCursor = page.hasMore ? page.nextCursor : "" }
+                }
+            } catch {
+                if !Task.isCancelled { loadError = error.localizedDescription }
             }
-            let resumePos = episodes.firstIndex(where: { $0.index == det.resumeEpisodeIndex }) ?? 0
-            episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
-                forPosition: resumePos, totalCount: episodes.count
-            )
-            if mode != .fanqie, let page = try? await client.comments(mode: mode, id: det.card.id) {
-                guard !Task.isCancelled, detail?.card.id == det.card.id else { return }
-                comments = page.items
-                if mode == .youtube { commentCursor = page.hasMore ? page.nextCursor : "" }
-            }
-        } catch {
-            if !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 

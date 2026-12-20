@@ -112,6 +112,7 @@ public final class AppStore {
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
     public var playerSidePaneToggleNonce: Int = 0
+    public var cacheClearedNonce: Int = 0
     public var toastMessage: String?
 
     private var eventTask: Task<Void, Never>?
@@ -131,6 +132,7 @@ public final class AppStore {
     @ObservationIgnored private var runningLaunchBatch = false
     private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
+    @ObservationIgnored private var launchWarmupID: UUID?
     @ObservationIgnored private var lastWarmupCompletedAt: Date?
     @ObservationIgnored private var activeForegroundRPCs = 0
     @ObservationIgnored private let idleGate = CatalogIdleGate()
@@ -336,9 +338,15 @@ public final class AppStore {
         finishedCatalogBatch = false
         warmBookCount = 0
         runningLaunchBatch = true
+        let runID = UUID()
+        launchWarmupID = runID
         launchWarmup = Task(priority: .utility) { [weak self] in
             defer {
-                if !Task.isCancelled { self?.runningLaunchBatch = false }
+                if let self, self.launchWarmupID == runID {
+                    self.runningLaunchBatch = false
+                    self.launchWarmup = nil
+                    self.launchWarmupID = nil
+                }
             }
             // Bootstrap already started the event stream. Yield the main actor
             // once and let the path monitor reschedule if networking isn't ready.
@@ -466,8 +474,9 @@ public final class AppStore {
     }
 
     private func launchAnchor(_ page: CoreFeedPage) -> Int {
-        guard let entry = FeedPositionStore(defaults: .standard).read(page.positionKey) else { return 0 }
-        return entry.target(in: page.items.map(\.stableKey), now: Date()) ?? 0
+        // Browse views open at the top (restoreSaved == false), so warmup must
+        // always cover the visible viewport starting at index 0.
+        0
     }
 
     // Freeze the restored index before appending. Recomputing a missing
@@ -765,6 +774,8 @@ public final class AppStore {
         lookahead = FeedLookahead()
         launchWarmup?.cancel()
         launchWarmup = nil
+        launchWarmupID = nil
+        runningLaunchBatch = false
         launchCategoryReady = false
         for (key, id) in launchRequests where feedRequests[key]?.id == id {
             feedRequests.removeValue(forKey: key)?.task.cancel()
@@ -1037,31 +1048,67 @@ public final class AppStore {
         }
     }
 
-    private func clearFeedCache() {
-        for key in Set(feedLRUOrder).union(feedRequests.keys) { evictFeed(key) }
+    private func clearFeedCache(bumpAccountEpoch: Bool = true) {
+        let allKeys = Set(feedLRUOrder)
+            .union(feedRequests.keys)
+            .union(feedByModeChannel.keys)
+            .union(feedPreviews.keys)
+            .union(browseErrors.keys)
+        for key in allKeys { evictFeed(key) }
         heads.removeAll()
         protectedRequests.removeAll()
         feedVisits.removeAll()
         subscriptionID = ""
-        accountEpoch = UUID()
+        if bumpAccountEpoch {
+            accountEpoch = UUID()
+        }
         lastWarmupCompletedAt = nil
+    }
+
+    public func cancelFanqiePrefetch() {
+        fanqiePrefetchTask?.cancel()
+        fanqiePrefetchTask = nil
+    }
+
+    public func trimInactiveFeeds() {
+        evictInactiveFeeds()
     }
 
     @discardableResult
     public func clearAllCaches(scope: String = "all") async throws -> CoreClient.CacheUsage {
         guard let client else { throw CoreClientError.invalidResponse }
         stopLaunchWarmup()
-        lastWarmupCompletedAt = nil
+        // Cancel ALL in-flight feed requests (foreground + continuation + launch)
+        // before calling Go's DELETE /api/v1/cache so none race back onto disk.
+        if scope == "all" || scope == "pages" {
+            for (_, req) in feedRequests { req.task.cancel() }
+            feedRequests.removeAll()
+            launchRequests.removeAll()
+            protectedRequests.removeAll()
+        }
+        if scope == "all" || scope == "covers" {
+            // Cancel in-flight cover requests before clearing Go disk pools so
+            // they cannot immediately write stale thumbnails back on disk.
+            await catalogImages.clearDiskCache()
+        }
         let usage = try await client.clearCache(scope: scope)
         if scope == "all" || scope == "covers" {
             await catalogImages.clearDiskCache()
         }
         if scope == "all" || scope == "pages" {
-            clearFeedCache()
+            // Do not bump accountEpoch while Settings is presented: mounted browse
+            // views behind Settings would immediately re-fetch and refill the cache.
+            clearFeedCache(bumpAccountEpoch: false)
+            FeedPositionStore(defaults: .standard).clear()
             preparedModes.removeAll()
             launchFallbacks.removeAll()
             browseErrors.removeAll()
+            cacheClearedNonce &+= 1
         }
+        // Keep launch warmup cooled down after an explicit wipe so closing
+        // Settings or a player does not immediately refill the cleared cache.
+        finishedCatalogBatch = true
+        lastWarmupCompletedAt = feedNow()
         return usage
     }
 
@@ -1498,11 +1545,12 @@ public final class AppStore {
                                 kept.positionKey = page.positionKey
                             }
                             self.feedByModeChannel[key] = kept
+                            self.feedLoadedAt[key] = page.cachedAtDate ?? self.feedNow()
                         }
                         self.feedPreviews[key] = nil
                         return
                     }
-                    self.feedLoadedAt[key] = self.feedNow()
+                    self.feedLoadedAt[key] = page.cachedAtDate ?? self.feedNow()
                 }
                 self.feedPreviews[key] = nil
                 if let current {
@@ -2206,11 +2254,6 @@ public final class AppStore {
             return toc[start..<end].map(\.id).filter { !$0.isEmpty }
         }
         return nextItemID.isEmpty ? [] : [nextItemID]
-    }
-
-    public func cancelFanqiePrefetch() {
-        fanqiePrefetchTask?.cancel()
-        fanqiePrefetchTask = nil
     }
 
     /// Silently pre-caches up to `count` upcoming Fanqie chapters in the background,

@@ -153,39 +153,77 @@ func (s *Store) markMutation() error {
 	return nil
 }
 
-func (s *Store) removeObjects() error {
+// removeObjects detaches all recognized object buckets and flat object files
+// from s.dir immediately. Bucket subdirectories (00..ff) are renamed into a
+// hidden .trash-* directory in O(1) so Clear() returns in milliseconds even
+// with tens of thousands of cached thumbnails; callers delete the returned
+// trash directories asynchronously.
+func (s *Store) removeObjects() ([]string, error) {
 	root := filepath.Clean(s.dir)
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrMiss
+		}
+		return nil, err
+	}
+	var trashDir string
+	var trashDirs []string
+	ensureTrash := func() (string, error) {
+		if trashDir != "" {
+			return trashDir, nil
+		}
+		dir, err := os.MkdirTemp(root, ".trash-*")
 		if err != nil {
-			return err
+			return "", err
 		}
-		if path == root {
-			if !entry.IsDir() {
-				return ErrMiss
-			}
-			return nil
-		}
+		trashDir = dir
+		trashDirs = append(trashDirs, dir)
+		return dir, nil
+	}
+	for _, entry := range entries {
 		name := entry.Name()
+		path := filepath.Join(root, name)
 		if entry.IsDir() {
-			if filepath.Dir(path) != root || len(name) != 2 {
-				return filepath.SkipDir
+			if strings.HasPrefix(name, ".trash-") {
+				trashDirs = append(trashDirs, path)
+				continue
 			}
-			_, hi := hexNibble(name[0])
-			_, lo := hexNibble(name[1])
-			if !hi || !lo {
-				return filepath.SkipDir
+			if len(name) != 2 {
+				continue
 			}
-			return nil
+			hi, okHi := hexNibble(name[0])
+			lo, okLo := hexNibble(name[1])
+			if !okHi || !okLo {
+				continue
+			}
+			b := hi<<4 | lo
+			if td, err := ensureTrash(); err == nil {
+				if rerr := os.Rename(path, filepath.Join(td, name)); rerr == nil {
+					s.bucketReady[b].Store(false)
+					continue
+				}
+			}
+			if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+				return trashDirs, err
+			}
+			s.bucketReady[b].Store(false)
+			continue
 		}
 		key := strings.TrimPrefix(name, "p-")
 		_, object := parseKey(key)
 		if object || (strings.HasPrefix(name, ".asset-") && strings.HasSuffix(name, ".tmp")) {
+			if td, err := ensureTrash(); err == nil {
+				if rerr := os.Rename(path, filepath.Join(td, name)); rerr == nil {
+					continue
+				}
+			}
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return err
+				return trashDirs, err
 			}
 		}
-		return nil
-	})
+	}
+	return trashDirs, nil
 }
 
 func (s *Store) snapPath() string { return filepath.Join(s.dir, indexSubdir, snapFileName) }
@@ -517,6 +555,11 @@ func (s *Store) scanDisk() ([]indexRecord, bool) {
 	for _, f := range entries {
 		if f.IsDir() {
 			name := f.Name()
+			if strings.HasPrefix(name, ".trash-") {
+				// Reap leftover async-clear trash directories from an earlier crash.
+				_ = os.RemoveAll(filepath.Join(s.dir, name))
+				continue
+			}
 			if len(name) == 2 {
 				hi, ok1 := hexNibble(name[0])
 				lo, ok2 := hexNibble(name[1])

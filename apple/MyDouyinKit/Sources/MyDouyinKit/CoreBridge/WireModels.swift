@@ -361,12 +361,17 @@ public struct CoreFeedPage: Codable, Sendable, Hashable {
     @Lenient public var warmFresh: Bool = false
     @Lenient public var needsCursor: Bool = false
     @Lenient public var positionKey: String = ""
+    @Lenient public var cachedAt: Int64 = 0
     public var hero: CoreMediaCard? = nil
     @Lenient public var shelves: [CoreShelf] = []
     @Lenient public var items: [CoreMediaCard] = []
     @Lenient public var filters: [CoreFilterGroup] = []
     @Lenient public var nextCursor: String = ""
     @Lenient public var hasMore: Bool = false
+
+    public var cachedAtDate: Date? {
+        cachedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(cachedAt)) : nil
+    }
 
     public init() {}
 }

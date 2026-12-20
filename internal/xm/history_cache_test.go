@@ -68,3 +68,39 @@ func TestHistoryEntryForScopedByUIDAndDoesNotCacheErrors(t *testing.T) {
 	}
 	c.mu.Unlock()
 }
+
+func TestReportHistoryAndTrimInvalidateCloudHistLookup(t *testing.T) {
+	c := New(Config{ProfileDir: t.TempDir()})
+	c.mu.Lock()
+	c.session = Session{UID: "u1", Token: "t1", DeviceID: "d1"}
+	c.cloudHistLookup = cloudHistLookup{
+		uid:     "u1",
+		albumID: "500",
+		found:   true,
+		at:      c.now(),
+	}
+	c.mu.Unlock()
+
+	c.Trim()
+	c.mu.Lock()
+	if c.cloudHistLookup.albumID != "" {
+		t.Fatalf("Trim did not clear cloudHistLookup: %+v", c.cloudHistLookup)
+	}
+	// Repopulate and verify ReportHistory invalidates matching album lookup even if upstream fails.
+	c.cloudHistLookup = cloudHistLookup{
+		uid:     "u1",
+		albumID: "500",
+		found:   true,
+		at:      c.now(),
+	}
+	c.mu.Unlock()
+
+	_ = c.ReportHistory(context.Background(), HistoryEntry{
+		AlbumID: "500", TrackID: "track-1", PositionSec: 12, DurationSec: 100,
+	})
+	c.mu.Lock()
+	if c.cloudHistLookup.albumID != "" {
+		t.Fatalf("ReportHistory did not invalidate cloudHistLookup: %+v", c.cloudHistLookup)
+	}
+	c.mu.Unlock()
+}

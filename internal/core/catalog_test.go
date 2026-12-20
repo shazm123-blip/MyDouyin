@@ -375,7 +375,7 @@ func TestCatalogSharedVersionsAndAnchors(t *testing.T) {
 }
 
 func TestCatalogBudgetAndSettings(t *testing.T) {
-	for os, reserve := range map[string]int{"ios": 50, "darwin": 50, "android": 192} {
+	for os, reserve := range map[string]int{"ios": 50, "darwin": 50, "android": 64} {
 		want := 512
 		if os == "darwin" {
 			want = 2048

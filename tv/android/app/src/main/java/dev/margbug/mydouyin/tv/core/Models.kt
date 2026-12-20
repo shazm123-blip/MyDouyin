@@ -296,6 +296,7 @@ data class FeedPage(
     val positionKey: String = "",
     val warmFresh: Boolean = false,
     val needsCursor: Boolean = false,
+    val cachedAt: Long = 0L,
 )
 
 @Serializable

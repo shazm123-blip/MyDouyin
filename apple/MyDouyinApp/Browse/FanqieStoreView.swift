@@ -223,6 +223,15 @@ struct FanqieStoreView: View {
         .task(id: currentVisit) {
             if loadedVisit != currentVisit { await load(refresh: loadedVisit != nil && loadedVisit?.refreshID != refreshID) }
         }
+        .onChange(of: store.cacheClearedNonce) { _, _ in
+            charts = []
+            localLoadedAt = nil
+            loadedVisit = nil
+        }
+        .onChange(of: store.accountEpoch) { _, _ in
+            charts = []
+            localLoadedAt = nil
+        }
     }
 
     @ViewBuilder private var controls: some View {
@@ -477,33 +486,46 @@ struct FanqieStoreView: View {
                 return
             }
             try Task.checkCancellation()
-            if !current.search.isEmpty {
-                let response = try await client.search(query: current.search, mode: .fanqie, cursor: cursor)
-                guard let matches = response.sections.first else { throw CoreClientError.invalidResponse }
-                if !matches.error.isEmpty { throw CoreClientError.invalidResponse }
-                result.items = matches.items
-                result.nextCursor = matches.nextCursor
-                result.hasMore = !matches.nextCursor.isEmpty
-            } else if !more && cacheable {
-                if !refresh && !acquireCursor,
-                   let preview = try? await client.recommendations(mode: .fanqie, channel: current.channel,
-                                                                  filter: current.filter, previewOnly: true) {
-                    guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }
-                    if current.channel == "charts" && board.isEmpty { charts = preview.filters }
-                    if (!preview.items.isEmpty || !preview.filters.isEmpty) && (!same || localPage.items.isEmpty || preview.warmFresh) {
-                        localPage = preview.recoveringCatalogTail(from: localPage) ?? preview
-                        localHeadCount = localPage.items.count
+            var fetchError: Error?
+            var usedWarmPreview = false
+            await store.runCatalogRequest(prefetch: prefetch) {
+                do {
+                    if !current.search.isEmpty {
+                        let response = try await client.search(query: current.search, mode: .fanqie, cursor: cursor)
+                        guard let matches = response.sections.first, matches.error.isEmpty else {
+                            throw CoreClientError.invalidResponse
+                        }
+                        result.items = matches.items
+                        result.nextCursor = matches.nextCursor
+                        result.hasMore = !matches.nextCursor.isEmpty
+                    } else if !more && cacheable {
+                        if !refresh && !acquireCursor,
+                           let preview = try? await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                                          filter: current.filter, previewOnly: true) {
+                            guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }
+                            if current.channel == "charts" && board.isEmpty { charts = preview.filters }
+                            if (!preview.items.isEmpty || !preview.filters.isEmpty) && (!same || localPage.items.isEmpty || preview.warmFresh) {
+                                localPage = preview.recoveringCatalogTail(from: localPage) ?? preview
+                                localHeadCount = localPage.items.count
+                            }
+                            if preview.warmFresh && !preview.isEmptyCatalog(mode: .fanqie, channel: current.channel, filter: current.filter) {
+                                localLoadedAt = preview.cachedAtDate ?? Date()
+                                usedWarmPreview = true
+                                return
+                            }
+                        }
+                        try Task.checkCancellation()
+                        result = try await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                                  filter: current.filter, previewOnly: false, refresh: refresh)
+                    } else {
+                        result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter, prefetch: prefetch, refresh: refresh)
                     }
-                    if preview.warmFresh && !preview.isEmptyCatalog(mode: .fanqie, channel: current.channel, filter: current.filter) {
-                        return
-                    }
+                } catch {
+                    fetchError = error
                 }
-                try Task.checkCancellation()
-                result = try await client.recommendations(mode: .fanqie, channel: current.channel,
-                                                          filter: current.filter, previewOnly: false, refresh: refresh)
-            } else {
-                result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter, prefetch: prefetch, refresh: refresh)
             }
+            if let fetchError { throw fetchError }
+            if usedWarmPreview { return }
             guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }
             if !more && cacheable && result.isEmptyCatalog(mode: .fanqie, channel: current.channel, filter: current.filter) {
                 retryNextPage = false
@@ -522,13 +544,19 @@ struct FanqieStoreView: View {
             } else {
                 if cacheable {
                     result = result.recoveringCatalogTail(from: localPage) ?? result
-                    localLoadedAt = Date()
+                    localLoadedAt = result.cachedAtDate ?? Date()
                     localHeadCount = result.items.count
                 }
                 if current.search.isEmpty {
                     store.saveHead(result, feed: "bookstore:" + current.channel, filters: current.filter)
                 }
-                if !acquireCursor && interacted && (!localPage.items.isEmpty || !localPage.filters.isEmpty) { return }
+                if !acquireCursor && interacted && (!localPage.items.isEmpty || !localPage.filters.isEmpty) {
+                    if localPage.nextCursor.isEmpty && result.hasMore && !result.nextCursor.isEmpty {
+                        localPage.nextCursor = result.nextCursor
+                        localPage.hasMore = true
+                    }
+                    return
+                }
                 if current.channel == "charts" && board.isEmpty { charts = result.filters }
                 localPage = result
             }

@@ -237,4 +237,16 @@ class MediaDiskCacheTest {
         runCatching { job.await() }
         assertTrue("expected onCancel hook to fire when prefetch job is cancelled", cancelInvoked.get())
     }
+
+    @Test fun clearWithContextRemovesColdCacheBeforeInitialize() = runBlocking {
+        MediaDiskCache.release()
+        val coldDir = File(app.cacheDir, "media-cache")
+        coldDir.mkdirs()
+        val staleFile = File(coldDir, "stale.exo")
+        staleFile.writeBytes(ByteArray(1024) { 1 })
+        assertTrue(staleFile.exists())
+
+        MediaDiskCache.clear(app)
+        assertFalse("expected cold media-cache directory to be removed even before initialize()", coldDir.exists())
+    }
 }

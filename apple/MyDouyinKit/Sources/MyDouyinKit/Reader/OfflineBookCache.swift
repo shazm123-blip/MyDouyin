@@ -186,13 +186,28 @@ public actor OfflineBookCache {
         Self.excludeFromBackup(rootDir)
     }
 
+    private static func safePathComponent(_ raw: String, avoidReserved: Bool = false) -> String {
+        var safe = raw
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "..", with: "__")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if safe.isEmpty || safe == "." || safe == ".." {
+            safe = "_"
+        }
+        if avoidReserved && safe == "_meta" {
+            safe = "_ch_meta"
+        }
+        return safe
+    }
+
     private func bookDirectory(bookId: String) -> URL {
-        let safe = bookId.replacingOccurrences(of: "/", with: "_")
+        let safe = Self.safePathComponent(bookId)
         return rootDir.appending(path: safe, directoryHint: .isDirectory)
     }
 
     private func chapterFileURL(bookId: String, itemId: String) -> URL {
-        let safeItem = itemId.replacingOccurrences(of: "/", with: "_")
+        let safeItem = Self.safePathComponent(itemId, avoidReserved: true)
         return bookDirectory(bookId: bookId).appending(path: "\(safeItem).json")
     }
 

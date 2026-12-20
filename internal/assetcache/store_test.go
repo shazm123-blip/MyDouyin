@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -637,5 +638,80 @@ func TestStoreConcurrentPromoteAndWriteRespectQuota(t *testing.T) {
 	wg.Wait()
 	if st := s.Stats(); st.Used > p.Limit {
 		t.Fatalf("concurrent off-lock Rename exceeded quota: used=%d limit=%d", st.Used, p.Limit)
+	}
+}
+
+func TestStoreConcurrentPromoteClearAndClose(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, policy())
+	for i := range 32 {
+		s.PutContext(Speculative(t.Context()), key(i), []byte("payload-promote"))
+	}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := range 64 {
+			s.Promote(key(i % 32))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 32 {
+			s.PutContext(Speculative(t.Context()), key(100+i), []byte("spec"))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		time.Sleep(time.Millisecond)
+		_ = s.Clear()
+	}()
+	wg.Wait()
+	s.Close()
+}
+
+func TestStoreScanDiskReapsLeftoverTrash(t *testing.T) {
+	dir := t.TempDir()
+	trashDir := filepath.Join(dir, ".trash-999999")
+	if err := os.MkdirAll(filepath.Join(trashDir, "aa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trashDir, "aa", "dead"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(dir, policy())
+	defer s.Close()
+	_ = s.Stats()
+	if _, err := os.Stat(trashDir); !os.IsNotExist(err) {
+		t.Fatalf("expected scanDisk to reap leftover .trash dir, stat err=%v", err)
+	}
+}
+
+func TestStoreClearFlatObjectsAsyncTrash(t *testing.T) {
+	dir := t.TempDir()
+	p := policy()
+	p.Flat = true
+	s := New(dir, p)
+	for i := range 10 {
+		s.Put(key(i), []byte("catalog-flat-payload"))
+	}
+	if s.Stats().Used == 0 {
+		t.Fatal("expected non-zero usage before Clear")
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatalf("Clear failed: %v", err)
+	}
+	if st := s.Stats(); st.Used != 0 {
+		t.Fatalf("expected empty store after Clear, got %+v", st)
+	}
+	s.Close()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".trash-") {
+			t.Fatalf("expected async trash directory to be removed before Close returned: %s", e.Name())
+		}
 	}
 }

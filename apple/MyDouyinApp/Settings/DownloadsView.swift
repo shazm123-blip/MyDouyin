@@ -91,6 +91,7 @@ public struct DownloadsView: View {
 
                             Button(role: .destructive) {
                                 Task {
+                                    store.cancelFanqiePrefetch()
                                     await OfflineBookCache.shared.removeBook(bookId: book.bookId)
                                     await store.refreshDownloads()
                                 }

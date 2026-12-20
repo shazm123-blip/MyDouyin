@@ -92,6 +92,7 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -299,6 +300,54 @@ internal fun stableCoverKey(url: String): String? = coverIdentity(url)?.stableKe
 
 internal fun coreThumbnailMode(url: String): String? = coverIdentity(url)?.mode
 
+internal data class NonCkProxyCacheIdentity(
+    val memoryKey: String,
+    val diskKey: String?,
+)
+
+private val SIGNED_UPSTREAM_QUERY_KEYS = setOf(
+    "x-expires", "expires", "expire", "exp",
+    "x-signature", "signature", "sig", "sign",
+    "auth_key", "token", "t", "wssecret", "e", "k",
+    "x-amz-signature", "x-oss-signature", "policy",
+)
+
+private fun sha256Hex(input: String): String =
+    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+internal fun nonCkProxyCacheIdentity(url: String): NonCkProxyCacheIdentity? {
+    val proxy = url.toHttpUrlOrNull() ?: return null
+    if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
+    if (proxy.encodedPath != "/api/v1/image" || proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
+    if (!proxy.queryParameter("ck").isNullOrEmpty()) return null
+    val source = proxy.queryParameter("source").orEmpty()
+    val format = when (proxy.queryParameter("format")?.lowercase()) {
+        "jpeg", "jpg" -> "jpeg"
+        else -> "auto"
+    }
+    val upstream = proxy.queryParameter("url").orEmpty()
+    val canonical = if (upstream.isNotEmpty()) {
+        "proxy-v1|$source|$format|$upstream"
+    } else {
+        val stableParams = proxy.queryParameterNames
+            .filterNot { it == "token" || it == "prefetch" }
+            .sorted()
+            .joinToString("&") { name ->
+                proxy.queryParameterValues(name).joinToString(",") { "$name=${it.orEmpty()}" }
+            }
+        "proxy-v1|$source|$format|$stableParams"
+    }
+    val digest = sha256Hex(canonical)
+    val upstreamUrl = upstream.takeIf { it.startsWith("https://", ignoreCase = true) }?.toHttpUrlOrNull()
+    val cacheableUpstream = upstreamUrl != null &&
+        upstreamUrl.queryParameterNames.none { it.lowercase() in SIGNED_UPSTREAM_QUERY_KEYS }
+    return NonCkProxyCacheIdentity(
+        memoryKey = "proxy:$format:$digest",
+        diskKey = if (cacheableUpstream) "proxy-cdn:$format:$digest" else null,
+    )
+}
+
 internal fun jpegFallbackCoverUrl(url: String): String? {
     if (coreThumbnailMode(url) == "preview") return null
     val base = url.substringBefore('#')
@@ -326,12 +375,14 @@ internal fun coverRequest(
     speculative: Boolean = false,
 ): Any {
     val identity = coverIdentity(activeUrl)
+    val proxyIdentity = if (identity == null) nonCkProxyCacheIdentity(activeUrl) else null
     val mode = identity?.mode
     val key = identity?.requestKey()
     val preview = activeUrl.startsWith("cached-cover:")
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
-    val drama = mode != null && activeUrl.toHttpUrlOrNull()?.queryParameter("source") == Mode.HONGGUO.id
-    return if (!speculative && key == null && !sized) activeUrl else ImageRequest.Builder(context)
+    val sourceParam = activeUrl.toHttpUrlOrNull()?.queryParameter("source")
+    val portraitPoster = mode != null && (sourceParam == Mode.HONGGUO.id || sourceParam == Mode.FANQIE.id)
+    return if (!speculative && key == null && proxyIdentity == null && !sized) activeUrl else ImageRequest.Builder(context)
         // Use Coil's HTTP disk reader, with network disabled on a preview miss.
         .data(if (preview) "http://127.0.0.1/preview/$key" else if (speculative && mode != null) "$activeUrl&prefetch=1" else activeUrl)
         .apply {
@@ -339,16 +390,21 @@ internal fun coverRequest(
                 size(640, 480).precision(Precision.INEXACT)
                 // Persist a validated public digest on the first miss.
                 // Transient or unkeyed requests stay read-only.
-                if (!preview && key == null) diskCachePolicy(CachePolicy.READ_ONLY)
+                if (!preview && key == null && proxyIdentity?.diskKey == null) diskCachePolicy(CachePolicy.READ_ONLY)
             }
             if (preview) networkCachePolicy(CachePolicy.DISABLED)
             if (key != null) {
                 if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
-                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative || drama)
+                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative || portraitPoster)
                 memoryCacheKey("$key:$bucket")
+            } else if (proxyIdentity != null) {
+                if (proxyIdentity.diskKey != null) diskCacheKey(proxyIdentity.diskKey)
+                else diskCachePolicy(CachePolicy.DISABLED)
+                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative)
+                memoryCacheKey("${proxyIdentity.memoryKey}:$bucket")
             }
             if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
-            else if (drama) size(480, 640).precision(Precision.INEXACT)
+            else if (portraitPoster) size(480, 640).precision(Precision.INEXACT)
         }
         .build()
 }

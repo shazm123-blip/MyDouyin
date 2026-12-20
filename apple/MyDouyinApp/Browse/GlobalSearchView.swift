@@ -104,8 +104,22 @@ public struct GlobalSearchView: View {
             searchError = nil
             sections = []
         }
-        .task(id: store.client != nil) {
+        .task(id: store.client.map(ObjectIdentifier.init)) {
             await loadSuggestions()
+        }
+        .onChange(of: store.accountEpoch) { _, _ in
+            cancelSearch()
+            isSearching = false
+            hasSearched = false
+            searchError = nil
+            sections = []
+        }
+        .onChange(of: store.cacheClearedNonce) { _, _ in
+            cancelSearch()
+            isSearching = false
+            hasSearched = false
+            searchError = nil
+            sections = []
         }
         .onDisappear {
             cancelSearch()
@@ -365,29 +379,31 @@ public struct GlobalSearchView: View {
         isSearching = true
         hasSearched = true
         defer { if !Task.isCancelled { isSearching = false } }
-        if modeSnapshot == nil {
-            await withTaskGroup(of: [CoreSearchSection].self) { group in
-                for mode in AppleMode.allCases {
-                    group.addTask {
-                        (try? await client.globalSearchPart(query: trimmed, mode: mode).sections) ?? []
+        await store.runCatalogRequest(prefetch: false) {
+            if modeSnapshot == nil {
+                await withTaskGroup(of: [CoreSearchSection].self) { group in
+                    for mode in AppleMode.allCases {
+                        group.addTask {
+                            (try? await client.globalSearchPart(query: trimmed, mode: mode).sections) ?? []
+                        }
+                    }
+                    for await part in group {
+                        guard !Task.isCancelled else { return }
+                        // Append in completion order to keep already visible results in place.
+                        sections.append(contentsOf: part.map(Self.uniqueItems))
                     }
                 }
-                for await part in group {
-                    guard !Task.isCancelled else { return }
-                    // Append in completion order to keep already visible results in place.
-                    sections.append(contentsOf: part.map(Self.uniqueItems))
-                }
+                if sections.isEmpty && !Task.isCancelled { searchError = "搜索失败，请重试" }
+                return
             }
-            if sections.isEmpty && !Task.isCancelled { searchError = "搜索失败，请重试" }
-            return
-        }
-        do {
-            let res = try await client.search(query: trimmed, mode: modeSnapshot)
-            guard !Task.isCancelled else { return }
-            sections = res.sections.map(Self.uniqueItems)
-        } catch {
-            guard !Task.isCancelled else { return }
-            searchError = error.localizedDescription
+            do {
+                let res = try await client.search(query: trimmed, mode: modeSnapshot)
+                guard !Task.isCancelled else { return }
+                sections = res.sections.map(Self.uniqueItems)
+            } catch {
+                guard !Task.isCancelled else { return }
+                searchError = error.localizedDescription
+            }
         }
     }
 

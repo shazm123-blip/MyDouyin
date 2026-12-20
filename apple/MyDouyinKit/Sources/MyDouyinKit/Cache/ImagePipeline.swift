@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 
@@ -31,6 +32,7 @@ public actor ImagePipeline {
     private let session: URLSession
     private let loopbackSession: URLSession
     private let encodedCache: URLCache
+    private let persistClearFloor: Bool
     private struct Flight {
         let id = UUID()
         let task: Task<CGImage?, Never>
@@ -54,6 +56,13 @@ public actor ImagePipeline {
             diskCapacity: 50 * 1024 * 1024,
             directory: cachesDir
         )
+        persistClearFloor = (cacheDirectory == nil)
+        if persistClearFloor {
+            let saved = UserDefaults.standard.double(forKey: Self.persistedClearFloorKey)
+            if saved > 0 {
+                Self.restoreClearFloor(saved, for: encodedCache)
+            }
+        }
         cfg.urlCache = encodedCache
         self.session = URLSession(configuration: cfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
         // Loopback fetches carry ephemeral ports, Bearer tokens, and prefetch=1
@@ -75,7 +84,9 @@ public actor ImagePipeline {
         }
     }
 
-    public var diskUsageBytes: Int64 { Int64(encodedCache.currentDiskUsage) }
+    public var diskUsageBytes: Int64 {
+        Self.isClearedEmpty(encodedCache) ? 0 : Int64(encodedCache.currentDiskUsage)
+    }
 
     public func clearMemory() {
         cache.removeAllObjects()
@@ -90,13 +101,19 @@ public actor ImagePipeline {
     }
 
     public func clearDiskCache() {
-        clearMemory()
-        Self.markCleared(encodedCache)
+        cache.removeAllObjects()
+        // Cancel all in-flight image fetches (prefetch + foreground) so none
+        // race back into disk cache immediately after an explicit clear.
+        for (_, flight) in inFlight {
+            flight.task.cancel()
+        }
+        inFlight.removeAll()
+        Self.markCleared(encodedCache, persist: persistClearFloor)
         encodedCache.removeAllCachedResponses()
     }
 
     func clearEncodedCache() {
-        Self.markCleared(encodedCache)
+        Self.markCleared(encodedCache, persist: persistClearFloor)
         encodedCache.removeAllCachedResponses()
     }
 
@@ -245,7 +262,14 @@ public actor ImagePipeline {
         let local = NetworkPrivacy.isCoreAddress(targetURL) && base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
         let direct = embedded && local && targetURL.path == "/api/v1/image"
         let mode = local ? Self.thumbnailMode(targetURL) : nil
-        let digest = local ? Self.coverKey(targetURL) : nil
+        let explicitDigest = local ? Self.coverKey(targetURL) : nil
+        // For non-ck static HTTPS CDN covers wrapped by resolveURL (e.g. offline book
+        // covers or YouTube fallback thumbnails), derive a stable digest so they still
+        // hit encodedCache across restarts instead of re-fetching on every launch.
+        let cdnDigest: String? = (explicitDigest == nil && mode == nil && local)
+            ? Self.staticCDNDigest(targetURL, source: source)
+            : nil
+        let digest = explicitDigest ?? cdnDigest
         // Keep preview misses out of live flights. Go owns the only encoded copy.
         let nativeDigest = mode == nil ? digest : nil
         let legacy = mode != nil ? Self.legacyKey(targetURL) : nil
@@ -270,6 +294,7 @@ public actor ImagePipeline {
 
         let token = local ? endpoint?.token ?? "" : ""
         let encodedCache = self.encodedCache
+        let clearGen = Self.clearGeneration(for: encodedCache)
         let session = local ? self.loopbackSession : self.session
 
         // Only tag our own loopback requests. Never forward credentials to a CDN.
@@ -295,7 +320,7 @@ public actor ImagePipeline {
                 // The decoded image is disposable. Commit the validated
                 // encoded bytes on the first miss, including preloads.
                 if let digest = nativeDigest, !Task.isCancelled {
-                    Self.storeCover(data, key: digest, cache: encodedCache)
+                    Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
                 }
                 return image
             }
@@ -308,7 +333,9 @@ public actor ImagePipeline {
                 return nil
             }
             if local, let digest = nativeDigest, !Task.isCancelled {
-                Self.storeCover(data, key: digest, cache: encodedCache)
+                Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
+            } else if !local, !Task.isCancelled {
+                Self.markPopulated(encodedCache, expectedClearGen: clearGen)
             }
             return image
         }
@@ -368,18 +395,68 @@ public actor ImagePipeline {
         key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
+    private nonisolated static func staticCDNDigest(_ proxyURL: URL, source: String) -> String? {
+        guard proxyURL.path == "/api/v1/image",
+              let rawUpstream = URLComponents(url: proxyURL, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let upstream = URL(string: rawUpstream),
+              upstream.scheme?.lowercased() == "https",
+              upstream.user == nil,
+              let host = upstream.host?.lowercased(), !host.isEmpty else { return nil }
+        // Never cache expiring signed URLs under a static digest.
+        let queryNames = Set((URLComponents(url: upstream, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { $0.name.lowercased() })
+        if queryNames.contains("x-signature") || queryNames.contains("x-expires") || queryNames.contains("token") || queryNames.contains("auth") {
+            return nil
+        }
+        let digest = SHA256.hash(data: Data("cdn-v1|\(source)|\(rawUpstream)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     // Serialize expiry with replacement for the same cover. URLCache only
     // synchronizes individual calls, so an old read could remove a new write.
     private static let coverLocks = (0..<16).map { _ in NSLock() }
     private static let clearFloorLock = NSLock()
+    private static let persistedClearFloorKey = "MyDouyinKit.ImagePipeline.clearFloor"
     private nonisolated(unsafe) static var clearFloors: [ObjectIdentifier: TimeInterval] = [:]
+    private nonisolated(unsafe) static var clearGenerations: [ObjectIdentifier: UInt64] = [:]
+    private nonisolated(unsafe) static var clearedEmptyCaches: Set<ObjectIdentifier> = []
 
-    private nonisolated static func markCleared(_ cache: URLCache, now: Date = Date()) {
+    private nonisolated static func restoreClearFloor(_ ts: TimeInterval, for cache: URLCache) {
+        let id = ObjectIdentifier(cache)
+        clearFloorLock.withLock {
+            clearFloors[id] = max(clearFloors[id] ?? 0, ts)
+        }
+    }
+
+    private nonisolated static func markCleared(_ cache: URLCache, now: Date = Date(), persist: Bool = false) {
         let id = ObjectIdentifier(cache)
         let ts = now.timeIntervalSince1970
         clearFloorLock.withLock {
             clearFloors[id] = max(clearFloors[id] ?? 0, ts)
+            clearGenerations[id, default: 0] &+= 1
+            clearedEmptyCaches.insert(id)
         }
+        if persist {
+            UserDefaults.standard.set(ts, forKey: persistedClearFloorKey)
+        }
+    }
+
+    private nonisolated static func clearGeneration(for cache: URLCache) -> UInt64 {
+        let id = ObjectIdentifier(cache)
+        return clearFloorLock.withLock { clearGenerations[id] ?? 0 }
+    }
+
+    private nonisolated static func markPopulated(_ cache: URLCache, expectedClearGen: UInt64? = nil) {
+        let id = ObjectIdentifier(cache)
+        clearFloorLock.withLock {
+            if let expectedClearGen, (clearGenerations[id] ?? 0) != expectedClearGen { return }
+            _ = clearedEmptyCaches.remove(id)
+        }
+    }
+
+    private nonisolated static func isClearedEmpty(_ cache: URLCache) -> Bool {
+        let id = ObjectIdentifier(cache)
+        return clearFloorLock.withLock { clearedEmptyCaches.contains(id) }
     }
 
     private nonisolated static func clearFloor(for cache: URLCache) -> TimeInterval {
@@ -406,22 +483,35 @@ public actor ImagePipeline {
         }
     }
 
-    nonisolated static func storeCover(_ data: Data, key: String, cache: URLCache, now: Date = Date()) {
+    nonisolated static func storeCover(_ data: Data, key: String, cache: URLCache, now: Date = Date(), expectedClearGen: UInt64? = nil) {
         guard !data.isEmpty, data.count <= 2 * 1024 * 1024,
-              let url = URL(string: "https://covers.invalid/\(key)"),
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                  headerFields: ["X-Cover-Time": String(now.timeIntervalSince1970), "Cache-Control": "private, max-age=86400"])
+              let url = URL(string: "https://covers.invalid/\(key)")
+        else { return }
+        let ts = now.timeIntervalSince1970
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                  headerFields: ["X-Cover-Time": String(ts), "Cache-Control": "private, max-age=86400"])
         else { return }
         coverLocks[key.hashValue & 15].withLock {
+            // Abort if clearDiskCache() ran after this fetch began.
+            if let expectedClearGen, clearGeneration(for: cache) != expectedClearGen { return }
+            let floor = clearFloor(for: cache)
+            if expectedClearGen != nil && ts <= floor { return }
             // Concurrent size buckets can both miss before either finishes.
-            // The second completion must not rewrite the same encoded file.
+            // The second completion must not rewrite the same encoded file,
+            // EXCEPT when the existing entry predates a recent clearFloor.
             let request = URLRequest(url: url)
             if let old = cache.cachedResponse(for: request),
                let http = old.response as? HTTPURLResponse,
                let value = http.value(forHTTPHeaderField: "X-Cover-Time"),
-               let time = Double(value), (0..<86400).contains(now.timeIntervalSince1970 - time),
-               old.data == data { return }
+               let time = Double(value),
+               time > floor,
+               (0..<86400).contains(ts - time),
+               old.data == data {
+                markPopulated(cache, expectedClearGen: expectedClearGen)
+                return
+            }
             cache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
+            markPopulated(cache, expectedClearGen: expectedClearGen)
         }
     }
 
@@ -466,11 +556,17 @@ public actor ImagePipeline {
             }
             imageEndpoint.appendPathComponent("image", isDirectory: false)
             var comps = URLComponents(url: imageEndpoint, resolvingAgainstBaseURL: false)
-            comps?.queryItems = [
+            var items = [
                 URLQueryItem(name: "url", value: candidate),
                 URLQueryItem(name: "source", value: source),
                 URLQueryItem(name: "token", value: endpoint.token),
             ]
+            // Preserve validated ck digest across port/token rewrites so memoryCover
+            // and loadImage stay on the exact same NSCache & encodedCache key.
+            if let oldProxy = URL(string: rawURL), let ck = Self.coverKey(oldProxy) {
+                items.append(URLQueryItem(name: "ck", value: ck))
+            }
+            comps?.queryItems = items
             return comps?.url ?? parsed
         }
         return parsed

@@ -17,6 +17,9 @@ import androidx.media3.datasource.cache.SimpleCache
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.StreamType
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -62,18 +65,41 @@ internal object MediaDiskCache {
     )
 
     @Volatile private var ready: Store? = null
+    private val activePrefetches = AtomicInteger(0)
+    private val prefetchLock = ReentrantLock()
+    private val prefetchDrained = prefetchLock.newCondition()
 
     fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats(0, 0, 0)
 
     fun cachedBytes(): Long = ready?.disk?.cacheSpace ?: 0L
 
-    /** Removes all cached VOD resources while keeping the SimpleCache instance open. */
-    suspend fun clear() {
-        val disk = ready?.disk ?: return
+    /** Removes all cached VOD resources while keeping the SimpleCache instance open, or deletes the cold cache directory. */
+    suspend fun clear(context: Context? = null) {
         withContext(Dispatchers.IO) {
-            runCatching {
-                for (k in disk.keys.toList()) {
-                    disk.removeResource(k)
+            val disk = ready?.disk
+            if (disk != null) {
+                runCatching {
+                    for (k in disk.keys.toList()) {
+                        disk.removeResource(k)
+                    }
+                }
+                return@withContext
+            }
+            if (context != null) {
+                synchronized(this@MediaDiskCache) {
+                    val current = ready?.disk
+                    if (current != null) {
+                        runCatching {
+                            for (k in current.keys.toList()) {
+                                current.removeResource(k)
+                            }
+                        }
+                    } else {
+                        runCatching {
+                            val app = context.applicationContext ?: context
+                            app.cacheDir?.resolve("media-cache")?.deleteRecursively()
+                        }
+                    }
                 }
             }
         }
@@ -113,6 +139,12 @@ internal object MediaDiskCache {
     fun release() {
         val store = ready ?: return
         ready = null
+        prefetchLock.withLock {
+            var remainingNs = 300_000_000L
+            while (activePrefetches.get() > 0 && remainingNs > 0L) {
+                remainingNs = runCatching { prefetchDrained.awaitNanos(remainingNs) }.getOrDefault(0L)
+            }
+        }
         try {
             store.disk.release()
         } finally {
@@ -148,25 +180,33 @@ internal object MediaDiskCache {
         if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio = false)) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         initialize(context) ?: return
-        val store = ready ?: return
-        withContext(Dispatchers.IO) {
-            val source = store.factory(upstream, session, audio = false).createDataSource()
-            val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
-            val writer = CacheWriter(source, spec, null, null)
-            suspendCancellableCoroutine<Unit> { cont ->
-                cont.invokeOnCancellation {
-                    writer.cancel()
-                    onCancel?.invoke()
+        val store = synchronized(this@MediaDiskCache) {
+            ready?.also { activePrefetches.incrementAndGet() }
+        } ?: return
+        try {
+            withContext(Dispatchers.IO) {
+                val source = store.factory(upstream, session, audio = false).createDataSource()
+                val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
+                val writer = CacheWriter(source, spec, null, null)
+                suspendCancellableCoroutine<Unit> { cont ->
+                    cont.invokeOnCancellation {
+                        writer.cancel()
+                        onCancel?.invoke()
+                    }
+                    try {
+                        writer.cache()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Best effort. Playback can always stream from upstream.
+                    } finally {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
                 }
-                try {
-                    writer.cache()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Best effort. Playback can always stream from upstream.
-                } finally {
-                    if (cont.isActive) cont.resume(Unit)
-                }
+            }
+        } finally {
+            if (activePrefetches.decrementAndGet() == 0) {
+                prefetchLock.withLock { prefetchDrained.signalAll() }
             }
         }
     }
