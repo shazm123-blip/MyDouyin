@@ -80,6 +80,41 @@ class CoverFallbackTest {
         }
     }
 
+    @Test fun sharedPreviewDisplaysFromCoreWithoutCoilDiskCopy() {
+        MockWebServer().use { server ->
+            server.start()
+            val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString()))
+            val loader = CoverImages.loader(compose.activity, client)
+            try {
+                val path = "/api/v1/image?cache=thumb-v1&ck=" + "b".repeat(64) + "&preview=1"
+                val jpeg = Buffer()
+                Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.Green.toArgb())
+                    compress(Bitmap.CompressFormat.JPEG, 95, jpeg.outputStream())
+                }
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(jpeg))
+                val disk = requireNotNull(loader.diskCache)
+                val initialBytes = disk.size
+                compose.setContent {
+                    CompositionLocalProvider(LocalImageLoader provides loader) {
+                        Cover(server.url(path).toString(), Modifier.size(48.dp).testTag("shared"))
+                    }
+                }
+                val node = compose.onNodeWithTag("shared")
+                compose.waitUntil(5_000) {
+                    ShadowLooper.idleMainLooper()
+                    val pixel = node.renderedPixel(10, 10)
+                    pixel.green > 0.95f && pixel.red < 0.05f && pixel.blue < 0.05f
+                }
+                assertEquals(1, server.requestCount)
+                assertEquals(path, server.takeRequest().path)
+                assertEquals(initialBytes, disk.size)
+            } finally {
+                loader.shutdown()
+            }
+        }
+    }
+
     @Test fun failedCoverRetriesOnceAndDisplaysJpeg() {
         MockWebServer().use { server ->
             server.start()

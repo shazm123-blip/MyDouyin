@@ -1008,3 +1008,174 @@ func TestTVBoxSavedSubscriptionTimeoutErrorSanitized(t *testing.T) {
 		t.Fatal("expected depot request to run")
 	}
 }
+
+func TestTVBoxStreamPublishesBeforeSlowSite(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cfg":
+			fmt.Fprintf(w, `{"sites":[{"key":"slow","name":"slow","type":1,"api":"http://%s/slow","searchable":1},{"key":"fast","name":"fast","type":1,"api":"http://%s/fast","searchable":1}]}`, r.Host, r.Host)
+			return
+		case "/slow":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		fmt.Fprintf(w, `{"list":[{"vod_id":"42","vod_name":"三体"}],"page":1,"pagecount":1}`)
+	}))
+	defer srv.Close()
+	c, err := Start(t.TempDir(), t.TempDir(), Config{EnabledModes: []Mode{ModeTVBox}, DisablePlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	api := apiClient{t: t, base: c.Info().APIBaseURL, tok: c.Info().Token}
+	api.do("POST", "/api/v1/tvbox/sources", TVSourceInput{Kind: "sub", URL: srv.URL + "/cfg"}, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", api.base+"/api/v1/search?q=test&mode=tvbox&stream=1", nil)
+	req.Header.Set("Authorization", "Bearer "+api.tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Type") != "application/x-ndjson" {
+		t.Fatalf("response %v", resp.StatusCode)
+	}
+	d := json.NewDecoder(resp.Body)
+	for _, id := range []string{"fast::42", "slow::42", ""} {
+		var frame struct{ Sections []SearchSection }
+		if err := d.Decode(&frame); err != nil || len(frame.Sections) != 1 {
+			t.Fatalf("missing frame %s: %v", id, err)
+		}
+		section := frame.Sections[0]
+		if section.Source != ModeTVBox || section.Error != "" || id == "" && len(section.Items) != 0 || id != "" && (len(section.Items) != 1 || section.Items[0].ID != id) {
+			t.Fatalf("frame %s %+v", id, section)
+		}
+		unblock()
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		t.Fatalf("extra frame: %v", err)
+	}
+}
+
+func TestCatalogTVBoxPreviewBeforeSlowerShelves(t *testing.T) {
+	c, err := Start(t.TempDir(), t.TempDir(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	a.(*tvboxMode).discover = func(ctx context.Context, catID string, _ int, _ string) ([]tvbox.DiscoverItem, bool, error) {
+		if catID != "movie_hot" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+		return []tvbox.DiscoverItem{{Source: "douban", Title: catID}}, true, nil
+	}
+	frames, unsub := c.env.events.subscribe()
+	defer unsub()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/modes/tvbox/feed?channel=discover&cache=prefer&batch=test&preview=save", nil)
+		req.Header.Set("Authorization", "Bearer "+c.env.token)
+		w := httptest.NewRecorder()
+		c.ServeEmbedded(w, req)
+		done <- w
+	}()
+	select {
+	case ev := <-frames:
+		p, ok := ev.Payload.(map[string]any)
+		sh, valid := p["shelf"].(Shelf)
+		if ev.Type != EvTVBoxPreview || !ok || p["requestId"] != "test" || !valid || sh.ID != "disc-movie_hot" || sh.Cursor != "" || sh.HasMore || len(sh.Items) != 1 {
+			t.Fatalf("bad first frame %v", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal("first shelf blocked by slow peers")
+	case w := <-done:
+		t.Fatalf("response without preview %d", w.Code)
+	}
+	close(release)
+	w := <-done
+	var page FeedPage
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Shelves) < 2 || !page.Shelves[0].HasMore || len(frames) != 0 {
+		t.Fatalf("wrong final response %d shelves=%d frames=%d", w.Code, len(page.Shelves), len(frames))
+	}
+}
+
+func TestTVBoxCatalogSiteSelection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cfg":
+			fmt.Fprintf(w, `{"sites":[{"key":"a","name":"A","type":1,"api":"http://%s/ok","searchable":0},{"key":"b","name":"B","type":1,"api":"http://%s/bad","searchable":1},{"key":"c","name":"C","type":1,"api":"http://%s/ok","searchable":0}]}`, r.Host, r.Host, r.Host)
+		case "/bad":
+			http.Error(w, "upstream", http.StatusBadGateway)
+		default:
+			io.WriteString(w, `{"list":[{"vod_id":"1","vod_name":"episode","vod_pic":"p"}]}`)
+		}
+	}))
+	defer srv.Close()
+	c, err := Start(t.TempDir(), t.TempDir(), Config{EnabledModes: []Mode{ModeTVBox}, DisablePlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	a, err := c.mode(ModeTVBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.(*tvboxMode)
+	if _, err = m.AddSource(t.Context(), TVSourceInput{Kind: "sub", URL: srv.URL + "/cfg"}); err != nil {
+		t.Fatal(err)
+	}
+	visit := func(key string) error {
+		_, err := m.libraryFeed(t.Context(), FeedQuery{Filter: url.Values{"site": {key}}})
+		return err
+	}
+	if err = visit("c"); err != nil || m.store.LoadState().ActiveSiteKey != "c" {
+		t.Fatal("site not saved", err)
+	}
+	if err = visit("b"); err == nil || m.store.LoadState().ActiveSiteKey != "c" {
+		t.Fatal("broken site replaced last good site", err)
+	}
+	if _, err = m.Search(t.Context(), "missing", ""); err == nil {
+		t.Fatal("all-site failure returned a successful empty result")
+	}
+	cfg, err := m.vodConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := m.librarySelection(cfg, "a")
+	latest := m.librarySelection(cfg, "c")
+	latest()
+	old()
+	if m.store.LoadState().ActiveSiteKey != "c" {
+		t.Fatal("late response replaced newest choice")
+	}
+	pending := m.librarySelection(cfg, "a")
+	m.setConfig("", nil)
+	pending()
+	if m.store.LoadState().ActiveSiteKey != "c" {
+		t.Fatal("stale subscription changed selection")
+	}
+}
+func TestTVBoxCatalogTimeoutScope(t *testing.T) {
+	if catalogSiteTimeout(tvbox.Site{}) != 5*time.Second || catalogSiteTimeout(tvbox.Site{Timeout: 12}) != 12*time.Second ||
+		catalogSiteTimeout(tvbox.Site{Type: tvbox.SiteSpider}) != tvboxSpiderTimeout || siteTimeout(tvbox.Site{}) != tvboxRequestTimeout {
+		t.Fatal("incorrect timeout scope")
+	}
+}

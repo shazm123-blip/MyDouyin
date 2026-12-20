@@ -1,6 +1,7 @@
 package core
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/bili"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -41,13 +43,14 @@ type biliMode struct {
 	svc tvBiliService
 	// refs maps an episode's Ref (a part's cid, a Bangumi episode's ep id)
 	// to the aid and cid the progress report and danmaku need.
-	refs        map[int64]biliRef
-	details     *adaptCache[bili.VideoDetail]
-	seasons     *adaptCache[bili.PGCSeason]
-	collections *adaptCache[Detail]
-	danmaku     *adaptCache[[]bili.Danmaku]
-	shots       *adaptCache[*SeekPreview] // by bvid:cid
-	lastReport  map[int64]time.Time
+	refs          map[int64]biliRef
+	details       *adaptCache[bili.VideoDetail]
+	seasons       *adaptCache[bili.PGCSeason]
+	collections   *adaptCache[Detail]
+	danmaku       *adaptCache[[]bili.Danmaku]
+	shots         *adaptCache[*SeekPreview] // by bvid:cid
+	lastReport    map[int64]time.Time
+	rankWarmAfter time.Time
 }
 
 // biliRef is what a report needs of a part: its aid and cid, and for a
@@ -185,7 +188,27 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 		out.Filters = []FilterGroup{rank}
 		if rid := q.Filter.Get("rid"); rid != "" {
-			vs, err = svc.Ranking(ctx, adaptAtoi(rid))
+			index := slices.IndexFunc(bili.RankCategories, func(board bili.Partition) bool { return strconv.Itoa(board.ID) == rid })
+			if index < 0 {
+				return FeedPage{}, errBadRequest("无效的 B 站排行分区")
+			}
+			id := bili.RankCategories[index].ID
+			// Stop the background sweep on a provider challenge. Foreground
+			// requests and the normal popular feed remain independent.
+			if assetcache.IsSpeculative(ctx) {
+				b.mu.Lock()
+				paused := time.Now().Before(b.rankWarmAfter)
+				b.mu.Unlock()
+				if paused {
+					return FeedPage{}, errBadRequest("B站分区榜单预热已暂停")
+				}
+			}
+			vs, err = svc.Ranking(ctx, id)
+			if bili.IsRateLimited(err) {
+				b.mu.Lock()
+				b.rankWarmAfter = time.Now().Add(15 * time.Minute)
+				b.mu.Unlock()
+			}
 		} else {
 			vs, more, err = svc.Popular(ctx, page)
 		}
@@ -2184,15 +2207,16 @@ func (b *biliMode) Trim() {
 
 // --- helpers the three adapters share ---
 
-// adaptCache is a small LRU of what a mode fetched, for a few minutes.
+// adaptCache is a bounded O(1) LRU of what a mode fetched, for a few minutes.
 type adaptCache[V any] struct {
-	mu    sync.Mutex
-	max   int
-	order []string
-	m     map[string]adaptEntry[V]
+	mu  sync.Mutex
+	max int
+	ll  *list.List
+	m   map[string]*list.Element
 }
 
 type adaptEntry[V any] struct {
+	k  string
 	v  V
 	at time.Time
 }
@@ -2200,36 +2224,56 @@ type adaptEntry[V any] struct {
 const adaptCacheTTL = 5 * time.Minute
 
 func newAdaptCache[V any](n int) *adaptCache[V] {
-	return &adaptCache[V]{max: n, m: map[string]adaptEntry[V]{}}
+	return &adaptCache[V]{max: n, ll: list.New(), m: map[string]*list.Element{}}
 }
 
 func (c *adaptCache[V]) get(k string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.m[k]
-	if !ok || time.Since(e.at) > adaptCacheTTL {
+	el, ok := c.m[k]
+	if !ok {
 		var zero V
 		return zero, false
 	}
+	e := el.Value.(adaptEntry[V])
+	if time.Since(e.at) > adaptCacheTTL {
+		c.ll.Remove(el)
+		delete(c.m, k)
+		var zero V
+		return zero, false
+	}
+	c.ll.MoveToFront(el)
 	return e.v, true
 }
 
 func (c *adaptCache[V]) put(k string, v V) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.m[k]; !ok {
-		c.order = append(c.order, k)
+	if c.max <= 0 {
+		return
 	}
-	c.m[k] = adaptEntry[V]{v: v, at: time.Now()}
-	for len(c.order) > c.max {
-		delete(c.m, c.order[0])
-		c.order = c.order[1:]
+	now := time.Now()
+	if el, ok := c.m[k]; ok {
+		el.Value = adaptEntry[V]{k: k, v: v, at: now}
+		c.ll.MoveToFront(el)
+		return
+	}
+	el := c.ll.PushFront(adaptEntry[V]{k: k, v: v, at: now})
+	c.m[k] = el
+	for c.ll.Len() > c.max {
+		back := c.ll.Back()
+		if back == nil {
+			break
+		}
+		c.ll.Remove(back)
+		delete(c.m, back.Value.(adaptEntry[V]).k)
 	}
 }
 
 func (c *adaptCache[V]) clear() {
 	c.mu.Lock()
-	c.order, c.m = nil, map[string]adaptEntry[V]{}
+	c.ll.Init()
+	clear(c.m)
 	c.mu.Unlock()
 }
 

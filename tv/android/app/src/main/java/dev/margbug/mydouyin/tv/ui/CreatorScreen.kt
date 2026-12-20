@@ -40,6 +40,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.MediaCard
+import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
@@ -111,19 +112,25 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                     if (grid.layoutInfo.visibleItemsInfo.none { it.index == target }) grid.scrollToItem(target)
                 }
             }
-            if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
-                LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
-            }
-            if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null) {
-                LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
-                    snapshotFlow {
-                        val layout = grid.layoutInfo
-                        val lastItemIndex = layout.visibleItemsInfo.lastOrNull()?.index
-                        val offset = 1 // header span item
-                        val cardIndex = lastItemIndex?.let { it - offset }
-                        nearGridEnd(cardIndex, items.size, columns)
-                    }.collect { nearEnd ->
-                        if (nearEnd) vm.loadMore(ui.source, ui.channel)
+            if (ui.source == Mode.YOUTUBE && page != null) {
+                CatalogWindowEffect(vm, key, items, page.nextCursor, { grid.layoutInfo.visibleItemsInfo.map { it.index - 1 } }) {
+                    vm.loadMore(ui.source, ui.channel, prefetch = it)
+                }
+            } else {
+                if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null && items.size < columns * 3) {
+                    LaunchedEffect(key, page.nextCursor) { vm.loadMore(ui.source, ui.channel) }
+                }
+                if (page != null && !state.refreshing && page.hasMore && state.loadMoreError == null) {
+                    LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
+                        snapshotFlow {
+                            val layout = grid.layoutInfo
+                            val lastItemIndex = layout.visibleItemsInfo.lastOrNull()?.index
+                            val offset = 1 // header span item
+                            val cardIndex = lastItemIndex?.let { it - offset }
+                            nearGridEnd(cardIndex, items.size, columns)
+                        }.collect { nearEnd ->
+                            if (nearEnd) vm.loadMore(ui.source, ui.channel)
+                        }
                     }
                 }
             }
@@ -185,7 +192,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                         onLongClick = { vm.openCardMenu(card, focusKey, items, key) },
                                         onFocused = {
                                             vm.onCardFocused(card, focusKey, items, key)
-                                            if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
+                                            if (ui.source != Mode.YOUTUBE && isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
                                         },
                                         restoreFocus = vm.restoreFocusKey == focusKey,
                                         onRestored = { vm.restoreFocusKey = null },

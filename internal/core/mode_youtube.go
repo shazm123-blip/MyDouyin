@@ -51,6 +51,7 @@ type ytMode struct {
 	indexedWebMAudio     bool
 
 	mu       sync.Mutex
+	windows  map[string]ytWindowCursor
 	devCodes map[string]string // QR session → device code
 	comments map[string]string // video → its comments' first token
 	replies  map[string]string // comment ID → its replies' first token
@@ -195,7 +196,9 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if err != nil {
 		return FeedPage{}, m.err(err)
 	}
-	items := m.cards(p.Items)
+	// Topic shelves may repeat a video within the same response. Both
+	// clients use the video ID to measure the visible range and anchor.
+	items := appendUniqueCards(nil, m.cards(p.Items))
 	nextCont := p.Continuation
 	// On the first page, top up once if a single InnerTube slice is sparse so
 	// wide TV and desktop grids open with enough cards while keeping paging intact.
@@ -427,7 +430,7 @@ func (m *ytMode) card(v yt.Video) MediaCard {
 	c := MediaCard{
 		Source: ModeYouTube, ID: v.ID, Title: v.Title, Author: v.Author, AuthorID: v.ChannelID,
 		Subtitle: joinNonEmpty(" · ", v.ViewText, v.PublishText),
-		Cover:    m.e.coverURL(ModeYouTube, v.ID, v.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover:    m.e.mediaCoverURL(ModeYouTube, v.ID, v.Cover, v.IsLive), CoverFormat: "auto", Aspect: Aspect16x9,
 		Badge: v.DurationText, DurationSec: v.DurationSec, IsLive: v.IsLive, IsVertical: v.IsShort,
 		Extra: extra,
 	}
@@ -718,7 +721,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	signed := m.svc.HasSession()
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
-		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.coverURL(ModeYouTube, d.ID, d.Cover),
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.mediaCoverURL(ModeYouTube, d.ID, d.Cover, ws.IsLive),
 		IsLive: ws.IsLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{
@@ -812,7 +815,7 @@ func (m *ytMode) playDirectSession(
 	isLive := meta.IsLive || dws.IsLive
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
-		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.coverURL(ModeYouTube, d.ID, d.Cover),
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.mediaCoverURL(ModeYouTube, d.ID, d.Cover, isLive),
 		IsLive: isLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{
@@ -1268,7 +1271,11 @@ func (m *ytMode) changeAccount(id string, change func(ytAccounts, string) error)
 	if !slices.ContainsFunc(acc.Accounts(), func(a yt.SavedAccount) bool { return a.ID == id }) {
 		return errNotFound("没有这个已保存的 YouTube 账号")
 	}
-	return change(acc, id)
+	err := change(acc, id)
+	if err == nil {
+		m.clearWindowCursors()
+	}
+	return err
 }
 
 func (m *ytMode) QRStart(ctx context.Context) (QRStart, error) {
@@ -1318,7 +1325,16 @@ func (m *ytMode) QRPoll(ctx context.Context, sid string) (QRPoll, error) {
 	return QRPoll{Status: QRWaiting, Message: r.Message}, nil
 }
 
-func (m *ytMode) Logout(context.Context) error { return m.svc.Logout() }
+func (m *ytMode) clearWindowCursors() {
+	m.mu.Lock()
+	clear(m.windows)
+	m.mu.Unlock()
+}
+
+func (m *ytMode) Logout(context.Context) error {
+	m.clearWindowCursors()
+	return m.svc.Logout()
+}
 
 func (m *ytMode) Recent(ctx context.Context) ([]hub.Item, error) {
 	if !m.svc.HasSession() {
@@ -1347,6 +1363,7 @@ func (m *ytMode) Trim() {
 	clear(m.comments)
 	clear(m.replies)
 	clear(m.devCodes)
+	clear(m.windows)
 	m.mu.Unlock()
 	if m.sign != nil {
 		m.sign.local.trim()

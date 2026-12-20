@@ -30,23 +30,18 @@ struct FanqieStoreView: View {
     @State private var query = ""
     @State private var search = ""
     @State private var searching = false
-    @State private var visiblePage = CoreFeedPage()
     @State private var visit = UUID()
     @State private var interacted = false
-    @State private var failedAppend = false
     private struct Visit: Hashable {
         let request: Request
         let id: UUID
         let refreshID: UUID?
         let account: UUID
+        let revision: UUID?
     }
     private var currentVisit: Visit {
-        Visit(request: request, id: visit, refreshID: refreshID, account: store.accountEpoch)
+        Visit(request: request, id: visit, refreshID: refreshID, account: store.accountEpoch, revision: store.recommendationRevision[.fanqie])
     }
-    private var page: CoreFeedPage {
-        loadedVisit == currentVisit ? visiblePage : cachedPage(request)
-    }
-
     private func cachedPage(_ request: Request) -> CoreFeedPage {
         guard request.search.isEmpty else { return CoreFeedPage() }
         return store.cachedHead(feed: "bookstore:" + request.channel, filters: request.filter) ?? CoreFeedPage()
@@ -66,8 +61,10 @@ struct FanqieStoreView: View {
         newBooks = false
         comics = false
     }
-    @State private var loading = false
-    @State private var failure: String?
+    @State private var localPage = CoreFeedPage()
+    @State private var localLoading = false
+    @State private var localFailure: String?
+    @State private var retryNextPage = false
     @State private var ticket = UUID()
     @State private var loadedVisit: Visit?
 
@@ -105,6 +102,21 @@ struct FanqieStoreView: View {
     }
 
     private var directory: Bool { search.isEmpty && section == .category && category == nil }
+    private var usesSharedFeed: Bool { section == .mall && search.isEmpty }
+    private var sharedKey: String { store.feedKey(mode: .fanqie, channel: request.channel) }
+    private var page: CoreFeedPage {
+        if loadedVisit != currentVisit {
+            if usesSharedFeed { return store.cachedHead(feed: sharedKey, filters: [:]) ?? store.feedPreviews[sharedKey] ?? CoreFeedPage() }
+            return cachedPage(request)
+        }
+        guard usesSharedFeed else { return localPage }
+        return store.feedByModeChannel[sharedKey] ?? store.feedPreviews[sharedKey] ?? CoreFeedPage()
+    }
+    private var loading: Bool { usesSharedFeed ? store.loadingFeedKeys.contains(sharedKey) : localLoading }
+    private var failure: String? {
+        guard usesSharedFeed else { return localFailure }
+        return store.browseErrors[sharedKey] ?? store.loadMoreErrors[sharedKey]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -128,11 +140,6 @@ struct FanqieStoreView: View {
                         categoryGrid
                     } else if !page.items.isEmpty {
                         books
-                        if page.hasMore && failure == nil {
-                            Button("加载更多") { Task { await load(more: true) } }
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .disabled(loading)
-                        }
                     } else if loadedVisit == currentVisit && !loading && failure == nil {
                         ContentUnavailableView(emptyTitle, systemImage: "books.vertical",
                                                description: Text(emptyHint))
@@ -141,16 +148,44 @@ struct FanqieStoreView: View {
                         ContentUnavailableView {
                             Label("加载失败", systemImage: "exclamationmark.circle")
                         } description: { Text(failure) } actions: {
-                            Button("重试") { Task { await load(more: failedAppend) } }
+                            Button("重试") { Task {
+                                await load(more: usesSharedFeed ? store.loadMoreErrors[sharedKey] != nil : retryNextPage)
+                            } }
                         }
                     } else if loading || loadedVisit != currentVisit {
-                        ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
+                        if page.items.isEmpty && !(directory && !categories.isEmpty) {
+                            ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
+                        } else {
+                            ProgressView().frame(maxWidth: .infinity).accessibilityLabel("正在更新书目")
+                        }
                     }
                 }
+                .scrollTargetLayout(isEnabled: !usesSharedFeed)
                 .padding(.horizontal, 18).padding(.vertical, 14).padding(.bottom, 36)
             }
+            .restoringFeedPosition(key: page.positionKey, ids: page.items.map(\.stableKey), cursor: page.nextCursor,
+                restoreSaved: false, onWindow: { visible in
+                if directory {
+                    store.prepareBookDirectory(page, gender: gender, visible: visible)
+                } else {
+                    let fill = store.prepareVisibleCards(page.items, visible: visible, mode: .fanqie,
+                                                         list: section != .mall, pageKey: page.positionKey)
+                    guard fill, page.hasMore, !page.nextCursor.isEmpty, !loading, failure == nil else { return }
+                    if usesSharedFeed {
+                        store.prepareContinuation(mode: .fanqie, channel: request.channel, cursor: page.nextCursor,
+                                                  visible: visible, fillingWindow: true)
+                    } else if request.channel == "category" || request.channel == "charts" {
+                        let target = request, cursor = page.nextCursor
+                        Task {
+                            guard target == request, cursor == page.nextCursor, !loading, failure == nil else { return }
+                            await load(more: true, prefetch: true)
+                        }
+                    }
+                }
+            })
+            .onDisappear { store.leaveCatalogWindow() }
             .onScrollPhaseChange { _, phase in
-                if phase == .tracking || phase == .interacting { interacted = true }
+                if phase == .tracking || phase == .interacting { didBrowse() }
             }
             .id(currentVisit)
             .refreshable { await load() }
@@ -171,6 +206,9 @@ struct FanqieStoreView: View {
             if term == search { visit = UUID() } else { search = term }
         }
         .onChange(of: query) { _, text in if text.isEmpty { search = "" } }
+        .task(id: store.client.map(ObjectIdentifier.init), priority: .utility) {
+            await store.prepareBookCategories()
+        }
         .task(id: currentVisit) {
             if loadedVisit != currentVisit { await load() }
         }
@@ -277,9 +315,10 @@ struct FanqieStoreView: View {
                     Text(option.label).font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(Color.appSurfaceControl, in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).id(option.id)
             }
         }
+        .scrollTargetLayout()
     }
 
     @ViewBuilder private var books: some View {
@@ -287,7 +326,7 @@ struct FanqieStoreView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 150 : 98), spacing: 14)],
                       alignment: .leading, spacing: 20) {
                 ForEach(page.items, id: \.stableKey) { book in
-                    Button { interacted = true; open(book) } label: {
+                    Button { didBrowse(); open(book) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             cover(book)
                             Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
@@ -295,8 +334,12 @@ struct FanqieStoreView: View {
                         }
                         .multilineTextAlignment(.leading)
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).id(book.stableKey)
                 }
+            }
+            .scrollTargetLayout()
+            .overlay(alignment: .bottom) {
+                pageBoundary.frame(height: 160).id(page.items.count)
             }
         } else {
             ForEach(Array(page.items.enumerated()), id: \.element.stableKey) { index, book in
@@ -306,7 +349,7 @@ struct FanqieStoreView: View {
                             .foregroundStyle(index < 3 ? Color.orange : Color.secondary)
                             .frame(minWidth: 26)
                     }
-                    Button { interacted = true; open(book) } label: {
+                    Button { didBrowse(); open(book) } label: {
                         HStack(spacing: 14) {
                             cover(book).frame(width: 72)
                             VStack(alignment: .leading, spacing: 6) {
@@ -323,6 +366,22 @@ struct FanqieStoreView: View {
                         }.accessibilityLabel(book.appleMode == .fanqie ? "继续阅读" : "继续播放")
                     }
                 }
+                .id(book.stableKey)
+                .background {
+                    if index == page.items.count - 1 { pageBoundary.id(page.nextCursor) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pageBoundary: some View {
+        if page.hasMore, !page.nextCursor.isEmpty, failure == nil {
+            let current = request
+            let cursor = page.nextCursor
+            PageBoundary {
+                guard current == request, !loading, failure == nil, cursor == page.nextCursor else { return }
+                await load(more: true)
             }
         }
     }
@@ -349,59 +408,91 @@ struct FanqieStoreView: View {
         return section == .category ? "试试其他筛选条件" : "下拉刷新或去书城看看"
     }
 
-    private func load(more: Bool = false) async {
+    private func didBrowse() {
+        if usesSharedFeed { store.didBrowse(sharedKey) } else { interacted = true }
+    }
+
+    private func load(more: Bool = false, prefetch: Bool = false) async {
         guard let client = store.client else { return }
+        store.catalogInteraction()
         let current = request
         let target = currentVisit
-        if more && (target != loadedVisit || loading || !visiblePage.hasMore) { return }
+        if more && (target != loadedVisit || loading || !page.hasMore) { return }
+        if usesSharedFeed {
+            loadedVisit = target
+            if more {
+                await store.loadMoreFeed(mode: .fanqie, channel: current.channel, retry: true)
+            } else {
+                await store.visitChannel(mode: .fanqie, channelID: current.channel)?.value
+            }
+            return
+        }
         let id = UUID()
         ticket = id
-        loading = true
-        failure = nil
+        localLoading = true
+        localFailure = nil
         let cursor = more ? page.nextCursor : ""
         if !more {
             interacted = false
-            visiblePage = cachedPage(current)
+            localPage = cachedPage(current)
             loadedVisit = target
         }
         defer {
             if ticket == id {
-                loading = false
-                if Task.isCancelled && !more && visiblePage.items.isEmpty { loadedVisit = nil }
+                localLoading = false
+                if Task.isCancelled && !more && localPage.items.isEmpty { loadedVisit = nil }
             }
         }
         do {
             var result = CoreFeedPage()
+            let cacheable = current.channel == "category" || current.channel == "charts"
             if !current.search.isEmpty {
                 let response = try await client.search(query: current.search, mode: .fanqie, cursor: cursor)
-                guard let matches = response.sections.first else { return }
+                guard let matches = response.sections.first else { throw CoreClientError.invalidResponse }
                 if !matches.error.isEmpty { throw CoreClientError.invalidResponse }
                 result.items = matches.items
                 result.nextCursor = matches.nextCursor
                 result.hasMore = !matches.nextCursor.isEmpty
+            } else if !more && cacheable {
+                if localPage.items.isEmpty && localPage.filters.isEmpty,
+                   let preview = try? await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                                  filter: current.filter, previewOnly: true) {
+                    guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }
+                    if current.channel == "charts" && board.isEmpty { charts = preview.filters }
+                    localPage = preview
+                }
+                try Task.checkCancellation()
+                result = try await client.recommendations(mode: .fanqie, channel: current.channel,
+                                                          filter: current.filter, previewOnly: false, refresh: true)
             } else {
-                result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter)
+                result = try await client.feed(mode: .fanqie, channel: current.channel, cursor: cursor, filter: current.filter, prefetch: prefetch, refresh: !more)
+            }
+            guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }
+            if !more && cacheable && result.isEmptyCatalog(mode: .fanqie, channel: current.channel, filter: current.filter) {
+                retryNextPage = false
+                localFailure = "番茄暂时没有返回书目，请稍后重试。"
+                return
             }
             guard ticket == id, currentVisit == target, !Task.isCancelled else { return }
-            var seen = more ? Set(visiblePage.items.map(\.stableKey)) : Set<String>()
+            var seen = more ? Set(localPage.items.map(\.stableKey)) : Set<String>()
             result.items = result.items.filter { seen.insert($0.stableKey).inserted }
             result.hasMore = result.hasMore && !result.items.isEmpty && !result.nextCursor.isEmpty && result.nextCursor != cursor
             if more {
-                visiblePage.items += result.items
-                visiblePage.nextCursor = result.nextCursor
-                visiblePage.hasMore = result.hasMore
+                localPage.items += result.items
+                localPage.nextCursor = result.nextCursor
+                localPage.hasMore = result.hasMore
             } else {
                 if current.search.isEmpty {
                     store.saveHead(result, feed: "bookstore:" + current.channel, filters: current.filter)
                 }
-                if interacted && (!visiblePage.items.isEmpty || !visiblePage.filters.isEmpty) { return }
+                if interacted && (!localPage.items.isEmpty || !localPage.filters.isEmpty) { return }
                 if current.channel == "charts" && board.isEmpty { charts = result.filters }
-                visiblePage = result
+                localPage = result
             }
         } catch {
             if ticket == id && currentVisit == target && !Task.isCancelled {
-                failedAppend = more
-                failure = error.localizedDescription
+                retryNextPage = more
+                localFailure = error.localizedDescription
             }
         }
     }

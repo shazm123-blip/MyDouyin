@@ -19,6 +19,9 @@ public actor OfflineBookCache {
     public static let shared = OfflineBookCache()
 
     private let rootDir: URL
+    // In-actor incremental index avoids O(chapters) directory rescans on every saveChapter.
+    private var chapterSizesByBook: [String: [String: Int64]] = [:]
+    private var summaryByBook: [String: CachedBookSummary] = [:]
 
     public init(rootDir: URL? = nil) {
         if let rootDir {
@@ -44,16 +47,45 @@ public actor OfflineBookCache {
     @discardableResult
     public func saveChapter(_ chapter: CoreReadChapter, author: String = "", cover: String = "", deferMeta: Bool = false) -> Bool {
         guard !chapter.bookId.isEmpty, !chapter.itemId.isEmpty, !chapter.paragraphs.isEmpty else { return false }
+        let encodedCount: Int64
+        let hadPending: Bool
         do {
-            try FileManager.default.createDirectory(at: bookDirectory(bookId: chapter.bookId), withIntermediateDirectories: true)
-            let marker = bookDirectory(bookId: chapter.bookId).appending(path: ".index-pending")
-            if !FileManager.default.fileExists(atPath: marker.path) {
+            let dir = bookDirectory(bookId: chapter.bookId)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let marker = dir.appending(path: ".index-pending")
+            hadPending = FileManager.default.fileExists(atPath: marker.path)
+            if !hadPending {
                 try Data().write(to: marker, options: .atomic)
             }
             let data = try CoreJSON.encoder().encode(chapter)
+            encodedCount = Int64(data.count)
             try data.write(to: chapterFileURL(bookId: chapter.bookId, itemId: chapter.itemId), options: .atomic)
         } catch { return false }
-        return deferMeta || refreshMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: cover, totalChapters: chapter.total)
+        let safeItem = chapter.itemId.replacingOccurrences(of: "/", with: "_")
+        if deferMeta {
+            if var sizes = chapterSizesByBook[chapter.bookId] {
+                sizes[safeItem] = encodedCount
+                chapterSizesByBook[chapter.bookId] = sizes
+            }
+            return true
+        }
+        if !hadPending, var sizes = chapterSizesByBook[chapter.bookId], let prev = summaryByBook[chapter.bookId] {
+            let delta = encodedCount - (sizes[safeItem] ?? 0)
+            sizes[safeItem] = encodedCount
+            chapterSizesByBook[chapter.bookId] = sizes
+            let summary = CachedBookSummary(
+                bookId: chapter.bookId,
+                bookTitle: chapter.bookTitle.isEmpty ? prev.bookTitle : chapter.bookTitle,
+                author: author.isEmpty ? prev.author : author,
+                cover: cover.isEmpty ? prev.cover : ImagePipeline.unwrapProxyURL(cover),
+                cachedChapterCount: sizes.count,
+                totalChapters: max(chapter.total, prev.totalChapters),
+                sizeBytes: max(0, prev.sizeBytes + delta),
+                updatedAt: Date()
+            )
+            return persistSummary(summary)
+        }
+        return refreshMeta(bookId: chapter.bookId, title: chapter.bookTitle, author: author, cover: cover, totalChapters: chapter.total)
     }
 
     @discardableResult
@@ -109,10 +141,14 @@ public actor OfflineBookCache {
     }
 
     public func removeBook(bookId: String) {
+        chapterSizesByBook.removeValue(forKey: bookId)
+        summaryByBook.removeValue(forKey: bookId)
         try? FileManager.default.removeItem(at: bookDirectory(bookId: bookId))
     }
 
     public func clearAll() {
+        chapterSizesByBook.removeAll()
+        summaryByBook.removeAll()
         try? FileManager.default.removeItem(at: rootDir)
         try? FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
     }
@@ -135,27 +171,35 @@ public actor OfflineBookCache {
             existing = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: data)
         }
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return false }
-        var chapterCount = 0
+        var sizes: [String: Int64] = [:]
         var bytes: Int64 = 0
         for file in files where file.lastPathComponent != "_meta.json" && file.pathExtension == "json" {
-            chapterCount += 1
-            if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                bytes += Int64(size)
-            }
+            let itemKey = String(file.lastPathComponent.dropLast(5))
+            let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            sizes[itemKey] = size
+            bytes += size
         }
+        chapterSizesByBook[bookId] = sizes
         let summary = CachedBookSummary(
             bookId: bookId,
             bookTitle: title.isEmpty ? (existing?.bookTitle ?? bookId) : title,
             author: author.isEmpty ? (existing?.author ?? "") : author,
             cover: cover.isEmpty ? (existing?.cover ?? "") : cover,
-            cachedChapterCount: chapterCount,
+            cachedChapterCount: sizes.count,
             totalChapters: max(totalChapters, existing?.totalChapters ?? 0),
             sizeBytes: bytes,
             updatedAt: Date()
         )
+        return persistSummary(summary)
+    }
+
+    private func persistSummary(_ summary: CachedBookSummary) -> Bool {
+        let dir = bookDirectory(bookId: summary.bookId)
+        let metaURL = dir.appending(path: "_meta.json")
         do {
             try CoreJSON.encoder().encode(summary).write(to: metaURL, options: .atomic)
             try? FileManager.default.removeItem(at: dir.appending(path: ".index-pending"))
+            summaryByBook[summary.bookId] = summary
             return true
         } catch { return false }
     }

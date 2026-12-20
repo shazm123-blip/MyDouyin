@@ -80,6 +80,18 @@ func (s *Store) SaveState(st State) error {
 	return s.write(stateFile, s.state)
 }
 
+// SelectSite changes only the active site of the subscription we loaded.
+// A concurrent switch to another subscription supersedes this response.
+func (s *Store) SelectSite(subID, depot, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.ActiveSubID != subID || s.state.ActiveDepotURL != depot {
+		return nil
+	}
+	s.state.ActiveSiteKey = key
+	return s.write(stateFile, s.state)
+}
+
 // AddSubscription adds rawURL (or renames/refreshes it when already present)
 // and makes it active when nothing is active yet. Existing UserAgent is kept
 // when updating an existing subscription by URL.

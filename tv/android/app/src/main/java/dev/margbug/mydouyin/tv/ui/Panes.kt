@@ -91,6 +91,10 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ------------------------------------------------------------------ search
 
@@ -299,9 +303,16 @@ fun SearchPane(vm: AppViewModel) {
                     is Load.Failed -> ErrorPane(vm, r.error, retry = vm::retrySearch)
                     is Load.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         val listWidth = maxWidth
+                        val resultList = rememberLazyListState()
+                        if (submission.mode == Mode.YOUTUBE) {
+                            r.value.sections.firstOrNull { it.source == Mode.YOUTUBE }?.let {
+                                YouTubeSearchGrid(vm, resultList, it, submission.query, listWidth, true)
+                            }
+                        }
                         CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
                             LazyColumn(
                                 Modifier.fillMaxSize().focusRequester(resultsFocus).focusRestorer(),
+                                state = resultList,
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
                             ) {
@@ -422,7 +433,7 @@ private fun LazyListScope.searchResultItems(
                             onLongClick = { vm.openCardMenu(card, focusKey, section.items, qKey) },
                             onFocused = {
                                 vm.onCardFocused(card, focusKey, section.items, qKey)
-                                if (isTv && section.nextCursor.isNotEmpty() && nearGridEnd(flatIndex, section.items.size, columns)) {
+                                if (section.source != Mode.YOUTUBE && isTv && section.nextCursor.isNotEmpty() && nearGridEnd(flatIndex, section.items.size, columns)) {
                                     vm.loadMoreSearch(section)
                                 }
                             },
@@ -500,7 +511,12 @@ private fun SearchHorizontalRow(
             if (rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
         }
     }
-    if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
+    if (section.source == Mode.YOUTUBE) {
+        CatalogWindowEffect(vm, qKey, section.items, section.nextCursor,
+            { rowState.layoutInfo.visibleItemsInfo.map { it.index } }) {
+            vm.loadMoreSearch(section, prefetch = it)
+        }
+    } else if (section.nextCursor.isNotEmpty() && section.error.isEmpty()) {
         LaunchedEffect(rowState, section.sectionKey, section.nextCursor, section.items.size) {
             snapshotFlow {
                 nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, section.items.size)
@@ -534,7 +550,7 @@ private fun SearchHorizontalRow(
                     width = if (aspect == Aspect.LANDSCAPE) 160.dp else 104.dp,
                     onFocused = {
                         vm.onCardFocused(card, focusKey, section.items, qKey)
-                        if (isTv && section.nextCursor.isNotEmpty() && nearRowEnd(index, section.items.size)) {
+                        if (section.source != Mode.YOUTUBE && isTv && section.nextCursor.isNotEmpty() && nearRowEnd(index, section.items.size)) {
                             vm.loadMoreSearch(section)
                         }
                     },
@@ -845,7 +861,11 @@ private fun TouchSearchPane(vm: AppViewModel) {
                 if (submission?.mode == null) null
                 else ready?.sections?.lastOrNull { it.renderAsGrid(singleMode = true) && it.nextCursor.isNotEmpty() }
             }
-            if (primaryGridSection != null) {
+            if (submission?.mode == Mode.YOUTUBE) {
+                ready?.sections?.firstOrNull { it.source == Mode.YOUTUBE }?.let {
+                    YouTubeSearchGrid(vm, listState, it, submission.query, listWidth, false)
+                }
+            } else if (primaryGridSection != null) {
                 LaunchedEffect(listState, primaryGridSection.sectionKey, primaryGridSection.nextCursor, primaryGridSection.items.size) {
                     snapshotFlow {
                         val layout = listState.layoutInfo
@@ -1249,6 +1269,48 @@ private fun StatusDashboardChip(
     }
 }
 
+internal fun cacheUsageText(coreBytes: Long, coverBytes: Long): String {
+    val bytes = coreBytes + coverBytes
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+        else -> String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024))
+    }
+}
+
+@Composable
+private fun CacheUsageRow(vm: AppViewModel) {
+    val loader = vm.imageLoader
+    val client = vm.client
+    val saved = vm.confirmedSettings
+    var usage by remember { mutableStateOf("计算中…") }
+    // The limit shown by the picker is optimistic. Read after the core finishes eviction.
+    LaunchedEffect(loader, client, saved.cacheMiB, saved.adaptiveCache) {
+        usage = try {
+            if (client == null || loader == null) {
+                "暂不可用"
+            } else {
+                val coreBytes = client.cacheUsageBytes()
+                val coverBytes = withContext(Dispatchers.IO) {
+                    loader.diskCache?.size ?: 0L
+                }
+                cacheUsageText(coreBytes, coverBytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "暂不可用"
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("通用缓存占用", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+        Text(usage, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+    }
+}
+
 private fun LazyListScope.generalSettingsItems(
     vm: AppViewModel,
     s: TvSettings,
@@ -1278,6 +1340,24 @@ private fun LazyListScope.generalSettingsItems(
             valueColor = if (vm.sleepTimer.state.isActive) LocalAccent.current else TvColors.textDim,
         ) {
             vm.openSleepTimerModal()
+        }
+    }
+    item { SettingsHeader("存储与缓存") }
+    item { SettingRow("启动时分批预加载", onOff(vm.launchCatalogs)) { vm.toggleLaunchCatalogs() } }
+    item {
+        var editing by remember { mutableStateOf(false) }
+        SettingRow("通用缓存上限", "${s.cacheMiB} MiB" + if (s.cacheMiB == 512) "（默认）" else "") {
+            editing = true
+        }
+        if (editing) CacheBudgetDialog(s.cacheMiB, { editing = false }) { size ->
+            editing = false
+            set { it.copy(cacheMiB = size) }
+        }
+    }
+    item { CacheUsageRow(vm) }
+    item {
+        SettingRow("自动分配封面与页面缓存（关闭重置）", onOff(s.adaptiveCache)) {
+            set { it.copy(adaptiveCache = !it.adaptiveCache) }
         }
     }
     item { SettingsHeader("索尼影院与音画（HDMI eARC）") }
@@ -1957,4 +2037,54 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
         }
         PillButton("取消", vm::cancelPairing)
     }
+}
+
+@Composable
+private fun CacheBudgetDialog(current: Int, dismiss: () -> Unit, save: (Int) -> Unit) {
+    var value by remember { mutableStateOf(current.toString()) }
+    var focused by remember { mutableStateOf(false) }
+    val size = value.toIntOrNull() ?: 0
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        Column(
+            Modifier.background(TvColors.surface, RoundedCornerShape(20.dp)).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("通用缓存上限", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
+            Text("图片、页面与目录共用。调低会回收旧缓存，保留视频缓存和下载。", color = TvColors.textDim)
+            SettingRow("常用大小", "$size MiB") { value = cycle(generalCacheOptions, size).toString() }
+            Text("自定义 256–8192 MiB", color = TvColors.textDim)
+            BasicTextField(
+                value = value,
+                onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) value = it },
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = TvColors.text),
+                cursorBrush = SolidColor(LocalAccent.current),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                    .border(2.dp, if (focused) TvColors.focusRing else TvColors.border, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("取消", dismiss)
+                PillButton("默认", { value = "512" })
+                if (size in 256..8192) PillButton("保存", { save(size) }, selected = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeSearchGrid(
+    vm: AppViewModel, list: androidx.compose.foundation.lazy.LazyListState,
+    section: SearchSection, query: String, width: Dp, television: Boolean,
+) {
+    val columns = searchGridColumns(width, television, sectionGridAspect(section))
+    val prefix = "sec-grid:${section.sectionKey}:"
+    CatalogWindowEffect(vm, searchQueueFeedKey(query, section.sectionKey), section.items, section.nextCursor, {
+        list.layoutInfo.visibleItemsInfo.flatMap { item ->
+            val key = item.key.toString()
+            val row = if (key.startsWith(prefix)) key.removePrefix(prefix).substringBefore(':').toIntOrNull() else null
+            if (row == null) emptyList() else (row * columns until (row + 1) * columns).toList()
+        }
+    }) { vm.loadMoreSearch(section, prefetch = it) }
 }

@@ -641,6 +641,7 @@
     }
   },
   "feedPage": {
+    "positionKey": "example-page",
     "hero": null,
     "shelves": [
       {
@@ -1095,6 +1096,8 @@
     ]
   },
   "settings": {
+    "adaptiveCache": true,
+    "cacheMiB": 512,
     "theme": "dark",
     "proxyUrl": "",
     "tvboxUseProxy": false,

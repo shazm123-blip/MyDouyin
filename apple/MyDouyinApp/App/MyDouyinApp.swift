@@ -19,6 +19,7 @@ struct MyDouyinAppleApp: App {
         Window("MyMedia", id: "main") {
             MacShellView()
                 .environment(store)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { store.updateCatalogSize($0) }
                 .task { await store.bootstrap() }
                 .onOpenURL { url in
                     Task { await store.handleDeepLink(url) }
@@ -145,6 +146,7 @@ struct MyDouyinAppleApp: App {
         WindowGroup("MyMedia") {
             IPadShellView()
                 .environment(store)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { store.updateCatalogSize($0) }
                 .task { await store.bootstrap() }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
                     Task { await store.shutdown() }

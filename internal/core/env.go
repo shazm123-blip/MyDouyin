@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sync"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/companion"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -22,6 +23,12 @@ type env struct {
 	androidAudioCodecs      []string
 	dataDir                 string
 	cacheDir                string
+	cacheMu                 sync.Mutex
+	warmSlots               sync.Map // Mode -> chan struct{}, shared by speculative catalog operations
+	learning                cacheLearning
+	thumbnails              *assetcache.Store
+	catalog                 *catalogCache
+	filteredPreviews        *adaptCache[FeedPage]
 	// profileDir is the desktop's settings directory, laid out the same
 	// (os.UserConfigDir()/Douyin): the session files a companion exports
 	// land where the packages read them.

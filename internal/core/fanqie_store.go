@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"douyin/internal/fq"
@@ -13,6 +14,7 @@ import (
 func (f *fanqieMode) bookstore(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	var out FeedPage
 	page := max(0, adaptAtoi(q.Cursor))
+	var cursorPrefix string
 	var b *fq.RankBoard
 	var err error
 	switch q.Channel {
@@ -41,7 +43,30 @@ func (f *fanqieMode) bookstore(ctx context.Context, q FeedQuery) (FeedPage, erro
 			out.Filters = []FilterGroup{group}
 			return out, nil
 		}
-		b, err = f.svc.LibraryPage(ctx, page, gender, number("category", -1), number("status", -1), number("words", -1), number("sort", 0))
+		category, status, words, order := number("category", -1), number("status", -1), number("words", -1), number("sort", 0)
+		// Pin pagination to the source of page one. An app offset cannot be
+		// converted to a web page number without dropping or repeating books.
+		raw, appCursor := strings.CutPrefix(q.Cursor, "app:")
+		if q.Cursor != "" {
+			page, err = strconv.Atoi(raw)
+			if err != nil || page < 0 || (appCursor && page == 0) {
+				return out, errBadRequest("无效的分类翻页位置")
+			}
+		}
+		if appCursor && words != -1 {
+			return out, errBadRequest("分类筛选条件已更改")
+		}
+		if appCursor || (q.Cursor == "" && category > 0 && words == -1 && (order == 0 || order == 1)) {
+			b, err = f.svc.AppLibraryPage(ctx, page, gender, category, status, order)
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			if appCursor || (err == nil && len(b.Items) > 0) {
+				cursorPrefix = "app:"
+				break
+			}
+		}
+		b, err = f.svc.LibraryPage(ctx, page, gender, category, status, words, order)
 	case "charts":
 		ranks, e := f.svc.WebChart(ctx, q.Filter.Get("board"))
 		if e != nil {
@@ -71,22 +96,19 @@ func (f *fanqieMode) bookstore(ctx context.Context, q FeedQuery) (FeedPage, erro
 	if b == nil {
 		return out, nil
 	}
-	// A rotating web font can make titles unreadable. Resolve those IDs via
-	// book detail, using the existing cache and per-host request limiter.
+	// Only resolve IDs still unreadable after the batch metadata request.
 	rows := b.Items
 	var wg sync.WaitGroup
 	for i := range rows {
 		if !fq.HasPUA(rows[i].Title) && !fq.HasPUA(rows[i].Author) {
 			continue
 		}
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
+		catalogPart(ctx, &wg, func() {
 			detail, e := f.book(ctx, rows[i].BookID)
 			if e == nil {
 				rows[i] = detail.BookSummary
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	clean := make([]fq.BookSummary, 0, len(rows))
@@ -107,7 +129,7 @@ func (f *fanqieMode) bookstore(ctx context.Context, q FeedQuery) (FeedPage, erro
 	out.Items = f.bookCards(clean)
 	if b.HasMore && b.NextOffset > page && len(out.Items) > 0 {
 		out.HasMore = true
-		out.NextCursor = strconv.Itoa(b.NextOffset)
+		out.NextCursor = cursorPrefix + strconv.Itoa(b.NextOffset)
 	}
 	return out, nil
 }

@@ -231,12 +231,15 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		hidden:         openHidden(filepath.Join(dataDir, "hub-hidden.json")),
 	}
 	c.env = &env{
+		filteredPreviews:   newAdaptCache[FeedPage](24),
 		applePlayback:      cfg.ApplePlayback,
 		appleAV1:           cfg.AppleAV1,
 		androidVideoLimits: cfg.AndroidVideoLimits,
 		androidAudioCodecs: cfg.AndroidAudioCodecs,
 		dataDir:            dataDir,
 		cacheDir:           cacheDir,
+		thumbnails:         newThumbnailStore(cacheDir, settings.Get().CacheMiB),
+		catalog:            newCatalogCache(cacheDir, settings.Get().CacheMiB),
 		profileDir:         profileDir,
 		token:              randHex(32),
 		settings:           settings,
@@ -245,6 +248,8 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		events:             &events{},
 		bridge:             &bridge{disableWebView: cfg.DisableWebView},
 	}
+	c.env.events.onAuth = c.env.catalog.reset
+	c.env.events.onAuthMode = c.env.catalog.resetMode
 	for _, m := range baseModes {
 		c.modes[m] = &lazyMode{mode: m}
 	}
@@ -257,6 +262,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		return nil, err
 	}
 	c.comp = newCompanionState(c)
+	c.env.preloadCatalog(c.allModes())
 	return c, nil
 }
 
@@ -577,6 +583,13 @@ func (c *Core) Stop() {
 	if apiLn != nil {
 		_ = apiLn.Close()
 	}
+	if c.env.catalog != nil {
+		c.env.catalog.reset()
+		c.env.catalog.disk.Close()
+	}
+	if c.env.thumbnails != nil {
+		c.env.thumbnails.Close()
+	}
 	if c.downloads != nil {
 		c.downloads.close()
 	}
@@ -759,6 +772,12 @@ func (c *Core) snapshotLazyModes() []*lazyMode {
 // Trim drops rebuildable caches only. The newest session can be a prefetch,
 // so session ownership stays with closeSession and the bounded addSession list.
 func (c *Core) Trim(_ int) {
+	if c.env != nil {
+		c.env.catalog.reset()
+	}
+	if c.env != nil && c.env.filteredPreviews != nil {
+		c.env.filteredPreviews.clear()
+	}
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {
 		if a := l.loaded(); a != nil {
@@ -795,6 +814,12 @@ func (c *Core) modeLocked(m Mode) (adapter, error) {
 
 // resetModes closes all loaded adapters while the caller holds profileMu for writing.
 func (c *Core) resetModes() {
+	if c.env != nil {
+		c.env.catalog.reset()
+	}
+	if c.env != nil && c.env.filteredPreviews != nil {
+		c.env.filteredPreviews.clear()
+	}
 	for _, l := range c.snapshotLazyModes() {
 		l.reset()
 	}

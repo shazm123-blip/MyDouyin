@@ -4,6 +4,7 @@
 package tts
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,7 +19,10 @@ import (
 	"time"
 )
 
-const maxSafeSegmentLen = 96
+const (
+	maxSafeSegmentLen = 96
+	chtimesInterval   = time.Minute
+)
 
 var cacheTmpSeq atomic.Uint64
 
@@ -32,12 +36,13 @@ type CacheStats struct {
 }
 
 type cacheEntry struct {
-	path  string
-	size  int64
-	atime time.Time
+	path    string
+	size    int64
+	atime   time.Time
+	chtimed time.Time
 }
 
-// Cache is a bounded LRU disk cache for synthesized TTS audio clips.
+// Cache is a bounded O(1) LRU disk cache for synthesized TTS audio clips.
 // Entries are stored under `<dir>/<bookKey>/<itemID>/<sha256>.<format>` (or
 // `<dir>/_shared/<prefix>/<sha256>.<format>` when book metadata is absent).
 type Cache struct {
@@ -45,8 +50,10 @@ type Cache struct {
 	root       string
 	limitBytes int64
 	now        func() time.Time
-	entries    map[string]cacheEntry
+	lru        *list.List
+	entries    map[string]*list.Element
 	totalBytes int64
+	gen        uint64
 }
 
 // NewCache opens or initializes a bounded LRU cache rooted at dir.
@@ -61,7 +68,8 @@ func NewCache(dir string, limitBytes int64, now func() time.Time) (*Cache, error
 	c := &Cache{
 		limitBytes: limitBytes,
 		now:        now,
-		entries:    make(map[string]cacheEntry),
+		lru:        list.New(),
+		entries:    make(map[string]*list.Element),
 	}
 	dir = strings.TrimSpace(dir)
 	if dir != "" {
@@ -130,11 +138,13 @@ func (c *Cache) entryPathLocked(bookKey, itemID, key, format string) string {
 
 func (c *Cache) scanLocked() error {
 	clear(c.entries)
+	c.lru.Init()
 	c.totalBytes = 0
 	if _, err := os.Stat(c.root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
+	var scanned []*cacheEntry
+	err := filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -149,14 +159,29 @@ func (c *Cache) scanLocked() error {
 			return nil
 		}
 		clean := filepath.Clean(p)
-		c.entries[clean] = cacheEntry{
-			path:  clean,
-			size:  info.Size(),
-			atime: info.ModTime(),
-		}
+		mod := info.ModTime()
+		scanned = append(scanned, &cacheEntry{
+			path:    clean,
+			size:    info.Size(),
+			atime:   mod,
+			chtimed: mod,
+		})
 		c.totalBytes += info.Size()
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(scanned, func(i, j int) bool {
+		if !scanned[i].atime.Equal(scanned[j].atime) {
+			return scanned[i].atime.After(scanned[j].atime)
+		}
+		return scanned[i].path > scanned[j].path
+	})
+	for _, e := range scanned {
+		c.entries[e.path] = c.lru.PushBack(e)
+	}
+	return nil
 }
 
 // Get retrieves a cached audio clip and refreshes its LRU timestamp.
@@ -171,15 +196,19 @@ func (c *Cache) Get(bookKey, itemID, provider, voice, format, text string) ([]by
 		return nil, false
 	}
 	p := c.entryPathLocked(bookKey, itemID, key, format)
+	gen := c.gen
 	c.mu.Unlock()
 
 	data, err := os.ReadFile(p)
 	if err != nil || len(data) == 0 {
 		if errors.Is(err, os.ErrNotExist) {
 			c.mu.Lock()
-			if old, ok := c.entries[p]; ok {
-				c.totalBytes -= old.size
-				delete(c.entries, p)
+			if c.gen == gen {
+				if el, ok := c.entries[p]; ok {
+					c.totalBytes -= el.Value.(*cacheEntry).size
+					c.lru.Remove(el)
+					delete(c.entries, p)
+				}
 			}
 			c.mu.Unlock()
 		}
@@ -187,14 +216,31 @@ func (c *Cache) Get(bookKey, itemID, provider, voice, format, text string) ([]by
 	}
 
 	now := c.now()
-	_ = os.Chtimes(p, now, now)
+	needChtimes := false
 	c.mu.Lock()
-	if old, ok := c.entries[p]; ok {
-		c.totalBytes -= old.size
+	if c.enabledLocked() && c.gen == gen {
+		if el, ok := c.entries[p]; ok {
+			e := el.Value.(*cacheEntry)
+			c.totalBytes -= e.size
+			e.size = int64(len(data))
+			e.atime = now
+			c.totalBytes += e.size
+			c.lru.MoveToFront(el)
+			if now.Sub(e.chtimed) >= chtimesInterval {
+				e.chtimed = now
+				needChtimes = true
+			}
+		} else {
+			e := &cacheEntry{path: p, size: int64(len(data)), atime: now, chtimed: now}
+			c.entries[p] = c.lru.PushFront(e)
+			c.totalBytes += e.size
+			needChtimes = true
+		}
 	}
-	c.entries[p] = cacheEntry{path: p, size: int64(len(data)), atime: now}
-	c.totalBytes += int64(len(data))
 	c.mu.Unlock()
+	if needChtimes {
+		_ = os.Chtimes(p, now, now)
+	}
 	return data, true
 }
 
@@ -236,37 +282,35 @@ func (c *Cache) Put(bookKey, itemID, provider, voice, format, text string, data 
 		_ = os.Remove(p)
 		return nil
 	}
-	if old, ok := c.entries[p]; ok {
-		c.totalBytes -= old.size
+	if el, ok := c.entries[p]; ok {
+		e := el.Value.(*cacheEntry)
+		c.totalBytes -= e.size
+		e.size = int64(len(data))
+		e.atime = now
+		e.chtimed = now
+		c.lru.MoveToFront(el)
+	} else {
+		e := &cacheEntry{path: p, size: int64(len(data)), atime: now, chtimed: now}
+		c.entries[p] = c.lru.PushFront(e)
 	}
-	c.entries[p] = cacheEntry{path: p, size: int64(len(data)), atime: now}
 	c.totalBytes += int64(len(data))
 	c.evictLocked()
 	return nil
 }
 
 func (c *Cache) evictLocked() {
-	if c.totalBytes <= c.limitBytes || len(c.entries) == 0 {
+	if c.totalBytes <= c.limitBytes || c.lru.Len() == 0 {
 		return
 	}
-	list := make([]cacheEntry, 0, len(c.entries))
-	for _, e := range c.entries {
-		list = append(list, e)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].atime.Equal(list[j].atime) {
-			return list[i].atime.Before(list[j].atime)
-		}
-		return list[i].path < list[j].path
-	})
-	for _, e := range list {
-		if c.totalBytes <= c.limitBytes {
-			break
-		}
+	for el := c.lru.Back(); el != nil && c.totalBytes > c.limitBytes; {
+		prev := el.Prev()
+		e := el.Value.(*cacheEntry)
 		_ = os.Remove(e.path)
+		c.lru.Remove(el)
 		delete(c.entries, e.path)
 		c.totalBytes -= e.size
 		c.pruneEmptyParentsLocked(filepath.Dir(e.path))
+		el = prev
 	}
 	if c.totalBytes < 0 {
 		c.totalBytes = 0
@@ -298,7 +342,9 @@ func (c *Cache) SetLimitBytes(limitBytes int64) error {
 		return nil
 	}
 	if limitBytes == 0 {
+		c.gen++
 		clear(c.entries)
+		c.lru.Init()
 		c.totalBytes = 0
 		return nil
 	}
@@ -318,7 +364,9 @@ func (c *Cache) Clear() error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	clear(c.entries)
+	c.lru.Init()
 	c.totalBytes = 0
 	if c.root == "" {
 		return nil

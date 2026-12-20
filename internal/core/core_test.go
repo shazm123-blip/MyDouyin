@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/companion"
 	"douyin/internal/hub"
 )
@@ -148,6 +149,44 @@ func TestSavedLoginShowsBeforeModeIsOpened(t *testing.T) {
 	}
 	if c.modes[ModeBili].loaded() != nil {
 		t.Fatal("listing logins built a mode never signed in")
+	}
+}
+
+func TestCacheUsage(t *testing.T) {
+	c := startCore(t, Config{})
+	check := func(want int64) {
+		t.Helper()
+		var usage map[string]int64
+		status := call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+		if got, ok := usage["usedBytes"]; status != http.StatusOK || !ok || got != want {
+			t.Fatalf("cache usage: status %d, got %v, want %d bytes", status, usage, want)
+		}
+	}
+	check(0)
+	if !c.env.thumbnails.Put(catalogKey("image"), []byte("image")) ||
+		!c.env.catalog.disk.Put(catalogKey("page"), make([]byte, 5000)) {
+		t.Fatal("could not populate disk caches")
+	}
+	// The quota charges whole 4 KiB blocks, including the checksum.
+	check(3 * 4096)
+	if err := c.env.catalog.disk.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	check(4096)
+	if !c.env.catalog.disk.PutContext(assetcache.Speculative(t.Context()), catalogKey("warm"), []byte("unused")) {
+		t.Fatal("seed")
+	}
+	var usage map[string]int64
+	call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+	if usage["usedBytes"] != 8192 || usage["pageBytes"] != 4096 || usage["thumbnailBytes"] != 4096 || usage["unusedPrefetchBytes"] != 4096 {
+		t.Fatal(usage)
+	}
+	if _, err := c.env.catalog.disk.Get(t.Context(), catalogKey("warm"), nil); err != nil {
+		t.Fatal(err)
+	}
+	call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage)
+	if usage["usedBytes"] != 8192 || usage["unusedPrefetchBytes"] != 0 {
+		t.Fatal(usage)
 	}
 }
 

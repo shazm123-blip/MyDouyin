@@ -358,6 +358,8 @@ public struct CoreShelf: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct CoreFeedPage: Codable, Sendable, Hashable {
+    @Lenient public var warmFresh: Bool = false
+    @Lenient public var positionKey: String = ""
     public var hero: CoreMediaCard? = nil
     @Lenient public var shelves: [CoreShelf] = []
     @Lenient public var items: [CoreMediaCard] = []
@@ -898,6 +900,14 @@ public struct CoreQRPoll: Codable, Sendable, Hashable {
 }
 
 public struct CoreSettings: Codable, Sendable, Hashable {
+    #if os(macOS)
+    public static let defaultCacheMiB = 2048
+    #else
+    public static let defaultCacheMiB = 1024
+    #endif
+    public static let cacheOptions = [256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192]
+    @Lenient public var adaptiveCache: Bool = true
+    @Lenient public var cacheMiB: Int = CoreSettings.defaultCacheMiB
     @Lenient public var proxyUrl: String = ""
     @Lenient public var autoNext: Bool = true
     @Lenient public var danmaku: Bool = false

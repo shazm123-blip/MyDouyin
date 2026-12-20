@@ -103,6 +103,14 @@ class TvSingleModeSearchAndContextMenuTest {
                         val q = url.queryParameter("q").orEmpty()
                         searchRequests += "$mode:$q"
                         searchGate?.await(5, TimeUnit.SECONDS)
+                        if (mode == "tvbox" && q == "分批") {
+                            if (url.queryParameter("stream") != "1") return MockResponse().setResponseCode(400)
+                            val batches = listOf("fast", "slow").map { id ->
+                                """{"sections":[{"source":"tvbox","items":[{"source":"tvbox","id":"$id","title":"$id"}]}]}"""
+                            } + """{"sections":[{"source":"tvbox","items":[],"localType3":["test"]}]}"""
+                            return MockResponse().setHeader("Content-Type", "application/x-ndjson")
+                                .setBody(batches.joinToString("\n", postfix = "\n"))
+                        }
                         if (q == "分页") {
                             val page = searchRequests.count { it == "$mode:$q" }
                             val section = when (page) {
@@ -261,6 +269,37 @@ class TvSingleModeSearchAndContextMenuTest {
         assertNull(vm.search.picking)
         composeRule.onNodeWithText("2").assertIsFocused()
         assertEquals(listOf("bili:三体"), searchRequests.toList())
+    }
+
+    @Test
+    fun tvBoxBatchesKeepEarlierItemsAndFinalDiagnostics() {
+        val vm = createReadyVm(Mode.TVBOX)
+        vm.openModeSearch()
+        vm.submitSearch("分批")
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load?.valueOrNull?.sections?.singleOrNull()?.localType3 == listOf("test")
+        }
+        val section = requireNotNull(vm.search.submission?.load?.valueOrNull).sections.single()
+        assertEquals(listOf("fast", "slow"), section.items.map { it.id })
+        assertEquals(listOf("tvbox:分批"), searchRequests.toList())
+    }
+
+    @Test
+    fun tvProfileGlobalSearchIncludesEveryEnabledPlatform() {
+        val vm = searchPane(locked = false)
+        composeRule.runOnIdle {
+            AppViewModel::class.java.declaredMethods.first { it.name == "setModes" }.apply {
+                isAccessible = true
+                invoke(vm, Mode.TV_PROFILE_MODES.map { dev.margbug.mydouyin.tv.core.ModeInfo(it) })
+            }
+            vm.submitSearch("电影", allSources = true)
+        }
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.search.submission?.load?.valueOrNull?.sections?.size == Mode.TV_PROFILE_MODES.size
+        }
+        assertEquals(Mode.TV_PROFILE_MODES.map { "${it.id}:电影" }.sorted(), searchRequests.sorted())
     }
 
     @Test
@@ -636,7 +675,7 @@ class TvSingleModeSearchAndContextMenuTest {
             vm.feeds["bili/popular"]?.load is Load.Ready
         }
         val rows = List(60) { MediaCard(Mode.BILI, "row-$it", title = "视频 $it") }
-        val head = FeedPage(items = rows)
+        val head = FeedPage(items = rows, positionKey = "cached-grid")
         // Keep all requests pending so this measures the cached layout, before the server can fix it.
         val release = CountDownLatch(1)
         server.dispatcher = object : Dispatcher() {

@@ -45,6 +45,7 @@ func contractFixtures() map[string]any {
 		Extra:         map[string]any{},
 	}
 	settings := defaultSettings
+	settings.CacheMiB = 512
 	settings.DanmakuBlock = []string{"剧透"}
 	settings.PreferredQuality = "1080P"
 	settings.BiliAudioQuality = "flac"
@@ -148,7 +149,8 @@ func contractFixtures() map[string]any {
 			},
 		},
 		"feedPage": FeedPage{
-			Hero: nil,
+			PositionKey: "example-page",
+			Hero:        nil,
 			Shelves: []Shelf{
 				{
 					ID:      "hot",

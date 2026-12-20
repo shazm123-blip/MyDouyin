@@ -1,0 +1,17 @@
+layout,mode,phase,screen,total_items,new_unique,offset,target_from_offset,visible_page_requests,cover_attempts,decoded,has_more,elapsed_ms,tcp_bytes,page_bytes,thumbnail_bytes,page_files,thumbnail_files,logical_writes,diskio_byteswritten
+mobile,hongguo,warm,6,17,17,0,0,,17,17,true,4916,10601998,8084,0,2,0,585752,262144
+mobile,hongguo,screen,6,17,0,0,6,,0,0,true,4917,0,0,0,0,0,0,0
+mobile,hongguo,ready,6,23,6,0,18,,1,1,true,6551,3839613,0,0,0,0,0,0
+mobile,hongguo,open,6,23,0,0,18,0,0,0,true,6551,0,0,0,0,0,0,0
+mobile,hongguo,enter,6,23,0,0,18,0,12,12,true,6552,0,0,0,0,0,0,0
+mobile,hongguo,repeat,6,23,0,0,18,0,0,0,true,6552,0,0,0,0,0,0,0
+mobile,hongguo,fast,6,34,11,6,24,2,18,18,true,10449,6906120,0,0,0,0,0,0
+mobile,hongguo,refill,6,40,6,22,18,1,12,12,true,12336,4662513,0,0,0,0,0,0
+mobile,fanqie,warm,12,34,34,0,0,,34,34,true,15651,578855,15145,0,2,0,184320,32768
+mobile,fanqie,screen,12,34,0,0,12,,0,0,true,15652,0,0,0,0,0,0,0
+mobile,fanqie,ready,12,44,10,0,36,,2,2,false,16654,54524,0,0,0,0,20480,4096
+mobile,fanqie,open,12,44,0,0,36,0,0,0,false,16654,0,0,0,0,0,0,0
+mobile,fanqie,enter,12,44,0,0,36,0,24,24,false,16655,0,0,0,0,0,0,0
+mobile,fanqie,repeat,12,44,0,0,36,0,0,0,false,16655,0,0,0,0,0,0,0
+mobile,fanqie,fast,12,44,0,12,48,0,20,20,false,16802,106478,0,0,0,0,0,0
+mobile,fanqie,refill,12,44,0,20,36,0,12,12,false,16802,0,0,0,0,0,0,0

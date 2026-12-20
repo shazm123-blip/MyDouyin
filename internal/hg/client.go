@@ -26,6 +26,7 @@ import (
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -498,7 +499,8 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 	for k, v := range req.Headers {
 		hreq.Header.Set(k, v)
 	}
-	resp, err := t.client.Do(hreq)
+	resp, release, err := t.send(hreq)
+	defer release()
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			mode := "system"
@@ -511,12 +513,18 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	body, err := readSDKBody(resp)
 	if err != nil {
 		return nil, err
 	}
 	headers := make(map[string]string, len(resp.Header))
 	captureNewReleaseContentTypes(ctx, req.URL, body)
+	if resp.StatusCode == http.StatusOK {
+		if resp.Header.Get("Content-Encoding") == "" {
+			body = compactDiscoverBody(hreq.URL.Path, body)
+		}
+		captureDiscoverPreview(ctx, req.URL, body)
+	}
 	captureRaw(ctx, req.URL, body)
 	for k, values := range resp.Header {
 		if strings.EqualFold(k, "Set-Cookie") || strings.EqualFold(k, "Cookie") {
@@ -538,6 +546,27 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 		Body:       body,
 		Cookies:    cookies,
 	}, nil
+}
+
+// Multi-megabyte tab and cell replies normally carry an exact length. Read
+// them once, checking EOF so truncated or oversized pages never get parsed.
+func readSDKBody(resp *http.Response) ([]byte, error) {
+	n := resp.ContentLength
+	if n < 64<<10 || n > maxResponseBytes {
+		return httpbody.Read(resp, maxResponseBytes)
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(resp.Body, data); err != nil {
+		return nil, err
+	}
+	var extra [1]byte
+	if _, err := io.ReadFull(resp.Body, extra[:]); err != io.EOF {
+		if err == nil {
+			return nil, http.ErrContentLength
+		}
+		return nil, err
+	}
+	return data, nil
 }
 
 func guestCookieAllowed(value string) bool {

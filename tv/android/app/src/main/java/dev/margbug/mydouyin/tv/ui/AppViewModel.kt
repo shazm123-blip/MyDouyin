@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ComponentCallbacks2
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
@@ -21,6 +23,7 @@ import dev.margbug.mydouyin.tv.isPlayerRemoteState
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthModeStatus
 import dev.margbug.mydouyin.tv.core.AuthStatus
+import dev.margbug.mydouyin.tv.core.CatalogJob
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
 import dev.margbug.mydouyin.tv.core.Comment
@@ -151,6 +154,20 @@ sealed interface CoreUi {
 /** Content panes reachable from the rail; a channel's own kind decides how [FEED] renders. */
 enum class Page { HUB, FEED, SEARCH, HISTORY, SETTINGS, COMPANION }
 
+internal fun catalogFeedKey(mode: Mode, channel: String): String =
+    if (mode == Mode.HONGGUO && channel == "recommend") "hongguo/discover" else "${mode.id}/$channel"
+
+internal fun supportsFeedPreview(mode: Mode, channel: String): Boolean = when (mode) {
+    Mode.BILI -> channel in listOf("home", "hot", "pgc")
+    Mode.YOUTUBE -> channel in listOf("home", "music", "news", "courses", "sports", "live")
+    Mode.HONGGUO -> channel in listOf("recommend", "discover", "live_action", "comic", "rank")
+    Mode.FANQIE -> channel in listOf("discover", "hot", "publication", "category", "charts", "rank")
+    Mode.TVBOX -> channel == "discover"
+    Mode.RENREN -> channel in listOf("home", "filter", "rank") || channel.startsWith("cat:")
+    Mode.DONGPIAN -> channel in listOf("home", "movie", "series", "anime", "variety", "calendar")
+    else -> false
+}
+
 data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
     val filter: Map<String, String> = emptyMap(),
@@ -159,6 +176,11 @@ data class FeedState(
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
     val pendingFilters: List<FilterGroup> = emptyList(),
+    val batchId: String? = null,
+    val loadedAt: Long = 0,
+    val lastPageSize: Int = 0,
+    val loadingShelves: Set<String> = emptySet(),
+    val failedShelves: Set<String> = emptySet(),
     // Bounded by the feed LRU. The active window can trim its first page independently.
     val head: FeedPage? = null,
     val defaultHead: FeedPage? = null,
@@ -1072,7 +1094,8 @@ class AppViewModel internal constructor(
     // --- playback ---
     private val settingsWrites = Mutex()
     private var settingsRevision = 0L
-    private var confirmedSettings = TvSettings()
+    internal var confirmedSettings by mutableStateOf(TvSettings())
+        private set
     private var currentSettings by mutableStateOf(confirmedSettings)
     var settings: TvSettings
         get() = currentSettings
@@ -1342,6 +1365,7 @@ class AppViewModel internal constructor(
                     eventsJob = launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
                     initializeBrowsing(c)
+                    restartCatalogs()
                     silentWebDavPull()
                     if (r.endpoint.remoteWebUrl.isBlank() || r.endpoint.remoteWebUrl.contains("127.0.0.1") || r.endpoint.remoteWebUrl.contains("localhost")) {
                         refreshRemoteUrl()
@@ -1587,6 +1611,25 @@ class AppViewModel internal constructor(
 
     private fun onEvent(event: CoreEvent) {
         when (event) {
+            is CoreEvent.TVBoxPreview -> {
+                val key = feedKey(Mode.TVBOX, "discover")
+                val pending = feeds[key] ?: return
+                if (pending.batchId == event.requestId && pending.load == Load.Loading &&
+                    event.shelf.id.startsWith("disc-") && event.shelf.items.isNotEmpty()
+                ) {
+                    feeds[key] = pending.copy(load = Load.Ready(FeedPage(shelves = listOf(event.shelf))), refreshing = true)
+                }
+            }
+            is CoreEvent.HongguoPreview -> {
+                warmingDrama?.accept(event.requestId, event.items)
+                val key = feeds.entries.firstOrNull {
+                    it.key.startsWith("hongguo/") && it.value.batchId == event.requestId
+                }?.key ?: return
+                val pending = feeds[key] ?: return
+                if (pending.batchId == event.requestId && pending.load == Load.Loading && event.items.isNotEmpty()) {
+                    feeds[key] = pending.copy(load = Load.Ready(FeedPage(items = event.items)), refreshing = true)
+                }
+            }
             is CoreEvent.RemoteSearch -> {
                 leaveOverlays()
                 val targetMode = Mode.fromId(event.mode)?.takeIf { it !in hiddenModes }
@@ -1715,7 +1758,162 @@ class AppViewModel internal constructor(
             .putString("groupModes", groupMemory.encode())
             .apply()
         selectMode(m)
+        catalogQuietUntil = SystemClock.elapsedRealtime() + 800
     }
+
+    var launchCatalogs by mutableStateOf(modePreferences.all["launchCatalogs"] as? Boolean ?: true)
+        private set
+    private var catalogJob: Job? = null
+    private var warmingDrama: DramaWarmup? = null
+    private var coverJob: Job? = null
+    private var catalogQuietUntil = 0L
+
+    fun toggleLaunchCatalogs() {
+        launchCatalogs = !launchCatalogs
+        modePreferences.edit().putBoolean("launchCatalogs", launchCatalogs).apply()
+        restartCatalogs()
+    }
+
+    private fun restartCatalogs() {
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
+        val c = client ?: return
+        val app = getApplication<Application>()
+        val loader = imageLoader ?: return
+        if (!launchCatalogs || activityStopped || core != CoreUi.Ready) return
+        catalogJob = viewModelScope.launch {
+            delay(350)
+            val network = app.warmNetwork()
+            if (network == WarmNetwork.OFF) return@launch
+            val light = network == WarmNetwork.LIGHT
+            val preferred = modePreferences.all["lastMode"] as? String ?: history.valueOrNull?.firstOrNull()?.source?.id
+            val jobs = runCatching { c.warmPlan(preferred, light) }.getOrNull() ?: return@launch
+            suspend fun idle(): Boolean {
+                while (catalogQuietUntil > SystemClock.elapsedRealtime() || playback.session != null || pendingPlay != null ||
+                    feeds.values.any { it.load == Load.Loading || it.loadingMore || it.refreshing }
+                ) delay(350)
+                ensureActive()
+                return !activityStopped && launchCatalogs && client === c && app.warmNetwork() == network
+            }
+            suspend fun prepare(job: CatalogJob) {
+                if (!idle()) return
+                if (job.mode in hiddenModes || modes.none { it.id == job.mode }) return
+                val key = feedKey(job.mode, job.channel)
+                fun claimed() = feeds[key]?.filter == job.filter
+                if (claimed()) return
+                val page = runCatching {
+                    val local = c.feedPreview(job.mode, job.channel, filter = job.filter, prefetch = true)
+                    if (local.warmFresh) local else {
+                        if (job.filter.isNotEmpty() && job.mode == Mode.BILI) delay(400)
+                        if (!idle() || job.mode in hiddenModes || claimed()) return
+                        if (job.mode == Mode.HONGGUO && job.channel == "recommend" && local.items.isEmpty()) {
+                            val warm = DramaWarmup()
+                            warmingDrama = warm
+                            try {
+                                c.feed(job.mode, job.channel, batch = warm.id, prefetch = true)
+                            } finally {
+                                if (warmingDrama === warm) warmingDrama = null
+                            }
+                        } else {
+                            c.feed(job.mode, job.channel, filter = job.filter, prefetch = true)
+                        }
+                    }
+                }.getOrNull() ?: return
+                if (light || job.filter.isNotEmpty()) return
+                val config = app.resources.configuration
+                val columns = when {
+                    job.mode == Mode.YOUTUBE && youtubeList -> 1
+                    job.mode == Mode.HONGGUO && hongguoList -> 1
+                    job.mode == Mode.HONGGUO -> 5
+                    else -> 4
+                }
+                val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
+                val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
+                page.warmCards(columns * rows * 2, anchor.index).warmParallel(1) cover@{ card ->
+                    if (!idle() || job.mode in hiddenModes || claimed()) return@cover
+                    runCatching { prepareCover(app, loader, c, card) }
+                }
+            }
+            val lanes = jobs.groupBy { it.mode }.values.toList()
+            lanes.warmParallel(if (light) 1 else lanes.size) lane@{ group ->
+                val source = group.first().mode
+                for (job in group) prepare(job)
+                if (light) return@lane
+                suspend fun stage(name: String) {
+                    if (!idle() || source in hiddenModes) return
+                    val next = runCatching { c.warmPlan(preferred, false, name, source) }.getOrDefault(emptyList())
+                    for (job in next) if (job.mode == source && (name == "channels" || job.filter.isNotEmpty())) prepare(job)
+                }
+                if (source == Mode.RENREN) stage("channels")
+                if (source in listOf(Mode.BILI, Mode.HONGGUO, Mode.RENREN)) stage("filters")
+                if (source == Mode.HONGGUO) stage("boards")
+            }
+        }
+    }
+
+    internal fun canPrepareCatalog(source: Mode) = launchCatalogs && !activityStopped && pendingPlay == null &&
+        playback.session == null && source !in hiddenModes && getApplication<Application>().warmNetwork() == WarmNetwork.FULL
+
+    internal suspend fun prepareCatalogTail(cards: List<MediaCard>, localOnly: Boolean) {
+        val c = client ?: return
+        val loader = imageLoader ?: return
+        catalogQuietUntil = SystemClock.elapsedRealtime() + 800
+        delay(100)
+        for (card in cards.distinctBy { it.cover }) {
+            currentCoroutineContext().ensureActive()
+            if (client !== c || !canPrepareCatalog(card.source)) return
+            runCatching { prepareCover(getApplication<Application>(), loader, c, card, localOnly = localOnly, interactive = true) }
+        }
+    }
+
+    internal fun loadYouTubeShelf(id: String, token: String, prefetch: Boolean) {
+        val c = client ?: return
+        val key = feedKey(Mode.YOUTUBE, "library")
+        val st = feeds[key] ?: return
+        val shelf = st.load.valueOrNull?.shelves?.firstOrNull { it.id == id } ?: return
+        if (st.refreshing || !shelf.hasMore || token.isEmpty() || token != shelf.cursor || id in st.loadingShelves) return
+        if (prefetch && (id == "FEhistory" || id in st.failedShelves || !canPrepareCatalog(Mode.YOUTUBE))) return
+        feeds[key] = st.copy(loadingShelves = st.loadingShelves + id, failedShelves = st.failedShelves - id)
+        viewModelScope.launch {
+            val page = runCatching { c.feed(Mode.YOUTUBE, "library", token, prefetch = prefetch) }.getOrNull()
+            val current = feeds[key] ?: return@launch
+            val base = current.load.valueOrNull ?: return@launch
+            if (client !== c || base.shelves.none { it === shelf } || id !in current.loadingShelves) return@launch
+            val done = current.copy(loadingShelves = current.loadingShelves - id)
+            if (page == null) {
+                feeds[key] = done.copy(failedShelves = done.failedShelves + id)
+                return@launch
+            }
+            val window = shelf.items.cardWindow()
+            val fresh = window.fresh(page.items)
+            val more = fresh.isNotEmpty() && page.hasMore && page.nextCursor != token && page.nextCursor.startsWith("$id|")
+            val updated = shelf.copy(items = window.appendFresh(fresh, CARD_LIMIT, pageAnchors(key)),
+                cursor = if (more) page.nextCursor else "", hasMore = more)
+            feeds[key] = done.copy(load = Load.Ready(base.copy(shelves = base.shelves.map { if (it === shelf) updated else it })))
+        }
+    }
+
+    fun prepareCardWindow(cards: List<MediaCard>, first: Int, visible: Int) {
+        if (!launchCatalogs || first !in cards.indices || visible <= 0) return
+        val c = client ?: return
+        val loader = imageLoader ?: return
+        val app = getApplication<Application>()
+        catalogQuietUntil = SystemClock.elapsedRealtime() + 800
+        coverJob?.cancel()
+        coverJob = viewModelScope.launch {
+            delay(180)
+            val window = cards.asSequence().drop(first).take(visible.coerceAtMost(30) * 2).distinctBy { it.cover }
+            window.toList().warmParallel(1) { card ->
+                ensureActive()
+                if (activityStopped || pendingPlay != null || playback.session != null || client !== c ||
+                    app.warmNetwork() != WarmNetwork.FULL || card.source in hiddenModes
+                ) return@warmParallel
+                runCatching { prepareCover(app, loader, c, card) }
+            }
+        }
+    }
+
 
     /** Switches active mode without leaving the current pane (e.g. when hiding the active mode in Settings). */
     private fun switchActiveModeInBackground(m: Mode) {
@@ -1873,13 +2071,18 @@ class AppViewModel internal constructor(
         remote = RemoteState.BrowseContent
     }
 
-    fun feedKey(m: Mode, channel: String) = "${m.id}/$channel"
+    fun feedKey(m: Mode, channel: String) = catalogFeedKey(m, channel)
 
-    fun ensureFeed(m: Mode, channel: String) {
+    fun ensureFeed(m: Mode, channel: String, prefetch: Boolean = false) {
         val key = feedKey(m, channel)
         val st = feeds[key]
         if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
-            loadFeed(m, channel, st?.filter ?: emptyMap())
+            loadFeed(m, channel, st?.filter ?: emptyMap(), prefetch, explicit = false)
+        } else if (st.load is Load.Ready && !st.refreshing && supportsFeedPreview(m, channel) &&
+            (st.loadedAt > 0 || m == Mode.HONGGUO || m == Mode.FANQIE) &&
+            System.currentTimeMillis() - st.loadedAt >= catalogLifetimeMs(m, channel, st.filter)
+        ) {
+            refreshFeed(m, channel)
         }
     }
 
@@ -1889,6 +2092,33 @@ class AppViewModel internal constructor(
         if (mode == Mode.YOUTUBE && ch == "subs" && subscriptionId.isNotEmpty()) {
             selectSubscription(subscriptionId)
         } else loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter.orEmpty())
+    }
+
+    /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
+    private fun refreshFeed(m: Mode, channel: String) {
+        val c = client ?: return
+        val key = feedKey(m, channel)
+        val st = feeds[key] ?: return
+        if (st.refreshing) return
+        // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
+        val now = st.copy(refreshing = true, loadingMore = false)
+        feeds[key] = now
+        viewModelScope.launch {
+            val r = runCatching {
+                c.feed(m, channel, "", st.filter, refresh = true).also {
+                    check(!it.missingCatalog(m, channel, st.filter)) { "暂时没有返回内容，保留上次的列表" }
+                }
+            }
+            ensureActive()
+            val current = feeds[key]?.takeIf { it.visit == now.visit && it.refreshing } ?: return@launch
+            feeds[key] = r.fold(
+                { current.refreshed(it).copy(loadedAt = System.currentTimeMillis()) },
+                {
+                    showError(it)
+                    current.copy(refreshing = false)
+                },
+            )
+        }
     }
 
     /** Whether the current top tab is re-fetching behind the page on screen. */
@@ -1915,24 +2145,66 @@ class AppViewModel internal constructor(
         loadFeed(mode, ch, base + (key to value))
     }
 
-    private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>) {
+    private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>, prefetch: Boolean = false, explicit: Boolean = true) {
         val c = client ?: return
         val key = feedKey(m, channel)
         val pending = (feeds[key] ?: FeedState()).entering(filter, ++nextVisit)
         feeds[key] = pending
         touchFeedLru(key)
         viewModelScope.launch {
-            val result = runCatching { c.feed(m, channel.removePrefix("creator:"), "", filter) }
-            ensureActive()
-            // A → B → A may leave several first-page requests racing for the same channel.
-            val current = feeds[key]?.takeIf { it.visit == pending.visit } ?: return@launch
-            if (current.load is Load.Ready && !current.refreshing) return@launch
-            feeds[key] = result.fold(current::refreshed) { error ->
-                if (current.load is Load.Ready) {
-                    if (mode == m && channelId == channel && !current.interacted) showError(error)
-                    current.copy(refreshing = false)
-                } else current.copy(load = Load.Failed(errorOf(error)))
+            var owner = pending
+            if (pending.head == null && (supportsFeedPreview(m, channel) || (!prefetch && m == Mode.YOUTUBE &&
+                    (channel == "library" || channel == "subs" || channel.startsWith("author:"))))) {
+                val preview = runCatching { c.feedPreview(m, channel, filter, prefetch) }.getOrNull()
+                ensureActive()
+                if (feeds[key] !== owner) return@launch
+                if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty() ||
+                        (m == Mode.FANQIE && preview.filters.isNotEmpty()))) {
+                    owner = pending.copy(load = Load.Ready(preview), refreshing = true)
+                    feeds[key] = owner
+                }
             }
+            val canStream = (m == Mode.HONGGUO && channel in listOf("recommend", "discover", "live_action", "comic")) ||
+                (m == Mode.TVBOX && channel == "discover")
+            val warm = warmingDrama?.takeIf { it.matches(m, channel, filter) }
+            val batch = if (canStream && filter.isEmpty() && owner === pending && pending.head == null) {
+                warm?.id ?: java.util.UUID.randomUUID().toString()
+            } else null
+            if (batch != null) {
+                owner = warm?.preview?.let { pending.copy(load = Load.Ready(it), refreshing = true, batchId = batch) }
+                    ?: pending.copy(batchId = batch)
+                feeds[key] = owner
+            }
+            val resume = !explicit && m == Mode.HONGGUO && getApplication<Application>()
+                .hasScrolledFeed(owner.load.valueOrNull?.positionKey.orEmpty())
+            val result = runCatching {
+                var page = c.feed(m, channel.removePrefix("creator:"), "", filter, batch, refresh = explicit, resume = resume, prefetch = prefetch)
+                if (page.missingCatalog(m, channel, filter) && !prefetch && feeds[key] === owner && !owner.refreshing) {
+                    ensureActive()
+                    page = c.feed(m, channel, "", filter)
+                }
+                check(!page.missingCatalog(m, channel, filter)) { "暂时没有返回内容，请稍后重试" }
+                page
+            }
+            ensureActive()
+            val current = feeds[key] ?: return@launch
+            if (current.visit != pending.visit || (current.load is Load.Ready && !current.refreshing)) return@launch
+            owner = current
+            feeds[key] = result.fold(
+                { page ->
+                    val keepRows = m == Mode.HONGGUO && channel in listOf("recommend", "discover") &&
+                        getApplication<Application>().hasScrolledFeed(page.positionKey)
+                    val updated = if (explicit) page else page.preservingOrder(owner.load.valueOrNull, keepRows)
+                    owner.refreshed(updated).copy(batchId = null, loadedAt = System.currentTimeMillis())
+                },
+                { error ->
+                    if (!owner.refreshing) pending.copy(load = Load.Failed(errorOf(error)))
+                    else {
+                        if (mode == m && channelId?.let { feedKey(m, it) } == key) showError(error)
+                        owner.copy(refreshing = false, batchId = null)
+                    }
+                },
+            )
         }
     }
 
@@ -1978,7 +2250,7 @@ class AppViewModel internal constructor(
     }
 
     /** Appends the next page for a grid or short feed, if its current request still owns the feed. */
-    fun loadMore(m: Mode, channel: String, retry: Boolean = false) {
+    fun loadMore(m: Mode, channel: String, retry: Boolean = false, prefetch: Boolean = false) {
         val c = client ?: return
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
@@ -1997,7 +2269,7 @@ class AppViewModel internal constructor(
             // Skip up to 2 empty-delta pages (e.g. heavy dedup) when the server still offers a new cursor.
             for (attempt in 0 until 3) {
                 visited.add(cursor)
-                val res = runCatching { c.feed(m, channel.removePrefix("creator:"), cursor, st.filter) }
+                val res = runCatching { c.feed(m, channel.removePrefix("creator:"), cursor, st.filter, prefetch = prefetch) }
                 val next = res.getOrNull()
                 if (next == null) {
                     fetchErr = res.exceptionOrNull()
@@ -2033,7 +2305,7 @@ class AppViewModel internal constructor(
                 hasMore = fetched.hasMore && fetched.nextCursor.isNotEmpty() && (fetchErr != null || fetched.nextCursor !in visited),
             )
             feeds[key] = current.copy(
-                load = Load.Ready(merged), loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
+                load = Load.Ready(merged), lastPageSize = additions.size, loadingMore = false, loadMoreError = fetchErr?.let { errorOf(it).message },
             )
             updateFocusedList(key, merged.items)
             playbackQueue?.let { q -> if (q.feedKey == key && additions.isNotEmpty()) playbackQueue = q.append(additions) }
@@ -2043,6 +2315,7 @@ class AppViewModel internal constructor(
     private fun invalidateMode(m: Mode) {
         knownChannels.remove(m)
         if (m == Mode.YOUTUBE) subscriptionId = ""
+        restartCatalogs()
         feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
         if (m == Mode.FANQIE) {
             feeds.remove(feedKey(Mode.HONGGUO, "track"))
@@ -2056,6 +2329,7 @@ class AppViewModel internal constructor(
     private fun invalidateAllModes() {
         knownChannels.clear()
         subscriptionId = ""
+        restartCatalogs()
         feeds.clear()
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
@@ -2070,6 +2344,9 @@ class AppViewModel internal constructor(
         if (lastFocusKey != null && lastFocusKey != focusKey) markBrowsing(feedKey)
         restoreFocusKey = null
         lastFocusKey = focusKey
+        // Grids report their actual viewport. Only horizontal shelves need
+        // the focus-based fallback.
+        if (card.source != Mode.YOUTUBE && list.size > 1 && !focusKey.startsWith("$feedKey/grid/")) prepareCardWindow(list, list.indexOf(card), 6)
         focusedTarget = FocusedTarget.Card(
             card = card,
             list = list,
@@ -2983,7 +3260,7 @@ class AppViewModel internal constructor(
             loadMoreSearchByFeedKey(key)
         } else {
             val (m, ch) = key.split('/', limit = 2)
-            Mode.fromId(m)?.let { loadMore(it, ch) }
+            Mode.fromId(m)?.let { loadMore(it, ch, prefetch = it == Mode.HONGGUO && queue.index < queue.cards.lastIndex) }
         }
     }
 
@@ -3677,6 +3954,76 @@ class AppViewModel internal constructor(
         lastFocusKey = null
         search = search.copy(text = submission.query, submission = submission, picking = null, editingResults = false)
         searchJob = viewModelScope.launch {
+            // Until the Core supplies its enabled modes the local list also
+            // contains unsupported platforms. Let the server resolve "all" then.
+            if (submission.mode == null && modes.all { it.id in Mode.TV_PROFILE_MODES }) {
+                // A slow site must not delay the other result rows. Append so
+                // keyboard focus and already paginated sections remain stable.
+                val targets = modes.map { it.id }.distinct()
+                if (targets.isNotEmpty()) {
+                    val waiting = mutableListOf<SearchSection>()
+                    var remaining = targets.size
+                    targets.forEachIndexed { index, source ->
+                        launch part@{
+                            fun publish(part: SearchResponse, finished: Boolean) {
+                                val currentSub = search.submission ?: return
+                                if (currentSub.mode != null || currentSub.query != submission.query) return
+                                if (finished) remaining--
+                                val previous = currentSub.load.valueOrNull?.sections.orEmpty()
+                                val merged = (previous + waiting).toMutableList()
+                                for (section in part.sections) {
+                                    val position = merged.indexOfFirst { it.sectionKey == section.sectionKey }
+                                    if (position < 0) merged.add(section) else merged[position] = section
+                                }
+                                waiting.clear()
+                                if (remaining > 0 && previous.isEmpty() && merged.none { it.items.isNotEmpty() }) {
+                                    waiting.addAll(merged)
+                                    return
+                                }
+                                val updated = currentSub.copy(load = Load.Ready(SearchResponse(merged)))
+                                val recent = (listOf(submission.query) + search.suggest.recent).distinct().take(20)
+                                search = search.copy(submission = updated, suggest = search.suggest.copy(recent = recent))
+                            }
+                            var latest: SearchResponse? = null
+                            val part = runCatching {
+                                if (source == Mode.TVBOX) {
+                                    c.tvBoxSearch(submission.query, index == 0).collect {
+                                        ensureActive()
+                                        latest = it
+                                        publish(it, false)
+                                    }
+                                    requireNotNull(latest)
+                                } else c.globalSearchPart(submission.query, source, index == 0)
+                            }.getOrElse { error ->
+                                val shown = latest?.sections?.firstOrNull() ?: SearchSection(source)
+                                SearchResponse(listOf(shown.copy(error = errorOf(error).message)))
+                            }
+                            ensureActive()
+                            publish(part, true)
+                        }
+                    }
+                    return@launch
+                }
+            }
+            if (submission.mode == Mode.TVBOX) {
+                val result = runCatching {
+                    c.tvBoxSearch(submission.query).collect { response ->
+                        ensureActive()
+                        val currentSub = search.submission ?: return@collect
+                        val recent = (listOf(submission.query) + search.suggest.recent).distinct().take(20)
+                        search = search.copy(submission = currentSub.copy(load = Load.Ready(response)),
+                            suggest = search.suggest.copy(recent = recent))
+                    }
+                }
+                ensureActive()
+                result.exceptionOrNull()?.let { error ->
+                    val currentSub = search.submission ?: return@launch
+                    if (currentSub.load.valueOrNull == null) {
+                        search = search.copy(submission = currentSub.copy(load = Load.Failed(errorOf(error))))
+                    } else showError(error)
+                }
+                return@launch
+            }
             val result = runCatching { c.search(submission.query, submission.mode) }
             ensureActive()
             val load = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
@@ -3686,7 +4033,7 @@ class AppViewModel internal constructor(
     }
 
     /** Appends the next page for a search section using its [SearchSection.nextCursor]. */
-    fun loadMoreSearch(section: SearchSection, retry: Boolean = false) {
+    fun loadMoreSearch(section: SearchSection, retry: Boolean = false, prefetch: Boolean = false) {
         val c = client ?: return
         val sub = search.submission ?: return
         val ready = sub.load.valueOrNull ?: return
@@ -3700,7 +4047,7 @@ class AppViewModel internal constructor(
         val mode = sub.mode
         val cursor = latest.nextCursor
         viewModelScope.launch {
-            val result = runCatching { c.search(query, latest.source, cursor) }
+            val result = runCatching { c.search(query, latest.source, cursor, prefetch = prefetch) }
             val curSub = search.submission ?: return@launch
             if (owner !== searchJob || curSub.query != query || curSub.mode != mode) return@launch
             val curReady = curSub.load.valueOrNull
@@ -5000,6 +5347,7 @@ class AppViewModel internal constructor(
 
     fun onStart() {
         activityStopped = false
+        restartCatalogs()
         val wasStopped = playbackStopped
         playbackStopped = false
         if (sleepTimer.state.isExpired) return
@@ -5024,6 +5372,9 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
         if (playbackStopped) {
             // Cancel the worker only. A fresh resolve owns the target after onStart.
@@ -5070,6 +5421,9 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
+        catalogJob?.cancel()
+        warmingDrama = null
+        coverJob?.cancel()
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()
@@ -5168,4 +5522,24 @@ internal fun feedKeysToEvict(
             !key.startsWith(activePrefix)
         }
     }
+}
+
+/** Only live cursors may paginate. Keep the scrolled public drama queue until manual refresh. */
+internal fun FeedPage.preservingOrder(preview: FeedPage?, keepRows: Boolean = false): FeedPage {
+    if (preview == null) return this
+    fun ordered(rows: List<MediaCard>, old: List<MediaCard>): List<MediaCard> {
+        if (old.isEmpty()) return rows
+        val ranks = old.withIndex().associate { it.value.pageId() to it.index }
+        return rows.sortedBy { ranks[it.pageId()] ?: Int.MAX_VALUE }
+    }
+    val previous = preview.shelves.associateBy { it.id }
+    return copy(
+        items = if (keepRows && positionKey.isNotEmpty() && positionKey == preview.positionKey) {
+            val updated = items.associateBy { it.pageId() }
+            (preview.items.map { updated[it.pageId()] ?: it } + items).distinctBy { it.pageId() }
+        } else ordered(items, preview.items),
+        shelves = shelves.map { shelf ->
+            shelf.copy(items = ordered(shelf.items, previous[shelf.id]?.items.orEmpty()))
+        },
+    )
 }

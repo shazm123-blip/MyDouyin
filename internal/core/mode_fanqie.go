@@ -504,13 +504,26 @@ func (f *fanqieMode) directory(ctx context.Context, id string) (fq.Directory, er
 // one route's episodes. ResumeRouteID is set only when the book has been read,
 // and ResumeEpisodeIndex is then the chapter it was left on.
 func (f *fanqieMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
-	b, err := f.book(ctx, q.ID)
+	// The directory and book metadata use independent endpoints.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var d fq.Directory
+	var dirErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d, dirErr = f.catalogDirectory(ctx, q.ID)
+	}()
+	content, err := f.detailContent(ctx, q.ID)
+	b := content.Book
 	if err != nil {
+		cancel()
+		<-done
 		return Detail{}, err
 	}
-	d, err := f.directory(ctx, q.ID)
-	if err != nil {
-		return Detail{}, err
+	<-done
+	if dirErr != nil {
+		return Detail{}, dirErr
 	}
 	eps := make([]Episode, len(d.Chapters))
 	for i, ch := range d.Chapters {
@@ -524,6 +537,7 @@ func (f *fanqieMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 	if len(card) == 0 {
 		return Detail{}, errNotFound("找不到这本书")
 	}
+	f.e.bindContentCover(&card[0], content.CoverKey)
 	card[0].TotalEpisodes = len(eps)
 	det := Detail{
 		Card: card[0], Description: b.Abstract, Tags: nonEmpty(b.Category, fqStatus(b.CreationStatus, b.Status), fqWords(b.WordCount)),

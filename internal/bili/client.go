@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
@@ -256,11 +257,19 @@ type apiError struct {
 	Voucher bool
 }
 
+// IsRateLimited reports explicit server backoff or verification challenges.
+func IsRateLimited(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && (e.Voucher || e.Code == riskCodeRateLimit || e.Code == riskCodeBlocked || e.Code == http.StatusTooManyRequests)
+}
+
 func (e *apiError) Error() string {
 	if e.Voucher {
 		return "触发B站风控验证（v_voucher），请稍后重试"
 	}
 	switch e.Code {
+	case http.StatusTooManyRequests:
+		return "B站请求过于频繁（HTTP 429），请稍后重试"
 	case riskCodeRateLimit:
 		return "当前网络请求过于频繁（B站限流 -412），请稍候再试"
 	case riskCodeBlocked:
@@ -315,6 +324,9 @@ func (c *Client) doRawJSON(ctx context.Context, endpoint string, query map[strin
 	if err != nil {
 		return err
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &apiError{Code: http.StatusTooManyRequests}
+	}
 	if resp.StatusCode == http.StatusPreconditionFailed {
 		return &apiError{Code: riskCodeRateLimit}
 	}
@@ -346,8 +358,13 @@ func (c *Client) getAPIAtWithCookie(ctx context.Context, host, path string, para
 		referer = defaultReferer
 	}
 	refreshedWBI := false
-
-	for attempt := 0; attempt <= 2; attempt++ {
+	// The catalog handles backoff across all boards. Do not retry a
+	// verification response within the first background ranking request.
+	retries := 2
+	if path == rankingPath && assetcache.IsSpeculative(ctx) {
+		retries = 0
+	}
+	for attempt := 0; attempt <= retries; attempt++ {
 		q := params
 		if sign {
 			mixin, err := c.ensureWBI(ctx, refreshedWBI)
@@ -361,7 +378,7 @@ func (c *Client) getAPIAtWithCookie(ctx context.Context, host, path string, para
 		if err != nil {
 			var ae *apiError
 			if errors.As(err, &ae) {
-				if ae.Code == riskCodeRateLimit && attempt < 2 {
+				if ae.Code == riskCodeRateLimit && attempt < retries {
 					if serr := c.sleepBackoff(ctx, attempt+1); serr != nil {
 						return nil, riskCodeRateLimit, serr
 					}
@@ -372,7 +389,7 @@ func (c *Client) getAPIAtWithCookie(ctx context.Context, host, path string, para
 			return nil, -1, err
 		}
 		if env.Code == 0 && isVoucherChallenge(env.Data) {
-			if attempt < 2 {
+			if attempt < retries {
 				continue
 			}
 			return nil, riskCodeBlocked, &apiError{Code: riskCodeBlocked, Voucher: true}
@@ -380,13 +397,13 @@ func (c *Client) getAPIAtWithCookie(ctx context.Context, host, path string, para
 		if env.Code == 0 {
 			return env.Data, 0, nil
 		}
-		if env.Code == riskCodeRateLimit && attempt < 2 {
+		if env.Code == riskCodeRateLimit && attempt < retries {
 			if serr := c.sleepBackoff(ctx, attempt+1); serr != nil {
 				return nil, env.Code, serr
 			}
 			continue
 		}
-		if sign && !refreshedWBI && (env.Code == riskCodeBlocked || env.Code == riskCodeForbidden) {
+		if attempt < retries && sign && !refreshedWBI && (env.Code == riskCodeBlocked || env.Code == riskCodeForbidden) {
 			refreshedWBI = true
 			continue
 		}
@@ -592,13 +609,15 @@ func (c *Client) Popular(ctx context.Context, page int) ([]Video, bool, error) {
 	return out, !payload.NoMore && len(out) > 0, nil
 }
 
+const rankingPath = "/x/web-interface/ranking/v2"
+
 // Ranking sends the web channel's tid (RankCategories.ID) as rid, or 0 for 全站.
 func (c *Client) Ranking(ctx context.Context, rid int) ([]Video, error) {
 	params := map[string]string{
 		"rid":  itoa(rid),
 		"type": "all",
 	}
-	data, _, err := c.getAPI(ctx, "/x/web-interface/ranking/v2", params, true, defaultReferer)
+	data, _, err := c.getAPI(ctx, rankingPath, params, true, defaultReferer)
 	if err != nil {
 		return nil, err
 	}

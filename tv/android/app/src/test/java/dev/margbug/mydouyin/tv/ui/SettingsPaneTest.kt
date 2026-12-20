@@ -12,6 +12,14 @@ import org.junit.Test
 /** Verifies categorized settings, 5-mode TV platform visibility toggling, and per-platform filtering. */
 class SettingsPaneTest {
     @Test
+    fun cacheUsageCountsActualCoverBytesAlongsideCoreStorage() {
+        assertEquals("0 B", cacheUsageText(0, 0))
+        assertEquals("4.0 KiB", cacheUsageText(4096, 0))
+        assertEquals("1.0 MiB", cacheUsageText(524288, 524288))
+        assertEquals("4096.5 MiB", cacheUsageText(4294967296L, 524288))
+    }
+
+    @Test
     fun settingsCategoriesCoverAllFourSections() {
         assertEquals(
             listOf("通用与播放", "弹幕与字幕", "平台显隐", "账号与同步"),

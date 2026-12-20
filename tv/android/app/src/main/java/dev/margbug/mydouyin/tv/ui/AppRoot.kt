@@ -206,8 +206,9 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
         withFrameNanos { }
         // On the Cinema Hub landing page, place initial D-pad focus directly on the Hero primary CTA
         // so the left rail stays cleanly collapsed on cold start instead of covering the Hero.
-        val focusedHub = vm.page == Page.HUB && runCatching { contentFocus.requestFocus() }.getOrDefault(false)
-        if (!focusedHub) {
+        val awaitingHero = vm.page == Page.HUB && vm.history is Load.Loading && vm.restoreFocusKey == FOCUS_FIRST
+        val focusedHub = vm.page == Page.HUB && !awaitingHero && runCatching { contentFocus.requestFocus() }.getOrDefault(false)
+        if (!awaitingHero && !focusedHub) {
             runCatching { railFocus.requestFocus() }
         }
         vm.focusEffects.collect { effect ->
@@ -290,6 +291,9 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
         else -> vm.page
     }
     LaunchedEffect(vm.page, vm.mode, vm.channelId, contentLoadKey, vm.restoreFocusKey, blocked) {
+        // Keep the initial focus request until the Hub's primary action exists.
+        // A D-pad press while loading clears FOCUS_FIRST and keeps the user's choice.
+        if (vm.page == Page.HUB && vm.history is Load.Loading) return@LaunchedEffect
         if (!blocked && vm.restoreFocusKey == FOCUS_FIRST) {
             withFrameNanos { }
             if (runCatching { contentFocus.requestFocus() }.getOrDefault(false) && vm.restoreFocusKey == FOCUS_FIRST) {

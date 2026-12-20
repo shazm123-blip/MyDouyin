@@ -1,0 +1,132 @@
+import CryptoKit
+import Foundation
+import SwiftUI
+
+struct FeedAnchor: Codable {
+    let saved: Date
+    let digest: String
+    let index: Int
+    let width: CGFloat
+    let offset: CGFloat
+
+    static func hash(_ id: String) -> String {
+        Data(SHA256.hash(data: Data(id.utf8))).base64EncodedString()
+    }
+
+    func target(in ids: [String], now: Date, fallbackIndex: Int? = nil) -> Int? {
+        let age = now.timeIntervalSince(saved)
+        guard age >= 0, age < 86400, !ids.isEmpty else { return nil }
+        if ids.indices.contains(index), Self.hash(ids[index]) == digest { return index }
+        return ids.firstIndex { Self.hash($0) == digest } ?? min(max(0, index), fallbackIndex ?? ids.count - 1, ids.count - 1)
+    }
+
+    func canUseOffset(in ids: [String], width: CGFloat) -> Bool {
+        abs(self.width - width) < 1 && ids.indices.contains(index) && Self.hash(ids[index]) == digest
+    }
+}
+
+@MainActor
+struct FeedPositionStore {
+    private let name = "catalog.positions.v1"
+    let defaults: UserDefaults
+
+    private var entries: [String: FeedAnchor] {
+        guard let data = defaults.data(forKey: name) else { return [:] }
+        return (try? JSONDecoder().decode([String: FeedAnchor].self, from: data)) ?? [:]
+    }
+
+    func read(_ key: String) -> FeedAnchor? { key.isEmpty ? nil : entries[key] }
+
+    func hasScrolled(_ key: String) -> Bool {
+        guard let entry = read(key), entry.index > 0 || entry.offset > 0 else { return false }
+        return (0..<86400).contains(Date().timeIntervalSince(entry.saved))
+    }
+
+    func save(_ entry: FeedAnchor, for key: String) {
+        guard !key.isEmpty else { return }
+        var records = entries.filter { entry.saved.timeIntervalSince($0.value.saved) < 86400 }
+        records[key] = entry
+        if records.count > 64, let oldest = records.min(by: { $0.value.saved < $1.value.saved }) {
+            records[oldest.key] = nil
+        }
+        if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: name) }
+    }
+}
+
+private struct FeedPositionModifier: ViewModifier {
+    let key: String
+    let ids: [String]
+    let fallbackIndex: Int?
+    let cursor: String
+    let onWindow: ((Set<String>) -> Void)?
+    let onUserScroll: ((Set<String>) -> Void)?
+    let restoreSaved: Bool
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var restored = ""
+    @State private var width: CGFloat = 0
+    @State private var visible = Set<String>()
+    private let storage = FeedPositionStore(defaults: .standard)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, w in width = w }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
+                visible = Set($0)
+                onWindow?(visible)
+            }
+            .onChange(of: cursor) { _, _ in
+                if !visible.isEmpty { onWindow?(visible) }
+            }
+            .task(id: key.isEmpty || ids.isEmpty || width <= 0 ? "" : key) {
+                guard !key.isEmpty, !ids.isEmpty, width > 0, restored != key else { return }
+                restored = key
+                guard restoreSaved else { return }
+                guard let entry = storage.read(key), let index = entry.target(in: ids, now: Date(), fallbackIndex: fallbackIndex) else {
+                    position.scrollTo(edge: .top)
+                    return
+                }
+                if entry.canUseOffset(in: ids, width: width) {
+                    position.scrollTo(y: entry.offset)
+                } else {
+                    position.scrollTo(id: ids[index], anchor: .top)
+                }
+            }
+            .onScrollPhaseChange { _, phase, context in
+                guard phase == .idle, position.isPositionedByUser, !key.isEmpty, restored == key,
+                      let index = ids.firstIndex(where: { visible.contains($0) }) ??
+                        position.viewID(type: String.self).flatMap({ ids.firstIndex(of: $0) }) else { return }
+                let geometry = context.geometry
+                let y = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                storage.save(FeedAnchor(saved: Date(), digest: FeedAnchor.hash(ids[index]), index: index,
+                                        width: geometry.containerSize.width, offset: y), for: key)
+                if y > 0, !visible.isEmpty { onUserScroll?(visible) }
+            }
+    }
+}
+
+private struct UnpositionedWindow: ViewModifier {
+    let cursor: String
+    let onWindow: ((Set<String>) -> Void)?
+    @State private var visible = Set<String>()
+
+    func body(content: Content) -> some View {
+        content.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) {
+            visible = Set($0)
+            onWindow?(visible)
+        }
+        .onChange(of: cursor) { _, _ in
+            if !visible.isEmpty { onWindow?(visible) }
+        }
+    }
+}
+
+public extension View {
+    @ViewBuilder
+    func restoringFeedPosition(key: String, ids: [String], cursor: String = "", fallbackIndex: Int? = nil, restoreSaved: Bool = true, onWindow: ((Set<String>) -> Void)? = nil, onUserScroll: ((Set<String>) -> Void)? = nil) -> some View {
+        if key.isEmpty || ids.isEmpty {
+            modifier(UnpositionedWindow(cursor: cursor, onWindow: onWindow))
+        }
+        else { modifier(FeedPositionModifier(key: key, ids: ids, fallbackIndex: fallbackIndex, cursor: cursor, onWindow: onWindow, onUserScroll: onUserScroll, restoreSaved: restoreSaved)) }
+    }
+}

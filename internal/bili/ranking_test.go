@@ -1,9 +1,14 @@
 package bili
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"douyin/internal/assetcache"
 )
 
 func TestRankingBoards(t *testing.T) {
@@ -41,7 +46,10 @@ func TestLiveRankingFreshness(t *testing.T) {
 	}
 	c := New(Config{ProfileDir: t.TempDir(), Direct: true})
 	for _, board := range RankCategories {
-		videos, err := c.Ranking(t.Context(), board.ID)
+		videos, err := c.Ranking(assetcache.Speculative(t.Context()), board.ID)
+		if IsRateLimited(err) {
+			t.Fatalf("%v: paused after challenge: %v", board, err)
+		}
 		if err != nil {
 			t.Errorf("%v: %v", board, err)
 			continue
@@ -56,5 +64,45 @@ func TestLiveRankingFreshness(t *testing.T) {
 		if newest.Before(time.Now().AddDate(0, 0, -7)) {
 			t.Errorf("%v: no recent videos", board)
 		}
+	}
+}
+
+func TestRankingChallengeBackoff(t *testing.T) {
+	if !IsRateLimited(&apiError{Code: -352}) || !IsRateLimited(&apiError{Code: -412}) || !IsRateLimited(&apiError{Voucher: true}) ||
+		IsRateLimited(&apiError{Code: -404}) || IsRateLimited(nil) {
+		t.Fatal("unexpected challenge classification")
+	}
+}
+
+func TestRankingWarmChallengeStopsAfterOneRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"blocked", 200, `{"code":-352}`},
+		{"limited", 200, `{"code":-412}`},
+		{"voucher", 200, `{"code":0,"data":{"v_voucher":"challenge"}}`},
+		{"http412", 412, ""},
+		{"http429", 429, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != rankingPath {
+					t.Errorf("unexpected call %s", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), ProfileDir: t.TempDir()})
+			c.buvid3 = "test"
+			c.wbiKey, c.wbiAt = "test", time.Now()
+			if _, err := c.Ranking(assetcache.Speculative(t.Context()), 0); !IsRateLimited(err) || calls.Load() != 1 {
+				t.Fatalf("calls=%d err=%v", calls.Load(), err)
+			}
+		})
 	}
 }

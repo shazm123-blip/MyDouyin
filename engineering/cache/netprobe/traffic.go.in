@@ -1,0 +1,34 @@
+package netproxy
+
+import (
+	"context"
+	"net"
+	"sync/atomic"
+)
+
+var Rx, Tx atomic.Int64
+
+type countedConn struct{ net.Conn }
+
+func (c countedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	Rx.Add(int64(n))
+	return n, err
+}
+func (c countedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	Tx.Add(int64(n))
+	return n, err
+}
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+func CountDial(d dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := d(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return countedConn{c}, nil
+	}
+}

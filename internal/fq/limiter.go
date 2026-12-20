@@ -57,6 +57,14 @@ func NewHostLimiter(qps float64, burst int) *HostLimiter {
 	}
 }
 
+type backgroundKey struct{}
+
+// WithBackground limits a bulk sweep to unreserved host capacity. Closing
+// foreground promotes the same request when a reader opens its category.
+func WithBackground(ctx context.Context, foreground <-chan struct{}) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, foreground)
+}
+
 // Wait blocks until one token is available for host or ctx is done.
 func (l *HostLimiter) Wait(ctx context.Context, host string) error {
 	if err := ctx.Err(); err != nil {
@@ -70,23 +78,36 @@ func (l *HostLimiter) Wait(ctx context.Context, host string) error {
 		return nil
 	}
 
-	wait := l.reserve(host)
-	if wait <= 0 {
-		return nil
-	}
-
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		l.refund(host)
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+	foreground, _ := ctx.Value(backgroundKey{}).(<-chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		wait := l.reserve(host, foreground == nil)
+		if wait <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if foreground == nil {
+				l.refund(host)
+			}
+			return ctx.Err()
+		case <-foreground:
+			timer.Stop()
+			foreground = nil
+		case <-timer.C:
+			if foreground == nil {
+				return nil
+			}
+			// A user may have reserved this token while we slept.
+		}
 	}
 }
 
-func (l *HostLimiter) reserve(host string) time.Duration {
+func (l *HostLimiter) reserve(host string, allowDebt bool) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -108,16 +129,18 @@ func (l *HostLimiter) reserve(host string) time.Duration {
 		b.last = now
 	}
 
-	b.tokens -= 1
-	if b.tokens >= 0 {
+	deficit := 1 - b.tokens
+	if allowDebt || deficit <= 0 {
+		b.tokens--
+	}
+	if deficit <= 0 {
 		return 0
 	}
-	deficit := -b.tokens
 	waitSec := deficit / l.qps
 	if waitSec >= float64(math.MaxInt64/time.Second) {
 		return time.Duration(math.MaxInt64)
 	}
-	return time.Duration(waitSec * float64(time.Second))
+	return max(time.Nanosecond, time.Duration(waitSec*float64(time.Second)))
 }
 
 func (l *HostLimiter) refund(host string) {

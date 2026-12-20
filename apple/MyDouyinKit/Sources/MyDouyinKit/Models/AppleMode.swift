@@ -104,3 +104,22 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         isDark ? 0x121214 : 0xFFFFFF
     }
 }
+
+extension AppleMode {
+    // Private snapshots are only populated by explicit visits. Never advertise
+    // them as public network warmup targets.
+    func usesAccountSnapshot(_ channel: String) -> Bool {
+        self == .youtube && (channel == "subs" || channel == "library" || channel.hasPrefix("author:"))
+    }
+
+    /// Public catalogs only. The core independently checks the account and channel.
+    func supportsPreview(_ channel: String) -> Bool {
+        switch self {
+        case .bili: ["home", "hot", "pgc"].contains(channel)
+        case .youtube: ["home", "music", "news", "courses", "sports", "live"].contains(channel)
+        case .hongguo: ["recommend", "discover", "live_action", "comic", "rank"].contains(channel)
+        case .fanqie: ["discover", "hot", "publication", "category", "charts", "rank"].contains(channel)
+        case .ximalaya: ["home", "filter", "rank"].contains(channel) || channel.hasPrefix("hc:")
+        }
+    }
+}

@@ -2,6 +2,24 @@ import CoreGraphics
 import MyDouyinKit
 import SwiftUI
 
+/// Attach to the last card or the bottom of a grid. Visibility follows the
+/// actual scroll viewport, even when SwiftUI has laid out offscreen rows.
+struct PageBoundary: View {
+    let load: @MainActor () async -> Void
+    @State private var visible = false
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+            .task(id: visible) {
+                guard visible, !Task.isCancelled else { return }
+                await load()
+            }
+    }
+}
+
 /// Downsampled cover image backed by `ImagePipeline` so GPU textures match display size.
 public struct AsyncCoverImage: View {
     public let url: String
@@ -84,6 +102,15 @@ public struct ModeBadgePill: View {
 }
 
 public struct MediaCardView: View {
+    static func gridColumns(for mode: AppleMode?) -> [GridItem] {
+        let minimum: CGFloat = switch mode {
+        case .bili, .youtube, nil: 244
+        case .hongguo, .fanqie: 128
+        case .ximalaya: 148
+        }
+        return [GridItem(.adaptive(minimum: minimum), spacing: 16, alignment: .top)]
+    }
+
     public let card: CoreMediaCard
     public var aspectRatio: Double? = nil
     public var showModeBadge: Bool = false

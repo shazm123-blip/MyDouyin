@@ -1603,7 +1603,11 @@ func (a *app) fqListFooter(c *ui.Context, key string, loading, loaded bool, coun
 		case loaded && count == 0:
 			ui.Text(c, tl(emptyText)).FontSize(13).TextColor(pal.faint)
 		case hasMore && count > 0 && onMore != nil:
-			if ui.Button(c.Key("fq-more:"+key), tl("加载更多")).Clicked() {
+			// Normal pagination follows scrolling. Keep recovery available if
+			// the source repeatedly returns no new rows.
+			pager := a.footPager("fq:" + key)
+			if pager.stalls >= autoLoadStalls && ui.Button(c.Key("fq-more:"+key), tl("重试")).Clicked() {
+				*pager = autoPager{}
 				onMore()
 			}
 		case loaded && !hasMore && count > 0:

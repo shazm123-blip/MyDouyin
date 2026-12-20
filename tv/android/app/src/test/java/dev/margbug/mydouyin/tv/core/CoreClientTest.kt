@@ -38,6 +38,12 @@ class CoreClientTest {
         )
     }
 
+    @Test fun cacheUsageSupportsMoreThanTwoGiB() = runBlocking {
+        server.enqueue(json("""{"usedBytes":4294967296}"""))
+        assertEquals(4294967296L, client.cacheUsageBytes())
+        assertEquals("/api/v1/cache/usage", server.takeRequest().path)
+    }
+
     @Test fun rejectsNonLoopbackAndConfusedCoreOrigins() {
         for (base in listOf("http://public.invalid", "http://user@127.0.0.1", "http://127.0.0.1.evil.invalid")) {
             assertTrue(runCatching { CoreClient(CoreEndpoint(apiBaseUrl = base, token = "dummy")) }.isFailure)

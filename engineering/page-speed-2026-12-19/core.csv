@@ -1,0 +1,2949 @@
+﻿批次,完成序号,平台,入口或操作,毫秒,状态码,条数,结果,至少1秒
+首次巡检,1,core,start,3.41,200,-,成功,否
+首次巡检,2,core,health,0.40,200,-,成功,否
+首次巡检,3,core,modes,0.95,200,-,成功,否
+首次巡检,4,core,hub/history,0.14,200,-,成功,否
+首次巡检,5,core,downloads,0.09,200,-,成功,否
+首次巡检,6,core,auth/status,0.16,200,-,成功,否
+首次巡检,7,core,settings,0.17,200,-,成功,否
+首次巡检,8,core,webdav,0.11,200,-,成功,否
+首次巡检,9,core,companion/status,0.12,200,-,成功,否
+首次巡检,10,bili,channels,0.26,200,-,成功,否
+首次巡检,11,hongguo,channels,2.14,200,-,成功,否
+首次巡检,12,tvbox,channels,2.07,200,-,成功,否
+首次巡检,13,fanqie,channels,2.22,200,-,成功,否
+首次巡检,14,dongpian,channels,7.19,200,-,成功,否
+首次巡检,15,youtube,channels,17.75,200,-,成功,否
+首次巡检,16,renren,channels,65.61,200,-,成功,否
+首次巡检,17,ximalaya,channels,83.14,200,-,成功,否
+首次巡检,18,renren,home 精选,88.80,200,87,成功,否
+首次巡检,19,renren,preview/home,0.34,200,24,命中,否
+首次巡检,20,renren,home/next,42.81,200,30,成功,否
+首次巡检,21,renren,cat:CHANNEL_MOVIE 电影,60.45,200,68,成功,否
+首次巡检,22,renren,preview/cat:CHANNEL_MOVIE,0.29,200,24,命中,否
+首次巡检,23,bili,home 首页,380.63,200,18,成功,否
+首次巡检,24,bili,preview/home,0.36,200,16,命中,否
+首次巡检,25,ximalaya,home 推荐,356.67,200,30,成功,否
+首次巡检,26,ximalaya,preview/home,0.20,200,8,命中,否
+首次巡检,27,renren,cat:CHANNEL_MOVIE/next,234.59,200,20,成功,否
+首次巡检,28,ximalaya,hc:22 小说,108.69,200,30,成功,否
+首次巡检,29,ximalaya,preview/hc:22,0.21,200,8,命中,否
+首次巡检,30,renren,cat:CHANNEL_USK 美剧,67.77,200,76,成功,否
+首次巡检,31,renren,preview/cat:CHANNEL_USK,0.33,200,24,命中,否
+首次巡检,32,bili,home/next,224.18,200,18,成功,否
+首次巡检,33,ximalaya,hc:4 相声评书,162.84,200,30,成功,否
+首次巡检,34,ximalaya,preview/hc:4,0.29,200,8,命中,否
+首次巡检,35,renren,cat:CHANNEL_USK/next,265.19,200,20,成功,否
+首次巡检,36,ximalaya,hc:6 儿童,121.24,200,30,成功,否
+首次巡检,37,ximalaya,preview/hc:6,0.50,200,8,命中,否
+首次巡检,38,renren,cat:CHANNEL_KR 韩剧,68.87,200,79,成功,否
+首次巡检,39,renren,preview/cat:CHANNEL_KR,0.40,200,24,命中,否
+首次巡检,40,ximalaya,hc:7 历史,164.83,200,30,成功,否
+首次巡检,41,ximalaya,preview/hc:7,0.31,200,8,命中,否
+首次巡检,42,bili,home/filter/tid/1/动画,51.21,200,20,成功,否
+首次巡检,43,ximalaya,hc:19 听音乐,128.42,200,30,成功,否
+首次巡检,44,ximalaya,preview/hc:19,0.25,200,8,命中,否
+首次巡检,45,renren,cat:CHANNEL_KR/next,288.10,200,20,成功,否
+首次巡检,46,renren,cat:CHANNEL_PLAYLET 短剧,32.97,200,0,空列表或仅返回选项,否
+首次巡检,47,renren,preview/cat:CHANNEL_PLAYLET,0.16,200,0,无预览,否
+首次巡检,48,ximalaya,hc:10 头条热点,120.74,200,30,成功,否
+首次巡检,49,ximalaya,preview/hc:10,0.22,200,8,命中,否
+首次巡检,50,renren,cat:CHANNEL_PLAYLET/next,100.13,200,20,成功,否
+首次巡检,51,renren,cat:CHANNEL_JP 日剧,62.84,200,73,成功,否
+首次巡检,52,renren,preview/cat:CHANNEL_JP,0.43,200,24,命中,否
+首次巡检,53,bili,home/filter/tid/2/游戏,57.63,200,20,成功,否
+首次巡检,54,ximalaya,hc:12 情感生活,172.09,200,30,成功,否
+首次巡检,55,ximalaya,preview/hc:12,0.34,200,8,命中,否
+首次巡检,56,tvbox,discover 发现,1456.21,200,260,超过1秒,是
+首次巡检,57,tvbox,preview/discover,0.46,200,24,命中,否
+首次巡检,58,tvbox,library 片库,0.38,200,20,成功,否
+首次巡检,59,tvbox,preview/library,0.13,200,0,无预览,否
+首次巡检,60,ximalaya,hc:89 学赚钱,129.89,200,30,成功,否
+首次巡检,61,ximalaya,preview/hc:89,0.61,200,8,命中,否
+首次巡检,62,renren,cat:CHANNEL_JP/next,275.74,200,20,成功,否
+首次巡检,63,renren,cat:CHANNEL_UK 英剧,80.73,200,67,成功,否
+首次巡检,64,renren,preview/cat:CHANNEL_UK,0.45,200,17,命中,否
+首次巡检,65,ximalaya,hc:8 娱乐,224.84,200,30,成功,否
+首次巡检,66,ximalaya,preview/hc:8,0.68,200,8,命中,否
+首次巡检,67,tvbox,library/filter/site/0/360资源,2.26,200,20,成功,否
+首次巡检,68,bili,home/filter/tid/3/知识,46.51,200,20,成功,否
+首次巡检,69,ximalaya,hc:14 健康养生,210.15,200,30,成功,否
+首次巡检,70,ximalaya,preview/hc:14,0.52,200,8,命中,否
+首次巡检,71,renren,cat:CHANNEL_UK/next,296.23,200,20,成功,否
+首次巡检,72,ximalaya,filter 分类库,107.00,200,30,成功,否
+首次巡检,73,ximalaya,preview/filter,0.49,200,16,命中,否
+首次巡检,74,renren,filter 片库,165.39,200,30,成功,否
+首次巡检,75,renren,preview/filter,0.69,200,16,命中,否
+首次巡检,76,ximalaya,filter/next,105.32,200,30,成功,否
+首次巡检,77,bili,home/filter/tid/4/科技数码,57.51,200,20,成功,否
+首次巡检,78,renren,filter/next,136.64,200,30,成功,否
+首次巡检,79,youtube,home 首页,2501.56,200,408,超过1秒,是
+首次巡检,80,youtube,preview/home,0.31,200,16,命中,否
+首次巡检,81,bili,home/filter/tid/5/美食,38.43,200,20,成功,否
+首次巡检,82,ximalaya,filter/filter/category/1/音乐,77.71,200,30,成功,否
+首次巡检,83,renren,filter/filter/dramaType/1/电视剧,158.60,200,30,成功,否
+首次巡检,84,fanqie,discover 推荐,2995.24,200,33,超过1秒,是
+首次巡检,85,fanqie,preview/discover,0.43,200,16,命中,否
+首次巡检,86,bili,home/filter/tid/6/音乐,49.11,200,20,成功,否
+首次巡检,87,ximalaya,filter/filter/category/2/有声书,107.29,200,30,成功,否
+首次巡检,88,youtube,home/next,672.82,200,20,成功,否
+首次巡检,89,youtube,subs 订阅,0.17,401,-,需要登录,否
+首次巡检,90,renren,filter/filter/dramaType/2/电影,166.90,200,30,成功,否
+首次巡检,91,bili,home/filter/tid/7/鬼畜,69.60,200,20,成功,否
+首次巡检,92,ximalaya,filter/filter/category/3/娱乐,80.37,200,30,成功,否
+首次巡检,93,bili,home/filter/tid/8/影视,50.81,200,20,成功,否
+首次巡检,94,renren,filter/filter/dramaType/3/短剧,140.21,200,30,成功,否
+首次巡检,95,tvbox,library/filter/site/1/爱奇艺资源,1773.36,200,20,超过1秒,是
+首次巡检,96,ximalaya,filter/filter/category/4/外语,113.49,200,30,成功,否
+首次巡检,97,youtube,music 音乐,904.08,200,59,成功,否
+首次巡检,98,youtube,preview/music,0.36,200,16,命中,否
+首次巡检,99,fanqie,discover/next,1166.84,200,16,超过1秒,是
+首次巡检,100,bili,home/filter/tid/9/娱乐,44.89,200,20,成功,否
+首次巡检,101,renren,filter/filter/dramaType/4/动漫,173.12,200,30,成功,否
+首次巡检,102,ximalaya,filter/filter/category/5/儿童,89.75,200,30,成功,否
+首次巡检,103,hongguo,recommend 刷剧,4548.99,200,9,超过1秒,是
+首次巡检,104,hongguo,preview/recommend,0.29,200,9,命中,否
+首次巡检,105,bili,home/filter/tid/10/舞蹈,84.73,200,20,成功,否
+首次巡检,106,youtube,music/next,638.18,200,20,成功,否
+首次巡检,107,ximalaya,filter/filter/category/6/商业财经,63.20,200,30,成功,否
+首次巡检,108,renren,filter/filter/dramaType/5/综艺,149.28,200,30,成功,否
+首次巡检,109,bili,home/filter/tid/11/资讯,37.48,200,20,成功,否
+首次巡检,110,fanqie,hot 热门,1017.34,200,30,超过1秒,是
+首次巡检,111,fanqie,preview/hot,0.41,200,16,命中,否
+首次巡检,112,dongpian,home 推荐,5186.09,200,72,超过1秒,是
+首次巡检,113,dongpian,preview/home,0.41,200,24,命中,否
+首次巡检,114,ximalaya,filter/filter/category/7/历史,74.36,200,30,成功,否
+首次巡检,115,tvbox,library/filter/site/2/猫眼资源,1111.45,502,-,服务错误,是
+首次巡检,116,bili,home/filter/tid/12/体育运动,43.51,200,20,成功,否
+首次巡检,117,renren,filter/filter/dramaType/6/纪录片,230.43,200,30,成功,否
+首次巡检,118,fanqie,publication 出版,321.43,200,20,成功,否
+首次巡检,119,fanqie,preview/publication,0.24,200,16,命中,否
+首次巡检,120,ximalaya,filter/filter/category/8/相声评书,65.73,200,30,成功,否
+首次巡检,121,dongpian,home/next,549.12,200,36,成功,否
+首次巡检,122,bili,home/filter/tid/13/汽车,43.62,200,20,成功,否
+首次巡检,123,fanqie,publication/next,385.50,200,20,成功,否
+首次巡检,124,renren,filter/filter/sort/0/最热,127.49,200,30,成功,否
+首次巡检,125,fanqie,category 分类,102.71,200,0,空列表或仅返回选项,否
+首次巡检,126,fanqie,preview/category,0.14,200,0,无预览,否
+首次巡检,127,fanqie,shelf 书架,0.13,200,0,空列表或仅返回选项,否
+首次巡检,128,fanqie,preview/shelf,0.13,200,0,无预览,否
+首次巡检,129,fanqie,recent 最近在读,0.21,200,0,空列表或仅返回选项,否
+首次巡检,130,fanqie,preview/recent,0.11,200,0,无预览,否
+首次巡检,131,ximalaya,filter/filter/category/9/个人成长,135.07,200,30,成功,否
+首次巡检,132,bili,home/filter/tid/14/时尚美妆,48.82,200,20,成功,否
+首次巡检,133,dongpian,short 短剧,529.38,200,12,成功,否
+首次巡检,134,dongpian,preview/short,0.11,200,0,无预览,否
+首次巡检,135,youtube,news 新闻,1588.21,200,198,超过1秒,是
+首次巡检,136,youtube,preview/news,0.39,200,16,命中,否
+首次巡检,137,renren,filter/filter/sort/1/最新,196.65,200,30,成功,否
+首次巡检,138,hongguo,recommend/next,2049.00,200,5,超过1秒,是
+首次巡检,139,ximalaya,filter/filter/category/10/广播剧,114.08,200,30,成功,否
+首次巡检,140,dongpian,short/next,369.93,200,12,成功,否
+首次巡检,141,bili,home/filter/tid/15/动物,89.91,200,20,成功,否
+首次巡检,142,dongpian,movie 电影,316.59,200,24,成功,否
+首次巡检,143,dongpian,preview/movie,0.21,200,16,命中,否
+首次巡检,144,youtube,news/next,647.35,200,20,成功,否
+首次巡检,145,fanqie,rank 排行,1001.46,200,10,超过1秒,是
+首次巡检,146,fanqie,preview/rank,0.17,200,8,命中,否
+首次巡检,147,bili,home/filter/tid/16/vlog,43.39,200,20,成功,否
+首次巡检,148,ximalaya,filter/filter/category/11/有声图书,143.62,200,30,成功,否
+首次巡检,149,renren,filter/filter/sort/2/好评,346.81,200,30,成功,否
+首次巡检,150,bili,home/filter/tid/17/人工智能,42.44,200,20,成功,否
+首次巡检,151,ximalaya,filter/filter/category/12/人文国学,181.04,200,30,成功,否
+首次巡检,152,fanqie,detail,699.34,200,-,成功,否
+首次巡检,153,fanqie,detail/revisit,1.07,200,-,成功,否
+首次巡检,154,renren,filter/filter/sort/3/讨论最多,172.42,200,30,成功,否
+首次巡检,155,bili,home/filter/tid/18/绘画,51.74,200,20,成功,否
+首次巡检,156,ximalaya,filter/filter/category/13/热点,78.15,200,30,成功,否
+首次巡检,157,fanqie,comments,440.25,200,20,成功,否
+首次巡检,158,bili,home/filter/tid/19/小剧场,47.41,200,20,成功,否
+首次巡检,159,ximalaya,filter/filter/category/14/生活,68.90,200,30,成功,否
+首次巡检,160,fanqie,comments/next,384.65,200,20,成功,否
+首次巡检,161,fanqie,comments/replies,0.13,501,-,能力不可用,否
+首次巡检,162,fanqie,bookmarks,0.09,200,-,成功,否
+首次巡检,163,renren,filter/filter/sort/4/即将上线,469.28,200,30,成功,否
+首次巡检,164,dongpian,movie/next,1566.24,200,24,超过1秒,是
+首次巡检,165,bili,home/filter/tid/20/手工,42.52,200,20,成功,否
+首次巡检,166,fanqie,audio/tones,250.07,200,-,成功,否
+首次巡检,167,ximalaya,filter/filter/category/15/新红色频道,72.53,200,30,成功,否
+首次巡检,168,youtube,courses 课程,2053.40,200,118,超过1秒,是
+首次巡检,169,youtube,preview/courses,0.30,200,16,命中,否
+首次巡检,170,bili,home/filter/tid/21/旅游出行,38.61,200,20,成功,否
+首次巡检,171,renren,filter/filter/area/1/美国,266.15,200,30,成功,否
+首次巡检,172,dongpian,movie/filter/area/1/中国大陆,299.87,200,24,成功,否
+首次巡检,173,ximalaya,filter/filter/category/16/悬疑,124.69,200,30,成功,否
+首次巡检,174,bili,home/filter/tid/22/生活经验,34.83,200,20,成功,否
+首次巡检,175,bili,dynamic 动态,0.16,401,-,需要登录,否
+首次巡检,176,bili,hot 热门,62.46,200,20,成功,否
+首次巡检,177,bili,preview/hot,0.27,200,16,命中,否
+首次巡检,178,bili,hot/next,58.54,200,20,成功,否
+首次巡检,179,renren,filter/filter/area/2/英国,207.45,200,30,成功,否
+首次巡检,180,ximalaya,filter/filter/category/17/健康,61.41,200,30,成功,否
+首次巡检,181,youtube,courses/next,833.27,200,20,成功,否
+首次巡检,182,bili,hot/filter/rid/1/全站排行,64.29,200,100,成功,否
+首次巡检,183,renren,filter/filter/area/3/韩国,206.57,200,30,成功,否
+首次巡检,184,ximalaya,filter/filter/category/18/汽车,91.82,200,30,成功,否
+首次巡检,185,dongpian,movie/filter/area/2/中国香港,834.62,200,5,成功,否
+首次巡检,186,bili,hot/filter/rid/2/动画排行,67.52,200,100,成功,否
+首次巡检,187,fanqie,chapter,1829.52,200,-,超过1秒,是
+首次巡检,188,youtube,sports 体育,858.30,200,30,成功,否
+首次巡检,189,youtube,preview/sports,0.30,200,16,命中,否
+首次巡检,190,ximalaya,filter/filter/sort/0/综合最火,112.75,200,30,成功,否
+首次巡检,191,fanqie,chapter/comments,143.65,200,0,空列表或仅返回选项,否
+首次巡检,192,hongguo,discover 推荐,4169.04,200,8,超过1秒,是
+首次巡检,193,hongguo,preview/discover,0.26,200,8,命中,否
+首次巡检,194,bili,hot/filter/rid/3/游戏排行,51.02,200,100,成功,否
+首次巡检,195,renren,filter/filter/area/4/日本,211.72,200,30,成功,否
+首次巡检,196,ximalaya,filter/filter/sort/1/最新更新,66.47,200,30,成功,否
+首次巡检,197,bili,hot/filter/rid/4/鬼畜排行,57.53,200,100,成功,否
+首次巡检,198,fanqie,paragraph/comments,502.04,200,20,成功,否
+首次巡检,199,fanqie,suggest,0.15,200,-,成功,否
+首次巡检,200,youtube,sports/next,577.86,200,20,成功,否
+首次巡检,201,renren,filter/filter/area/5/泰国,167.07,200,30,成功,否
+首次巡检,202,fanqie,search,344.66,200,6,成功,否
+首次巡检,203,fanqie,shelf/comic,0.14,200,0,空列表或仅返回选项,否
+首次巡检,204,ximalaya,filter/filter/sort/2/播放最多,101.32,200,30,成功,否
+首次巡检,205,bili,hot/filter/rid/5/音乐排行,52.77,200,100,成功,否
+首次巡检,206,ximalaya,rank 榜单,183.15,200,94,成功,否
+首次巡检,207,ximalaya,preview/rank,0.44,200,16,命中,否
+首次巡检,208,renren,filter/filter/area/6/内地,123.64,200,30,成功,否
+首次巡检,209,fanqie,charts,294.63,200,10,成功,否
+首次巡检,210,youtube,live 直播,682.12,200,66,成功,否
+首次巡检,211,youtube,preview/live,0.33,200,16,命中,否
+首次巡检,212,youtube,library 媒体库,0.07,401,-,需要登录,否
+首次巡检,213,bili,hot/filter/rid/6/舞蹈排行,76.95,200,100,成功,否
+首次巡检,214,ximalaya,rank/filter/board/0/新品榜 · 有声书,89.21,200,94,成功,否
+首次巡检,215,fanqie,charts/男频/阅读榜/西方奇幻,482.90,200,10,成功,否
+首次巡检,216,renren,filter/filter/area/7/中国香港,208.00,200,30,成功,否
+首次巡检,217,bili,hot/filter/rid/7/影视排行,51.77,200,100,成功,否
+首次巡检,218,ximalaya,rank/filter/board/1/新品榜 · 相声评书,117.59,200,80,成功,否
+首次巡检,219,youtube,detail,740.18,200,-,成功,否
+首次巡检,220,hongguo,discover/next,2002.40,200,6,超过1秒,是
+首次巡检,221,fanqie,charts/男频/新书榜/西方奇幻,437.53,200,10,成功,否
+首次巡检,222,bili,hot/filter/rid/8/娱乐排行,57.68,200,100,成功,否
+首次巡检,223,renren,filter/filter/area/8/中国台湾,252.42,200,30,成功,否
+首次巡检,224,ximalaya,rank/filter/board/2/新品榜 · 儿童,111.78,200,91,成功,否
+首次巡检,225,bili,hot/filter/rid/9/知识排行,59.18,200,100,成功,否
+首次巡检,226,fanqie,charts/男频/阅读榜/东方仙侠,564.53,200,10,成功,否
+首次巡检,227,dongpian,movie/filter/area/3/中国台湾,2760.19,200,2,超过1秒,是
+首次巡检,228,youtube,detail/revisit,780.91,200,-,成功,否
+首次巡检,229,renren,filter/filter/area/9/其他,242.35,200,30,成功,否
+首次巡检,230,ximalaya,rank/filter/board/3/新品榜 · 人文,193.72,200,86,成功,否
+首次巡检,231,bili,hot/filter/rid/10/科技数码排行,87.63,200,100,成功,否
+首次巡检,232,youtube,comments,377.15,200,19,成功,否
+首次巡检,233,fanqie,charts/男频/新书榜/东方仙侠,655.20,200,10,成功,否
+首次巡检,234,renren,filter/filter/plotType/1/剧情,118.21,200,30,成功,否
+首次巡检,235,bili,hot/filter/rid/11/美食排行,47.85,200,100,成功,否
+首次巡检,236,ximalaya,rank/filter/board/4/新品榜 · 历史,78.51,200,79,成功,否
+首次巡检,237,youtube,comments/next,399.36,200,20,成功,否
+首次巡检,238,youtube,comments/replies,143.34,200,2,成功,否
+首次巡检,239,dongpian,movie/filter/area/4/美国,701.77,200,24,成功,否
+首次巡检,240,ximalaya,rank/filter/board/5/新品榜 · 音乐,62.20,200,27,成功,否
+首次巡检,241,bili,hot/filter/rid/12/汽车排行,106.37,200,100,成功,否
+首次巡检,242,renren,filter/filter/plotType/2/喜剧,182.02,200,30,成功,否
+首次巡检,243,youtube,author,228.35,200,16,成功,否
+首次巡检,244,youtube,suggest,0.14,200,-,成功,否
+首次巡检,245,fanqie,charts/男频/阅读榜/科幻末世,688.50,200,10,成功,否
+首次巡检,246,bili,hot/filter/rid/13/时尚美妆排行,57.90,200,100,成功,否
+首次巡检,247,ximalaya,rank/filter/board/6/新品榜 · 个人成长,96.47,200,83,成功,否
+首次巡检,248,renren,filter/filter/plotType/3/动作,149.98,200,30,成功,否
+首次巡检,249,youtube,search,568.80,200,20,成功,否
+首次巡检,250,dongpian,movie/filter/area/5/韩国,486.21,200,9,成功,否
+首次巡检,251,bili,hot/filter/rid/14/体育运动排行,59.40,200,100,成功,否
+首次巡检,252,ximalaya,rank/filter/board/7/新品榜 · 外语,113.92,200,90,成功,否
+首次巡检,253,fanqie,charts/男频/新书榜/科幻末世,767.41,200,10,成功,否
+首次巡检,254,hongguo,live_action 真人剧,2783.97,200,8,超过1秒,是
+首次巡检,255,hongguo,preview/live_action,0.20,200,8,命中,否
+首次巡检,256,renren,filter/filter/plotType/4/冒险,198.28,200,30,成功,否
+首次巡检,257,bili,hot/filter/rid/15/动物排行,56.29,200,100,成功,否
+首次巡检,258,bili,pgc 番剧,61.19,200,20,成功,否
+首次巡检,259,bili,preview/pgc,0.27,200,16,命中,否
+首次巡检,260,ximalaya,rank/filter/board/8/新品榜 · 娱乐,78.63,200,77,成功,否
+首次巡检,261,bili,pgc/next,47.50,200,20,成功,否
+首次巡检,262,fanqie,charts/男频/阅读榜/都市日常,547.39,200,10,成功,否
+首次巡检,263,renren,filter/filter/plotType/5/爱情,226.98,200,30,成功,否
+首次巡检,264,bili,pgc/filter/type/0/番剧,36.69,200,20,成功,否
+首次巡检,265,ximalaya,rank/filter/board/9/新品榜 · 情感生活,65.03,200,47,成功,否
+首次巡检,266,fanqie,charts/男频/新书榜/都市日常,657.79,200,10,成功,否
+首次巡检,267,bili,pgc/filter/type/1/国创,74.72,200,20,成功,否
+首次巡检,268,ximalaya,rank/filter/board/10/新品榜 · 商业财经,107.07,200,79,成功,否
+首次巡检,269,renren,filter/filter/plotType/6/动画,199.91,200,30,成功,否
+首次巡检,270,hongguo,live_action/next,1405.63,200,6,超过1秒,是
+首次巡检,271,bili,pgc/filter/type/2/纪录片,84.82,200,20,成功,否
+首次巡检,272,ximalaya,rank/filter/board/11/新品榜 · 头条,69.90,200,83,成功,否
+首次巡检,273,renren,filter/filter/plotType/7/歌舞,192.02,200,30,成功,否
+首次巡检,274,fanqie,charts/男频/阅读榜/都市修真,670.99,200,10,成功,否
+首次巡检,275,bili,pgc/filter/type/3/电影,69.90,200,20,成功,否
+首次巡检,276,ximalaya,rank/filter/board/12/新品榜 · 健康养生,136.97,200,74,成功,否
+首次巡检,277,renren,filter/filter/plotType/8/医疗,209.07,200,30,成功,否
+首次巡检,278,bili,pgc/filter/type/4/电视剧,61.30,200,20,成功,否
+首次巡检,279,fanqie,charts/男频/新书榜/都市修真,666.53,200,10,成功,否
+首次巡检,280,ximalaya,rank/filter/board/13/新品榜 · 广播剧,88.27,200,79,成功,否
+首次巡检,281,renren,filter/filter/plotType/9/科幻,165.29,200,30,成功,否
+首次巡检,282,bili,pgc/filter/type/5/综艺,114.91,200,20,成功,否
+首次巡检,283,dongpian,movie/filter/area/6/日本,2738.85,200,15,超过1秒,是
+首次巡检,284,ximalaya,rank/filter/board/14/新品榜 · 戏曲,87.52,200,93,成功,否
+首次巡检,285,fanqie,charts/男频/阅读榜/都市高武,653.78,200,10,成功,否
+首次巡检,286,bili,pgc/filter/order/0/追番人数,43.86,200,20,成功,否
+首次巡检,287,renren,filter/filter/plotType/10/奇幻,177.33,200,30,成功,否
+首次巡检,288,ximalaya,rank/filter/board/15/新品榜 · 科技,98.16,200,89,成功,否
+首次巡检,289,bili,pgc/filter/order/1/更新时间,51.82,200,20,成功,否
+首次巡检,290,fanqie,charts/男频/新书榜/都市高武,713.24,200,10,成功,否
+首次巡检,291,ximalaya,rank/filter/board/16/新品榜 · 旅游,71.04,200,44,成功,否
+首次巡检,292,renren,filter/filter/plotType/11/悬疑,169.94,200,30,成功,否
+首次巡检,293,bili,pgc/filter/order/2/最高评分,54.13,200,20,成功,否
+首次巡检,294,ximalaya,rank/filter/board/17/新品榜 · 影视,88.36,200,67,成功,否
+首次巡检,295,renren,filter/filter/plotType/12/惊悚,123.34,200,30,成功,否
+首次巡检,296,dongpian,movie/filter/area/7/英国,1169.35,200,7,超过1秒,是
+首次巡检,297,bili,pgc/filter/order/3/播放数量,43.20,200,20,成功,否
+首次巡检,298,fanqie,charts/男频/阅读榜/历史古代,644.69,200,10,成功,否
+首次巡检,299,ximalaya,rank/filter/board/18/新品榜 · 汽车,71.86,200,39,成功,否
+首次巡检,300,hongguo,comic 漫剧,3354.39,200,9,超过1秒,是
+首次巡检,301,hongguo,preview/comic,0.20,200,9,命中,否
+首次巡检,302,bili,pgc/filter/order/4/开播时间,53.97,200,20,成功,否
+首次巡检,303,renren,filter/filter/plotType/13/犯罪,387.46,200,30,成功,否
+首次巡检,304,fanqie,charts/男频/新书榜/历史古代,641.61,200,10,成功,否
+首次巡检,305,ximalaya,rank/filter/board/19/新品榜 · 少儿素养,100.89,200,89,成功,否
+首次巡检,306,tvbox,library/filter/site/3/最大资源,15001.11,0,-,传输失败或超时,是
+首次巡检,307,bili,pgc/filter/is_finish/1/完结,41.90,200,20,成功,否
+首次巡检,308,ximalaya,rank/filter/board/20/新品榜 · 教育培训,82.56,200,73,成功,否
+首次巡检,309,renren,filter/filter/plotType/14/传记,194.55,200,30,成功,否
+首次巡检,310,bili,pgc/filter/is_finish/2/连载,41.36,200,20,成功,否
+首次巡检,311,dongpian,movie/filter/area/8/泰国,1128.88,200,0,空列表或仅返回选项,是
+首次巡检,312,fanqie,charts/男频/阅读榜/战神赘婿,790.31,200,10,成功,否
+首次巡检,313,ximalaya,rank/filter/board/21/新品榜 · 播客,51.50,200,0,空列表或仅返回选项,否
+首次巡检,314,bili,pgc/filter/season_status/1/免费,45.12,200,20,成功,否
+首次巡检,315,renren,filter/filter/plotType/15/历史,184.73,200,30,成功,否
+首次巡检,316,ximalaya,rank/filter/board/22/新品榜 · 职场,103.65,200,80,成功,否
+首次巡检,317,bili,pgc/filter/season_status/2/付费,40.22,200,10,成功,否
+首次巡检,318,hongguo,comic/next,1709.24,200,6,超过1秒,是
+首次巡检,319,fanqie,charts/男频/新书榜/战神赘婿,557.99,200,10,成功,否
+首次巡检,320,renren,filter/filter/plotType/16/战争,228.39,200,30,成功,否
+首次巡检,321,dongpian,movie/filter/year/1/2026,494.82,200,24,成功,否
+首次巡检,322,bili,pgc/filter/season_status/3/大会员,54.70,200,20,成功,否
+首次巡检,323,ximalaya,rank/filter/board/23/热播榜 · 热门,95.19,200,97,成功,否
+首次巡检,324,fanqie,charts/男频/阅读榜/都市种田,742.89,200,10,成功,否
+首次巡检,325,bili,pgc/filter/area/1/日本,55.92,200,20,成功,否
+首次巡检,326,renren,filter/filter/plotType/17/灾难,246.97,200,30,成功,否
+首次巡检,327,ximalaya,rank/filter/board/24/热播榜 · 有声书,143.74,200,98,成功,否
+首次巡检,328,bili,pgc/filter/area/2/美国,45.01,200,20,成功,否
+首次巡检,329,dongpian,movie/filter/year/2/2025,606.81,200,14,成功,否
+首次巡检,330,hongguo,rank 榜单,1271.28,200,10,超过1秒,是
+首次巡检,331,hongguo,preview/rank,0.20,200,10,命中,否
+首次巡检,332,ximalaya,rank/filter/board/25/热播榜 · 相声评书,95.36,200,87,成功,否
+首次巡检,333,fanqie,charts/男频/新书榜/都市种田,627.38,200,10,成功,否
+首次巡检,334,renren,filter/filter/plotType/18/美食,225.19,200,30,成功,否
+首次巡检,335,tvbox,library/filter/site/4/如意资源,2511.77,200,20,超过1秒,是
+首次巡检,336,bili,pgc/filter/area/3/其他,60.14,200,20,成功,否
+首次巡检,337,ximalaya,rank/filter/board/26/热播榜 · 儿童,105.54,200,95,成功,否
+首次巡检,338,renren,filter/filter/plotType/19/真人秀,196.99,200,30,成功,否
+首次巡检,339,bili,pgc/filter/year/1/2027,35.12,200,0,空列表或仅返回选项,否
+首次巡检,340,fanqie,charts/男频/阅读榜/传统玄幻,622.55,200,10,成功,否
+首次巡检,341,ximalaya,rank/filter/board/27/热播榜 · 人文,99.93,200,87,成功,否
+首次巡检,342,bili,pgc/filter/year/2/2026,46.71,200,20,成功,否
+首次巡检,343,hongguo,rank/next,1124.14,200,10,超过1秒,是
+首次巡检,344,renren,filter/filter/plotType/20/脱口秀,314.96,200,30,成功,否
+首次巡检,345,fanqie,charts/男频/新书榜/传统玄幻,707.75,200,10,成功,否
+首次巡检,346,ximalaya,rank/filter/board/28/热播榜 · 历史,100.38,200,84,成功,否
+首次巡检,347,tvbox,library/filter/site/5/非凡资源,811.86,200,20,成功,否
+首次巡检,348,dongpian,movie/filter/year/3/2024,1197.29,200,6,超过1秒,是
+首次巡检,349,bili,pgc/filter/year/3/2025,42.33,200,20,成功,否
+首次巡检,350,renren,filter/filter/year/1/2026,127.30,200,30,成功,否
+首次巡检,351,ximalaya,rank/filter/board/29/热播榜 · 音乐,95.35,200,75,成功,否
+首次巡检,352,bili,pgc/filter/year/4/2024,55.83,200,20,成功,否
+首次巡检,353,fanqie,charts/男频/阅读榜/历史脑洞,624.43,200,10,成功,否
+首次巡检,354,bili,pgc/filter/year/5/2023,45.64,200,20,成功,否
+首次巡检,355,ximalaya,rank/filter/board/30/热播榜 · 个人成长,92.26,200,91,成功,否
+首次巡检,356,renren,filter/filter/year/2/2025,206.34,200,30,成功,否
+首次巡检,357,tvbox,library/filter/site/6/无尽资源,845.52,200,20,成功,否
+首次巡检,358,bili,pgc/filter/year/6/2022,50.71,200,20,成功,否
+首次巡检,359,fanqie,charts/男频/新书榜/历史脑洞,682.49,200,10,成功,否
+首次巡检,360,hongguo,rank/filter/content/0/全部,1305.79,200,10,超过1秒,是
+首次巡检,361,ximalaya,rank/filter/board/31/热播榜 · 外语,96.20,200,88,成功,否
+首次巡检,362,dongpian,movie/filter/year/4/2023,1079.56,200,6,超过1秒,是
+首次巡检,363,renren,filter/filter/year/3/2024,262.07,200,30,成功,否
+首次巡检,364,bili,pgc/filter/year/7/2021,45.50,200,20,成功,否
+首次巡检,365,ximalaya,rank/filter/board/32/热播榜 · 娱乐,116.59,200,88,成功,否
+首次巡检,366,fanqie,charts/男频/阅读榜/悬疑脑洞,648.62,200,10,成功,否
+首次巡检,367,bili,pgc/filter/year/8/2020,49.38,200,20,成功,否
+首次巡检,368,dongpian,movie/filter/year/5/2022,236.77,200,3,成功,否
+首次巡检,369,renren,filter/filter/year/4/2023,172.43,200,30,成功,否
+首次巡检,370,ximalaya,rank/filter/board/33/热播榜 · 情感生活,100.55,200,98,成功,否
+首次巡检,371,tvbox,library/filter/site/7/电影天堂,810.48,200,20,成功,否
+首次巡检,372,bili,pgc/filter/year/9/2019,51.11,200,20,成功,否
+首次巡检,373,renren,filter/filter/year/5/2022,178.08,200,30,成功,否
+首次巡检,374,ximalaya,rank/filter/board/34/热播榜 · 商业财经,108.51,200,94,成功,否
+首次巡检,375,fanqie,charts/男频/新书榜/悬疑脑洞,783.62,200,10,成功,否
+首次巡检,376,bili,pgc/filter/year/10/2018,45.80,200,20,成功,否
+首次巡检,377,dongpian,movie/filter/year/6/2021,561.79,200,6,成功,否
+首次巡检,378,hongguo,rank/filter/content/1/系列剧,1369.88,200,10,超过1秒,是
+首次巡检,379,renren,filter/filter/year/6/2021,184.46,200,30,成功,否
+首次巡检,380,ximalaya,rank/filter/board/35/热播榜 · 头条,103.85,200,92,成功,否
+首次巡检,381,bili,pgc/filter/year/11/2017,51.95,200,20,成功,否
+首次巡检,382,fanqie,charts/男频/阅读榜/都市脑洞,567.69,200,10,成功,否
+首次巡检,383,ximalaya,rank/filter/board/36/热播榜 · 健康养生,110.29,200,96,成功,否
+首次巡检,384,bili,pgc/filter/year/12/2016,39.50,200,20,成功,否
+首次巡检,385,renren,filter/filter/year/7/2011—2020,259.81,200,30,成功,否
+首次巡检,386,fanqie,charts/男频/新书榜/都市脑洞,648.17,200,10,成功,否
+首次巡检,387,bili,pgc/filter/year/13/2015,49.87,200,20,成功,否
+首次巡检,388,ximalaya,rank/filter/board/37/热播榜 · 广播剧,106.29,200,77,成功,否
+首次巡检,389,tvbox,library/filter/site/8/1080资源,1544.09,200,20,超过1秒,是
+首次巡检,390,renren,filter/filter/year/8/2000—2010,164.32,200,30,成功,否
+首次巡检,391,bili,pgc/filter/year/14/2014-2010,45.75,200,20,成功,否
+首次巡检,392,hongguo,rank/filter/content/2/漫剧,1091.07,200,10,超过1秒,是
+首次巡检,393,ximalaya,rank/filter/board/38/热播榜 · 戏曲,74.21,200,88,成功,否
+首次巡检,394,fanqie,charts/男频/阅读榜/玄幻脑洞,686.84,200,10,成功,否
+首次巡检,395,dongpian,movie/filter/year/7/2020,1308.88,200,2,超过1秒,是
+首次巡检,396,bili,pgc/filter/year/15/2009-2005,46.17,200,20,成功,否
+首次巡检,397,renren,filter/filter/year/9/90年代,219.58,200,30,成功,否
+首次巡检,398,ximalaya,rank/filter/board/39/热播榜 · 科技,93.05,200,97,成功,否
+首次巡检,399,bili,pgc/filter/year/16/2004-2000,101.15,200,20,成功,否
+首次巡检,400,fanqie,charts/男频/新书榜/玄幻脑洞,709.73,200,10,成功,否
+首次巡检,401,ximalaya,rank/filter/board/40/热播榜 · 旅游,111.90,200,99,成功,否
+首次巡检,402,renren,filter/filter/year/10/80年代,216.70,200,30,成功,否
+首次巡检,403,dongpian,movie/filter/sort/0/热播,457.28,200,24,成功,否
+首次巡检,404,bili,pgc/filter/year/17/90年代,45.53,200,20,成功,否
+首次巡检,405,tvbox,library/filter/site/9/暴风资源,1121.96,200,20,超过1秒,是
+首次巡检,406,ximalaya,rank/filter/board/41/热播榜 · 影视,83.25,200,79,成功,否
+首次巡检,407,renren,filter/filter/contentLabel/0/完结,132.14,200,30,成功,否
+首次巡检,408,fanqie,charts/男频/阅读榜/悬疑灵异,621.67,200,10,成功,否
+首次巡检,409,hongguo,rank/filter/content/3/真人剧,1195.56,200,9,超过1秒,是
+首次巡检,410,bili,pgc/filter/year/18/80年代,48.28,200,20,成功,否
+首次巡检,411,ximalaya,rank/filter/board/42/热播榜 · 时尚生活,100.62,200,94,成功,否
+首次巡检,412,renren,filter/filter/contentLabel/1/外冷内热,45.39,200,0,空列表或仅返回选项,否
+首次巡检,413,fanqie,charts/男频/新书榜/悬疑灵异,486.28,502,-,服务错误,否
+首次巡检,414,bili,pgc/filter/year/19/更早,49.74,200,20,成功,否
+首次巡检,415,ximalaya,rank/filter/board/43/热播榜 · 汽车,106.81,200,97,成功,否
+首次巡检,416,renren,filter/filter/contentLabel/2/剧情,161.28,200,30,成功,否
+首次巡检,417,bili,pgc/filter/style_id/1/原创,68.33,200,20,成功,否
+首次巡检,418,fanqie,charts/男频/阅读榜/抗战谍战,773.59,200,10,成功,否
+首次巡检,419,tvbox,library/filter/site/10/量子资源,1133.88,200,20,超过1秒,是
+首次巡检,420,ximalaya,rank/filter/board/44/热播榜 · 国学,175.64,200,83,成功,否
+首次巡检,421,bili,pgc/filter/style_id/2/漫画改,52.88,200,20,成功,否
+首次巡检,422,renren,filter/filter/contentLabel/3/奇幻,186.14,200,30,成功,否
+首次巡检,423,dongpian,movie/filter/sort/1/最热,1811.31,200,24,超过1秒,是
+首次巡检,424,hongguo,rank/filter/content/4/AI剧,1245.35,200,10,超过1秒,是
+首次巡检,425,bili,pgc/filter/style_id/3/小说改,41.77,200,20,成功,否
+首次巡检,426,ximalaya,rank/filter/board/45/热播榜 · 政务,102.81,200,85,成功,否
+首次巡检,427,fanqie,charts/男频/新书榜/抗战谍战,656.40,200,10,成功,否
+首次巡检,428,renren,filter/filter/contentLabel/4/漫改,182.37,200,30,成功,否
+首次巡检,429,tvbox,library/filter/type/1/电影,337.37,200,1,成功,否
+首次巡检,430,bili,pgc/filter/style_id/4/游戏改,45.33,200,20,成功,否
+首次巡检,431,ximalaya,rank/filter/board/46/热播榜 · 播客,128.75,200,98,成功,否
+首次巡检,432,renren,filter/filter/contentLabel/5/治愈,214.29,200,30,成功,否
+首次巡检,433,bili,pgc/filter/style_id/5/特摄,48.72,200,20,成功,否
+首次巡检,434,fanqie,charts/男频/阅读榜/游戏体育,707.89,200,10,成功,否
+首次巡检,435,tvbox,library/filter/type/2/连续剧,361.37,200,3,成功,否
+首次巡检,436,ximalaya,rank/filter/board/47/热播榜 · 少儿素养,131.34,200,88,成功,否
+首次巡检,437,dongpian,movie/filter/sort/2/最新更新,794.04,200,24,成功,否
+首次巡检,438,bili,pgc/filter/style_id/6/布袋戏,44.84,200,4,成功,否
+首次巡检,439,renren,filter/filter/contentLabel/6/喜剧,210.00,200,30,成功,否
+首次巡检,440,ximalaya,rank/filter/board/48/热播榜 · 教育培训,94.60,200,81,成功,否
+首次巡检,441,fanqie,charts/男频/新书榜/游戏体育,595.12,200,10,成功,否
+首次巡检,442,hongguo,rank/filter/board/0/推荐榜,1237.61,200,10,超过1秒,是
+首次巡检,443,bili,pgc/filter/style_id/7/热血,41.02,200,20,成功,否
+首次巡检,444,tvbox,library/filter/type/3/综艺,348.43,200,1,成功,否
+首次巡检,445,renren,filter/filter/contentLabel/7/完美主义,45.81,200,0,空列表或仅返回选项,否
+首次巡检,446,ximalaya,rank/filter/board/49/热播榜 · 职场,126.05,200,89,成功,否
+首次巡检,447,dongpian,movie/filter/sort/3/年份,537.23,200,24,成功,否
+首次巡检,448,bili,pgc/filter/style_id/8/穿越,56.51,200,20,成功,否
+首次巡检,449,fanqie,charts/男频/阅读榜/动漫衍生,735.92,200,10,成功,否
+首次巡检,450,tvbox,library/filter/type/4/动漫,337.10,200,1,成功,否
+首次巡检,451,renren,filter/filter/contentLabel/8/权谋,343.60,200,30,成功,否
+首次巡检,452,bili,pgc/filter/style_id/9/奇幻,62.37,200,20,成功,否
+首次巡检,453,ximalaya,rank/filter/board/50/VIP榜 · VIP热播,157.85,200,98,成功,否
+首次巡检,454,dongpian,series 剧集,637.03,200,24,成功,否
+首次巡检,455,dongpian,preview/series,0.28,200,16,命中,否
+首次巡检,456,renren,filter/filter/contentLabel/9/宿敌,45.61,200,0,空列表或仅返回选项,否
+首次巡检,457,bili,pgc/filter/style_id/10/战斗,50.36,200,20,成功,否
+首次巡检,458,hongguo,rank/filter/board/1/热播榜,946.16,200,12,成功,否
+首次巡检,459,fanqie,charts/男频/新书榜/动漫衍生,694.39,200,10,成功,否
+首次巡检,460,ximalaya,rank/filter/board/51/VIP榜 · 每月上新,155.84,200,93,成功,否
+首次巡检,461,tvbox,library/filter/type/5/伦理片,351.27,200,0,空列表或仅返回选项,否
+首次巡检,462,bili,pgc/filter/style_id/11/搞笑,69.93,200,20,成功,否
+首次巡检,463,renren,filter/filter/contentLabel/10/娱乐圈,243.49,200,28,成功,否
+首次巡检,464,ximalaya,rank/filter/board/52/VIP榜 · 人气,128.60,200,91,成功,否
+首次巡检,465,fanqie,charts/男频/阅读榜/男频衍生,615.42,200,10,成功,否
+首次巡检,466,renren,rank 榜单,142.07,200,30,成功,否
+首次巡检,467,renren,preview/rank,0.28,200,16,命中,否
+首次巡检,468,bili,pgc/filter/style_id/12/日常,44.70,200,20,成功,否
+首次巡检,469,renren,rank/next,108.73,200,20,成功,否
+首次巡检,470,dongpian,series/next,1159.40,200,24,超过1秒,是
+首次巡检,471,tvbox,library/filter/type/6/动作片,398.34,200,20,成功,否
+首次巡检,472,ximalaya,rank/filter/board/53/VIP榜 · 精选,100.06,200,91,成功,否
+首次巡检,473,hongguo,rank/filter/board/2/臻果榜,722.75,200,10,成功,否
+首次巡检,474,bili,pgc/filter/style_id/13/科幻,50.57,200,20,成功,否
+首次巡检,475,renren,rank/filter/board/0/全部,124.80,200,30,成功,否
+首次巡检,476,fanqie,charts/男频/新书榜/男频衍生,791.91,200,10,成功,否
+首次巡检,477,ximalaya,rank/filter/board/54/VIP榜 · 小说,163.89,200,97,成功,否
+首次巡检,478,dongpian,series/filter/area/1/中国大陆,339.50,200,24,成功,否
+首次巡检,479,bili,pgc/filter/style_id/14/萌系,58.98,200,20,成功,否
+首次巡检,480,tvbox,library/filter/type/7/喜剧片,426.29,200,20,成功,否
+首次巡检,481,renren,rank/filter/board/1/美剧,131.35,200,30,成功,否
+首次巡检,482,fanqie,charts/女频/阅读榜/古风世情,447.59,200,10,成功,否
+首次巡检,483,ximalaya,rank/filter/board/55/VIP榜 · 畅销书,104.54,200,89,成功,否
+首次巡检,484,bili,pgc/filter/style_id/15/治愈,64.92,200,20,成功,否
+首次巡检,485,renren,rank/filter/board/2/英剧,116.33,200,30,成功,否
+首次巡检,486,bili,pgc/filter/style_id/16/校园,46.94,200,20,成功,否
+首次巡检,487,hongguo,rank/filter/board/3/预约榜,1014.24,200,10,超过1秒,是
+首次巡检,488,ximalaya,rank/filter/board/56/VIP榜 · 历史人文,119.29,200,87,成功,否
+首次巡检,489,tvbox,library/filter/type/8/爱情片,420.90,200,20,成功,否
+首次巡检,490,dongpian,series/filter/area/2/中国香港,547.56,200,3,成功,否
+首次巡检,491,fanqie,charts/女频/新书榜/古风世情,759.27,200,10,成功,否
+首次巡检,492,renren,rank/filter/board/3/韩剧,110.96,200,30,成功,否
+首次巡检,493,bili,pgc/filter/style_id/17/少儿,71.33,200,20,成功,否
+首次巡检,494,ximalaya,rank/filter/board/57/VIP榜 · 亲子教育,117.92,200,98,成功,否
+首次巡检,495,dongpian,series/filter/area/3/中国台湾,267.06,200,3,成功,否
+首次巡检,496,renren,rank/filter/board/4/日剧,115.05,200,30,成功,否
+首次巡检,497,bili,pgc/filter/style_id/18/泡面,48.42,200,20,成功,否
+首次巡检,498,tvbox,library/filter/type/9/科幻片,408.03,200,20,成功,否
+首次巡检,499,fanqie,charts/女频/阅读榜/科幻末世,639.92,200,10,成功,否
+首次巡检,500,ximalaya,rank/filter/board/58/VIP榜 · 商业财经,78.63,200,39,成功,否
+首次巡检,501,bili,pgc/filter/style_id/19/恋爱,39.53,200,20,成功,否
+首次巡检,502,hongguo,rank/filter/board/4/新剧榜,865.38,200,12,成功,否
+首次巡检,503,renren,rank/filter/board/5/电影,127.13,200,30,成功,否
+首次巡检,504,ximalaya,rank/filter/board/59/VIP榜 · 相声评书,116.41,200,98,成功,否
+首次巡检,505,tvbox,library/filter/type/10/恐怖片,402.95,200,20,成功,否
+首次巡检,506,bili,pgc/filter/style_id/20/少女,42.77,200,20,成功,否
+首次巡检,507,fanqie,charts/女频/新书榜/科幻末世,737.12,200,10,成功,否
+首次巡检,508,renren,rank/filter/board/6/泰剧,84.21,200,19,成功,否
+首次巡检,509,dongpian,series/filter/area/4/美国,772.41,200,24,成功,否
+首次巡检,510,ximalaya,rank/filter/board/60/VIP榜 · 个人成长,139.89,200,92,成功,否
+首次巡检,511,bili,pgc/filter/style_id/21/魔法,52.56,200,20,成功,否
+首次巡检,512,renren,rank/filter/board/7/全部,121.51,200,30,成功,否
+首次巡检,513,fanqie,charts/女频/阅读榜/游戏体育,659.33,200,10,成功,否
+首次巡检,514,hongguo,rank/filter/board/5/热搜榜,734.41,200,10,成功,否
+首次巡检,515,tvbox,library/filter/type/11/剧情片,417.21,200,20,成功,否
+首次巡检,516,ximalaya,rank/filter/board/61/VIP榜 · 休闲娱乐,140.51,200,93,成功,否
+首次巡检,517,bili,pgc/filter/style_id/22/冒险,48.87,200,20,成功,否
+首次巡检,518,renren,rank/filter/board/8/电影,174.40,200,30,成功,否
+首次巡检,519,bili,pgc/filter/style_id/23/历史,59.84,200,20,成功,否
+首次巡检,520,ximalaya,rank/filter/board/62/VIP榜 · 广播剧,128.34,200,90,成功,否
+首次巡检,521,fanqie,charts/女频/新书榜/游戏体育,695.27,200,10,成功,否
+首次巡检,522,tvbox,library/filter/type/12/战争片,421.50,200,20,成功,否
+首次巡检,523,renren,rank/filter/board/9/美剧,124.01,200,30,成功,否
+首次巡检,524,bili,pgc/filter/style_id/24/架空,46.62,200,20,成功,否
+首次巡检,525,ximalaya,rank/filter/board/63/口碑榜 · 有声书,117.77,200,98,成功,否
+首次巡检,526,renren,rank/filter/board/10/韩剧,113.66,200,30,成功,否
+首次巡检,527,bili,pgc/filter/style_id/25/机战,54.67,200,20,成功,否
+首次巡检,528,hongguo,rank/filter/board/6/追更榜,971.20,200,10,成功,否
+首次巡检,529,fanqie,charts/女频/阅读榜/女频衍生,654.56,200,10,成功,否
+首次巡检,530,ximalaya,rank/filter/board/64/口碑榜 · 相声评书,118.24,200,96,成功,否
+首次巡检,531,tvbox,library/filter/type/13/国产剧,527.77,200,20,成功,否
+首次巡检,532,bili,pgc/filter/style_id/26/神魔,42.89,200,20,成功,否
+首次巡检,533,renren,rank/filter/board/11/日剧,100.45,200,30,成功,否
+首次巡检,534,fanqie,charts/女频/新书榜/女频衍生,597.01,200,10,成功,否
+首次巡检,535,ximalaya,rank/filter/board/65/口碑榜 · 儿童,115.60,200,95,成功,否
+首次巡检,536,bili,pgc/filter/style_id/27/声控,86.69,200,20,成功,否
+首次巡检,537,renren,rank/filter/board/12/泰剧,74.53,200,11,成功,否
+首次巡检,538,hongguo,rank/filter/board/7/必看榜,707.54,200,10,成功,否
+首次巡检,539,ximalaya,rank/filter/board/66/口碑榜 · 人文,123.08,200,91,成功,否
+首次巡检,540,bili,pgc/filter/style_id/28/运动,62.89,200,20,成功,否
+首次巡检,541,fanqie,charts/女频/阅读榜/玄幻言情,684.04,200,10,成功,否
+首次巡检,542,renren,rank/filter/board/13/英剧,129.23,200,30,成功,否
+首次巡检,543,tvbox,library/filter/type/14/香港剧,694.86,200,20,成功,否
+首次巡检,544,ximalaya,rank/filter/board/67/口碑榜 · 历史,91.91,200,90,成功,否
+首次巡检,545,bili,pgc/filter/style_id/29/励志,51.23,200,20,成功,否
+首次巡检,546,renren,rank/filter/board/14/全部,115.29,200,30,成功,否
+首次巡检,547,ximalaya,rank/filter/board/68/口碑榜 · 音乐,96.98,200,70,成功,否
+首次巡检,548,bili,pgc/filter/style_id/30/音乐,43.65,200,20,成功,否
+首次巡检,549,hongguo,rank/filter/board/8/收藏榜,712.09,200,10,成功,否
+首次巡检,550,hongguo,track 追剧,0.16,200,0,空列表或仅返回选项,否
+首次巡检,551,hongguo,preview/track,0.09,200,0,无预览,否
+首次巡检,552,fanqie,charts/女频/新书榜/玄幻言情,823.45,200,10,成功,否
+首次巡检,553,tvbox,library/filter/type/15/韩国剧,394.68,200,20,成功,否
+首次巡检,554,renren,rank/filter/board/15/电影,130.25,200,30,成功,否
+首次巡检,555,bili,pgc/filter/style_id/31/推理,42.71,200,20,成功,否
+首次巡检,556,hongguo,track/filter/track/0/我的追剧,0.20,200,0,空列表或仅返回选项,否
+首次巡检,557,ximalaya,rank/filter/board/69/口碑榜 · 个人成长,140.65,200,90,成功,否
+首次巡检,558,renren,rank/filter/board/16/美剧,111.91,200,30,成功,否
+首次巡检,559,fanqie,charts/女频/阅读榜/种田,624.26,200,10,成功,否
+首次巡检,560,hongguo,track/filter/track/1/最近观看,0.42,200,0,空列表或仅返回选项,否
+首次巡检,561,bili,pgc/filter/style_id/32/社团,50.05,200,20,成功,否
+首次巡检,562,tvbox,library/filter/type/16/欧美剧,385.47,200,20,成功,否
+首次巡检,563,ximalaya,rank/filter/board/70/口碑榜 · 外语,103.32,200,96,成功,否
+首次巡检,564,renren,rank/filter/board/17/韩剧,104.91,200,30,成功,否
+首次巡检,565,bili,pgc/filter/style_id/33/智斗,45.48,200,20,成功,否
+首次巡检,566,fanqie,charts/女频/新书榜/种田,570.78,200,10,成功,否
+首次巡检,567,ximalaya,rank/filter/board/71/口碑榜 · 娱乐,132.08,200,97,成功,否
+首次巡检,568,bili,pgc/filter/style_id/34/催泪,47.05,200,20,成功,否
+首次巡检,569,renren,rank/filter/board/18/泰剧,112.34,200,30,成功,否
+首次巡检,570,tvbox,library/filter/type/17/体育,409.81,200,0,空列表或仅返回选项,否
+首次巡检,571,dongpian,series/filter/area/5/韩国,5303.98,200,23,超过1秒,是
+首次巡检,572,ximalaya,rank/filter/board/72/口碑榜 · 情感生活,113.93,200,95,成功,否
+首次巡检,573,bili,pgc/filter/style_id/35/美食,52.36,200,20,成功,否
+首次巡检,574,fanqie,charts/女频/阅读榜/年代,735.17,200,10,成功,否
+首次巡检,575,renren,rank/filter/board/19/日剧,127.08,200,30,成功,否
+首次巡检,576,tvbox,library/filter/type/18/NBA,339.26,200,0,空列表或仅返回选项,否
+首次巡检,577,ximalaya,rank/filter/board/73/口碑榜 · 商业财经,130.79,200,93,成功,否
+首次巡检,578,bili,pgc/filter/style_id/36/偶像,47.44,200,20,成功,否
+首次巡检,579,fanqie,charts/女频/新书榜/年代,537.89,200,10,成功,否
+首次巡检,580,renren,rank/filter/board/20/英剧,125.38,200,30,成功,否
+首次巡检,581,bili,pgc/filter/style_id/37/乙女,48.63,200,20,成功,否
+首次巡检,582,hongguo,detail,2040.89,200,-,超过1秒,是
+首次巡检,583,hongguo,detail/revisit,1.44,200,-,成功,否
+首次巡检,584,ximalaya,rank/filter/board/74/口碑榜 · 头条,128.12,200,95,成功,否
+首次巡检,585,renren,rank/filter/board/21/全部,82.00,200,30,成功,否
+首次巡检,586,tvbox,library/filter/type/19/惊悚片,383.47,200,20,成功,否
+首次巡检,587,dongpian,series/filter/area/6/日本,934.83,200,8,成功,否
+首次巡检,588,bili,pgc/filter/style_id/38/职场,56.24,200,20,成功,否
+首次巡检,589,hongguo,comments,389.16,200,10,成功,否
+首次巡检,590,ximalaya,rank/filter/board/75/口碑榜 · 健康养生,111.54,200,96,成功,否
+首次巡检,591,bili,live 直播,186.41,200,22,成功,否
+首次巡检,592,bili,preview/live,0.11,200,0,无预览,否
+首次巡检,593,renren,rank/filter/board/22/电影,52.82,200,10,成功,否
+首次巡检,594,fanqie,charts/女频/阅读榜/现言脑洞,873.74,200,10,成功,否
+首次巡检,595,bili,live/next,120.07,200,12,成功,否
+首次巡检,596,bili,mine 我的,0.13,401,-,需要登录,否
+首次巡检,597,hongguo,comments/next,292.32,200,10,成功,否
+首次巡检,598,dongpian,series/filter/area/7/英国,208.12,200,4,成功,否
+首次巡检,599,bili,detail,222.35,200,-,成功,否
+首次巡检,600,ximalaya,rank/filter/board/76/口碑榜 · 广播剧,101.22,200,70,成功,否
+首次巡检,601,hongguo,comments/replies,252.67,200,3,成功,否
+首次巡检,602,tvbox,library/filter/type/20/家庭篇,388.16,200,20,成功,否
+首次巡检,603,bili,detail/revisit,103.13,200,-,成功,否
+首次巡检,604,renren,rank/filter/board/23/美剧,68.31,200,18,成功,否
+首次巡检,605,bili,comments,131.38,200,3,成功,否
+首次巡检,606,bili,comments/replies,62.19,200,7,成功,否
+首次巡检,607,fanqie,charts/女频/新书榜/现言脑洞,636.03,200,10,成功,否
+首次巡检,608,ximalaya,rank/filter/board/77/口碑榜 · 戏曲,83.08,200,99,成功,否
+首次巡检,609,renren,rank/filter/board/24/日剧,54.72,200,7,成功,否
+首次巡检,610,tvbox,library/filter/type/21/古装片,381.44,200,20,成功,否
+首次巡检,611,hongguo,suggest,852.45,200,-,成功,否
+首次巡检,612,ximalaya,rank/filter/board/78/口碑榜 · 科技,102.67,200,96,成功,否
+首次巡检,613,fanqie,charts/女频/阅读榜/宫斗宅斗,576.15,200,10,成功,否
+首次巡检,614,renren,rank/filter/board/25/全部,110.51,200,30,成功,否
+首次巡检,615,dongpian,series/filter/area/8/泰国,860.14,200,5,成功,否
+首次巡检,616,ximalaya,rank/filter/board/79/口碑榜 · 旅游,125.62,200,96,成功,否
+首次巡检,617,renren,rank/filter/board/26/美剧,123.99,200,30,成功,否
+首次巡检,618,tvbox,library/filter/type/22/历史片,385.29,200,20,成功,否
+首次巡检,619,fanqie,charts/女频/新书榜/宫斗宅斗,642.37,200,10,成功,否
+首次巡检,620,ximalaya,rank/filter/board/80/口碑榜 · 影视,100.29,200,91,成功,否
+首次巡检,621,renren,rank/filter/board/27/电影,82.85,200,15,成功,否
+首次巡检,622,dongpian,series/filter/year/1/2026,488.51,200,24,成功,否
+首次巡检,623,hongguo,search,1210.87,200,5,超过1秒,是
+首次巡检,624,ximalaya,rank/filter/board/81/口碑榜 · 时尚生活,106.42,200,98,成功,否
+首次巡检,625,tvbox,library/filter/type/23/悬疑片,424.98,200,20,成功,否
+首次巡检,626,renren,rank/filter/board/28/韩剧,127.42,200,30,成功,否
+首次巡检,627,fanqie,charts/女频/阅读榜/悬疑脑洞,797.32,200,10,成功,否
+首次巡检,628,dongpian,series/filter/year/2/2025,383.67,200,12,成功,否
+首次巡检,629,renren,rank/filter/board/29/日剧,61.84,200,8,成功,否
+首次巡检,630,ximalaya,rank/filter/board/82/口碑榜 · 汽车,140.47,200,96,成功,否
+首次巡检,631,fanqie,charts/女频/新书榜/悬疑脑洞,562.16,200,10,成功,否
+首次巡检,632,renren,rank/filter/board/30/泰剧,94.03,200,21,成功,否
+首次巡检,633,tvbox,library/filter/type/24/犯罪片,579.39,200,20,成功,否
+首次巡检,634,ximalaya,rank/filter/board/83/口碑榜 · 少儿素养,139.28,200,94,成功,否
+首次巡检,635,dongpian,series/filter/year/3/2024,412.00,200,11,成功,否
+首次巡检,636,bili,author,3203.56,200,0,空列表或仅返回选项,是
+首次巡检,637,bili,suggest,31.78,200,-,成功,否
+首次巡检,638,fanqie,charts/女频/阅读榜/古言脑洞,668.98,200,10,成功,否
+首次巡检,639,renren,rank/filter/board/31/英剧,51.99,200,9,成功,否
+首次巡检,640,ximalaya,rank/filter/board/84/口碑榜 · 国学,115.85,200,84,成功,否
+首次巡检,641,bili,search,415.83,200,24,成功,否
+首次巡检,642,renren,rank/filter/board/32/总榜,115.35,200,30,成功,否
+首次巡检,643,ximalaya,rank/filter/board/85/口碑榜 · 教育培训,135.92,200,94,成功,否
+首次巡检,644,fanqie,charts/女频/新书榜/古言脑洞,756.55,200,10,成功,否
+首次巡检,645,tvbox,library/filter/type/25/灾难片,784.18,200,20,成功,否
+首次巡检,646,renren,rank/filter/board/33/真人,132.02,200,30,成功,否
+首次巡检,647,dongpian,series/filter/year/4/2023,802.85,200,7,成功,否
+首次巡检,648,ximalaya,rank/filter/board/86/口碑榜 · 职场,125.56,200,90,成功,否
+首次巡检,649,fanqie,charts/女频/阅读榜/快穿,663.81,200,10,成功,否
+首次巡检,650,renren,rank/filter/board/34/AI短剧,122.98,200,30,成功,否
+首次巡检,651,tvbox,library/filter/type/26/纪录片,390.04,200,20,成功,否
+首次巡检,652,ximalaya,rank/filter/board/87/畅销榜 · 热门,120.69,200,91,成功,否
+首次巡检,653,renren,rank/filter/board/35/漫剧,110.24,200,30,成功,否
+首次巡检,654,ximalaya,rank/filter/board/88/畅销榜 · 有声书,130.76,200,97,成功,否
+首次巡检,655,fanqie,charts/女频/新书榜/快穿,766.48,200,10,成功,否
+首次巡检,656,tvbox,library/filter/type/27/短片,387.55,200,20,成功,否
+首次巡检,657,renren,rank/filter/board/36/26年Q2,85.39,200,20,成功,否
+首次巡检,658,ximalaya,rank/filter/board/89/畅销榜 · 畅销书,114.54,200,79,成功,否
+首次巡检,659,fanqie,charts/女频/阅读榜/青春甜宠,461.70,200,10,成功,否
+首次巡检,660,renren,rank/filter/board/37/26年Q1,147.75,200,19,成功,否
+首次巡检,661,ximalaya,rank/filter/board/90/畅销榜 · 人文,129.07,200,84,成功,否
+首次巡检,662,tvbox,library/filter/type/28/动画片,413.48,200,20,成功,否
+首次巡检,663,renren,rank/filter/board/38/25年Q4,80.56,200,19,成功,否
+首次巡检,664,dongpian,series/filter/year/5/2022,1879.14,200,8,超过1秒,是
+首次巡检,665,fanqie,charts/女频/新书榜/青春甜宠,624.57,200,10,成功,否
+首次巡检,666,ximalaya,rank/filter/board/91/畅销榜 · 职场,108.29,200,89,成功,否
+首次巡检,667,renren,rank/filter/board/39/25年Q3,76.64,200,15,成功,否
+首次巡检,668,tvbox,library/filter/type/29/台湾剧,368.58,200,20,成功,否
+首次巡检,669,ximalaya,rank/filter/board/92/畅销榜 · 商业财经,129.91,200,85,成功,否
+首次巡检,670,fanqie,charts/女频/阅读榜/星光璀璨,689.86,200,10,成功,否
+首次巡检,671,renren,rank/filter/board/40/25年Q2,79.86,200,19,成功,否
+首次巡检,672,ximalaya,rank/filter/board/93/畅销榜 · 历史,144.44,200,92,成功,否
+首次巡检,673,tvbox,library/filter/type/30/日本剧,364.28,200,20,成功,否
+首次巡检,674,renren,rank/filter/board/41/25年Q1,68.03,200,19,成功,否
+首次巡检,675,dongpian,series/filter/year/6/2021,939.46,200,3,成功,否
+首次巡检,676,fanqie,charts/女频/新书榜/星光璀璨,737.10,200,10,成功,否
+首次巡检,677,ximalaya,rank/filter/board/94/畅销榜 · 外语,100.57,200,89,成功,否
+首次巡检,678,renren,rank/filter/board/42/24年Q4,67.34,200,17,成功,否
+首次巡检,679,tvbox,library/filter/type/31/海外剧,384.29,200,20,成功,否
+首次巡检,680,dongpian,series/filter/year/7/2020,299.52,200,2,成功,否
+首次巡检,681,fanqie,charts/女频/阅读榜/女频悬疑,610.55,200,10,成功,否
+首次巡检,682,renren,rank/filter/board/43/24年Q3,80.41,200,18,成功,否
+首次巡检,683,ximalaya,rank/filter/board/95/畅销榜 · 亲子教育,157.94,200,98,成功,否
+首次巡检,684,ximalaya,rank/filter/board/96/畅销榜 · 相声评书,123.04,200,98,成功,否
+首次巡检,685,renren,rank/filter/board/44/24年Q2,159.11,200,20,成功,否
+首次巡检,686,tvbox,library/filter/type/32/泰国剧,378.87,200,20,成功,否
+首次巡检,687,fanqie,charts/女频/新书榜/女频悬疑,639.28,200,10,成功,否
+首次巡检,688,renren,rank/filter/board/45/24年Q1,82.20,200,20,成功,否
+首次巡检,689,ximalaya,rank/filter/board/97/畅销榜 · 艺术,110.92,200,57,成功,否
+首次巡检,690,dongpian,series/filter/sort/0/热播,912.93,200,24,成功,否
+首次巡检,691,fanqie,charts/女频/阅读榜/职场婚恋,560.88,200,10,成功,否
+首次巡检,692,tvbox,library/filter/type/33/大陆综艺,413.29,200,20,成功,否
+首次巡检,693,renren,rank/filter/board/46/23年Q4,112.62,200,19,成功,否
+首次巡检,694,ximalaya,rank/filter/board/98/畅销榜 · 音乐,138.36,200,99,成功,否
+首次巡检,695,renren,rank/filter/board/47/23年Q3,71.29,200,17,成功,否
+首次巡检,696,fanqie,charts/女频/新书榜/职场婚恋,729.69,200,10,成功,否
+首次巡检,697,ximalaya,rank/filter/board/99/畅销榜 · 个人成长,107.66,200,91,成功,否
+首次巡检,698,ximalaya,mine 订阅,0.18,200,0,空列表或仅返回选项,否
+首次巡检,699,ximalaya,preview/mine,0.10,200,0,无预览,否
+首次巡检,700,tvbox,library/filter/type/34/港台综艺,403.80,200,20,成功,否
+首次巡检,701,ximalaya,detail,284.53,200,-,成功,否
+首次巡检,702,ximalaya,detail/revisit,1.87,200,-,成功,否
+首次巡检,703,ximalaya,comments,52.81,200,0,空列表或仅返回选项,否
+首次巡检,704,dongpian,series/filter/sort/1/最热,826.35,200,24,成功,否
+首次巡检,705,renren,rank/filter/board/48/全部,131.61,200,30,成功,否
+首次巡检,706,ximalaya,suggest,85.25,200,-,成功,否
+首次巡检,707,ximalaya,search,260.49,200,20,成功,否
+首次巡检,708,fanqie,charts/女频/阅读榜/豪门总裁,865.53,200,10,成功,否
+首次巡检,709,tvbox,library/filter/type/35/日韩综艺,356.31,200,3,成功,否
+首次巡检,710,renren,rank/filter/board/49/美剧,114.34,200,30,成功,否
+首次巡检,711,renren,rank/filter/board/50/英剧,126.00,200,30,成功,否
+首次巡检,712,fanqie,charts/女频/新书榜/豪门总裁,582.00,200,10,成功,否
+首次巡检,713,dongpian,series/filter/sort/2/最新更新,820.00,200,24,成功,否
+首次巡检,714,tvbox,library/filter/type/36/欧美综艺,400.23,200,20,成功,否
+首次巡检,715,renren,rank/filter/board/51/韩剧,114.51,200,30,成功,否
+首次巡检,716,fanqie,charts/女频/阅读榜/民国言情,708.61,200,10,成功,否
+首次巡检,717,renren,rank/filter/board/52/电影,123.03,200,30,成功,否
+首次巡检,718,tvbox,library/filter/type/37/国产动漫,383.61,200,20,成功,否
+首次巡检,719,fanqie,charts/女频/新书榜/民国言情,576.15,200,10,成功,否
+首次巡检,720,renren,rank/filter/board/53/日剧,155.30,200,30,成功,否
+首次巡检,721,fanqie,category/全部,371.68,200,0,空列表或仅返回选项,否
+首次巡检,722,tvbox,library/filter/type/38/欧美动漫,366.22,200,20,成功,否
+首次巡检,723,renren,rank/filter/board/54/全部,115.02,200,30,成功,否
+首次巡检,724,renren,rank/filter/board/55/电影,127.03,200,30,成功,否
+首次巡检,725,tvbox,library/filter/type/39/日韩动漫,368.27,200,20,成功,否
+首次巡检,726,fanqie,category/全部/全部,819.54,200,6,成功,否
+首次巡检,727,renren,rank/filter/board/56/美剧,122.01,200,30,成功,否
+首次巡检,728,tvbox,library/filter/type/40/足球,346.73,200,0,空列表或仅返回选项,否
+首次巡检,729,fanqie,category/全部/女频悬疑,799.65,200,6,成功,否
+首次巡检,730,renren,rank/filter/board/57/韩剧,116.71,200,30,成功,否
+首次巡检,731,tvbox,library/filter/type/41/篮球,335.38,200,0,空列表或仅返回选项,否
+首次巡检,732,renren,rank/filter/board/58/日剧,127.33,200,30,成功,否
+首次巡检,733,fanqie,category/全部/西方奇幻,569.27,200,6,成功,否
+首次巡检,734,renren,rank/filter/board/59/泰剧,113.17,200,28,成功,否
+首次巡检,735,tvbox,library/filter/type/42/未分类,349.83,200,0,空列表或仅返回选项,否
+首次巡检,736,fanqie,category/全部/东方仙侠,706.95,200,6,成功,否
+首次巡检,737,renren,rank/filter/board/60/英剧,121.68,200,30,成功,否
+首次巡检,738,renren,mine 追剧,0.38,401,-,需要登录,否
+首次巡检,739,renren,detail,224.85,200,-,成功,否
+首次巡检,740,renren,detail/revisit,162.47,200,-,成功,否
+首次巡检,741,renren,comments,82.78,200,20,成功,否
+首次巡检,742,tvbox,library/filter/type/43/西部片,359.72,200,20,成功,否
+首次巡检,743,fanqie,category/全部/古风世情,681.63,200,6,成功,否
+首次巡检,744,renren,comments/next,67.62,200,20,成功,否
+首次巡检,745,renren,comments/replies,54.27,200,6,成功,否
+首次巡检,746,renren,suggest,16.42,200,-,成功,否
+首次巡检,747,renren,search,51.17,200,31,成功,否
+首次巡检,748,fanqie,category/全部/科幻末世,625.67,200,6,成功,否
+首次巡检,749,tvbox,library/filter/type/44/爽文短剧,365.59,200,20,成功,否
+首次巡检,750,fanqie,category/全部/男频衍生,606.28,200,6,成功,否
+首次巡检,751,tvbox,library/filter/type/45/现代都市,349.57,200,0,空列表或仅返回选项,否
+首次巡检,752,fanqie,category/全部/女频衍生,782.84,200,6,成功,否
+首次巡检,753,tvbox,library/filter/type/46/脑洞悬疑,353.50,200,0,空列表或仅返回选项,否
+首次巡检,754,tvbox,library/filter/type/47/年代穿越,357.34,200,20,成功,否
+首次巡检,755,fanqie,category/全部/民国言情,843.91,200,6,成功,否
+首次巡检,756,fanqie,category/全部/都市高武,372.16,200,6,成功,否
+首次巡检,757,tvbox,library/filter/type/48/古装仙侠,347.12,200,0,空列表或仅返回选项,否
+首次巡检,758,fanqie,category/全部/都市高武/page2,679.15,200,6,成功,否
+首次巡检,759,tvbox,library/filter/type/49/反转爽剧,347.64,200,0,空列表或仅返回选项,否
+首次巡检,760,fanqie,category/全部/都市高武/page3,697.49,200,6,成功,否
+首次巡检,761,tvbox,library/filter/type/50/女频恋爱,418.25,200,20,成功,否
+首次巡检,762,fanqie,category/全部/都市高武/page4,665.31,200,6,成功,否
+首次巡检,763,tvbox,library/filter/type/51/成长逆袭,355.43,200,0,空列表或仅返回选项,否
+首次巡检,764,tvbox,disk 网盘,0.20,200,-,成功,否
+首次巡检,765,tvbox,live 直播,0.15,501,-,能力不可用,否
+首次巡检,766,tvbox,sources 片源,0.12,200,-,成功,否
+首次巡检,767,fanqie,category/全部/都市高武/sort=1,671.50,200,6,成功,否
+首次巡检,768,dongpian,series/filter/sort/3/年份,11171.56,200,24,超过1秒,是
+首次巡检,769,tvbox,detail,807.95,200,-,成功,否
+首次巡检,770,tvbox,detail/revisit,0.17,200,-,成功,否
+首次巡检,771,tvbox,comments,0.12,501,-,能力不可用,否
+首次巡检,772,tvbox,suggest,0.12,200,-,成功,否
+首次巡检,773,fanqie,category/全部/都市高武/sort=2,723.23,200,6,成功,否
+首次巡检,774,fanqie,category/全部/都市高武/words=0,590.83,200,6,成功,否
+首次巡检,775,fanqie,category/全部/都市高武/words=1,691.75,200,6,成功,否
+首次巡检,776,dongpian,anime 动漫,1753.66,200,24,超过1秒,是
+首次巡检,777,dongpian,preview/anime,0.23,200,16,命中,否
+首次巡检,778,fanqie,category/全部/都市高武/words=2,655.74,200,6,成功,否
+首次巡检,779,dongpian,anime/next,545.55,200,24,成功,否
+首次巡检,780,fanqie,category/全部/都市高武/words=3,676.71,200,6,成功,否
+首次巡检,781,dongpian,anime/filter/area/1/中国大陆,533.22,200,24,成功,否
+首次巡检,782,fanqie,category/全部/都市高武/status=0,739.26,200,6,成功,否
+首次巡检,783,dongpian,anime/filter/area/2/中国香港,321.74,200,0,空列表或仅返回选项,否
+首次巡检,784,fanqie,category/全部/都市高武/status=1,562.93,200,6,成功,否
+首次巡检,785,dongpian,anime/filter/area/3/中国台湾,288.17,200,0,空列表或仅返回选项,否
+首次巡检,786,fanqie,category/全部/悬疑灵异,749.44,200,6,成功,否
+首次巡检,787,fanqie,category/全部/悬疑脑洞,629.58,200,6,成功,否
+首次巡检,788,dongpian,anime/filter/area/4/美国,1148.78,200,3,超过1秒,是
+首次巡检,789,fanqie,category/全部/抗战谍战,634.21,200,6,成功,否
+首次巡检,790,dongpian,anime/filter/area/5/韩国,199.90,200,0,空列表或仅返回选项,否
+首次巡检,791,fanqie,category/全部/青春甜宠,647.20,200,6,成功,否
+首次巡检,792,fanqie,category/全部/双男主,774.14,200,6,成功,否
+首次巡检,793,dongpian,anime/filter/area/6/日本,782.07,200,24,成功,否
+首次巡检,794,tvbox,search,8001.30,200,85,超过1秒,是
+首次巡检,795,fanqie,category/全部/古言脑洞,652.47,200,6,成功,否
+首次巡检,796,dongpian,anime/filter/area/7/英国,594.92,200,2,成功,否
+首次巡检,797,fanqie,category/全部/历史古代,604.13,200,6,成功,否
+首次巡检,798,dongpian,anime/filter/area/8/泰国,240.91,200,0,空列表或仅返回选项,否
+首次巡检,799,fanqie,category/全部/历史脑洞,685.43,200,6,成功,否
+首次巡检,800,fanqie,category/全部/现言脑洞,700.16,200,6,成功,否
+首次巡检,801,dongpian,anime/filter/year/1/2026,702.77,200,24,成功,否
+首次巡检,802,fanqie,category/全部/都市种田,642.46,200,6,成功,否
+首次巡检,803,dongpian,anime/filter/year/2/2025,359.03,200,16,成功,否
+首次巡检,804,fanqie,category/全部/都市脑洞,707.20,200,6,成功,否
+首次巡检,805,fanqie,category/全部/都市日常,565.12,200,6,成功,否
+首次巡检,806,dongpian,anime/filter/year/3/2024,902.04,200,15,成功,否
+首次巡检,807,fanqie,category/全部/玄幻脑洞,677.02,200,6,成功,否
+首次巡检,808,dongpian,anime/filter/year/4/2023,410.30,200,21,成功,否
+首次巡检,809,fanqie,category/全部/玄幻言情,704.17,200,6,成功,否
+首次巡检,810,fanqie,category/全部/宫斗宅斗,653.60,200,6,成功,否
+首次巡检,811,dongpian,anime/filter/year/5/2022,1373.36,200,13,超过1秒,是
+首次巡检,812,fanqie,category/全部/豪门总裁,648.60,200,6,成功,否
+首次巡检,813,fanqie,category/全部/战神赘婿,782.75,200,6,成功,否
+首次巡检,814,dongpian,anime/filter/year/6/2021,847.97,200,13,成功,否
+首次巡检,815,fanqie,category/全部/动漫衍生,539.23,200,6,成功,否
+首次巡检,816,fanqie,category/全部/星光璀璨,656.61,200,6,成功,否
+首次巡检,817,fanqie,category/全部/游戏体育,821.64,200,6,成功,否
+首次巡检,818,dongpian,anime/filter/year/7/2020,1708.85,200,16,超过1秒,是
+首次巡检,819,fanqie,category/全部/职场婚恋,612.52,200,6,成功,否
+首次巡检,820,dongpian,anime/filter/sort/0/热播,504.58,200,24,成功,否
+首次巡检,821,fanqie,category/全部/双女主,607.70,200,6,成功,否
+首次巡检,822,fanqie,category/全部/传统玄幻,688.47,200,6,成功,否
+首次巡检,823,fanqie,category/全部/都市修真,694.18,200,6,成功,否
+首次巡检,824,fanqie,category/全部/年代,612.59,200,6,成功,否
+首次巡检,825,dongpian,anime/filter/sort/1/最热,1834.02,200,24,超过1秒,是
+首次巡检,826,fanqie,category/全部/种田,707.03,200,6,成功,否
+首次巡检,827,fanqie,category/全部/快穿,606.67,200,6,成功,否
+首次巡检,828,dongpian,anime/filter/sort/2/最新更新,1205.94,200,24,超过1秒,是
+首次巡检,829,fanqie,category/女频,502.43,200,0,空列表或仅返回选项,否
+首次巡检,830,fanqie,category/女频/全部,880.22,200,6,成功,否
+首次巡检,831,dongpian,anime/filter/sort/3/年份,741.47,200,24,成功,否
+首次巡检,832,dongpian,variety 综艺,251.67,200,24,成功,否
+首次巡检,833,dongpian,preview/variety,0.21,200,16,命中,否
+首次巡检,834,fanqie,category/女频/女频悬疑,698.32,200,6,成功,否
+首次巡检,835,dongpian,variety/next,948.89,200,24,成功,否
+首次巡检,836,fanqie,category/女频/古风世情,687.20,200,6,成功,否
+首次巡检,837,fanqie,category/女频/科幻末世,614.24,200,6,成功,否
+首次巡检,838,fanqie,category/女频/女频衍生,673.41,200,6,成功,否
+首次巡检,839,fanqie,category/女频/民国言情,592.01,200,6,成功,否
+首次巡检,840,fanqie,category/女频/悬疑脑洞,728.77,200,6,成功,否
+首次巡检,841,fanqie,category/女频/青春甜宠,682.67,200,6,成功,否
+首次巡检,842,fanqie,category/女频/双男主,589.35,200,6,成功,否
+首次巡检,843,fanqie,category/女频/古言脑洞,721.01,200,6,成功,否
+首次巡检,844,fanqie,category/女频/现言脑洞,655.66,200,6,成功,否
+首次巡检,845,fanqie,category/女频/玄幻言情,638.44,200,6,成功,否
+首次巡检,846,fanqie,category/女频/宫斗宅斗,822.30,200,6,成功,否
+首次巡检,847,fanqie,category/女频/豪门总裁,540.28,200,6,成功,否
+首次巡检,848,fanqie,category/女频/动漫衍生,633.81,200,6,成功,否
+首次巡检,849,fanqie,category/女频/星光璀璨,799.70,200,6,成功,否
+首次巡检,850,fanqie,category/女频/游戏体育,658.46,200,6,成功,否
+首次巡检,851,fanqie,category/女频/职场婚恋,544.72,200,6,成功,否
+首次巡检,852,dongpian,variety/filter/area/1/中国大陆,9788.89,200,24,超过1秒,是
+首次巡检,853,fanqie,category/女频/双女主,651.95,200,6,成功,否
+首次巡检,854,fanqie,category/女频/年代,781.89,200,6,成功,否
+首次巡检,855,fanqie,category/女频/种田,651.80,200,6,成功,否
+首次巡检,856,fanqie,category/女频/快穿,701.92,200,6,成功,否
+首次巡检,857,dongpian,variety/filter/area/2/中国香港,2437.13,200,3,超过1秒,是
+首次巡检,858,fanqie,category/男频,370.44,200,0,空列表或仅返回选项,否
+首次巡检,859,fanqie,category/男频/全部,842.65,200,6,成功,否
+首次巡检,860,dongpian,variety/filter/area/3/中国台湾,1296.57,200,0,空列表或仅返回选项,是
+首次巡检,861,fanqie,category/男频/西方奇幻,744.50,200,6,成功,否
+首次巡检,862,dongpian,variety/filter/area/4/美国,368.96,200,0,空列表或仅返回选项,否
+首次巡检,863,fanqie,category/男频/东方仙侠,723.04,200,6,成功,否
+首次巡检,864,fanqie,category/男频/科幻末世,551.21,200,6,成功,否
+首次巡检,865,fanqie,category/男频/男频衍生,758.74,200,6,成功,否
+首次巡检,866,dongpian,variety/filter/area/5/韩国,1403.55,200,18,超过1秒,是
+首次巡检,867,fanqie,category/男频/都市高武,563.84,200,6,成功,否
+首次巡检,868,dongpian,variety/filter/area/6/日本,324.89,200,1,成功,否
+首次巡检,869,fanqie,category/男频/悬疑灵异,733.65,200,6,成功,否
+首次巡检,870,dongpian,variety/filter/area/7/英国,588.59,200,1,成功,否
+首次巡检,871,fanqie,category/男频/悬疑脑洞,669.71,200,6,成功,否
+首次巡检,872,dongpian,variety/filter/area/8/泰国,288.57,200,1,成功,否
+首次巡检,873,fanqie,category/男频/抗战谍战,656.42,200,6,成功,否
+首次巡检,874,fanqie,category/男频/历史古代,646.28,200,6,成功,否
+首次巡检,875,fanqie,category/男频/历史脑洞,705.97,200,6,成功,否
+首次巡检,876,fanqie,category/男频/都市种田,685.54,200,6,成功,否
+首次巡检,877,fanqie,category/男频/都市脑洞,576.55,200,6,成功,否
+首次巡检,878,dongpian,variety/filter/year/1/2026,2402.89,200,24,超过1秒,是
+首次巡检,879,fanqie,category/男频/都市日常,717.97,200,6,成功,否
+首次巡检,880,fanqie,category/男频/玄幻脑洞,699.82,200,6,成功,否
+首次巡检,881,dongpian,variety/filter/year/2/2025,1177.90,200,24,超过1秒,是
+首次巡检,882,fanqie,category/男频/战神赘婿,599.50,200,6,成功,否
+首次巡检,883,fanqie,category/男频/动漫衍生,665.37,200,6,成功,否
+首次巡检,884,dongpian,variety/filter/year/3/2024,1312.57,200,18,超过1秒,是
+首次巡检,885,fanqie,category/男频/游戏体育,660.00,200,6,成功,否
+首次巡检,886,fanqie,category/男频/传统玄幻,674.95,200,6,成功,否
+首次巡检,887,dongpian,variety/filter/year/4/2023,943.92,200,15,成功,否
+首次巡检,888,fanqie,category/男频/都市修真,718.15,200,6,成功,否
+首次巡检,889,dongpian,variety/filter/year/5/2022,565.08,200,12,成功,否
+首次巡检,890,dongpian,variety/filter/year/6/2021,671.84,200,8,成功,否
+首次巡检,891,dongpian,variety/filter/year/7/2020,815.71,200,7,成功,否
+首次巡检,892,dongpian,variety/filter/sort/0/热播,247.31,200,24,成功,否
+首次巡检,893,dongpian,variety/filter/sort/1/最热,774.87,200,24,成功,否
+首次巡检,894,dongpian,variety/filter/sort/2/最新更新,729.88,200,24,成功,否
+首次巡检,895,dongpian,variety/filter/sort/3/年份,3280.87,200,24,超过1秒,是
+首次巡检,896,dongpian,calendar 追剧表,609.03,200,162,成功,否
+首次巡检,897,dongpian,preview/calendar,0.75,200,24,命中,否
+首次巡检,898,dongpian,detail,1107.16,200,-,超过1秒,是
+首次巡检,899,dongpian,detail/revisit,0.80,200,-,成功,否
+首次巡检,900,dongpian,comments,0.25,501,-,能力不可用,否
+首次巡检,901,dongpian,suggest,559.17,200,-,成功,否
+首次巡检,902,dongpian,search,665.91,200,18,成功,否
+扩展复测,1,core,start,3.34,200,-,成功,否
+扩展复测,2,core,health,0.40,200,-,成功,否
+扩展复测,3,core,modes,1.08,200,-,成功,否
+扩展复测,4,core,hub/history,0.09,200,-,成功,否
+扩展复测,5,core,downloads,0.12,200,-,成功,否
+扩展复测,6,core,auth/status,0.21,200,-,成功,否
+扩展复测,7,core,settings,0.15,200,-,成功,否
+扩展复测,8,core,webdav,0.14,200,-,成功,否
+扩展复测,9,core,companion/status,0.07,200,-,成功,否
+扩展复测,10,bili,channels,0.32,200,-,成功,否
+扩展复测,11,bili,accounts,0.42,501,-,能力不可用,否
+扩展复测,12,hongguo,channels,1.22,200,-,成功,否
+扩展复测,13,fanqie,channels,1.70,200,-,成功,否
+扩展复测,14,hongguo,accounts,0.49,501,-,能力不可用,否
+扩展复测,15,tvbox,channels,1.92,200,-,成功,否
+扩展复测,16,fanqie,accounts,0.23,501,-,能力不可用,否
+扩展复测,17,tvbox,accounts,0.09,501,-,能力不可用,否
+扩展复测,18,dongpian,channels,7.95,200,-,成功,否
+扩展复测,19,dongpian,accounts,0.26,501,-,能力不可用,否
+扩展复测,20,youtube,channels,20.37,200,-,成功,否
+扩展复测,21,youtube,accounts,0.16,200,-,成功,否
+扩展复测,22,renren,channels,60.69,200,-,成功,否
+扩展复测,23,renren,accounts,0.20,501,-,能力不可用,否
+扩展复测,24,ximalaya,channels,89.87,200,-,成功,否
+扩展复测,25,ximalaya,accounts,0.12,501,-,能力不可用,否
+扩展复测,26,renren,home 精选,66.67,200,87,成功,否
+扩展复测,27,renren,preview/home,0.32,200,24,命中,否
+扩展复测,28,renren,home/next,39.15,200,30,成功,否
+扩展复测,29,renren,cat:CHANNEL_MOVIE 电影,54.61,200,68,成功,否
+扩展复测,30,renren,preview/cat:CHANNEL_MOVIE,0.24,200,24,命中,否
+扩展复测,31,bili,home 首页,392.48,200,18,成功,否
+扩展复测,32,bili,preview/home,0.29,200,16,命中,否
+扩展复测,33,ximalaya,home 推荐,352.00,200,30,成功,否
+扩展复测,34,ximalaya,preview/home,0.17,200,8,命中,否
+扩展复测,35,renren,cat:CHANNEL_MOVIE/next,269.76,200,20,成功,否
+扩展复测,36,renren,cat:CHANNEL_USK 美剧,43.02,200,76,成功,否
+扩展复测,37,renren,preview/cat:CHANNEL_USK,0.26,200,24,命中,否
+扩展复测,38,ximalaya,hc:22 小说,113.43,200,30,成功,否
+扩展复测,39,ximalaya,preview/hc:22,0.20,200,8,命中,否
+扩展复测,40,bili,home/next,273.12,200,18,成功,否
+扩展复测,41,ximalaya,hc:4 相声评书,130.74,200,30,成功,否
+扩展复测,42,ximalaya,preview/hc:4,0.23,200,8,命中,否
+扩展复测,43,renren,cat:CHANNEL_USK/next,230.90,200,20,成功,否
+扩展复测,44,ximalaya,hc:6 儿童,105.76,200,30,成功,否
+扩展复测,45,ximalaya,preview/hc:6,0.36,200,8,命中,否
+扩展复测,46,renren,cat:CHANNEL_KR 韩剧,71.98,200,79,成功,否
+扩展复测,47,renren,preview/cat:CHANNEL_KR,0.36,200,24,命中,否
+扩展复测,48,ximalaya,hc:7 历史,134.83,200,30,成功,否
+扩展复测,49,ximalaya,preview/hc:7,0.41,200,8,命中,否
+扩展复测,50,ximalaya,hc:19 听音乐,97.33,200,30,成功,否
+扩展复测,51,ximalaya,preview/hc:19,0.30,200,8,命中,否
+扩展复测,52,bili,home/filter/tid/1/动画,72.20,200,20,成功,否
+扩展复测,53,bili,preview/home/filter/tid/1/动画,0.16,200,16,命中,否
+扩展复测,54,renren,cat:CHANNEL_KR/next,292.12,200,20,成功,否
+扩展复测,55,ximalaya,hc:10 头条热点,127.53,200,30,成功,否
+扩展复测,56,ximalaya,preview/hc:10,0.23,200,8,命中,否
+扩展复测,57,renren,cat:CHANNEL_PLAYLET 短剧,25.95,200,0,空列表或仅返回选项,否
+扩展复测,58,renren,preview/cat:CHANNEL_PLAYLET,0.09,200,0,无预览,否
+扩展复测,59,renren,cat:CHANNEL_PLAYLET/next,101.20,200,20,成功,否
+扩展复测,60,ximalaya,hc:12 情感生活,141.82,200,30,成功,否
+扩展复测,61,ximalaya,preview/hc:12,0.24,200,8,命中,否
+扩展复测,62,renren,cat:CHANNEL_JP 日剧,57.93,200,73,成功,否
+扩展复测,63,renren,preview/cat:CHANNEL_JP,0.20,200,24,命中,否
+扩展复测,64,tvbox,discover 发现,1375.85,200,260,超过1秒,是
+扩展复测,65,tvbox,preview/discover,0.45,200,24,命中,否
+扩展复测,66,tvbox,library 片库,0.37,200,20,成功,否
+扩展复测,67,tvbox,preview/library,0.10,200,0,无预览,否
+扩展复测,68,ximalaya,hc:89 学赚钱,117.39,200,30,成功,否
+扩展复测,69,ximalaya,preview/hc:89,0.27,200,8,命中,否
+扩展复测,70,bili,home/filter/tid/2/游戏,71.04,200,20,成功,否
+扩展复测,71,bili,preview/home/filter/tid/2/游戏,0.20,200,16,命中,否
+扩展复测,72,ximalaya,hc:8 娱乐,127.09,200,30,成功,否
+扩展复测,73,ximalaya,preview/hc:8,0.26,200,8,命中,否
+扩展复测,74,renren,cat:CHANNEL_JP/next,279.71,200,20,成功,否
+扩展复测,75,renren,cat:CHANNEL_UK 英剧,60.54,200,67,成功,否
+扩展复测,76,renren,preview/cat:CHANNEL_UK,0.54,200,17,命中,否
+扩展复测,77,ximalaya,hc:14 健康养生,183.78,200,30,成功,否
+扩展复测,78,ximalaya,preview/hc:14,0.35,200,8,命中,否
+扩展复测,79,tvbox,library/filter/site/0/360资源,0.33,200,20,成功,否
+扩展复测,80,tvbox,preview/library/filter/site/0/360资源,0.11,200,0,无预览,否
+扩展复测,81,ximalaya,filter 分类库,108.74,200,30,成功,否
+扩展复测,82,ximalaya,preview/filter,0.37,200,16,命中,否
+扩展复测,83,renren,cat:CHANNEL_UK/next,253.17,200,20,成功,否
+扩展复测,84,ximalaya,filter/next,85.88,200,30,成功,否
+扩展复测,85,bili,home/filter/tid/3/知识,73.41,200,20,成功,否
+扩展复测,86,bili,preview/home/filter/tid/3/知识,0.19,200,16,命中,否
+扩展复测,87,renren,filter 片库,165.81,200,30,成功,否
+扩展复测,88,renren,preview/filter,0.26,200,16,命中,否
+扩展复测,89,renren,filter/next,120.66,200,30,成功,否
+扩展复测,90,ximalaya,filter/filter/category/1/音乐,80.07,200,30,成功,否
+扩展复测,91,ximalaya,preview/filter/filter/category/1/音乐,0.16,200,16,命中,否
+扩展复测,92,bili,home/filter/tid/4/科技数码,64.11,200,20,成功,否
+扩展复测,93,bili,preview/home/filter/tid/4/科技数码,0.17,200,16,命中,否
+扩展复测,94,youtube,home 首页,2550.56,200,381,超过1秒,是
+扩展复测,95,youtube,preview/home,0.34,200,16,命中,否
+扩展复测,96,bili,home/filter/tid/5/美食,69.48,200,20,成功,否
+扩展复测,97,bili,preview/home/filter/tid/5/美食,0.22,200,16,命中,否
+扩展复测,98,renren,filter/filter/dramaType/1/电视剧,233.97,200,30,成功,否
+扩展复测,99,renren,preview/filter/filter/dramaType/1/电视剧,0.21,200,16,命中,否
+扩展复测,100,ximalaya,filter/filter/category/2/有声书,98.01,200,30,成功,否
+扩展复测,101,ximalaya,preview/filter/filter/category/2/有声书,0.35,200,16,命中,否
+扩展复测,102,fanqie,discover 推荐,3002.65,200,38,超过1秒,是
+扩展复测,103,fanqie,preview/discover,0.21,200,16,命中,否
+扩展复测,104,bili,home/filter/tid/6/音乐,70.65,200,20,成功,否
+扩展复测,105,bili,preview/home/filter/tid/6/音乐,0.20,200,16,命中,否
+扩展复测,106,youtube,home/next,637.94,200,19,成功,否
+扩展复测,107,youtube,subs 订阅,0.12,401,-,需要登录,否
+扩展复测,108,ximalaya,filter/filter/category/3/娱乐,79.38,200,30,成功,否
+扩展复测,109,ximalaya,preview/filter/filter/category/3/娱乐,0.20,200,16,命中,否
+扩展复测,110,renren,filter/filter/dramaType/2/电影,161.61,200,30,成功,否
+扩展复测,111,renren,preview/filter/filter/dramaType/2/电影,0.25,200,16,命中,否
+扩展复测,112,bili,home/filter/tid/7/鬼畜,55.47,200,20,成功,否
+扩展复测,113,bili,preview/home/filter/tid/7/鬼畜,0.18,200,16,命中,否
+扩展复测,114,ximalaya,filter/filter/category/4/外语,60.27,200,30,成功,否
+扩展复测,115,ximalaya,preview/filter/filter/category/4/外语,0.22,200,16,命中,否
+扩展复测,116,renren,filter/filter/dramaType/3/短剧,107.56,200,30,成功,否
+扩展复测,117,renren,preview/filter/filter/dramaType/3/短剧,0.17,200,16,命中,否
+扩展复测,118,bili,home/filter/tid/8/影视,64.20,200,20,成功,否
+扩展复测,119,bili,preview/home/filter/tid/8/影视,0.16,200,16,命中,否
+扩展复测,120,ximalaya,filter/filter/category/5/儿童,96.60,200,30,成功,否
+扩展复测,121,ximalaya,preview/filter/filter/category/5/儿童,0.21,200,16,命中,否
+扩展复测,122,fanqie,discover/next,1088.14,200,16,超过1秒,是
+扩展复测,123,hongguo,recommend 刷剧,4261.72,200,9,超过1秒,是
+扩展复测,124,hongguo,preview/recommend,0.17,200,9,命中,否
+扩展复测,125,renren,filter/filter/dramaType/4/动漫,170.91,200,30,成功,否
+扩展复测,126,renren,preview/filter/filter/dramaType/4/动漫,0.16,200,16,命中,否
+扩展复测,127,tvbox,library/filter/site/1/爱奇艺资源,2203.30,200,20,超过1秒,是
+扩展复测,128,tvbox,preview/library/filter/site/1/爱奇艺资源,0.10,200,0,无预览,否
+扩展复测,129,youtube,music 音乐,1142.36,200,59,超过1秒,是
+扩展复测,130,youtube,preview/music,0.26,200,16,命中,否
+扩展复测,131,bili,home/filter/tid/9/娱乐,57.59,200,20,成功,否
+扩展复测,132,bili,preview/home/filter/tid/9/娱乐,0.14,200,16,命中,否
+扩展复测,133,ximalaya,filter/filter/category/6/商业财经,67.27,200,30,成功,否
+扩展复测,134,ximalaya,preview/filter/filter/category/6/商业财经,0.20,200,16,命中,否
+扩展复测,135,renren,filter/filter/dramaType/5/综艺,183.42,200,30,成功,否
+扩展复测,136,renren,preview/filter/filter/dramaType/5/综艺,0.17,200,16,命中,否
+扩展复测,137,bili,home/filter/tid/10/舞蹈,64.54,200,20,成功,否
+扩展复测,138,bili,preview/home/filter/tid/10/舞蹈,0.15,200,16,命中,否
+扩展复测,139,ximalaya,filter/filter/category/7/历史,74.04,200,30,成功,否
+扩展复测,140,ximalaya,preview/filter/filter/category/7/历史,0.20,200,16,命中,否
+扩展复测,141,fanqie,hot 热门,944.01,200,30,成功,否
+扩展复测,142,fanqie,preview/hot,0.37,200,16,命中,否
+扩展复测,143,tvbox,library/filter/site/1/爱奇艺资源/type/国产动漫,555.17,200,20,成功,否
+扩展复测,144,youtube,music/next,903.70,200,20,成功,否
+扩展复测,145,bili,home/filter/tid/11/资讯,61.91,200,20,成功,否
+扩展复测,146,bili,preview/home/filter/tid/11/资讯,0.20,200,16,命中,否
+扩展复测,147,renren,filter/filter/dramaType/6/纪录片,179.50,200,30,成功,否
+扩展复测,148,renren,preview/filter/filter/dramaType/6/纪录片,0.54,200,16,命中,否
+扩展复测,149,ximalaya,filter/filter/category/8/相声评书,101.86,200,30,成功,否
+扩展复测,150,ximalaya,preview/filter/filter/category/8/相声评书,0.20,200,16,命中,否
+扩展复测,151,fanqie,publication 出版,520.19,200,20,成功,否
+扩展复测,152,fanqie,preview/publication,0.19,200,16,命中,否
+扩展复测,153,bili,home/filter/tid/12/体育运动,58.62,200,20,成功,否
+扩展复测,154,bili,preview/home/filter/tid/12/体育运动,0.18,200,16,命中,否
+扩展复测,155,ximalaya,filter/filter/category/9/个人成长,70.79,200,30,成功,否
+扩展复测,156,ximalaya,preview/filter/filter/category/9/个人成长,0.17,200,16,命中,否
+扩展复测,157,renren,filter/filter/sort/0/最热,120.83,200,30,成功,否
+扩展复测,158,renren,preview/filter/filter/sort/0/最热,0.46,200,16,命中,否
+扩展复测,159,tvbox,library/filter/site/1/爱奇艺资源/type/日韩动漫,328.73,200,20,成功,否
+扩展复测,160,fanqie,publication/next,480.41,200,20,成功,否
+扩展复测,161,bili,home/filter/tid/13/汽车,56.74,200,20,成功,否
+扩展复测,162,bili,preview/home/filter/tid/13/汽车,0.23,200,16,命中,否
+扩展复测,163,fanqie,category 分类,108.30,200,0,空列表或仅返回选项,否
+扩展复测,164,fanqie,preview/category,0.16,200,0,无预览,否
+扩展复测,165,fanqie,shelf 书架,0.14,200,0,空列表或仅返回选项,否
+扩展复测,166,fanqie,preview/shelf,0.09,200,0,无预览,否
+扩展复测,167,fanqie,recent 最近在读,0.09,200,0,空列表或仅返回选项,否
+扩展复测,168,fanqie,preview/recent,0.08,200,0,无预览,否
+扩展复测,169,ximalaya,filter/filter/category/10/广播剧,78.43,200,30,成功,否
+扩展复测,170,ximalaya,preview/filter/filter/category/10/广播剧,0.20,200,16,命中,否
+扩展复测,171,youtube,news 新闻,1042.29,200,198,超过1秒,是
+扩展复测,172,youtube,preview/news,0.29,200,16,命中,否
+扩展复测,173,hongguo,recommend/next,2064.39,200,6,超过1秒,是
+扩展复测,174,renren,filter/filter/sort/1/最新,192.22,200,30,成功,否
+扩展复测,175,renren,preview/filter/filter/sort/1/最新,0.67,200,16,命中,否
+扩展复测,176,bili,home/filter/tid/14/时尚美妆,60.66,200,20,成功,否
+扩展复测,177,bili,preview/home/filter/tid/14/时尚美妆,0.20,200,16,命中,否
+扩展复测,178,tvbox,library/filter/site/1/爱奇艺资源/type/欧美动漫,278.93,200,20,成功,否
+扩展复测,179,ximalaya,filter/filter/category/11/有声图书,80.94,200,30,成功,否
+扩展复测,180,ximalaya,preview/filter/filter/category/11/有声图书,0.26,200,16,命中,否
+扩展复测,181,fanqie,rank 排行,733.50,200,10,成功,否
+扩展复测,182,fanqie,preview/rank,0.21,200,8,命中,否
+扩展复测,183,bili,home/filter/tid/15/动物,67.12,200,20,成功,否
+扩展复测,184,bili,preview/home/filter/tid/15/动物,0.26,200,16,命中,否
+扩展复测,185,renren,filter/filter/sort/2/好评,261.03,200,30,成功,否
+扩展复测,186,renren,preview/filter/filter/sort/2/好评,0.30,200,16,命中,否
+扩展复测,187,youtube,news/next,701.13,200,20,成功,否
+扩展复测,188,ximalaya,filter/filter/category/12/人文国学,80.75,200,30,成功,否
+扩展复测,189,ximalaya,preview/filter/filter/category/12/人文国学,0.17,200,16,命中,否
+扩展复测,190,tvbox,library/filter/site/1/爱奇艺资源/type/港台动漫,300.48,200,12,成功,否
+扩展复测,191,bili,home/filter/tid/16/vlog,84.05,200,20,成功,否
+扩展复测,192,bili,preview/home/filter/tid/16/vlog,0.19,200,16,命中,否
+扩展复测,193,fanqie,detail,478.74,200,-,成功,否
+扩展复测,194,fanqie,detail/revisit,0.30,200,-,成功,否
+扩展复测,195,renren,filter/filter/sort/3/讨论最多,213.45,200,30,成功,否
+扩展复测,196,renren,preview/filter/filter/sort/3/讨论最多,0.16,200,16,命中,否
+扩展复测,197,ximalaya,filter/filter/category/13/热点,91.97,200,30,成功,否
+扩展复测,198,ximalaya,preview/filter/filter/category/13/热点,0.17,200,16,命中,否
+扩展复测,199,bili,home/filter/tid/17/人工智能,56.21,200,20,成功,否
+扩展复测,200,bili,preview/home/filter/tid/17/人工智能,0.21,200,16,命中,否
+扩展复测,201,fanqie,comments,444.15,200,20,成功,否
+扩展复测,202,tvbox,library/filter/site/1/爱奇艺资源/type/动漫电影,374.94,200,20,成功,否
+扩展复测,203,ximalaya,filter/filter/category/14/生活,89.65,200,30,成功,否
+扩展复测,204,ximalaya,preview/filter/filter/category/14/生活,0.26,200,16,命中,否
+扩展复测,205,bili,home/filter/tid/18/绘画,80.97,200,20,成功,否
+扩展复测,206,bili,preview/home/filter/tid/18/绘画,0.22,200,16,命中,否
+扩展复测,207,renren,filter/filter/sort/4/即将上线,442.66,200,30,成功,否
+扩展复测,208,renren,preview/filter/filter/sort/4/即将上线,0.15,200,16,命中,否
+扩展复测,209,fanqie,comments/next,535.33,200,20,成功,否
+扩展复测,210,fanqie,comments/replies,0.09,501,-,能力不可用,否
+扩展复测,211,fanqie,bookmarks,0.07,200,-,成功,否
+扩展复测,212,ximalaya,filter/filter/category/15/新红色频道,54.25,200,30,成功,否
+扩展复测,213,ximalaya,preview/filter/filter/category/15/新红色频道,0.17,200,16,命中,否
+扩展复测,214,fanqie,audio/tones,194.82,200,-,成功,否
+扩展复测,215,bili,home/filter/tid/19/小剧场,58.01,200,20,成功,否
+扩展复测,216,bili,preview/home/filter/tid/19/小剧场,0.40,200,16,命中,否
+扩展复测,217,tvbox,library/filter/site/1/爱奇艺资源/type/里番动漫,561.66,200,20,成功,否
+扩展复测,218,ximalaya,filter/filter/category/16/悬疑,127.17,200,30,成功,否
+扩展复测,219,ximalaya,preview/filter/filter/category/16/悬疑,0.29,200,16,命中,否
+扩展复测,220,renren,filter/filter/area/1/美国,203.03,200,30,成功,否
+扩展复测,221,renren,preview/filter/filter/area/1/美国,0.26,200,16,命中,否
+扩展复测,222,bili,home/filter/tid/20/手工,75.10,200,20,成功,否
+扩展复测,223,bili,preview/home/filter/tid/20/手工,0.25,200,16,命中,否
+扩展复测,224,youtube,courses 课程,2181.79,200,94,超过1秒,是
+扩展复测,225,youtube,preview/courses,0.36,200,16,命中,否
+扩展复测,226,ximalaya,filter/filter/category/17/健康,78.41,200,30,成功,否
+扩展复测,227,ximalaya,preview/filter/filter/category/17/健康,0.18,200,16,命中,否
+扩展复测,228,tvbox,library/filter/site/1/爱奇艺资源/type/电影,260.67,200,3,成功,否
+扩展复测,229,renren,filter/filter/area/2/英国,183.75,200,30,成功,否
+扩展复测,230,renren,preview/filter/filter/area/2/英国,0.28,200,16,命中,否
+扩展复测,231,bili,home/filter/tid/21/旅游出行,61.33,200,20,成功,否
+扩展复测,232,bili,preview/home/filter/tid/21/旅游出行,0.17,200,16,命中,否
+扩展复测,233,ximalaya,filter/filter/category/18/汽车,58.52,200,30,成功,否
+扩展复测,234,ximalaya,preview/filter/filter/category/18/汽车,0.24,200,16,命中,否
+扩展复测,235,youtube,courses/next,553.67,200,20,成功,否
+扩展复测,236,bili,home/filter/tid/22/生活经验,107.97,200,20,成功,否
+扩展复测,237,bili,preview/home/filter/tid/22/生活经验,1.19,200,16,命中,否
+扩展复测,238,bili,dynamic 动态,0.31,401,-,需要登录,否
+扩展复测,239,renren,filter/filter/area/3/韩国,187.15,200,30,成功,否
+扩展复测,240,renren,preview/filter/filter/area/3/韩国,0.31,200,16,命中,否
+扩展复测,241,bili,hot 热门,85.86,200,20,成功,否
+扩展复测,242,bili,preview/hot,0.49,200,16,命中,否
+扩展复测,243,tvbox,library/filter/site/1/爱奇艺资源/type/连续剧,263.77,200,0,空列表或仅返回选项,否
+扩展复测,244,hongguo,discover 推荐,3696.72,200,9,超过1秒,是
+扩展复测,245,hongguo,preview/discover,0.27,200,9,命中,否
+扩展复测,246,bili,hot/next,79.23,200,20,成功,否
+扩展复测,247,ximalaya,filter/filter/sort/0/综合最火,79.93,200,30,成功,否
+扩展复测,248,ximalaya,preview/filter/filter/sort/0/综合最火,0.24,200,16,命中,否
+扩展复测,249,fanqie,chapter,1878.44,200,-,超过1秒,是
+扩展复测,250,renren,filter/filter/area/4/日本,179.22,200,30,成功,否
+扩展复测,251,renren,preview/filter/filter/area/4/日本,0.26,200,16,命中,否
+扩展复测,252,bili,hot/filter/rid/1/全站排行,90.93,200,100,成功,否
+扩展复测,253,bili,preview/hot/filter/rid/1/全站排行,0.68,200,16,命中,否
+扩展复测,254,ximalaya,filter/filter/sort/1/最新更新,60.94,200,30,成功,否
+扩展复测,255,ximalaya,preview/filter/filter/sort/1/最新更新,0.65,200,16,命中,否
+扩展复测,256,fanqie,chapter/comments,169.48,200,0,空列表或仅返回选项,否
+扩展复测,257,tvbox,library/filter/site/1/爱奇艺资源/type/综艺,265.08,200,1,成功,否
+扩展复测,258,youtube,sports 体育,1077.10,200,30,超过1秒,是
+扩展复测,259,youtube,preview/sports,1.51,200,16,命中,否
+扩展复测,260,bili,hot/filter/rid/2/动画排行,83.98,200,100,成功,否
+扩展复测,261,bili,preview/hot/filter/rid/2/动画排行,0.17,200,16,命中,否
+扩展复测,262,ximalaya,filter/filter/sort/2/播放最多,86.16,200,30,成功,否
+扩展复测,263,ximalaya,preview/filter/filter/sort/2/播放最多,0.35,200,16,命中,否
+扩展复测,264,renren,filter/filter/area/5/泰国,164.24,200,30,成功,否
+扩展复测,265,renren,preview/filter/filter/area/5/泰国,0.26,200,16,命中,否
+扩展复测,266,fanqie,paragraph/comments,488.02,200,20,成功,否
+扩展复测,267,fanqie,suggest,0.12,200,-,成功,否
+扩展复测,268,ximalaya,rank 榜单,175.67,200,94,成功,否
+扩展复测,269,ximalaya,preview/rank,0.21,200,16,命中,否
+扩展复测,270,tvbox,library/filter/site/1/爱奇艺资源/type/动作片,312.88,200,20,成功,否
+扩展复测,271,fanqie,search,345.59,200,6,成功,否
+扩展复测,272,bili,hot/filter/rid/3/游戏排行,132.32,200,100,成功,否
+扩展复测,273,bili,preview/hot/filter/rid/3/游戏排行,0.21,200,16,命中,否
+扩展复测,274,youtube,sports/next,644.18,200,20,成功,否
+扩展复测,275,renren,filter/filter/area/6/内地,110.58,200,30,成功,否
+扩展复测,276,renren,preview/filter/filter/area/6/内地,0.61,200,16,命中,否
+扩展复测,277,ximalaya,rank/filter/board/0/新品榜 · 有声书,137.72,200,94,成功,否
+扩展复测,278,ximalaya,preview/rank/filter/board/0/新品榜 · 有声书,0.50,200,16,命中,否
+扩展复测,279,hongguo,discover/next,1753.78,200,6,超过1秒,是
+扩展复测,280,fanqie,search/next,413.72,200,7,成功,否
+扩展复测,281,bili,hot/filter/rid/4/鬼畜排行,76.16,200,100,成功,否
+扩展复测,282,bili,preview/hot/filter/rid/4/鬼畜排行,0.19,200,16,命中,否
+扩展复测,283,fanqie,search/global,142.20,200,6,成功,否
+扩展复测,284,fanqie,shelf/comic,0.11,200,0,空列表或仅返回选项,否
+扩展复测,285,tvbox,library/filter/site/1/爱奇艺资源/type/喜剧片,328.76,200,20,成功,否
+扩展复测,286,youtube,live 直播,583.71,200,66,成功,否
+扩展复测,287,youtube,preview/live,0.87,200,16,命中,否
+扩展复测,288,youtube,library 媒体库,0.21,401,-,需要登录,否
+扩展复测,289,renren,filter/filter/area/7/中国香港,240.32,200,30,成功,否
+扩展复测,290,renren,preview/filter/filter/area/7/中国香港,0.39,200,16,命中,否
+扩展复测,291,ximalaya,rank/filter/board/1/新品榜 · 相声评书,140.53,200,80,成功,否
+扩展复测,292,ximalaya,preview/rank/filter/board/1/新品榜 · 相声评书,0.44,200,16,命中,否
+扩展复测,293,fanqie,charts,235.30,200,10,成功,否
+扩展复测,294,bili,hot/filter/rid/5/音乐排行,95.73,200,100,成功,否
+扩展复测,295,bili,preview/hot/filter/rid/5/音乐排行,0.28,200,16,命中,否
+扩展复测,296,ximalaya,rank/filter/board/2/新品榜 · 儿童,125.77,200,91,成功,否
+扩展复测,297,ximalaya,preview/rank/filter/board/2/新品榜 · 儿童,0.31,200,16,命中,否
+扩展复测,298,fanqie,charts/男频/阅读榜/西方奇幻,434.95,200,10,成功,否
+扩展复测,299,renren,filter/filter/area/8/中国台湾,239.33,200,30,成功,否
+扩展复测,300,renren,preview/filter/filter/area/8/中国台湾,0.22,200,16,命中,否
+扩展复测,301,tvbox,library/filter/site/1/爱奇艺资源/type/爱情片,383.50,200,20,成功,否
+扩展复测,302,bili,hot/filter/rid/6/舞蹈排行,90.58,200,100,成功,否
+扩展复测,303,bili,preview/hot/filter/rid/6/舞蹈排行,0.37,200,16,命中,否
+扩展复测,304,youtube,detail,856.90,200,-,成功,否
+扩展复测,305,ximalaya,rank/filter/board/3/新品榜 · 人文,136.52,200,86,成功,否
+扩展复测,306,ximalaya,preview/rank/filter/board/3/新品榜 · 人文,0.29,200,16,命中,否
+扩展复测,307,renren,filter/filter/area/9/其他,136.05,200,30,成功,否
+扩展复测,308,renren,preview/filter/filter/area/9/其他,0.42,200,16,命中,否
+扩展复测,309,bili,hot/filter/rid/7/影视排行,92.66,200,100,成功,否
+扩展复测,310,bili,preview/hot/filter/rid/7/影视排行,0.24,200,16,命中,否
+扩展复测,311,fanqie,charts/男频/新书榜/西方奇幻,557.13,200,10,成功,否
+扩展复测,312,tvbox,library/filter/site/1/爱奇艺资源/type/科幻片,306.77,200,20,成功,否
+扩展复测,313,ximalaya,rank/filter/board/4/新品榜 · 历史,111.57,200,79,成功,否
+扩展复测,314,ximalaya,preview/rank/filter/board/4/新品榜 · 历史,0.64,200,16,命中,否
+扩展复测,315,bili,hot/filter/rid/8/娱乐排行,89.54,200,100,成功,否
+扩展复测,316,bili,preview/hot/filter/rid/8/娱乐排行,0.23,200,16,命中,否
+扩展复测,317,renren,filter/filter/plotType/1/剧情,175.69,200,30,成功,否
+扩展复测,318,renren,preview/filter/filter/plotType/1/剧情,0.25,200,16,命中,否
+扩展复测,319,youtube,detail/revisit,873.74,200,-,成功,否
+扩展复测,320,fanqie,charts/男频/阅读榜/东方仙侠,676.53,200,10,成功,否
+扩展复测,321,ximalaya,rank/filter/board/5/新品榜 · 音乐,70.49,200,27,成功,否
+扩展复测,322,ximalaya,preview/rank/filter/board/5/新品榜 · 音乐,0.40,200,16,命中,否
+扩展复测,323,bili,hot/filter/rid/9/知识排行,82.30,200,100,成功,否
+扩展复测,324,bili,preview/hot/filter/rid/9/知识排行,0.46,200,16,命中,否
+扩展复测,325,tvbox,library/filter/site/1/爱奇艺资源/type/恐怖片,344.38,200,20,成功,否
+扩展复测,326,renren,filter/filter/plotType/2/喜剧,153.81,200,30,成功,否
+扩展复测,327,renren,preview/filter/filter/plotType/2/喜剧,0.31,200,16,命中,否
+扩展复测,328,youtube,comments,413.65,200,19,成功,否
+扩展复测,329,ximalaya,rank/filter/board/6/新品榜 · 个人成长,129.55,200,83,成功,否
+扩展复测,330,ximalaya,preview/rank/filter/board/6/新品榜 · 个人成长,0.73,200,16,命中,否
+扩展复测,331,bili,hot/filter/rid/10/科技数码排行,79.77,200,100,成功,否
+扩展复测,332,bili,preview/hot/filter/rid/10/科技数码排行,0.29,200,16,命中,否
+扩展复测,333,fanqie,charts/男频/新书榜/东方仙侠,649.99,200,10,成功,否
+扩展复测,334,youtube,comments/next,342.99,200,20,成功,否
+扩展复测,335,renren,filter/filter/plotType/3/动作,119.87,200,30,成功,否
+扩展复测,336,renren,preview/filter/filter/plotType/3/动作,0.30,200,16,命中,否
+扩展复测,337,youtube,comments/replies,201.38,200,2,成功,否
+扩展复测,338,tvbox,library/filter/site/1/爱奇艺资源/type/剧情片,315.59,200,20,成功,否
+扩展复测,339,hongguo,live_action 真人剧,3107.72,200,8,超过1秒,是
+扩展复测,340,hongguo,preview/live_action,0.84,200,8,命中,否
+扩展复测,341,ximalaya,rank/filter/board/7/新品榜 · 外语,102.41,200,90,成功,否
+扩展复测,342,ximalaya,preview/rank/filter/board/7/新品榜 · 外语,0.53,200,16,命中,否
+扩展复测,343,youtube,author,222.46,200,16,成功,否
+扩展复测,344,youtube,suggest,1.00,200,-,成功,否
+扩展复测,345,dongpian,home 推荐,15000.32,0,-,传输失败或超时,是
+扩展复测,346,bili,hot/filter/rid/11/美食排行,171.13,200,100,成功,否
+扩展复测,347,bili,preview/hot/filter/rid/11/美食排行,0.32,200,16,命中,否
+扩展复测,348,renren,filter/filter/plotType/4/冒险,179.79,200,30,成功,否
+扩展复测,349,renren,preview/filter/filter/plotType/4/冒险,0.51,200,16,命中,否
+扩展复测,350,fanqie,charts/男频/阅读榜/科幻末世,659.57,200,10,成功,否
+扩展复测,351,tvbox,library/filter/site/1/爱奇艺资源/type/战争片,302.68,200,20,成功,否
+扩展复测,352,ximalaya,rank/filter/board/8/新品榜 · 娱乐,144.11,200,77,成功,否
+扩展复测,353,ximalaya,preview/rank/filter/board/8/新品榜 · 娱乐,0.45,200,16,命中,否
+扩展复测,354,bili,hot/filter/rid/12/汽车排行,95.09,200,100,成功,否
+扩展复测,355,bili,preview/hot/filter/rid/12/汽车排行,0.16,200,16,命中,否
+扩展复测,356,youtube,search,566.95,200,20,成功,否
+扩展复测,357,renren,filter/filter/plotType/5/爱情,131.00,200,30,成功,否
+扩展复测,358,renren,preview/filter/filter/plotType/5/爱情,0.39,200,16,命中,否
+扩展复测,359,ximalaya,rank/filter/board/9/新品榜 · 情感生活,65.87,200,47,成功,否
+扩展复测,360,ximalaya,preview/rank/filter/board/9/新品榜 · 情感生活,0.65,200,16,命中,否
+扩展复测,361,fanqie,charts/男频/新书榜/科幻末世,678.69,200,10,成功,否
+扩展复测,362,bili,hot/filter/rid/13/时尚美妆排行,82.73,200,100,成功,否
+扩展复测,363,bili,preview/hot/filter/rid/13/时尚美妆排行,0.71,200,16,命中,否
+扩展复测,364,tvbox,library/filter/site/1/爱奇艺资源/type/惊悚片,283.82,200,20,成功,否
+扩展复测,365,youtube,search/next,530.14,200,20,成功,否
+扩展复测,366,renren,filter/filter/plotType/6/动画,208.63,200,30,成功,否
+扩展复测,367,renren,preview/filter/filter/plotType/6/动画,0.19,200,16,命中,否
+扩展复测,368,ximalaya,rank/filter/board/10/新品榜 · 商业财经,109.54,200,79,成功,否
+扩展复测,369,ximalaya,preview/rank/filter/board/10/新品榜 · 商业财经,0.99,200,16,命中,否
+扩展复测,370,bili,hot/filter/rid/14/体育运动排行,83.85,200,100,成功,否
+扩展复测,371,bili,preview/hot/filter/rid/14/体育运动排行,0.50,200,16,命中,否
+扩展复测,372,hongguo,live_action/next,1473.57,200,6,超过1秒,是
+扩展复测,373,youtube,search/global,493.23,200,20,成功,否
+扩展复测,374,fanqie,charts/男频/阅读榜/都市日常,682.83,200,10,成功,否
+扩展复测,375,tvbox,library/filter/site/1/爱奇艺资源/type/家庭片,275.62,200,20,成功,否
+扩展复测,376,ximalaya,rank/filter/board/11/新品榜 · 头条,109.70,200,83,成功,否
+扩展复测,377,ximalaya,preview/rank/filter/board/11/新品榜 · 头条,0.95,200,16,命中,否
+扩展复测,378,bili,hot/filter/rid/15/动物排行,89.54,200,100,成功,否
+扩展复测,379,bili,preview/hot/filter/rid/15/动物排行,0.33,200,16,命中,否
+扩展复测,380,renren,filter/filter/plotType/7/歌舞,253.01,200,30,成功,否
+扩展复测,381,renren,preview/filter/filter/plotType/7/歌舞,2.40,200,16,命中,否
+扩展复测,382,bili,pgc 番剧,114.28,200,20,成功,否
+扩展复测,383,bili,preview/pgc,0.61,200,16,命中,否
+扩展复测,384,bili,pgc/next,107.54,200,20,成功,否
+扩展复测,385,fanqie,charts/男频/新书榜/都市日常,676.64,200,10,成功,否
+扩展复测,386,ximalaya,rank/filter/board/12/新品榜 · 健康养生,164.23,200,74,成功,否
+扩展复测,387,ximalaya,preview/rank/filter/board/12/新品榜 · 健康养生,0.51,200,16,命中,否
+扩展复测,388,tvbox,library/filter/site/1/爱奇艺资源/type/古装片,292.89,200,20,成功,否
+扩展复测,389,renren,filter/filter/plotType/8/医疗,200.91,200,30,成功,否
+扩展复测,390,renren,preview/filter/filter/plotType/8/医疗,0.38,200,16,命中,否
+扩展复测,391,bili,pgc/filter/type/0/番剧,74.92,200,20,成功,否
+扩展复测,392,bili,preview/pgc/filter/type/0/番剧,1.46,200,16,命中,否
+扩展复测,393,ximalaya,rank/filter/board/13/新品榜 · 广播剧,109.71,200,79,成功,否
+扩展复测,394,ximalaya,preview/rank/filter/board/13/新品榜 · 广播剧,0.23,200,16,命中,否
+扩展复测,395,renren,filter/filter/plotType/9/科幻,164.36,200,30,成功,否
+扩展复测,396,renren,preview/filter/filter/plotType/9/科幻,0.29,200,16,命中,否
+扩展复测,397,bili,pgc/filter/type/1/国创,124.29,200,20,成功,否
+扩展复测,398,bili,preview/pgc/filter/type/1/国创,0.45,200,16,命中,否
+扩展复测,399,fanqie,charts/男频/阅读榜/都市修真,733.58,200,10,成功,否
+扩展复测,400,tvbox,library/filter/site/1/爱奇艺资源/type/历史片,292.71,200,20,成功,否
+扩展复测,401,ximalaya,rank/filter/board/14/新品榜 · 戏曲,143.67,200,93,成功,否
+扩展复测,402,ximalaya,preview/rank/filter/board/14/新品榜 · 戏曲,0.27,200,16,命中,否
+扩展复测,403,bili,pgc/filter/type/1/国创/order/追番人数,74.94,200,20,成功,否
+扩展复测,404,renren,filter/filter/plotType/10/奇幻,270.78,200,30,成功,否
+扩展复测,405,renren,preview/filter/filter/plotType/10/奇幻,0.57,200,16,命中,否
+扩展复测,406,fanqie,charts/男频/新书榜/都市修真,566.67,200,10,成功,否
+扩展复测,407,ximalaya,rank/filter/board/15/新品榜 · 科技,117.30,200,89,成功,否
+扩展复测,408,ximalaya,preview/rank/filter/board/15/新品榜 · 科技,0.26,200,16,命中,否
+扩展复测,409,tvbox,library/filter/site/1/爱奇艺资源/type/悬疑片,406.43,200,20,成功,否
+扩展复测,410,bili,pgc/filter/type/1/国创/order/更新时间,61.46,200,20,成功,否
+扩展复测,411,renren,filter/filter/plotType/11/悬疑,145.99,200,30,成功,否
+扩展复测,412,renren,preview/filter/filter/plotType/11/悬疑,0.35,200,16,命中,否
+扩展复测,413,ximalaya,rank/filter/board/16/新品榜 · 旅游,94.74,200,44,成功,否
+扩展复测,414,ximalaya,preview/rank/filter/board/16/新品榜 · 旅游,0.36,200,16,命中,否
+扩展复测,415,bili,pgc/filter/type/1/国创/order/最高评分,64.54,200,20,成功,否
+扩展复测,416,fanqie,charts/男频/阅读榜/都市高武,659.14,200,10,成功,否
+扩展复测,417,tvbox,library/filter/site/1/爱奇艺资源/type/犯罪片,278.62,200,20,成功,否
+扩展复测,418,renren,filter/filter/plotType/12/惊悚,186.21,200,30,成功,否
+扩展复测,419,renren,preview/filter/filter/plotType/12/惊悚,0.23,200,16,命中,否
+扩展复测,420,bili,pgc/filter/type/1/国创/order/播放数量,103.91,200,20,成功,否
+扩展复测,421,ximalaya,rank/filter/board/17/新品榜 · 影视,141.27,200,67,成功,否
+扩展复测,422,ximalaya,preview/rank/filter/board/17/新品榜 · 影视,1.80,200,16,命中,否
+扩展复测,423,fanqie,charts/男频/新书榜/都市高武,721.57,200,10,成功,否
+扩展复测,424,tvbox,library/filter/site/1/爱奇艺资源/type/灾难片,286.09,200,10,成功,否
+扩展复测,425,bili,pgc/filter/type/1/国创/order/开播时间,93.82,200,20,成功,否
+扩展复测,426,hongguo,comic 漫剧,3790.78,200,9,超过1秒,是
+扩展复测,427,hongguo,preview/comic,1.78,200,9,命中,否
+扩展复测,428,ximalaya,rank/filter/board/18/新品榜 · 汽车,161.95,200,39,成功,否
+扩展复测,429,ximalaya,preview/rank/filter/board/18/新品榜 · 汽车,8.48,200,16,命中,否
+扩展复测,430,renren,filter/filter/plotType/13/犯罪,224.50,200,30,成功,否
+扩展复测,431,renren,preview/filter/filter/plotType/13/犯罪,22.33,200,16,命中,否
+扩展复测,432,fanqie,charts/男频/阅读榜/历史古代,609.99,200,10,成功,否
+扩展复测,433,bili,pgc/filter/type/1/国创/is_finish/完结,73.33,200,20,成功,否
+扩展复测,434,ximalaya,rank/filter/board/19/新品榜 · 少儿素养,164.11,200,89,成功,否
+扩展复测,435,ximalaya,preview/rank/filter/board/19/新品榜 · 少儿素养,3.31,200,16,命中,否
+扩展复测,436,tvbox,library/filter/site/1/爱奇艺资源/type/记录片,461.60,200,20,成功,否
+扩展复测,437,renren,filter/filter/plotType/14/传记,254.25,200,30,成功,否
+扩展复测,438,renren,preview/filter/filter/plotType/14/传记,0.82,200,16,命中,否
+扩展复测,439,bili,pgc/filter/type/1/国创/is_finish/连载,74.86,200,20,成功,否
+扩展复测,440,dongpian,short 短剧,6045.58,200,12,超过1秒,是
+扩展复测,441,dongpian,preview/short,1.15,200,0,无预览,否
+扩展复测,442,ximalaya,rank/filter/board/20/新品榜 · 教育培训,99.61,200,73,成功,否
+扩展复测,443,ximalaya,preview/rank/filter/board/20/新品榜 · 教育培训,0.23,200,16,命中,否
+扩展复测,444,fanqie,charts/男频/新书榜/历史古代,727.64,200,10,成功,否
+扩展复测,445,bili,pgc/filter/type/1/国创/season_status/免费,64.51,200,20,成功,否
+扩展复测,446,renren,filter/filter/plotType/15/历史,179.79,200,30,成功,否
+扩展复测,447,renren,preview/filter/filter/plotType/15/历史,0.27,200,16,命中,否
+扩展复测,448,dongpian,short/next,379.71,200,12,成功,否
+扩展复测,449,tvbox,library/filter/site/1/爱奇艺资源/type/短片,258.23,200,20,成功,否
+扩展复测,450,ximalaya,rank/filter/board/21/新品榜 · 播客,57.05,200,0,空列表或仅返回选项,否
+扩展复测,451,ximalaya,preview/rank/filter/board/21/新品榜 · 播客,0.12,200,0,无预览,否
+扩展复测,452,hongguo,comic/next,1585.72,200,6,超过1秒,是
+扩展复测,453,bili,pgc/filter/type/1/国创/season_status/付费,64.47,200,20,成功,否
+扩展复测,454,fanqie,charts/男频/阅读榜/战神赘婿,617.39,200,10,成功,否
+扩展复测,455,renren,filter/filter/plotType/16/战争,266.73,200,30,成功,否
+扩展复测,456,renren,preview/filter/filter/plotType/16/战争,0.47,200,16,命中,否
+扩展复测,457,ximalaya,rank/filter/board/22/新品榜 · 职场,133.51,200,80,成功,否
+扩展复测,458,ximalaya,preview/rank/filter/board/22/新品榜 · 职场,0.30,200,16,命中,否
+扩展复测,459,tvbox,library/filter/site/1/爱奇艺资源/type/国产剧,300.19,200,20,成功,否
+扩展复测,460,bili,pgc/filter/type/1/国创/season_status/大会员,85.22,200,20,成功,否
+扩展复测,461,dongpian,movie 电影,795.91,200,24,成功,否
+扩展复测,462,dongpian,preview/movie,0.31,200,16,命中,否
+扩展复测,463,fanqie,charts/男频/新书榜/战神赘婿,671.67,200,10,成功,否
+扩展复测,464,renren,filter/filter/plotType/17/灾难,188.75,200,30,成功,否
+扩展复测,465,renren,preview/filter/filter/plotType/17/灾难,0.24,200,16,命中,否
+扩展复测,466,ximalaya,rank/filter/board/23/热播榜 · 热门,146.16,200,97,成功,否
+扩展复测,467,ximalaya,preview/rank/filter/board/23/热播榜 · 热门,0.35,200,16,命中,否
+扩展复测,468,bili,pgc/filter/type/1/国创/year/2028,50.73,200,4,成功,否
+扩展复测,469,tvbox,library/filter/site/1/爱奇艺资源/type/香港剧,384.96,200,20,成功,否
+扩展复测,470,hongguo,rank 榜单,1230.43,200,10,超过1秒,是
+扩展复测,471,hongguo,preview/rank,0.31,200,10,命中,否
+扩展复测,472,bili,pgc/filter/type/1/国创/year/2027,60.12,200,18,成功,否
+扩展复测,473,dongpian,movie/next,832.66,200,24,成功,否
+扩展复测,474,ximalaya,rank/filter/board/24/热播榜 · 有声书,153.31,200,98,成功,否
+扩展复测,475,ximalaya,preview/rank/filter/board/24/热播榜 · 有声书,0.41,200,16,命中,否
+扩展复测,476,renren,filter/filter/plotType/18/美食,236.74,200,30,成功,否
+扩展复测,477,renren,preview/filter/filter/plotType/18/美食,0.31,200,16,命中,否
+扩展复测,478,fanqie,charts/男频/阅读榜/都市种田,698.29,200,10,成功,否
+扩展复测,479,bili,pgc/filter/type/1/国创/year/2026,62.51,200,20,成功,否
+扩展复测,480,tvbox,library/filter/site/1/爱奇艺资源/type/韩国剧,363.30,200,20,成功,否
+扩展复测,481,renren,filter/filter/plotType/19/真人秀,173.45,200,30,成功,否
+扩展复测,482,renren,preview/filter/filter/plotType/19/真人秀,0.23,200,16,命中,否
+扩展复测,483,dongpian,movie/filter/area/1/中国大陆,399.83,200,24,成功,否
+扩展复测,484,dongpian,preview/movie/filter/area/1/中国大陆,0.29,200,16,命中,否
+扩展复测,485,fanqie,charts/男频/新书榜/都市种田,641.71,200,10,成功,否
+扩展复测,486,bili,pgc/filter/type/1/国创/year/2025,120.55,200,20,成功,否
+扩展复测,487,ximalaya,rank/filter/board/25/热播榜 · 相声评书,676.41,200,87,成功,否
+扩展复测,488,ximalaya,preview/rank/filter/board/25/热播榜 · 相声评书,0.31,200,16,命中,否
+扩展复测,489,renren,filter/filter/plotType/20/脱口秀,211.88,200,30,成功,否
+扩展复测,490,renren,preview/filter/filter/plotType/20/脱口秀,0.29,200,16,命中,否
+扩展复测,491,tvbox,library/filter/site/1/爱奇艺资源/type/欧美剧,319.74,200,20,成功,否
+扩展复测,492,hongguo,rank/next,1326.21,200,10,超过1秒,是
+扩展复测,493,bili,pgc/filter/type/1/国创/year/2024,70.68,200,20,成功,否
+扩展复测,494,fanqie,charts/男频/阅读榜/传统玄幻,660.13,200,10,成功,否
+扩展复测,495,ximalaya,rank/filter/board/26/热播榜 · 儿童,125.54,200,95,成功,否
+扩展复测,496,ximalaya,preview/rank/filter/board/26/热播榜 · 儿童,8.76,200,16,命中,否
+扩展复测,497,renren,filter/filter/year/1/2026,146.65,200,30,成功,否
+扩展复测,498,renren,preview/filter/filter/year/1/2026,0.26,200,16,命中,否
+扩展复测,499,bili,pgc/filter/type/1/国创/year/2023,68.44,200,20,成功,否
+扩展复测,500,tvbox,library/filter/site/1/爱奇艺资源/type/台湾剧,354.40,200,20,成功,否
+扩展复测,501,dongpian,movie/filter/area/2/中国香港,816.13,200,5,成功,否
+扩展复测,502,dongpian,preview/movie/filter/area/2/中国香港,0.15,200,5,命中,否
+扩展复测,503,ximalaya,rank/filter/board/27/热播榜 · 人文,143.67,200,87,成功,否
+扩展复测,504,ximalaya,preview/rank/filter/board/27/热播榜 · 人文,1.16,200,16,命中,否
+扩展复测,505,bili,pgc/filter/type/1/国创/year/2022,73.41,200,20,成功,否
+扩展复测,506,fanqie,charts/男频/新书榜/传统玄幻,681.18,200,10,成功,否
+扩展复测,507,renren,filter/filter/year/2/2025,218.37,200,30,成功,否
+扩展复测,508,renren,preview/filter/filter/year/2/2025,1.69,200,16,命中,否
+扩展复测,509,dongpian,movie/filter/area/3/中国台湾,274.46,200,2,成功,否
+扩展复测,510,dongpian,preview/movie/filter/area/3/中国台湾,0.65,200,2,命中,否
+扩展复测,511,bili,pgc/filter/type/1/国创/year/2021,71.35,200,20,成功,否
+扩展复测,512,ximalaya,rank/filter/board/28/热播榜 · 历史,160.35,200,84,成功,否
+扩展复测,513,ximalaya,preview/rank/filter/board/28/热播榜 · 历史,0.23,200,16,命中,否
+扩展复测,514,tvbox,library/filter/site/1/爱奇艺资源/type/日本剧,366.75,200,20,成功,否
+扩展复测,515,renren,filter/filter/year/3/2024,208.30,200,30,成功,否
+扩展复测,516,renren,preview/filter/filter/year/3/2024,0.91,200,16,命中,否
+扩展复测,517,fanqie,charts/男频/阅读榜/历史脑洞,825.58,200,10,成功,否
+扩展复测,518,bili,pgc/filter/type/1/国创/year/2020,78.79,200,20,成功,否
+扩展复测,519,ximalaya,rank/filter/board/29/热播榜 · 音乐,137.76,200,75,成功,否
+扩展复测,520,ximalaya,preview/rank/filter/board/29/热播榜 · 音乐,0.96,200,16,命中,否
+扩展复测,521,hongguo,rank/filter/content/0/全部,1548.86,200,10,超过1秒,是
+扩展复测,522,hongguo,preview/rank/filter/content/0/全部,1.19,200,10,命中,否
+扩展复测,523,dongpian,movie/filter/area/4/美国,446.81,200,24,成功,否
+扩展复测,524,dongpian,preview/movie/filter/area/4/美国,0.19,200,16,命中,否
+扩展复测,525,fanqie,charts/男频/新书榜/历史脑洞,512.02,200,10,成功,否
+扩展复测,526,renren,filter/filter/year/4/2023,334.07,200,30,成功,否
+扩展复测,527,renren,preview/filter/filter/year/4/2023,0.16,200,16,命中,否
+扩展复测,528,bili,pgc/filter/type/1/国创/year/2019,105.19,200,20,成功,否
+扩展复测,529,tvbox,library/filter/site/1/爱奇艺资源/type/海外剧,555.13,200,20,成功,否
+扩展复测,530,ximalaya,rank/filter/board/30/热播榜 · 个人成长,119.59,200,91,成功,否
+扩展复测,531,ximalaya,preview/rank/filter/board/30/热播榜 · 个人成长,0.19,200,16,命中,否
+扩展复测,532,bili,pgc/filter/type/1/国创/year/2018,65.31,200,20,成功,否
+扩展复测,533,ximalaya,rank/filter/board/31/热播榜 · 外语,94.11,200,88,成功,否
+扩展复测,534,ximalaya,preview/rank/filter/board/31/热播榜 · 外语,0.22,200,16,命中,否
+扩展复测,535,renren,filter/filter/year/5/2022,312.97,200,30,成功,否
+扩展复测,536,renren,preview/filter/filter/year/5/2022,0.51,200,16,命中,否
+扩展复测,537,tvbox,library/filter/site/1/爱奇艺资源/type/泰国剧,301.26,200,20,成功,否
+扩展复测,538,fanqie,charts/男频/阅读榜/悬疑脑洞,824.99,200,10,成功,否
+扩展复测,539,bili,pgc/filter/type/1/国创/year/2017,68.86,200,20,成功,否
+扩展复测,540,ximalaya,rank/filter/board/32/热播榜 · 娱乐,120.88,200,88,成功,否
+扩展复测,541,ximalaya,preview/rank/filter/board/32/热播榜 · 娱乐,0.36,200,16,命中,否
+扩展复测,542,dongpian,movie/filter/area/5/韩国,738.50,200,9,成功,否
+扩展复测,543,dongpian,preview/movie/filter/area/5/韩国,0.21,200,9,命中,否
+扩展复测,544,hongguo,rank/filter/content/1/系列剧,1095.16,200,10,超过1秒,是
+扩展复测,545,hongguo,preview/rank/filter/content/1/系列剧,0.40,200,10,命中,否
+扩展复测,546,renren,filter/filter/year/6/2021,230.75,200,30,成功,否
+扩展复测,547,renren,preview/filter/filter/year/6/2021,0.25,200,16,命中,否
+扩展复测,548,bili,pgc/filter/type/1/国创/year/2016,92.32,200,20,成功,否
+扩展复测,549,fanqie,charts/男频/新书榜/悬疑脑洞,498.29,200,10,成功,否
+扩展复测,550,tvbox,library/filter/site/1/爱奇艺资源/type/大陆综艺,363.48,200,20,成功,否
+扩展复测,551,ximalaya,rank/filter/board/33/热播榜 · 情感生活,104.58,200,98,成功,否
+扩展复测,552,ximalaya,preview/rank/filter/board/33/热播榜 · 情感生活,0.45,200,16,命中,否
+扩展复测,553,bili,pgc/filter/type/1/国创/year/2015,78.02,200,20,成功,否
+扩展复测,554,renren,filter/filter/year/7/2011—2020,252.80,200,30,成功,否
+扩展复测,555,renren,preview/filter/filter/year/7/2011—2020,0.17,200,16,命中,否
+扩展复测,556,ximalaya,rank/filter/board/34/热播榜 · 商业财经,115.22,200,94,成功,否
+扩展复测,557,ximalaya,preview/rank/filter/board/34/热播榜 · 商业财经,0.18,200,16,命中,否
+扩展复测,558,fanqie,charts/男频/阅读榜/都市脑洞,639.50,200,10,成功,否
+扩展复测,559,dongpian,movie/filter/area/6/日本,746.23,200,15,成功,否
+扩展复测,560,dongpian,preview/movie/filter/area/6/日本,0.74,200,15,命中,否
+扩展复测,561,bili,pgc/filter/type/1/国创/year/2014-2010,74.33,200,20,成功,否
+扩展复测,562,tvbox,library/filter/site/1/爱奇艺资源/type/港台综艺,444.61,200,20,成功,否
+扩展复测,563,ximalaya,rank/filter/board/35/热播榜 · 头条,112.48,200,92,成功,否
+扩展复测,564,ximalaya,preview/rank/filter/board/35/热播榜 · 头条,0.30,200,16,命中,否
+扩展复测,565,renren,filter/filter/year/8/2000—2010,202.30,200,30,成功,否
+扩展复测,566,renren,preview/filter/filter/year/8/2000—2010,0.21,200,16,命中,否
+扩展复测,567,bili,pgc/filter/type/1/国创/year/2009-2005,79.60,200,20,成功,否
+扩展复测,568,fanqie,charts/男频/新书榜/都市脑洞,690.50,200,10,成功,否
+扩展复测,569,ximalaya,rank/filter/board/36/热播榜 · 健康养生,105.79,200,96,成功,否
+扩展复测,570,ximalaya,preview/rank/filter/board/36/热播榜 · 健康养生,0.21,200,16,命中,否
+扩展复测,571,tvbox,library/filter/site/1/爱奇艺资源/type/日韩综艺,353.03,200,20,成功,否
+扩展复测,572,hongguo,rank/filter/content/1/系列剧/board/推荐榜,1470.94,200,10,超过1秒,是
+扩展复测,573,renren,filter/filter/year/9/90年代,182.52,200,30,成功,否
+扩展复测,574,renren,preview/filter/filter/year/9/90年代,0.18,200,16,命中,否
+扩展复测,575,bili,pgc/filter/type/1/国创/year/2004-2000,76.79,200,6,成功,否
+扩展复测,576,dongpian,movie/filter/area/7/英国,637.82,200,6,成功,否
+扩展复测,577,dongpian,preview/movie/filter/area/7/英国,0.17,200,6,命中,否
+扩展复测,578,fanqie,charts/男频/阅读榜/玄幻脑洞,659.35,200,10,成功,否
+扩展复测,579,ximalaya,rank/filter/board/37/热播榜 · 广播剧,155.61,200,77,成功,否
+扩展复测,580,ximalaya,preview/rank/filter/board/37/热播榜 · 广播剧,0.20,200,16,命中,否
+扩展复测,581,bili,pgc/filter/type/1/国创/year/90年代,82.39,200,8,成功,否
+扩展复测,582,renren,filter/filter/year/10/80年代,221.47,200,30,成功,否
+扩展复测,583,renren,preview/filter/filter/year/10/80年代,0.17,200,16,命中,否
+扩展复测,584,tvbox,library/filter/site/1/爱奇艺资源/type/欧美综艺,296.43,200,20,成功,否
+扩展复测,585,dongpian,movie/filter/area/8/泰国,201.63,200,0,空列表或仅返回选项,否
+扩展复测,586,dongpian,preview/movie/filter/area/8/泰国,0.12,200,0,无预览,否
+扩展复测,587,ximalaya,rank/filter/board/38/热播榜 · 戏曲,113.34,200,88,成功,否
+扩展复测,588,ximalaya,preview/rank/filter/board/38/热播榜 · 戏曲,0.24,200,16,命中,否
+扩展复测,589,bili,pgc/filter/type/1/国创/year/80年代,102.18,200,8,成功,否
+扩展复测,590,fanqie,charts/男频/新书榜/玄幻脑洞,665.17,200,10,成功,否
+扩展复测,591,renren,filter/filter/contentLabel/0/完结,138.79,200,30,成功,否
+扩展复测,592,renren,preview/filter/filter/contentLabel/0/完结,0.22,200,16,命中,否
+扩展复测,593,hongguo,rank/filter/content/1/系列剧/board/新季榜,855.48,200,10,成功,否
+扩展复测,594,ximalaya,rank/filter/board/39/热播榜 · 科技,108.84,200,97,成功,否
+扩展复测,595,ximalaya,preview/rank/filter/board/39/热播榜 · 科技,0.21,200,16,命中,否
+扩展复测,596,bili,pgc/filter/type/1/国创/year/更早,63.00,200,20,成功,否
+扩展复测,597,tvbox,library/filter/site/1/爱奇艺资源/type/短剧,416.86,200,20,成功,否
+扩展复测,598,renren,filter/filter/contentLabel/1/外冷内热,44.37,200,0,空列表或仅返回选项,否
+扩展复测,599,renren,preview/filter/filter/contentLabel/1/外冷内热,0.13,200,0,无预览,否
+扩展复测,600,fanqie,charts/男频/阅读榜/悬疑灵异,691.87,200,10,成功,否
+扩展复测,601,bili,pgc/filter/type/1/国创/style_id/原创,67.16,200,20,成功,否
+扩展复测,602,dongpian,movie/filter/year/1/2026,736.55,200,24,成功,否
+扩展复测,603,dongpian,preview/movie/filter/year/1/2026,0.69,200,16,命中,否
+扩展复测,604,ximalaya,rank/filter/board/40/热播榜 · 旅游,124.86,200,99,成功,否
+扩展复测,605,ximalaya,preview/rank/filter/board/40/热播榜 · 旅游,0.19,200,16,命中,否
+扩展复测,606,renren,filter/filter/contentLabel/2/剧情,179.90,200,30,成功,否
+扩展复测,607,renren,preview/filter/filter/contentLabel/2/剧情,0.22,200,16,命中,否
+扩展复测,608,tvbox,library/filter/site/1/爱奇艺资源/type/伦理片,271.97,200,20,成功,否
+扩展复测,609,bili,pgc/filter/type/1/国创/style_id/漫画改,62.59,200,20,成功,否
+扩展复测,610,ximalaya,rank/filter/board/41/热播榜 · 影视,155.11,200,79,成功,否
+扩展复测,611,ximalaya,preview/rank/filter/board/41/热播榜 · 影视,0.20,200,16,命中,否
+扩展复测,612,fanqie,charts/男频/新书榜/悬疑灵异,651.51,200,10,成功,否
+扩展复测,613,dongpian,movie/filter/year/2/2025,387.69,200,14,成功,否
+扩展复测,614,dongpian,preview/movie/filter/year/2/2025,0.16,200,14,命中,否
+扩展复测,615,bili,pgc/filter/type/1/国创/style_id/小说改,67.40,200,20,成功,否
+扩展复测,616,tvbox,library/filter/site/1/爱奇艺资源/type/动漫,287.79,200,0,空列表或仅返回选项,否
+扩展复测,617,renren,filter/filter/contentLabel/3/奇幻,332.66,200,30,成功,否
+扩展复测,618,renren,preview/filter/filter/contentLabel/3/奇幻,0.27,200,16,命中,否
+扩展复测,619,hongguo,rank/filter/content/2/漫剧,1166.57,200,10,超过1秒,是
+扩展复测,620,hongguo,preview/rank/filter/content/2/漫剧,0.15,200,10,命中,否
+扩展复测,621,ximalaya,rank/filter/board/42/热播榜 · 时尚生活,119.94,200,94,成功,否
+扩展复测,622,ximalaya,preview/rank/filter/board/42/热播榜 · 时尚生活,0.25,200,16,命中,否
+扩展复测,623,fanqie,charts/男频/阅读榜/抗战谍战,657.93,200,10,成功,否
+扩展复测,624,bili,pgc/filter/type/1/国创/style_id/游戏改,68.44,200,20,成功,否
+扩展复测,625,dongpian,movie/filter/year/3/2024,205.53,200,6,成功,否
+扩展复测,626,dongpian,preview/movie/filter/year/3/2024,0.27,200,6,命中,否
+扩展复测,627,renren,filter/filter/contentLabel/4/漫改,216.39,200,30,成功,否
+扩展复测,628,renren,preview/filter/filter/contentLabel/4/漫改,0.37,200,16,命中,否
+扩展复测,629,tvbox,library/filter/site/1/爱奇艺资源/type/体育,263.81,200,0,空列表或仅返回选项,否
+扩展复测,630,ximalaya,rank/filter/board/43/热播榜 · 汽车,137.78,200,97,成功,否
+扩展复测,631,ximalaya,preview/rank/filter/board/43/热播榜 · 汽车,0.43,200,16,命中,否
+扩展复测,632,bili,pgc/filter/type/1/国创/style_id/动态漫,77.46,200,20,成功,否
+扩展复测,633,fanqie,charts/男频/新书榜/抗战谍战,677.70,200,10,成功,否
+扩展复测,634,ximalaya,rank/filter/board/44/热播榜 · 国学,124.18,200,83,成功,否
+扩展复测,635,ximalaya,preview/rank/filter/board/44/热播榜 · 国学,0.29,200,16,命中,否
+扩展复测,636,renren,filter/filter/contentLabel/5/治愈,186.69,200,30,成功,否
+扩展复测,637,renren,preview/filter/filter/contentLabel/5/治愈,0.26,200,16,命中,否
+扩展复测,638,tvbox,library/filter/site/1/爱奇艺资源/type/足球,259.63,200,20,成功,否
+扩展复测,639,bili,pgc/filter/type/1/国创/style_id/布袋戏,96.04,200,20,成功,否
+扩展复测,640,ximalaya,rank/filter/board/45/热播榜 · 政务,127.79,200,85,成功,否
+扩展复测,641,ximalaya,preview/rank/filter/board/45/热播榜 · 政务,0.36,200,16,命中,否
+扩展复测,642,hongguo,rank/filter/content/2/漫剧/board/推荐榜,1246.42,200,10,超过1秒,是
+扩展复测,643,bili,pgc/filter/type/1/国创/style_id/热血,59.44,200,20,成功,否
+扩展复测,644,renren,filter/filter/contentLabel/6/喜剧,203.94,200,30,成功,否
+扩展复测,645,renren,preview/filter/filter/contentLabel/6/喜剧,0.27,200,16,命中,否
+扩展复测,646,fanqie,charts/男频/阅读榜/游戏体育,656.83,200,10,成功,否
+扩展复测,647,tvbox,library/filter/site/1/爱奇艺资源/type/AI漫剧,286.12,200,20,成功,否
+扩展复测,648,renren,filter/filter/contentLabel/7/完美主义,41.50,200,0,空列表或仅返回选项,否
+扩展复测,649,renren,preview/filter/filter/contentLabel/7/完美主义,0.17,200,0,无预览,否
+扩展复测,650,bili,pgc/filter/type/1/国创/style_id/奇幻,60.70,200,20,成功,否
+扩展复测,651,ximalaya,rank/filter/board/46/热播榜 · 播客,164.28,200,98,成功,否
+扩展复测,652,ximalaya,preview/rank/filter/board/46/热播榜 · 播客,0.25,200,16,命中,否
+扩展复测,653,fanqie,charts/男频/新书榜/游戏体育,689.34,200,10,成功,否
+扩展复测,654,bili,pgc/filter/type/1/国创/style_id/玄幻,59.75,200,20,成功,否
+扩展复测,655,ximalaya,rank/filter/board/47/热播榜 · 少儿素养,115.21,200,88,成功,否
+扩展复测,656,ximalaya,preview/rank/filter/board/47/热播榜 · 少儿素养,0.31,200,16,命中,否
+扩展复测,657,renren,filter/filter/contentLabel/8/权谋,226.10,200,30,成功,否
+扩展复测,658,renren,preview/filter/filter/contentLabel/8/权谋,0.26,200,16,命中,否
+扩展复测,659,dongpian,movie/filter/year/4/2023,2040.99,200,6,超过1秒,是
+扩展复测,660,dongpian,preview/movie/filter/year/4/2023,0.17,200,6,命中,否
+扩展复测,661,bili,pgc/filter/type/1/国创/style_id/战斗,62.00,200,20,成功,否
+扩展复测,662,hongguo,rank/filter/content/2/漫剧/board/热播榜,1029.73,200,10,超过1秒,是
+扩展复测,663,renren,filter/filter/contentLabel/9/宿敌,38.15,200,0,空列表或仅返回选项,否
+扩展复测,664,renren,preview/filter/filter/contentLabel/9/宿敌,0.13,200,0,无预览,否
+扩展复测,665,fanqie,charts/男频/阅读榜/动漫衍生,645.12,200,10,成功,否
+扩展复测,666,ximalaya,rank/filter/board/48/热播榜 · 教育培训,143.92,200,81,成功,否
+扩展复测,667,ximalaya,preview/rank/filter/board/48/热播榜 · 教育培训,0.29,200,16,命中,否
+扩展复测,668,bili,pgc/filter/type/1/国创/style_id/搞笑,64.54,200,20,成功,否
+扩展复测,669,tvbox,library/filter/site/2/猫眼资源,1131.77,502,-,服务错误,是
+扩展复测,670,dongpian,movie/filter/year/5/2022,299.10,200,3,成功,否
+扩展复测,671,dongpian,preview/movie/filter/year/5/2022,0.15,200,3,命中,否
+扩展复测,672,ximalaya,rank/filter/board/49/热播榜 · 职场,148.15,200,89,成功,否
+扩展复测,673,ximalaya,preview/rank/filter/board/49/热播榜 · 职场,0.24,200,16,命中,否
+扩展复测,674,renren,filter/filter/contentLabel/10/娱乐圈,196.61,200,28,成功,否
+扩展复测,675,renren,preview/filter/filter/contentLabel/10/娱乐圈,0.18,200,16,命中,否
+扩展复测,676,renren,rank 榜单,128.98,200,30,成功,否
+扩展复测,677,renren,preview/rank,0.25,200,16,命中,否
+扩展复测,678,bili,pgc/filter/type/1/国创/style_id/武侠,70.86,200,20,成功,否
+扩展复测,679,fanqie,charts/男频/新书榜/动漫衍生,741.12,200,10,成功,否
+扩展复测,680,renren,rank/next,80.75,200,20,成功,否
+扩展复测,681,ximalaya,rank/filter/board/50/VIP榜 · VIP热播,135.69,200,98,成功,否
+扩展复测,682,ximalaya,preview/rank/filter/board/50/VIP榜 · VIP热播,0.23,200,16,命中,否
+扩展复测,683,hongguo,rank/filter/content/2/漫剧/board/新剧榜,686.31,200,10,成功,否
+扩展复测,684,bili,pgc/filter/type/1/国创/style_id/日常,65.61,200,20,成功,否
+扩展复测,685,renren,rank/filter/board/0/全部,100.40,200,30,成功,否
+扩展复测,686,renren,preview/rank/filter/board/0/全部,0.20,200,16,命中,否
+扩展复测,687,dongpian,movie/filter/year/6/2021,438.48,200,6,成功,否
+扩展复测,688,dongpian,preview/movie/filter/year/6/2021,0.21,200,6,命中,否
+扩展复测,689,fanqie,charts/男频/阅读榜/男频衍生,663.67,200,10,成功,否
+扩展复测,690,ximalaya,rank/filter/board/51/VIP榜 · 每月上新,107.90,200,93,成功,否
+扩展复测,691,ximalaya,preview/rank/filter/board/51/VIP榜 · 每月上新,0.34,200,16,命中,否
+扩展复测,692,bili,pgc/filter/type/1/国创/style_id/科幻,63.71,200,20,成功,否
+扩展复测,693,renren,rank/filter/board/1/美剧,126.52,200,30,成功,否
+扩展复测,694,renren,preview/rank/filter/board/1/美剧,0.26,200,16,命中,否
+扩展复测,695,dongpian,movie/filter/year/7/2020,299.23,200,2,成功,否
+扩展复测,696,dongpian,preview/movie/filter/year/7/2020,0.12,200,2,命中,否
+扩展复测,697,bili,pgc/filter/type/1/国创/style_id/萌系,61.69,200,20,成功,否
+扩展复测,698,ximalaya,rank/filter/board/52/VIP榜 · 人气,140.35,200,91,成功,否
+扩展复测,699,ximalaya,preview/rank/filter/board/52/VIP榜 · 人气,0.28,200,16,命中,否
+扩展复测,700,fanqie,charts/男频/新书榜/男频衍生,589.53,200,10,成功,否
+扩展复测,701,renren,rank/filter/board/2/英剧,131.22,200,30,成功,否
+扩展复测,702,renren,preview/rank/filter/board/2/英剧,0.23,200,16,命中,否
+扩展复测,703,fanqie,charts/女频/阅读榜/古风世情,351.23,200,10,成功,否
+扩展复测,704,bili,pgc/filter/type/1/国创/style_id/治愈,72.35,200,20,成功,否
+扩展复测,705,ximalaya,rank/filter/board/53/VIP榜 · 精选,131.77,200,91,成功,否
+扩展复测,706,ximalaya,preview/rank/filter/board/53/VIP榜 · 精选,0.28,200,16,命中,否
+扩展复测,707,hongguo,rank/filter/content/2/漫剧/board/预约榜,1217.29,200,10,超过1秒,是
+扩展复测,708,renren,rank/filter/board/3/韩剧,94.22,200,30,成功,否
+扩展复测,709,renren,preview/rank/filter/board/3/韩剧,0.33,200,16,命中,否
+扩展复测,710,bili,pgc/filter/type/1/国创/style_id/悬疑,64.34,200,20,成功,否
+扩展复测,711,ximalaya,rank/filter/board/54/VIP榜 · 小说,132.42,200,97,成功,否
+扩展复测,712,ximalaya,preview/rank/filter/board/54/VIP榜 · 小说,0.21,200,16,命中,否
+扩展复测,713,renren,rank/filter/board/4/日剧,99.58,200,30,成功,否
+扩展复测,714,renren,preview/rank/filter/board/4/日剧,0.34,200,16,命中,否
+扩展复测,715,dongpian,movie/filter/sort/0/热播,949.53,200,24,成功,否
+扩展复测,716,dongpian,preview/movie/filter/sort/0/热播,0.40,200,16,命中,否
+扩展复测,717,bili,pgc/filter/type/1/国创/style_id/校园,68.46,200,20,成功,否
+扩展复测,718,fanqie,charts/女频/新书榜/古风世情,870.13,200,10,成功,否
+扩展复测,719,ximalaya,rank/filter/board/55/VIP榜 · 畅销书,126.70,200,89,成功,否
+扩展复测,720,ximalaya,preview/rank/filter/board/55/VIP榜 · 畅销书,0.35,200,16,命中,否
+扩展复测,721,renren,rank/filter/board/5/电影,110.41,200,30,成功,否
+扩展复测,722,renren,preview/rank/filter/board/5/电影,0.21,200,16,命中,否
+扩展复测,723,bili,pgc/filter/type/1/国创/style_id/少儿,65.10,200,20,成功,否
+扩展复测,724,hongguo,rank/filter/content/2/漫剧/board/热搜榜,731.58,200,10,成功,否
+扩展复测,725,fanqie,charts/女频/阅读榜/科幻末世,570.95,200,10,成功,否
+扩展复测,726,ximalaya,rank/filter/board/56/VIP榜 · 历史人文,135.90,200,87,成功,否
+扩展复测,727,ximalaya,preview/rank/filter/board/56/VIP榜 · 历史人文,0.27,200,16,命中,否
+扩展复测,728,renren,rank/filter/board/6/泰剧,74.18,200,19,成功,否
+扩展复测,729,renren,preview/rank/filter/board/6/泰剧,0.21,200,16,命中,否
+扩展复测,730,bili,pgc/filter/type/1/国创/style_id/泡面,73.04,200,20,成功,否
+扩展复测,731,ximalaya,rank/filter/board/57/VIP榜 · 亲子教育,125.71,200,98,成功,否
+扩展复测,732,ximalaya,preview/rank/filter/board/57/VIP榜 · 亲子教育,0.42,200,16,命中,否
+扩展复测,733,renren,rank/filter/board/7/全部,103.81,200,30,成功,否
+扩展复测,734,renren,preview/rank/filter/board/7/全部,0.31,200,16,命中,否
+扩展复测,735,fanqie,charts/女频/新书榜/科幻末世,668.11,200,10,成功,否
+扩展复测,736,bili,pgc/filter/type/1/国创/style_id/恋爱,76.43,200,20,成功,否
+扩展复测,737,ximalaya,rank/filter/board/58/VIP榜 · 商业财经,96.88,200,39,成功,否
+扩展复测,738,ximalaya,preview/rank/filter/board/58/VIP榜 · 商业财经,0.37,200,16,命中,否
+扩展复测,739,renren,rank/filter/board/8/电影,108.65,200,30,成功,否
+扩展复测,740,renren,preview/rank/filter/board/8/电影,0.16,200,16,命中,否
+扩展复测,741,bili,pgc/filter/type/1/国创/style_id/少女,82.77,200,20,成功,否
+扩展复测,742,hongguo,rank/filter/content/3/真人剧,1118.32,200,9,超过1秒,是
+扩展复测,743,hongguo,preview/rank/filter/content/3/真人剧,0.25,200,9,命中,否
+扩展复测,744,fanqie,charts/女频/阅读榜/游戏体育,688.51,200,10,成功,否
+扩展复测,745,ximalaya,rank/filter/board/59/VIP榜 · 相声评书,131.87,200,98,成功,否
+扩展复测,746,ximalaya,preview/rank/filter/board/59/VIP榜 · 相声评书,0.32,200,16,命中,否
+扩展复测,747,bili,pgc/filter/type/1/国创/style_id/魔法,71.75,200,20,成功,否
+扩展复测,748,renren,rank/filter/board/9/美剧,126.04,200,30,成功,否
+扩展复测,749,renren,preview/rank/filter/board/9/美剧,0.33,200,16,命中,否
+扩展复测,750,bili,pgc/filter/type/1/国创/style_id/历史,61.36,200,20,成功,否
+扩展复测,751,ximalaya,rank/filter/board/60/VIP榜 · 个人成长,143.86,200,92,成功,否
+扩展复测,752,ximalaya,preview/rank/filter/board/60/VIP榜 · 个人成长,0.24,200,16,命中,否
+扩展复测,753,renren,rank/filter/board/10/韩剧,110.47,200,30,成功,否
+扩展复测,754,renren,preview/rank/filter/board/10/韩剧,0.80,200,16,命中,否
+扩展复测,755,fanqie,charts/女频/新书榜/游戏体育,648.28,200,10,成功,否
+扩展复测,756,bili,pgc/filter/type/1/国创/style_id/机战,137.96,200,20,成功,否
+扩展复测,757,renren,rank/filter/board/11/日剧,104.21,200,30,成功,否
+扩展复测,758,renren,preview/rank/filter/board/11/日剧,0.25,200,16,命中,否
+扩展复测,759,ximalaya,rank/filter/board/61/VIP榜 · 休闲娱乐,133.99,200,93,成功,否
+扩展复测,760,ximalaya,preview/rank/filter/board/61/VIP榜 · 休闲娱乐,0.27,200,16,命中,否
+扩展复测,761,dongpian,movie/filter/sort/1/最热,2809.11,200,24,超过1秒,是
+扩展复测,762,dongpian,preview/movie/filter/sort/1/最热,0.20,200,16,命中,否
+扩展复测,763,hongguo,rank/filter/content/3/真人剧/board/推荐榜,1087.95,200,9,超过1秒,是
+扩展复测,764,bili,pgc/filter/type/1/国创/style_id/神魔,93.30,200,20,成功,否
+扩展复测,765,renren,rank/filter/board/12/泰剧,73.16,200,11,成功,否
+扩展复测,766,renren,preview/rank/filter/board/12/泰剧,0.21,200,11,命中,否
+扩展复测,767,fanqie,charts/女频/阅读榜/女频衍生,892.78,200,10,成功,否
+扩展复测,768,ximalaya,rank/filter/board/62/VIP榜 · 广播剧,163.16,200,90,成功,否
+扩展复测,769,ximalaya,preview/rank/filter/board/62/VIP榜 · 广播剧,0.35,200,16,命中,否
+扩展复测,770,bili,pgc/filter/type/1/国创/style_id/声控,68.66,200,12,成功,否
+扩展复测,771,renren,rank/filter/board/13/英剧,91.75,200,30,成功,否
+扩展复测,772,renren,preview/rank/filter/board/13/英剧,0.29,200,16,命中,否
+扩展复测,773,fanqie,charts/女频/新书榜/女频衍生,553.44,200,10,成功,否
+扩展复测,774,ximalaya,rank/filter/board/63/口碑榜 · 有声书,160.62,200,98,成功,否
+扩展复测,775,ximalaya,preview/rank/filter/board/63/口碑榜 · 有声书,0.40,200,16,命中,否
+扩展复测,776,bili,pgc/filter/type/1/国创/style_id/运动,68.06,200,18,成功,否
+扩展复测,777,renren,rank/filter/board/14/全部,104.24,200,30,成功,否
+扩展复测,778,renren,preview/rank/filter/board/14/全部,0.26,200,16,命中,否
+扩展复测,779,ximalaya,rank/filter/board/64/口碑榜 · 相声评书,129.12,200,96,成功,否
+扩展复测,780,ximalaya,preview/rank/filter/board/64/口碑榜 · 相声评书,0.31,200,16,命中,否
+扩展复测,781,hongguo,rank/filter/content/3/真人剧/board/热播榜,891.65,200,12,成功,否
+扩展复测,782,fanqie,charts/女频/阅读榜/玄幻言情,574.74,200,10,成功,否
+扩展复测,783,bili,pgc/filter/type/1/国创/style_id/励志,71.34,200,20,成功,否
+扩展复测,784,renren,rank/filter/board/15/电影,133.99,200,30,成功,否
+扩展复测,785,renren,preview/rank/filter/board/15/电影,0.29,200,16,命中,否
+扩展复测,786,ximalaya,rank/filter/board/65/口碑榜 · 儿童,135.73,200,95,成功,否
+扩展复测,787,ximalaya,preview/rank/filter/board/65/口碑榜 · 儿童,0.43,200,16,命中,否
+扩展复测,788,bili,pgc/filter/type/1/国创/style_id/音乐,67.07,200,20,成功,否
+扩展复测,789,dongpian,movie/filter/sort/2/最新更新,1668.62,200,24,超过1秒,是
+扩展复测,790,dongpian,preview/movie/filter/sort/2/最新更新,0.32,200,16,命中,否
+扩展复测,791,renren,rank/filter/board/16/美剧,104.11,200,30,成功,否
+扩展复测,792,renren,preview/rank/filter/board/16/美剧,0.38,200,16,命中,否
+扩展复测,793,fanqie,charts/女频/新书榜/玄幻言情,821.32,200,10,成功,否
+扩展复测,794,bili,pgc/filter/type/1/国创/style_id/推理,66.75,200,14,成功,否
+扩展复测,795,ximalaya,rank/filter/board/66/口碑榜 · 人文,149.06,200,91,成功,否
+扩展复测,796,ximalaya,preview/rank/filter/board/66/口碑榜 · 人文,0.31,200,16,命中,否
+扩展复测,797,hongguo,rank/filter/content/3/真人剧/board/新剧榜,766.80,200,12,成功,否
+扩展复测,798,renren,rank/filter/board/17/韩剧,104.58,200,30,成功,否
+扩展复测,799,renren,preview/rank/filter/board/17/韩剧,0.22,200,16,命中,否
+扩展复测,800,bili,pgc/filter/type/1/国创/style_id/社团,56.89,200,2,成功,否
+扩展复测,801,fanqie,charts/女频/阅读榜/种田,581.13,200,10,成功,否
+扩展复测,802,dongpian,movie/filter/sort/3/年份,519.63,200,24,成功,否
+扩展复测,803,dongpian,preview/movie/filter/sort/3/年份,0.28,200,16,命中,否
+扩展复测,804,ximalaya,rank/filter/board/67/口碑榜 · 历史,144.51,200,90,成功,否
+扩展复测,805,ximalaya,preview/rank/filter/board/67/口碑榜 · 历史,0.39,200,16,命中,否
+扩展复测,806,renren,rank/filter/board/18/泰剧,119.35,200,30,成功,否
+扩展复测,807,renren,preview/rank/filter/board/18/泰剧,0.25,200,16,命中,否
+扩展复测,808,bili,pgc/filter/type/1/国创/style_id/智斗,70.10,200,20,成功,否
+扩展复测,809,ximalaya,rank/filter/board/68/口碑榜 · 音乐,171.80,200,70,成功,否
+扩展复测,810,ximalaya,preview/rank/filter/board/68/口碑榜 · 音乐,0.26,200,16,命中,否
+扩展复测,811,fanqie,charts/女频/新书榜/种田,585.43,200,10,成功,否
+扩展复测,812,renren,rank/filter/board/19/日剧,144.74,200,30,成功,否
+扩展复测,813,renren,preview/rank/filter/board/19/日剧,0.98,200,16,命中,否
+扩展复测,814,dongpian,series 剧集,728.60,200,24,成功,否
+扩展复测,815,dongpian,preview/series,0.43,200,16,命中,否
+扩展复测,816,bili,pgc/filter/type/1/国创/style_id/催泪,67.17,200,15,成功,否
+扩展复测,817,ximalaya,rank/filter/board/69/口碑榜 · 个人成长,132.66,200,90,成功,否
+扩展复测,818,ximalaya,preview/rank/filter/board/69/口碑榜 · 个人成长,0.35,200,16,命中,否
+扩展复测,819,dongpian,series/next,359.65,200,24,成功,否
+扩展复测,820,renren,rank/filter/board/20/英剧,108.48,200,30,成功,否
+扩展复测,821,renren,preview/rank/filter/board/20/英剧,0.67,200,16,命中,否
+扩展复测,822,bili,pgc/filter/type/1/国创/style_id/美食,60.87,200,20,成功,否
+扩展复测,823,fanqie,charts/女频/阅读榜/年代,735.60,200,10,成功,否
+扩展复测,824,ximalaya,rank/filter/board/70/口碑榜 · 外语,110.27,200,96,成功,否
+扩展复测,825,ximalaya,preview/rank/filter/board/70/口碑榜 · 外语,0.34,200,16,命中,否
+扩展复测,826,hongguo,rank/filter/content/3/真人剧/board/预约榜,1520.10,200,10,超过1秒,是
+扩展复测,827,renren,rank/filter/board/21/全部,88.65,200,30,成功,否
+扩展复测,828,renren,preview/rank/filter/board/21/全部,0.79,200,16,命中,否
+扩展复测,829,bili,pgc/filter/type/1/国创/style_id/偶像,67.34,200,14,成功,否
+扩展复测,830,fanqie,charts/女频/新书榜/年代,660.07,200,10,成功,否
+扩展复测,831,ximalaya,rank/filter/board/71/口碑榜 · 娱乐,136.84,200,97,成功,否
+扩展复测,832,ximalaya,preview/rank/filter/board/71/口碑榜 · 娱乐,0.35,200,16,命中,否
+扩展复测,833,renren,rank/filter/board/22/电影,49.12,200,10,成功,否
+扩展复测,834,renren,preview/rank/filter/board/22/电影,0.18,200,10,命中,否
+扩展复测,835,bili,pgc/filter/type/1/国创/style_id/乙女,80.80,200,7,成功,否
+扩展复测,836,renren,rank/filter/board/23/美剧,76.76,200,18,成功,否
+扩展复测,837,renren,preview/rank/filter/board/23/美剧,0.21,200,16,命中,否
+扩展复测,838,bili,pgc/filter/type/1/国创/style_id/职场,63.89,200,7,成功,否
+扩展复测,839,ximalaya,rank/filter/board/72/口碑榜 · 情感生活,138.04,200,95,成功,否
+扩展复测,840,ximalaya,preview/rank/filter/board/72/口碑榜 · 情感生活,0.39,200,16,命中,否
+扩展复测,841,hongguo,rank/filter/content/3/真人剧/board/热搜榜,661.82,200,10,成功,否
+扩展复测,842,fanqie,charts/女频/阅读榜/现言脑洞,687.67,200,10,成功,否
+扩展复测,843,renren,rank/filter/board/24/日剧,47.67,200,7,成功,否
+扩展复测,844,renren,preview/rank/filter/board/24/日剧,0.22,200,7,命中,否
+扩展复测,845,bili,pgc/filter/type/1/国创/style_id/古风,70.45,200,20,成功,否
+扩展复测,846,ximalaya,rank/filter/board/73/口碑榜 · 商业财经,141.17,200,93,成功,否
+扩展复测,847,ximalaya,preview/rank/filter/board/73/口碑榜 · 商业财经,0.23,200,16,命中,否
+扩展复测,848,fanqie,charts/女频/新书榜/现言脑洞,630.87,200,10,成功,否
+扩展复测,849,renren,rank/filter/board/25/全部,123.38,200,30,成功,否
+扩展复测,850,renren,preview/rank/filter/board/25/全部,0.40,200,16,命中,否
+扩展复测,851,bili,pgc/filter/type/2/纪录片,99.12,200,20,成功,否
+扩展复测,852,bili,preview/pgc/filter/type/2/纪录片,0.30,200,16,命中,否
+扩展复测,853,ximalaya,rank/filter/board/74/口碑榜 · 头条,136.50,200,95,成功,否
+扩展复测,854,ximalaya,preview/rank/filter/board/74/口碑榜 · 头条,0.26,200,16,命中,否
+扩展复测,855,dongpian,series/filter/area/1/中国大陆,2238.18,200,24,超过1秒,是
+扩展复测,856,dongpian,preview/series/filter/area/1/中国大陆,0.18,200,16,命中,否
+扩展复测,857,hongguo,rank/filter/content/3/真人剧/board/必看榜,759.34,200,10,成功,否
+扩展复测,858,bili,pgc/filter/type/2/纪录片/order/播放数量,65.57,200,20,成功,否
+扩展复测,859,renren,rank/filter/board/26/美剧,111.82,200,30,成功,否
+扩展复测,860,renren,preview/rank/filter/board/26/美剧,0.24,200,16,命中,否
+扩展复测,861,ximalaya,rank/filter/board/75/口碑榜 · 健康养生,135.53,200,96,成功,否
+扩展复测,862,ximalaya,preview/rank/filter/board/75/口碑榜 · 健康养生,0.29,200,16,命中,否
+扩展复测,863,fanqie,charts/女频/阅读榜/宫斗宅斗,706.12,200,10,成功,否
+扩展复测,864,renren,rank/filter/board/27/电影,64.13,200,15,成功,否
+扩展复测,865,renren,preview/rank/filter/board/27/电影,0.22,200,15,命中,否
+扩展复测,866,bili,pgc/filter/type/2/纪录片/order/最高评分,98.41,200,20,成功,否
+扩展复测,867,dongpian,series/filter/area/2/中国香港,301.05,200,3,成功,否
+扩展复测,868,dongpian,preview/series/filter/area/2/中国香港,0.36,200,3,命中,否
+扩展复测,869,ximalaya,rank/filter/board/76/口碑榜 · 广播剧,136.42,200,70,成功,否
+扩展复测,870,ximalaya,preview/rank/filter/board/76/口碑榜 · 广播剧,0.26,200,16,命中,否
+扩展复测,871,bili,pgc/filter/type/2/纪录片/order/更新时间,56.57,200,20,成功,否
+扩展复测,872,renren,rank/filter/board/28/韩剧,97.30,200,30,成功,否
+扩展复测,873,renren,preview/rank/filter/board/28/韩剧,0.24,200,16,命中,否
+扩展复测,874,fanqie,charts/女频/新书榜/宫斗宅斗,646.60,200,10,成功,否
+扩展复测,875,hongguo,rank/filter/content/3/真人剧/board/收藏榜,735.83,200,10,成功,否
+扩展复测,876,ximalaya,rank/filter/board/77/口碑榜 · 戏曲,135.53,200,99,成功,否
+扩展复测,877,ximalaya,preview/rank/filter/board/77/口碑榜 · 戏曲,0.31,200,16,命中,否
+扩展复测,878,bili,pgc/filter/type/2/纪录片/order/上映时间,65.67,200,20,成功,否
+扩展复测,879,renren,rank/filter/board/29/日剧,52.54,200,8,成功,否
+扩展复测,880,renren,preview/rank/filter/board/29/日剧,0.18,200,8,命中,否
+扩展复测,881,dongpian,series/filter/area/3/中国台湾,366.86,200,3,成功,否
+扩展复测,882,dongpian,preview/series/filter/area/3/中国台湾,0.34,200,3,命中,否
+扩展复测,883,fanqie,charts/女频/阅读榜/悬疑脑洞,739.17,200,10,成功,否
+扩展复测,884,ximalaya,rank/filter/board/78/口碑榜 · 科技,120.66,200,96,成功,否
+扩展复测,885,ximalaya,preview/rank/filter/board/78/口碑榜 · 科技,0.25,200,16,命中,否
+扩展复测,886,bili,pgc/filter/type/2/纪录片/order/弹幕数量,67.42,200,20,成功,否
+扩展复测,887,renren,rank/filter/board/30/泰剧,78.67,200,21,成功,否
+扩展复测,888,renren,preview/rank/filter/board/30/泰剧,0.18,200,16,命中,否
+扩展复测,889,bili,pgc/filter/type/2/纪录片/season_status/免费,60.82,200,20,成功,否
+扩展复测,890,renren,rank/filter/board/31/英剧,54.07,200,9,成功,否
+扩展复测,891,renren,preview/rank/filter/board/31/英剧,0.20,200,9,命中,否
+扩展复测,892,ximalaya,rank/filter/board/79/口碑榜 · 旅游,130.45,200,96,成功,否
+扩展复测,893,ximalaya,preview/rank/filter/board/79/口碑榜 · 旅游,0.21,200,16,命中,否
+扩展复测,894,dongpian,series/filter/area/4/美国,492.05,200,24,成功,否
+扩展复测,895,dongpian,preview/series/filter/area/4/美国,0.25,200,16,命中,否
+扩展复测,896,fanqie,charts/女频/新书榜/悬疑脑洞,635.51,200,10,成功,否
+扩展复测,897,hongguo,rank/filter/content/4/AI剧,985.42,200,10,成功,否
+扩展复测,898,hongguo,preview/rank/filter/content/4/AI剧,0.24,200,10,命中,否
+扩展复测,899,bili,pgc/filter/type/2/纪录片/season_status/大会员,61.08,200,20,成功,否
+扩展复测,900,renren,rank/filter/board/32/总榜,134.24,200,30,成功,否
+扩展复测,901,renren,preview/rank/filter/board/32/总榜,0.27,200,16,命中,否
+扩展复测,902,ximalaya,rank/filter/board/80/口碑榜 · 影视,158.51,200,91,成功,否
+扩展复测,903,ximalaya,preview/rank/filter/board/80/口碑榜 · 影视,0.21,200,16,命中,否
+扩展复测,904,tvbox,library/filter/site/3/最大资源,15001.07,0,-,传输失败或超时,是
+扩展复测,905,fanqie,charts/女频/阅读榜/古言脑洞,569.83,200,10,成功,否
+扩展复测,906,bili,pgc/filter/type/2/纪录片/year/2026,58.84,200,20,成功,否
+扩展复测,907,dongpian,series/filter/area/5/韩国,435.77,200,23,成功,否
+扩展复测,908,dongpian,preview/series/filter/area/5/韩国,0.20,200,16,命中,否
+扩展复测,909,renren,rank/filter/board/33/真人,115.54,200,30,成功,否
+扩展复测,910,renren,preview/rank/filter/board/33/真人,0.20,200,16,命中,否
+扩展复测,911,ximalaya,rank/filter/board/81/口碑榜 · 时尚生活,150.02,200,98,成功,否
+扩展复测,912,ximalaya,preview/rank/filter/board/81/口碑榜 · 时尚生活,0.17,200,16,命中,否
+扩展复测,913,bili,pgc/filter/type/2/纪录片/year/2025,64.82,200,20,成功,否
+扩展复测,914,renren,rank/filter/board/34/AI短剧,102.05,200,30,成功,否
+扩展复测,915,renren,preview/rank/filter/board/34/AI短剧,0.15,200,16,命中,否
+扩展复测,916,fanqie,charts/女频/新书榜/古言脑洞,736.26,200,10,成功,否
+扩展复测,917,ximalaya,rank/filter/board/82/口碑榜 · 汽车,126.56,200,96,成功,否
+扩展复测,918,ximalaya,preview/rank/filter/board/82/口碑榜 · 汽车,0.24,200,16,命中,否
+扩展复测,919,bili,pgc/filter/type/2/纪录片/year/2024,64.44,200,20,成功,否
+扩展复测,920,hongguo,rank/filter/content/4/AI剧/board/推荐榜,1146.50,200,10,超过1秒,是
+扩展复测,921,dongpian,series/filter/area/6/日本,659.05,200,8,成功,否
+扩展复测,922,dongpian,preview/series/filter/area/6/日本,0.17,200,8,命中,否
+扩展复测,923,renren,rank/filter/board/35/漫剧,131.30,200,30,成功,否
+扩展复测,924,renren,preview/rank/filter/board/35/漫剧,0.23,200,16,命中,否
+扩展复测,925,ximalaya,rank/filter/board/83/口碑榜 · 少儿素养,140.23,200,94,成功,否
+扩展复测,926,ximalaya,preview/rank/filter/board/83/口碑榜 · 少儿素养,1.05,200,16,命中,否
+扩展复测,927,bili,pgc/filter/type/2/纪录片/year/2023,71.32,200,20,成功,否
+扩展复测,928,fanqie,charts/女频/阅读榜/快穿,636.72,200,10,成功,否
+扩展复测,929,renren,rank/filter/board/36/26年Q2,72.83,200,20,成功,否
+扩展复测,930,renren,preview/rank/filter/board/36/26年Q2,0.22,200,16,命中,否
+扩展复测,931,bili,pgc/filter/type/2/纪录片/year/2022,53.37,200,20,成功,否
+扩展复测,932,ximalaya,rank/filter/board/84/口碑榜 · 国学,132.63,200,84,成功,否
+扩展复测,933,ximalaya,preview/rank/filter/board/84/口碑榜 · 国学,0.29,200,16,命中,否
+扩展复测,934,renren,rank/filter/board/37/26年Q1,68.69,200,19,成功,否
+扩展复测,935,renren,preview/rank/filter/board/37/26年Q1,0.21,200,16,命中,否
+扩展复测,936,fanqie,charts/女频/新书榜/快穿,670.54,200,10,成功,否
+扩展复测,937,bili,pgc/filter/type/2/纪录片/year/2021,68.08,200,20,成功,否
+扩展复测,938,ximalaya,rank/filter/board/85/口碑榜 · 教育培训,106.90,200,94,成功,否
+扩展复测,939,ximalaya,preview/rank/filter/board/85/口碑榜 · 教育培训,0.19,200,16,命中,否
+扩展复测,940,hongguo,rank/filter/content/4/AI剧/board/热播榜,835.76,200,10,成功,否
+扩展复测,941,dongpian,series/filter/area/7/英国,788.42,200,4,成功,否
+扩展复测,942,dongpian,preview/series/filter/area/7/英国,0.16,200,4,命中,否
+扩展复测,943,renren,rank/filter/board/38/25年Q4,78.81,200,19,成功,否
+扩展复测,944,renren,preview/rank/filter/board/38/25年Q4,0.14,200,16,命中,否
+扩展复测,945,bili,pgc/filter/type/2/纪录片/year/2020,74.81,200,20,成功,否
+扩展复测,946,ximalaya,rank/filter/board/86/口碑榜 · 职场,137.61,200,90,成功,否
+扩展复测,947,ximalaya,preview/rank/filter/board/86/口碑榜 · 职场,0.19,200,16,命中,否
+扩展复测,948,fanqie,charts/女频/阅读榜/青春甜宠,731.24,200,10,成功,否
+扩展复测,949,renren,rank/filter/board/39/25年Q3,76.36,200,15,成功,否
+扩展复测,950,renren,preview/rank/filter/board/39/25年Q3,0.20,200,15,命中,否
+扩展复测,951,bili,pgc/filter/type/2/纪录片/year/2019,67.82,200,20,成功,否
+扩展复测,952,tvbox,library/filter/site/4/如意资源,2972.33,200,20,超过1秒,是
+扩展复测,953,tvbox,preview/library/filter/site/4/如意资源,0.16,200,0,无预览,否
+扩展复测,954,ximalaya,rank/filter/board/87/畅销榜 · 热门,134.90,200,91,成功,否
+扩展复测,955,ximalaya,preview/rank/filter/board/87/畅销榜 · 热门,0.29,200,16,命中,否
+扩展复测,956,renren,rank/filter/board/40/25年Q2,87.73,200,19,成功,否
+扩展复测,957,renren,preview/rank/filter/board/40/25年Q2,0.22,200,16,命中,否
+扩展复测,958,fanqie,charts/女频/新书榜/青春甜宠,622.98,200,10,成功,否
+扩展复测,959,bili,pgc/filter/type/2/纪录片/year/2018,61.93,200,20,成功,否
+扩展复测,960,hongguo,rank/filter/content/4/AI剧/board/新剧榜,898.42,200,10,成功,否
+扩展复测,961,ximalaya,rank/filter/board/88/畅销榜 · 有声书,184.00,200,97,成功,否
+扩展复测,962,ximalaya,preview/rank/filter/board/88/畅销榜 · 有声书,0.26,200,16,命中,否
+扩展复测,963,renren,rank/filter/board/41/25年Q1,65.71,200,19,成功,否
+扩展复测,964,renren,preview/rank/filter/board/41/25年Q1,0.31,200,16,命中,否
+扩展复测,965,bili,pgc/filter/type/2/纪录片/year/2017,115.88,200,20,成功,否
+扩展复测,966,tvbox,library/filter/site/4/如意资源/type/电影片,458.69,200,1,成功,否
+扩展复测,967,fanqie,charts/女频/阅读榜/星光璀璨,583.92,200,10,成功,否
+扩展复测,968,renren,rank/filter/board/42/24年Q4,72.30,200,17,成功,否
+扩展复测,969,renren,preview/rank/filter/board/42/24年Q4,0.24,200,16,命中,否
+扩展复测,970,ximalaya,rank/filter/board/89/畅销榜 · 畅销书,117.78,200,79,成功,否
+扩展复测,971,ximalaya,preview/rank/filter/board/89/畅销榜 · 畅销书,0.18,200,16,命中,否
+扩展复测,972,bili,pgc/filter/type/2/纪录片/year/2016,89.81,200,20,成功,否
+扩展复测,973,renren,rank/filter/board/43/24年Q3,85.20,200,18,成功,否
+扩展复测,974,renren,preview/rank/filter/board/43/24年Q3,0.23,200,16,命中,否
+扩展复测,975,ximalaya,rank/filter/board/90/畅销榜 · 人文,189.81,200,84,成功,否
+扩展复测,976,ximalaya,preview/rank/filter/board/90/畅销榜 · 人文,0.27,200,16,命中,否
+扩展复测,977,fanqie,charts/女频/新书榜/星光璀璨,755.01,200,10,成功,否
+扩展复测,978,bili,pgc/filter/type/2/纪录片/year/2015-2010,80.61,200,20,成功,否
+扩展复测,979,tvbox,library/filter/site/4/如意资源/type/连续剧,457.17,200,0,空列表或仅返回选项,否
+扩展复测,980,hongguo,rank/filter/content/4/AI剧/board/预约榜,1217.68,200,10,超过1秒,是
+扩展复测,981,renren,rank/filter/board/44/24年Q2,95.80,200,20,成功,否
+扩展复测,982,renren,preview/rank/filter/board/44/24年Q2,0.27,200,16,命中,否
+扩展复测,983,bili,pgc/filter/type/2/纪录片/year/2009-2005,74.65,200,20,成功,否
+扩展复测,984,ximalaya,rank/filter/board/91/畅销榜 · 职场,166.41,200,89,成功,否
+扩展复测,985,ximalaya,preview/rank/filter/board/91/畅销榜 · 职场,0.30,200,16,命中,否
+扩展复测,986,dongpian,series/filter/area/8/泰国,2699.25,200,5,超过1秒,是
+扩展复测,987,dongpian,preview/series/filter/area/8/泰国,0.13,200,5,命中,否
+扩展复测,988,fanqie,charts/女频/阅读榜/女频悬疑,685.33,200,10,成功,否
+扩展复测,989,renren,rank/filter/board/45/24年Q1,94.74,200,20,成功,否
+扩展复测,990,renren,preview/rank/filter/board/45/24年Q1,0.34,200,16,命中,否
+扩展复测,991,tvbox,library/filter/site/4/如意资源/type/综艺片,462.43,200,3,成功,否
+扩展复测,992,bili,pgc/filter/type/2/纪录片/year/2004-2000,71.49,200,20,成功,否
+扩展复测,993,ximalaya,rank/filter/board/92/畅销榜 · 商业财经,194.08,200,85,成功,否
+扩展复测,994,ximalaya,preview/rank/filter/board/92/畅销榜 · 商业财经,0.70,200,16,命中,否
+扩展复测,995,renren,rank/filter/board/46/23年Q4,69.28,200,19,成功,否
+扩展复测,996,renren,preview/rank/filter/board/46/23年Q4,0.30,200,16,命中,否
+扩展复测,997,bili,pgc/filter/type/2/纪录片/year/90年代,53.10,200,3,成功,否
+扩展复测,998,fanqie,charts/女频/新书榜/女频悬疑,588.32,200,10,成功,否
+扩展复测,999,hongguo,rank/filter/content/4/AI剧/board/热搜榜,791.72,200,10,成功,否
+扩展复测,1000,renren,rank/filter/board/47/23年Q3,60.93,200,17,成功,否
+扩展复测,1001,renren,preview/rank/filter/board/47/23年Q3,0.22,200,16,命中,否
+扩展复测,1002,ximalaya,rank/filter/board/93/畅销榜 · 历史,175.63,200,92,成功,否
+扩展复测,1003,ximalaya,preview/rank/filter/board/93/畅销榜 · 历史,0.36,200,16,命中,否
+扩展复测,1004,dongpian,series/filter/year/1/2026,719.47,200,24,成功,否
+扩展复测,1005,dongpian,preview/series/filter/year/1/2026,0.20,200,16,命中,否
+扩展复测,1006,tvbox,library/filter/site/4/如意资源/type/动漫片,457.86,200,0,空列表或仅返回选项,否
+扩展复测,1007,bili,pgc/filter/type/2/纪录片/year/80年代,56.53,200,1,成功,否
+扩展复测,1008,ximalaya,rank/filter/board/94/畅销榜 · 外语,117.91,200,89,成功,否
+扩展复测,1009,ximalaya,preview/rank/filter/board/94/畅销榜 · 外语,0.48,200,16,命中,否
+扩展复测,1010,renren,rank/filter/board/48/全部,130.03,200,30,成功,否
+扩展复测,1011,renren,preview/rank/filter/board/48/全部,0.37,200,16,命中,否
+扩展复测,1012,bili,pgc/filter/type/2/纪录片/year/更早,61.09,200,3,成功,否
+扩展复测,1013,fanqie,charts/女频/阅读榜/职场婚恋,832.12,200,10,成功,否
+扩展复测,1014,dongpian,series/filter/year/2/2025,338.34,200,12,成功,否
+扩展复测,1015,dongpian,preview/series/filter/year/2/2025,0.21,200,12,命中,否
+扩展复测,1016,bili,pgc/filter/type/2/纪录片/style_id/历史,64.19,200,20,成功,否
+扩展复测,1017,renren,rank/filter/board/49/美剧,103.69,200,30,成功,否
+扩展复测,1018,renren,preview/rank/filter/board/49/美剧,0.34,200,16,命中,否
+扩展复测,1019,tvbox,library/filter/site/4/如意资源/type/喜剧片,549.93,200,20,成功,否
+扩展复测,1020,ximalaya,rank/filter/board/95/畅销榜 · 亲子教育,145.51,200,98,成功,否
+扩展复测,1021,ximalaya,preview/rank/filter/board/95/畅销榜 · 亲子教育,0.25,200,16,命中,否
+扩展复测,1022,hongguo,rank/filter/content/4/AI剧/board/必看榜,799.48,200,10,成功,否
+扩展复测,1023,fanqie,charts/女频/新书榜/职场婚恋,561.65,200,10,成功,否
+扩展复测,1024,bili,pgc/filter/type/2/纪录片/style_id/美食,67.66,200,20,成功,否
+扩展复测,1025,renren,rank/filter/board/50/英剧,113.65,200,30,成功,否
+扩展复测,1026,renren,preview/rank/filter/board/50/英剧,0.19,200,16,命中,否
+扩展复测,1027,dongpian,series/filter/year/3/2024,349.97,200,11,成功,否
+扩展复测,1028,dongpian,preview/series/filter/year/3/2024,0.16,200,11,命中,否
+扩展复测,1029,ximalaya,rank/filter/board/96/畅销榜 · 相声评书,154.00,200,98,成功,否
+扩展复测,1030,ximalaya,preview/rank/filter/board/96/畅销榜 · 相声评书,0.22,200,16,命中,否
+扩展复测,1031,fanqie,charts/女频/阅读榜/豪门总裁,643.48,200,10,成功,否
+扩展复测,1032,bili,pgc/filter/type/2/纪录片/style_id/人文,56.02,200,20,成功,否
+扩展复测,1033,renren,rank/filter/board/51/韩剧,126.94,200,30,成功,否
+扩展复测,1034,renren,preview/rank/filter/board/51/韩剧,0.29,200,16,命中,否
+扩展复测,1035,tvbox,library/filter/site/4/如意资源/type/动作片,645.13,200,20,成功,否
+扩展复测,1036,ximalaya,rank/filter/board/97/畅销榜 · 艺术,203.89,200,57,成功,否
+扩展复测,1037,ximalaya,preview/rank/filter/board/97/畅销榜 · 艺术,0.21,200,16,命中,否
+扩展复测,1038,bili,pgc/filter/type/2/纪录片/style_id/科技,69.77,200,20,成功,否
+扩展复测,1039,hongguo,rank/filter/content/4/AI剧/board/收藏榜,855.59,200,10,成功,否
+扩展复测,1040,renren,rank/filter/board/52/电影,129.65,200,30,成功,否
+扩展复测,1041,renren,preview/rank/filter/board/52/电影,0.17,200,16,命中,否
+扩展复测,1042,fanqie,charts/女频/新书榜/豪门总裁,637.38,200,10,成功,否
+扩展复测,1043,ximalaya,rank/filter/board/98/畅销榜 · 音乐,125.60,200,99,成功,否
+扩展复测,1044,ximalaya,preview/rank/filter/board/98/畅销榜 · 音乐,0.25,200,16,命中,否
+扩展复测,1045,bili,pgc/filter/type/2/纪录片/style_id/探险,92.36,200,20,成功,否
+扩展复测,1046,renren,rank/filter/board/53/日剧,146.79,200,30,成功,否
+扩展复测,1047,renren,preview/rank/filter/board/53/日剧,0.15,200,16,命中,否
+扩展复测,1048,tvbox,library/filter/site/4/如意资源/type/爱情片,642.22,200,20,成功,否
+扩展复测,1049,ximalaya,rank/filter/board/99/畅销榜 · 个人成长,144.20,200,91,成功,否
+扩展复测,1050,ximalaya,preview/rank/filter/board/99/畅销榜 · 个人成长,0.17,200,16,命中,否
+扩展复测,1051,ximalaya,mine 订阅,0.11,200,0,空列表或仅返回选项,否
+扩展复测,1052,ximalaya,preview/mine,0.05,200,0,无预览,否
+扩展复测,1053,bili,pgc/filter/type/2/纪录片/style_id/宇宙,68.95,200,20,成功,否
+扩展复测,1054,fanqie,charts/女频/阅读榜/民国言情,729.27,200,10,成功,否
+扩展复测,1055,renren,rank/filter/board/54/全部,100.51,200,30,成功,否
+扩展复测,1056,renren,preview/rank/filter/board/54/全部,0.26,200,16,命中,否
+扩展复测,1057,dongpian,series/filter/year/4/2023,1648.02,200,7,超过1秒,是
+扩展复测,1058,dongpian,preview/series/filter/year/4/2023,0.56,200,7,命中,否
+扩展复测,1059,ximalaya,detail,460.18,200,-,成功,否
+扩展复测,1060,ximalaya,detail/revisit,3.57,200,-,成功,否
+扩展复测,1061,bili,pgc/filter/type/2/纪录片/style_id/萌宠,108.53,200,20,成功,否
+扩展复测,1062,ximalaya,comments,70.86,200,0,空列表或仅返回选项,否
+扩展复测,1063,ximalaya,suggest,54.71,200,-,成功,否
+扩展复测,1064,fanqie,charts/女频/新书榜/民国言情,627.02,200,10,成功,否
+扩展复测,1065,renren,rank/filter/board/55/电影,183.13,200,30,成功,否
+扩展复测,1066,renren,preview/rank/filter/board/55/电影,0.31,200,16,命中,否
+扩展复测,1067,ximalaya,search,294.83,200,20,成功,否
+扩展复测,1068,hongguo,rank/filter/board/0/推荐榜,1331.26,200,10,超过1秒,是
+扩展复测,1069,hongguo,preview/rank/filter/board/0/推荐榜,0.16,200,10,命中,否
+扩展复测,1070,bili,pgc/filter/type/2/纪录片/style_id/社会,61.44,200,20,成功,否
+扩展复测,1071,tvbox,library/filter/site/4/如意资源/type/科幻片,649.42,200,20,成功,否
+扩展复测,1072,fanqie,category/全部,420.80,200,0,空列表或仅返回选项,否
+扩展复测,1073,ximalaya,search/next,436.46,200,20,成功,否
+扩展复测,1074,renren,rank/filter/board/56/美剧,134.74,200,30,成功,否
+扩展复测,1075,renren,preview/rank/filter/board/56/美剧,0.21,200,16,命中,否
+扩展复测,1076,bili,pgc/filter/type/2/纪录片/style_id/动物,99.53,200,20,成功,否
+扩展复测,1077,ximalaya,search/global,267.69,200,20,成功,否
+扩展复测,1078,bili,pgc/filter/type/2/纪录片/style_id/自然,56.21,200,20,成功,否
+扩展复测,1079,tvbox,library/filter/site/4/如意资源/type/恐怖片,505.36,200,20,成功,否
+扩展复测,1080,renren,rank/filter/board/57/韩剧,147.36,200,30,成功,否
+扩展复测,1081,renren,preview/rank/filter/board/57/韩剧,0.16,200,16,命中,否
+扩展复测,1082,fanqie,category/全部/全部,837.56,200,6,成功,否
+扩展复测,1083,bili,pgc/filter/type/2/纪录片/style_id/医疗,69.55,200,20,成功,否
+扩展复测,1084,hongguo,rank/filter/board/1/热播榜,1051.81,200,12,超过1秒,是
+扩展复测,1085,hongguo,preview/rank/filter/board/1/热播榜,0.17,200,12,命中,否
+扩展复测,1086,renren,rank/filter/board/58/日剧,119.08,200,30,成功,否
+扩展复测,1087,renren,preview/rank/filter/board/58/日剧,0.16,200,16,命中,否
+扩展复测,1088,bili,pgc/filter/type/2/纪录片/style_id/军事,67.44,200,20,成功,否
+扩展复测,1089,tvbox,library/filter/site/4/如意资源/type/剧情片,502.62,200,20,成功,否
+扩展复测,1090,fanqie,category/全部/女频悬疑,680.46,200,6,成功,否
+扩展复测,1091,renren,rank/filter/board/59/泰剧,101.63,200,28,成功,否
+扩展复测,1092,renren,preview/rank/filter/board/59/泰剧,0.50,200,16,命中,否
+扩展复测,1093,bili,pgc/filter/type/2/纪录片/style_id/灾难,68.97,200,20,成功,否
+扩展复测,1094,renren,rank/filter/board/60/英剧,130.11,200,30,成功,否
+扩展复测,1095,renren,preview/rank/filter/board/60/英剧,0.18,200,16,命中,否
+扩展复测,1096,renren,mine 追剧,0.06,401,-,需要登录,否
+扩展复测,1097,fanqie,category/全部/西方奇幻,603.59,200,6,成功,否
+扩展复测,1098,hongguo,rank/filter/board/2/臻果榜,713.01,200,10,成功,否
+扩展复测,1099,hongguo,preview/rank/filter/board/2/臻果榜,0.14,200,10,命中,否
+扩展复测,1100,bili,pgc/filter/type/2/纪录片/style_id/罪案,63.24,200,20,成功,否
+扩展复测,1101,renren,detail,231.81,200,-,成功,否
+扩展复测,1102,tvbox,library/filter/site/4/如意资源/type/战争片,503.90,200,20,成功,否
+扩展复测,1103,renren,detail/revisit,153.99,200,-,成功,否
+扩展复测,1104,renren,comments,82.78,200,20,成功,否
+扩展复测,1105,renren,comments/next,73.25,200,20,成功,否
+扩展复测,1106,renren,comments/replies,55.75,200,6,成功,否
+扩展复测,1107,renren,suggest,14.41,200,-,成功,否
+扩展复测,1108,bili,pgc/filter/type/2/纪录片/style_id/神秘,71.29,200,20,成功,否
+扩展复测,1109,renren,search,42.43,200,31,成功,否
+扩展复测,1110,renren,search/next,43.10,200,31,成功,否
+扩展复测,1111,renren,search/global,42.65,200,31,成功,否
+扩展复测,1112,fanqie,category/全部/东方仙侠,821.47,200,6,成功,否
+扩展复测,1113,bili,pgc/filter/type/2/纪录片/style_id/旅行,79.55,200,20,成功,否
+扩展复测,1114,dongpian,series/filter/year/5/2022,3521.42,200,8,超过1秒,是
+扩展复测,1115,dongpian,preview/series/filter/year/5/2022,0.16,200,8,命中,否
+扩展复测,1116,tvbox,library/filter/site/4/如意资源/type/国产剧,679.13,200,20,成功,否
+扩展复测,1117,fanqie,category/全部/古风世情,523.06,200,6,成功,否
+扩展复测,1118,bili,pgc/filter/type/2/纪录片/style_id/运动,111.50,200,20,成功,否
+扩展复测,1119,hongguo,rank/filter/board/3/预约榜,1208.26,200,10,超过1秒,是
+扩展复测,1120,hongguo,preview/rank/filter/board/3/预约榜,0.27,200,10,命中,否
+扩展复测,1121,bili,pgc/filter/type/2/纪录片/style_id/电影,65.79,200,20,成功,否
+扩展复测,1122,fanqie,category/全部/科幻末世,746.85,200,6,成功,否
+扩展复测,1123,bili,pgc/filter/type/3/电影,95.68,200,20,成功,否
+扩展复测,1124,bili,preview/pgc/filter/type/3/电影,0.15,200,16,命中,否
+扩展复测,1125,tvbox,library/filter/site/4/如意资源/type/香港剧,817.35,200,20,成功,否
+扩展复测,1126,fanqie,category/全部/男频衍生,614.14,200,6,成功,否
+扩展复测,1127,bili,pgc/filter/type/3/电影/order/播放数量,60.76,200,20,成功,否
+扩展复测,1128,dongpian,series/filter/year/6/2021,1421.54,200,3,超过1秒,是
+扩展复测,1129,dongpian,preview/series/filter/year/6/2021,0.09,200,3,命中,否
+扩展复测,1130,hongguo,rank/filter/board/4/新剧榜,934.85,200,12,成功,否
+扩展复测,1131,hongguo,preview/rank/filter/board/4/新剧榜,0.22,200,12,命中,否
+扩展复测,1132,bili,pgc/filter/type/3/电影/order/更新时间,65.86,200,20,成功,否
+扩展复测,1133,tvbox,library/filter/site/4/如意资源/type/韩国剧,525.93,200,20,成功,否
+扩展复测,1134,fanqie,category/全部/女频衍生,631.10,200,6,成功,否
+扩展复测,1135,dongpian,series/filter/year/7/2020,391.64,200,2,成功,否
+扩展复测,1136,dongpian,preview/series/filter/year/7/2020,0.23,200,2,命中,否
+扩展复测,1137,bili,pgc/filter/type/3/电影/order/上映时间,64.91,200,20,成功,否
+扩展复测,1138,bili,pgc/filter/type/3/电影/order/最高评分,95.30,200,20,成功,否
+扩展复测,1139,fanqie,category/全部/民国言情,704.52,200,6,成功,否
+扩展复测,1140,hongguo,rank/filter/board/5/热搜榜,898.13,200,10,成功,否
+扩展复测,1141,hongguo,preview/rank/filter/board/5/热搜榜,0.21,200,10,命中,否
+扩展复测,1142,tvbox,library/filter/site/4/如意资源/type/欧美剧,521.10,200,20,成功,否
+扩展复测,1143,bili,pgc/filter/type/3/电影/season_status/免费,66.01,200,20,成功,否
+扩展复测,1144,dongpian,series/filter/sort/0/热播,625.21,200,24,成功,否
+扩展复测,1145,dongpian,preview/series/filter/sort/0/热播,0.17,200,16,命中,否
+扩展复测,1146,fanqie,category/全部/都市高武,687.75,200,6,成功,否
+扩展复测,1147,bili,pgc/filter/type/3/电影/season_status/付费,60.46,200,20,成功,否
+扩展复测,1148,tvbox,library/filter/site/4/如意资源/type/记录片,550.47,200,20,成功,否
+扩展复测,1149,dongpian,series/filter/sort/1/最热,291.65,200,0,空列表或仅返回选项,否
+扩展复测,1150,dongpian,preview/series/filter/sort/1/最热,0.13,200,0,无预览,否
+扩展复测,1151,bili,pgc/filter/type/3/电影/season_status/大会员,67.64,200,20,成功,否
+扩展复测,1152,hongguo,rank/filter/board/6/追更榜,794.51,200,10,成功,否
+扩展复测,1153,hongguo,preview/rank/filter/board/6/追更榜,0.15,200,10,命中,否
+扩展复测,1154,fanqie,category/全部/都市高武/page2,604.98,200,6,成功,否
+扩展复测,1155,bili,pgc/filter/type/3/电影/area/中国大陆,80.90,200,20,成功,否
+扩展复测,1156,dongpian,series/filter/sort/2/最新更新,269.48,200,0,空列表或仅返回选项,否
+扩展复测,1157,dongpian,preview/series/filter/sort/2/最新更新,0.09,200,0,无预览,否
+扩展复测,1158,fanqie,category/全部/都市高武/page3,730.62,200,6,成功,否
+扩展复测,1159,bili,pgc/filter/type/3/电影/area/中国港台,71.73,200,20,成功,否
+扩展复测,1160,tvbox,library/filter/site/4/如意资源/type/台湾剧,715.29,200,20,成功,否
+扩展复测,1161,dongpian,series/filter/sort/3/年份,185.49,200,0,空列表或仅返回选项,否
+扩展复测,1162,dongpian,preview/series/filter/sort/3/年份,0.11,200,0,无预览,否
+扩展复测,1163,hongguo,rank/filter/board/7/必看榜,679.43,200,10,成功,否
+扩展复测,1164,hongguo,preview/rank/filter/board/7/必看榜,0.12,200,10,命中,否
+扩展复测,1165,bili,pgc/filter/type/3/电影/area/美国,59.46,200,20,成功,否
+扩展复测,1166,fanqie,category/全部/都市高武/page4,640.73,200,6,成功,否
+扩展复测,1167,dongpian,anime 动漫,580.02,200,0,空列表或仅返回选项,否
+扩展复测,1168,dongpian,preview/anime,0.16,200,0,无预览,否
+扩展复测,1169,bili,pgc/filter/type/3/电影/area/日本,74.32,200,20,成功,否
+扩展复测,1170,tvbox,library/filter/site/4/如意资源/type/日本剧,668.31,200,20,成功,否
+扩展复测,1171,fanqie,category/全部/都市高武/sort=1,656.96,200,6,成功,否
+扩展复测,1172,bili,pgc/filter/type/3/电影/area/韩国,76.63,200,19,成功,否
+扩展复测,1173,hongguo,rank/filter/board/8/收藏榜,757.14,200,10,成功,否
+扩展复测,1174,hongguo,preview/rank/filter/board/8/收藏榜,0.14,200,10,命中,否
+扩展复测,1175,hongguo,track 追剧,0.11,200,0,空列表或仅返回选项,否
+扩展复测,1176,hongguo,preview/track,0.07,200,0,无预览,否
+扩展复测,1177,hongguo,track/filter/track/0/我的追剧,0.48,200,0,空列表或仅返回选项,否
+扩展复测,1178,hongguo,preview/track/filter/track/0/我的追剧,0.14,200,0,无预览,否
+扩展复测,1179,bili,pgc/filter/type/3/电影/area/法国,111.91,200,20,成功,否
+扩展复测,1180,dongpian,anime/filter/area/1/中国大陆,599.23,200,0,空列表或仅返回选项,否
+扩展复测,1181,dongpian,preview/anime/filter/area/1/中国大陆,0.16,200,0,无预览,否
+扩展复测,1182,fanqie,category/全部/都市高武/sort=2,663.73,200,6,成功,否
+扩展复测,1183,tvbox,library/filter/site/4/如意资源/type/海外剧,542.24,200,20,成功,否
+扩展复测,1184,hongguo,track/filter/track/1/最近观看,0.17,200,0,空列表或仅返回选项,否
+扩展复测,1185,hongguo,preview/track/filter/track/1/最近观看,0.12,200,0,无预览,否
+扩展复测,1186,bili,pgc/filter/type/3/电影/area/英国,104.62,200,20,成功,否
+扩展复测,1187,dongpian,anime/filter/area/2/中国香港,184.26,200,0,空列表或仅返回选项,否
+扩展复测,1188,dongpian,preview/anime/filter/area/2/中国香港,0.07,200,0,无预览,否
+扩展复测,1189,fanqie,category/全部/都市高武/words=0,677.02,200,6,成功,否
+扩展复测,1190,bili,pgc/filter/type/3/电影/area/德国,60.27,200,20,成功,否
+扩展复测,1191,dongpian,anime/filter/area/3/中国台湾,186.46,200,0,空列表或仅返回选项,否
+扩展复测,1192,dongpian,preview/anime/filter/area/3/中国台湾,0.08,200,0,无预览,否
+扩展复测,1193,tvbox,library/filter/site/4/如意资源/type/泰国剧,532.69,200,20,成功,否
+扩展复测,1194,bili,pgc/filter/type/3/电影/area/泰国,107.61,200,20,成功,否
+扩展复测,1195,fanqie,category/全部/都市高武/words=1,673.90,200,6,成功,否
+扩展复测,1196,bili,pgc/filter/type/3/电影/area/意大利,65.42,200,20,成功,否
+扩展复测,1197,dongpian,anime/filter/area/4/美国,536.88,200,0,空列表或仅返回选项,否
+扩展复测,1198,dongpian,preview/anime/filter/area/4/美国,0.20,200,0,无预览,否
+扩展复测,1199,tvbox,library/filter/site/4/如意资源/type/大陆综艺,686.38,200,20,成功,否
+扩展复测,1200,bili,pgc/filter/type/3/电影/area/西班牙,62.55,200,20,成功,否
+扩展复测,1201,fanqie,category/全部/都市高武/words=2,658.32,200,6,成功,否
+扩展复测,1202,hongguo,detail,2056.31,200,-,超过1秒,是
+扩展复测,1203,hongguo,detail/revisit,1.15,200,-,成功,否
+扩展复测,1204,bili,pgc/filter/type/3/电影/area/其他,68.85,200,20,成功,否
+扩展复测,1205,hongguo,comments,424.75,200,10,成功,否
+扩展复测,1206,dongpian,anime/filter/area/5/韩国,479.51,200,0,空列表或仅返回选项,否
+扩展复测,1207,dongpian,preview/anime/filter/area/5/韩国,0.20,200,0,无预览,否
+扩展复测,1208,fanqie,category/全部/都市高武/words=3,645.40,200,6,成功,否
+扩展复测,1209,bili,pgc/filter/type/3/电影/year/2026,63.88,200,20,成功,否
+扩展复测,1210,hongguo,comments/next,240.75,200,10,成功,否
+扩展复测,1211,hongguo,comments/replies,323.85,200,10,成功,否
+扩展复测,1212,bili,pgc/filter/type/3/电影/year/2025,62.10,200,20,成功,否
+扩展复测,1213,fanqie,category/全部/都市高武/status=0,686.62,200,6,成功,否
+扩展复测,1214,tvbox,library/filter/site/4/如意资源/type/港台综艺,1199.62,200,20,超过1秒,是
+扩展复测,1215,bili,pgc/filter/type/3/电影/year/2024,59.86,200,20,成功,否
+扩展复测,1216,hongguo,suggest,837.66,200,-,成功,否
+扩展复测,1217,bili,pgc/filter/type/3/电影/year/2023,64.56,200,20,成功,否
+扩展复测,1218,fanqie,category/全部/都市高武/status=1,742.14,200,6,成功,否
+扩展复测,1219,dongpian,anime/filter/area/6/日本,1429.22,200,0,空列表或仅返回选项,是
+扩展复测,1220,dongpian,preview/anime/filter/area/6/日本,0.18,200,0,无预览,否
+扩展复测,1221,bili,pgc/filter/type/3/电影/year/2022,67.23,200,20,成功,否
+扩展复测,1222,tvbox,library/filter/site/4/如意资源/type/日韩综艺,670.67,200,20,成功,否
+扩展复测,1223,fanqie,category/全部/悬疑灵异,630.43,200,6,成功,否
+扩展复测,1224,bili,pgc/filter/type/3/电影/year/2021,110.64,200,20,成功,否
+扩展复测,1225,dongpian,anime/filter/area/7/英国,392.18,200,0,空列表或仅返回选项,否
+扩展复测,1226,dongpian,preview/anime/filter/area/7/英国,0.11,200,0,无预览,否
+扩展复测,1227,fanqie,category/全部/悬疑脑洞,554.12,200,6,成功,否
+扩展复测,1228,hongguo,search,1282.21,200,5,超过1秒,是
+扩展复测,1229,bili,pgc/filter/type/3/电影/year/2020,67.12,200,20,成功,否
+扩展复测,1230,tvbox,library/filter/site/4/如意资源/type/欧美综艺,620.63,200,20,成功,否
+扩展复测,1231,dongpian,anime/filter/area/8/泰国,189.14,200,0,空列表或仅返回选项,否
+扩展复测,1232,dongpian,preview/anime/filter/area/8/泰国,0.22,200,0,无预览,否
+扩展复测,1233,bili,pgc/filter/type/3/电影/year/2019,64.58,200,20,成功,否
+扩展复测,1234,fanqie,category/全部/抗战谍战,779.45,200,6,成功,否
+扩展复测,1235,bili,pgc/filter/type/3/电影/year/2018,78.42,200,20,成功,否
+扩展复测,1236,dongpian,anime/filter/year/1/2026,196.48,200,0,空列表或仅返回选项,否
+扩展复测,1237,dongpian,preview/anime/filter/year/1/2026,0.18,200,0,无预览,否
+扩展复测,1238,hongguo,search/next,1247.72,200,18,超过1秒,是
+扩展复测,1239,bili,pgc/filter/type/3/电影/year/2017,68.12,200,20,成功,否
+扩展复测,1240,fanqie,category/全部/青春甜宠,651.38,200,6,成功,否
+扩展复测,1241,tvbox,library/filter/site/4/如意资源/type/国产动漫,1000.20,200,20,超过1秒,是
+扩展复测,1242,bili,pgc/filter/type/3/电影/year/2016,65.10,200,20,成功,否
+扩展复测,1243,dongpian,anime/filter/year/2/2025,520.21,200,0,空列表或仅返回选项,否
+扩展复测,1244,dongpian,preview/anime/filter/year/2/2025,0.26,200,0,无预览,否
+扩展复测,1245,fanqie,category/全部/双男主,686.87,200,6,成功,否
+扩展复测,1246,bili,pgc/filter/type/3/电影/year/2015-2010,77.25,200,20,成功,否
+扩展复测,1247,tvbox,library/filter/site/4/如意资源/type/日韩动漫,493.45,200,20,成功,否
+扩展复测,1248,hongguo,search/global,1271.33,200,5,超过1秒,是
+扩展复测,1249,bili,pgc/filter/type/3/电影/year/2009-2005,59.75,200,20,成功,否
+扩展复测,1250,fanqie,category/全部/古言脑洞,631.64,200,6,成功,否
+扩展复测,1251,dongpian,anime/filter/year/3/2024,568.66,200,0,空列表或仅返回选项,否
+扩展复测,1252,dongpian,preview/anime/filter/year/3/2024,0.26,200,0,无预览,否
+扩展复测,1253,bili,pgc/filter/type/3/电影/year/2004-2000,66.41,200,20,成功,否
+扩展复测,1254,tvbox,library/filter/site/4/如意资源/type/欧美动漫,512.05,200,20,成功,否
+扩展复测,1255,fanqie,category/全部/历史古代,580.74,200,6,成功,否
+扩展复测,1256,bili,pgc/filter/type/3/电影/year/90年代,62.77,200,20,成功,否
+扩展复测,1257,bili,pgc/filter/type/3/电影/year/80年代,66.31,200,20,成功,否
+扩展复测,1258,fanqie,category/全部/历史脑洞,796.49,200,6,成功,否
+扩展复测,1259,dongpian,anime/filter/year/4/2023,1129.40,200,0,空列表或仅返回选项,是
+扩展复测,1260,dongpian,preview/anime/filter/year/4/2023,0.11,200,0,无预览,否
+扩展复测,1261,bili,pgc/filter/type/3/电影/year/更早,66.18,200,20,成功,否
+扩展复测,1262,tvbox,library/filter/site/4/如意资源/type/港台动漫,655.87,200,10,成功,否
+扩展复测,1263,bili,pgc/filter/type/3/电影/style_id/短片,77.33,200,20,成功,否
+扩展复测,1264,fanqie,category/全部/现言脑洞,663.48,200,6,成功,否
+扩展复测,1265,dongpian,anime/filter/year/5/2022,194.80,200,0,空列表或仅返回选项,否
+扩展复测,1266,dongpian,preview/anime/filter/year/5/2022,0.08,200,0,无预览,否
+扩展复测,1267,bili,pgc/filter/type/3/电影/style_id/剧情,66.71,200,20,成功,否
+扩展复测,1268,tvbox,library/filter/site/4/如意资源/type/海外动漫,690.36,200,20,成功,否
+扩展复测,1269,fanqie,category/全部/都市种田,577.40,200,6,成功,否
+扩展复测,1270,dongpian,anime/filter/year/6/2021,271.80,200,0,空列表或仅返回选项,否
+扩展复测,1271,dongpian,preview/anime/filter/year/6/2021,0.13,200,0,无预览,否
+扩展复测,1272,bili,pgc/filter/type/3/电影/style_id/喜剧,52.67,200,20,成功,否
+扩展复测,1273,bili,pgc/filter/type/3/电影/style_id/爱情,66.43,200,20,成功,否
+扩展复测,1274,fanqie,category/全部/都市脑洞,703.47,200,6,成功,否
+扩展复测,1275,tvbox,library/filter/site/4/如意资源/type/伦理片,509.15,200,20,成功,否
+扩展复测,1276,bili,pgc/filter/type/3/电影/style_id/动作,61.77,200,20,成功,否
+扩展复测,1277,dongpian,anime/filter/year/7/2020,588.85,200,0,空列表或仅返回选项,否
+扩展复测,1278,dongpian,preview/anime/filter/year/7/2020,0.16,200,0,无预览,否
+扩展复测,1279,fanqie,category/全部/都市日常,664.39,200,6,成功,否
+扩展复测,1280,bili,pgc/filter/type/3/电影/style_id/恐怖,61.61,200,20,成功,否
+扩展复测,1281,tvbox,library/filter/site/4/如意资源/type/电影解说,505.75,200,20,成功,否
+扩展复测,1282,bili,pgc/filter/type/3/电影/style_id/科幻,70.77,200,20,成功,否
+扩展复测,1283,fanqie,category/全部/玄幻脑洞,601.45,200,6,成功,否
+扩展复测,1284,bili,pgc/filter/type/3/电影/style_id/犯罪,70.95,200,20,成功,否
+扩展复测,1285,dongpian,anime/filter/sort/0/热播,1019.41,200,0,空列表或仅返回选项,是
+扩展复测,1286,dongpian,preview/anime/filter/sort/0/热播,0.11,200,0,无预览,否
+扩展复测,1287,tvbox,library/filter/site/4/如意资源/type/体育,449.90,200,0,空列表或仅返回选项,否
+扩展复测,1288,bili,pgc/filter/type/3/电影/style_id/惊悚,89.44,200,20,成功,否
+扩展复测,1289,fanqie,category/全部/玄幻言情,749.22,200,6,成功,否
+扩展复测,1290,bili,pgc/filter/type/3/电影/style_id/悬疑,64.88,200,20,成功,否
+扩展复测,1291,tvbox,library/filter/site/4/如意资源/type/足球,475.72,200,20,成功,否
+扩展复测,1292,fanqie,category/全部/宫斗宅斗,660.71,200,6,成功,否
+扩展复测,1293,bili,pgc/filter/type/3/电影/style_id/奇幻,59.84,200,20,成功,否
+扩展复测,1294,dongpian,anime/filter/sort/1/最热,1118.91,200,0,空列表或仅返回选项,是
+扩展复测,1295,dongpian,preview/anime/filter/sort/1/最热,0.09,200,0,无预览,否
+扩展复测,1296,fanqie,category/全部/豪门总裁,575.39,200,6,成功,否
+扩展复测,1297,bili,pgc/filter/type/3/电影/style_id/战争,98.66,200,20,成功,否
+扩展复测,1298,tvbox,library/filter/site/4/如意资源/type/篮球,463.87,200,20,成功,否
+扩展复测,1299,bili,pgc/filter/type/3/电影/style_id/动画,64.62,200,20,成功,否
+扩展复测,1300,fanqie,category/全部/战神赘婿,727.08,200,6,成功,否
+扩展复测,1301,bili,pgc/filter/type/3/电影/style_id/传记,70.50,200,20,成功,否
+扩展复测,1302,dongpian,anime/filter/sort/2/最新更新,659.18,200,0,空列表或仅返回选项,否
+扩展复测,1303,dongpian,preview/anime/filter/sort/2/最新更新,0.11,200,0,无预览,否
+扩展复测,1304,tvbox,library/filter/site/4/如意资源/type/网球,473.62,200,20,成功,否
+扩展复测,1305,bili,pgc/filter/type/3/电影/style_id/家庭,69.36,200,20,成功,否
+扩展复测,1306,fanqie,category/全部/动漫衍生,668.54,200,6,成功,否
+扩展复测,1307,dongpian,anime/filter/sort/3/年份,242.49,200,0,空列表或仅返回选项,否
+扩展复测,1308,dongpian,preview/anime/filter/sort/3/年份,0.14,200,0,无预览,否
+扩展复测,1309,bili,pgc/filter/type/3/电影/style_id/歌舞,66.06,200,20,成功,否
+扩展复测,1310,tvbox,library/filter/site/4/如意资源/type/斯诺克,472.93,200,20,成功,否
+扩展复测,1311,bili,pgc/filter/type/3/电影/style_id/历史,65.27,200,20,成功,否
+扩展复测,1312,fanqie,category/全部/星光璀璨,729.37,200,6,成功,否
+扩展复测,1313,dongpian,variety 综艺,785.11,200,24,成功,否
+扩展复测,1314,dongpian,preview/variety,0.30,200,16,命中,否
+扩展复测,1315,dongpian,variety/next,193.26,200,0,空列表或仅返回选项,否
+扩展复测,1316,bili,pgc/filter/type/3/电影/style_id/冒险,59.36,200,20,成功,否
+扩展复测,1317,tvbox,library/filter/site/4/如意资源/type/预告片,526.99,200,20,成功,否
+扩展复测,1318,fanqie,category/全部/游戏体育,683.08,200,6,成功,否
+扩展复测,1319,bili,pgc/filter/type/3/电影/style_id/纪实,67.33,200,20,成功,否
+扩展复测,1320,dongpian,variety/filter/area/1/中国大陆,276.10,200,0,空列表或仅返回选项,否
+扩展复测,1321,dongpian,preview/variety/filter/area/1/中国大陆,0.09,200,0,无预览,否
+扩展复测,1322,bili,pgc/filter/type/3/电影/style_id/灾难,90.66,200,20,成功,否
+扩展复测,1323,fanqie,category/全部/职场婚恋,581.92,200,6,成功,否
+扩展复测,1324,bili,pgc/filter/type/3/电影/style_id/漫画改,61.13,200,20,成功,否
+扩展复测,1325,tvbox,library/filter/site/4/如意资源/type/短剧,845.85,200,20,成功,否
+扩展复测,1326,fanqie,category/全部/双女主,649.56,200,6,成功,否
+扩展复测,1327,bili,pgc/filter/type/3/电影/style_id/小说改,116.14,200,20,成功,否
+扩展复测,1328,dongpian,variety/filter/area/2/中国香港,819.69,200,0,空列表或仅返回选项,否
+扩展复测,1329,dongpian,preview/variety/filter/area/2/中国香港,0.11,200,0,无预览,否
+扩展复测,1330,bili,pgc/filter/type/4/电视剧,93.51,200,20,成功,否
+扩展复测,1331,bili,preview/pgc/filter/type/4/电视剧,0.16,200,16,命中,否
+扩展复测,1332,fanqie,category/全部/传统玄幻,652.30,200,6,成功,否
+扩展复测,1333,bili,pgc/filter/type/4/电视剧/order/播放数量,58.85,200,20,成功,否
+扩展复测,1334,dongpian,variety/filter/area/3/中国台湾,558.28,200,0,空列表或仅返回选项,否
+扩展复测,1335,dongpian,preview/variety/filter/area/3/中国台湾,0.08,200,0,无预览,否
+扩展复测,1336,fanqie,category/全部/都市修真,677.25,200,6,成功,否
+扩展复测,1337,bili,pgc/filter/type/4/电视剧/order/更新时间,71.69,200,20,成功,否
+扩展复测,1338,dongpian,variety/filter/area/4/美国,190.57,200,0,空列表或仅返回选项,否
+扩展复测,1339,dongpian,preview/variety/filter/area/4/美国,0.12,200,0,无预览,否
+扩展复测,1340,bili,pgc/filter/type/4/电视剧/order/弹幕数量,62.40,200,20,成功,否
+扩展复测,1341,fanqie,category/全部/年代,705.99,200,6,成功,否
+扩展复测,1342,dongpian,variety/filter/area/5/韩国,198.10,200,0,空列表或仅返回选项,否
+扩展复测,1343,dongpian,preview/variety/filter/area/5/韩国,0.14,200,0,无预览,否
+扩展复测,1344,bili,pgc/filter/type/4/电视剧/order/最高评分,59.48,200,20,成功,否
+扩展复测,1345,tvbox,library/filter/site/4/如意资源/type/动画电影,2393.49,200,20,超过1秒,是
+扩展复测,1346,bili,pgc/filter/type/4/电视剧/order/追剧人数,69.91,200,20,成功,否
+扩展复测,1347,fanqie,category/全部/种田,697.84,200,6,成功,否
+扩展复测,1348,dongpian,variety/filter/area/6/日本,197.08,200,0,空列表或仅返回选项,否
+扩展复测,1349,dongpian,preview/variety/filter/area/6/日本,0.14,200,0,无预览,否
+扩展复测,1350,bili,pgc/filter/type/4/电视剧/season_status/免费,66.82,200,20,成功,否
+扩展复测,1351,fanqie,category/全部/快穿,542.06,200,6,成功,否
+扩展复测,1352,dongpian,variety/filter/area/7/英国,212.88,200,0,空列表或仅返回选项,否
+扩展复测,1353,dongpian,preview/variety/filter/area/7/英国,0.11,200,0,无预览,否
+扩展复测,1354,bili,pgc/filter/type/4/电视剧/season_status/大会员,67.12,200,20,成功,否
+扩展复测,1355,tvbox,library/filter/site/5/非凡资源,832.63,200,20,成功,否
+扩展复测,1356,tvbox,preview/library/filter/site/5/非凡资源,0.38,200,0,无预览,否
+扩展复测,1357,fanqie,category/女频,547.61,200,0,空列表或仅返回选项,否
+扩展复测,1358,bili,pgc/filter/type/4/电视剧/area/中国,68.86,200,20,成功,否
+扩展复测,1359,dongpian,variety/filter/area/8/泰国,517.22,200,0,空列表或仅返回选项,否
+扩展复测,1360,dongpian,preview/variety/filter/area/8/泰国,0.14,200,0,无预览,否
+扩展复测,1361,tvbox,library/filter/site/5/非凡资源/type/电影片,165.93,200,0,空列表或仅返回选项,否
+扩展复测,1362,bili,pgc/filter/type/4/电视剧/area/日本,89.70,200,20,成功,否
+扩展复测,1363,fanqie,category/女频/全部,851.56,200,6,成功,否
+扩展复测,1364,tvbox,library/filter/site/5/非凡资源/type/连续剧,166.65,200,0,空列表或仅返回选项,否
+扩展复测,1365,bili,pgc/filter/type/4/电视剧/area/美国,73.46,200,20,成功,否
+扩展复测,1366,bili,pgc/filter/type/4/电视剧/area/英国,58.51,200,20,成功,否
+扩展复测,1367,fanqie,category/女频/女频悬疑,641.03,200,6,成功,否
+扩展复测,1368,tvbox,library/filter/site/5/非凡资源/type/综艺片,165.59,200,0,空列表或仅返回选项,否
+扩展复测,1369,dongpian,variety/filter/year/1/2026,1009.53,200,0,空列表或仅返回选项,是
+扩展复测,1370,dongpian,preview/variety/filter/year/1/2026,0.14,200,0,无预览,否
+扩展复测,1371,bili,pgc/filter/type/4/电视剧/area/其他,80.73,200,20,成功,否
+扩展复测,1372,tvbox,library/filter/site/5/非凡资源/type/动漫片,208.97,200,20,成功,否
+扩展复测,1373,fanqie,category/女频/古风世情,699.04,200,6,成功,否
+扩展复测,1374,bili,pgc/filter/type/4/电视剧/year/2026,80.57,200,20,成功,否
+扩展复测,1375,dongpian,variety/filter/year/2/2025,529.65,200,0,空列表或仅返回选项,否
+扩展复测,1376,dongpian,preview/variety/filter/year/2/2025,0.21,200,0,无预览,否
+扩展复测,1377,tvbox,library/filter/site/5/非凡资源/type/动作片,195.65,200,20,成功,否
+扩展复测,1378,bili,pgc/filter/type/4/电视剧/year/2025,61.12,200,20,成功,否
+扩展复测,1379,fanqie,category/女频/科幻末世,733.18,200,6,成功,否
+扩展复测,1380,bili,pgc/filter/type/4/电视剧/year/2024,68.54,200,20,成功,否
+扩展复测,1381,tvbox,library/filter/site/5/非凡资源/type/喜剧片,204.99,200,20,成功,否
+扩展复测,1382,dongpian,variety/filter/year/3/2024,269.08,200,0,空列表或仅返回选项,否
+扩展复测,1383,dongpian,preview/variety/filter/year/3/2024,0.17,200,0,无预览,否
+扩展复测,1384,bili,pgc/filter/type/4/电视剧/year/2023,69.75,200,20,成功,否
+扩展复测,1385,fanqie,category/女频/女频衍生,799.70,200,6,成功,否
+扩展复测,1386,tvbox,library/filter/site/5/非凡资源/type/爱情片,195.43,200,20,成功,否
+扩展复测,1387,dongpian,variety/filter/year/4/2023,189.21,200,0,空列表或仅返回选项,否
+扩展复测,1388,dongpian,preview/variety/filter/year/4/2023,0.11,200,0,无预览,否
+扩展复测,1389,bili,pgc/filter/type/4/电视剧/year/2022,60.89,200,20,成功,否
+扩展复测,1390,fanqie,category/女频/民国言情,528.08,200,6,成功,否
+扩展复测,1391,tvbox,library/filter/site/5/非凡资源/type/科幻片,188.35,200,20,成功,否
+扩展复测,1392,bili,pgc/filter/type/4/电视剧/year/2021,65.15,200,20,成功,否
+扩展复测,1393,dongpian,variety/filter/year/5/2022,527.78,200,0,空列表或仅返回选项,否
+扩展复测,1394,dongpian,preview/variety/filter/year/5/2022,0.22,200,0,无预览,否
+扩展复测,1395,bili,pgc/filter/type/4/电视剧/year/2020,80.22,200,20,成功,否
+扩展复测,1396,tvbox,library/filter/site/5/非凡资源/type/恐怖片,189.43,200,20,成功,否
+扩展复测,1397,fanqie,category/女频/悬疑脑洞,662.24,200,6,成功,否
+扩展复测,1398,bili,pgc/filter/type/4/电视剧/year/2019,75.82,200,20,成功,否
+扩展复测,1399,tvbox,library/filter/site/5/非凡资源/type/剧情片,195.17,200,20,成功,否
+扩展复测,1400,fanqie,category/女频/青春甜宠,626.51,200,6,成功,否
+扩展复测,1401,bili,pgc/filter/type/4/电视剧/year/2018,64.26,200,20,成功,否
+扩展复测,1402,tvbox,library/filter/site/5/非凡资源/type/战争片,197.86,200,20,成功,否
+扩展复测,1403,dongpian,variety/filter/year/6/2021,990.40,200,8,成功,否
+扩展复测,1404,dongpian,preview/variety/filter/year/6/2021,0.36,200,8,命中,否
+扩展复测,1405,bili,pgc/filter/type/4/电视剧/year/2017,78.41,200,20,成功,否
+扩展复测,1406,fanqie,category/女频/双男主,718.56,200,6,成功,否
+扩展复测,1407,bili,pgc/filter/type/4/电视剧/year/2016,64.66,200,20,成功,否
+扩展复测,1408,tvbox,library/filter/site/5/非凡资源/type/国产剧,489.98,200,20,成功,否
+扩展复测,1409,fanqie,category/女频/古言脑洞,637.55,200,6,成功,否
+扩展复测,1410,bili,pgc/filter/type/4/电视剧/year/2015-2010,70.67,200,20,成功,否
+扩展复测,1411,bili,pgc/filter/type/4/电视剧/year/2009-2005,71.15,200,20,成功,否
+扩展复测,1412,fanqie,category/女频/现言脑洞,618.19,200,6,成功,否
+扩展复测,1413,tvbox,library/filter/site/5/非凡资源/type/香港剧,485.61,200,20,成功,否
+扩展复测,1414,bili,pgc/filter/type/4/电视剧/year/2004-2000,66.72,200,20,成功,否
+扩展复测,1415,dongpian,variety/filter/year/7/2020,1551.16,200,7,超过1秒,是
+扩展复测,1416,dongpian,preview/variety/filter/year/7/2020,0.25,200,7,命中,否
+扩展复测,1417,tvbox,library/filter/site/5/非凡资源/type/韩国剧,187.25,200,20,成功,否
+扩展复测,1418,fanqie,category/女频/玄幻言情,655.02,200,6,成功,否
+扩展复测,1419,bili,pgc/filter/type/4/电视剧/year/90年代,105.55,200,20,成功,否
+扩展复测,1420,bili,pgc/filter/type/4/电视剧/year/80年代,65.12,200,15,成功,否
+扩展复测,1421,dongpian,variety/filter/sort/0/热播,402.57,200,24,成功,否
+扩展复测,1422,dongpian,preview/variety/filter/sort/0/热播,0.31,200,16,命中,否
+扩展复测,1423,tvbox,library/filter/site/5/非凡资源/type/欧美剧,177.29,200,20,成功,否
+扩展复测,1424,fanqie,category/女频/宫斗宅斗,808.45,200,6,成功,否
+扩展复测,1425,bili,pgc/filter/type/4/电视剧/year/更早,48.33,200,1,成功,否
+扩展复测,1426,tvbox,library/filter/site/5/非凡资源/type/记录片,180.33,200,20,成功,否
+扩展复测,1427,bili,pgc/filter/type/4/电视剧/style_id/剧情,74.67,200,20,成功,否
+扩展复测,1428,tvbox,library/filter/site/5/非凡资源/type/台湾剧,208.52,200,20,成功,否
+扩展复测,1429,bili,pgc/filter/type/4/电视剧/style_id/情感,58.94,200,20,成功,否
+扩展复测,1430,fanqie,category/女频/豪门总裁,881.87,200,6,成功,否
+扩展复测,1431,fanqie,category/女频/动漫衍生,369.25,200,6,成功,否
+扩展复测,1432,tvbox,library/filter/site/5/非凡资源/type/日本剧,184.81,200,20,成功,否
+扩展复测,1433,bili,pgc/filter/type/4/电视剧/style_id/搞笑,107.87,200,20,成功,否
+扩展复测,1434,bili,pgc/filter/type/4/电视剧/style_id/悬疑,63.39,200,20,成功,否
+扩展复测,1435,tvbox,library/filter/site/5/非凡资源/type/海外剧,185.12,200,20,成功,否
+扩展复测,1436,fanqie,category/女频/星光璀璨,874.22,200,6,成功,否
+扩展复测,1437,bili,pgc/filter/type/4/电视剧/style_id/都市,74.11,200,20,成功,否
+扩展复测,1438,tvbox,library/filter/site/5/非凡资源/type/泰国剧,182.11,200,20,成功,否
+扩展复测,1439,bili,pgc/filter/type/4/电视剧/style_id/家庭,67.73,200,20,成功,否
+扩展复测,1440,fanqie,category/女频/游戏体育,495.63,200,6,成功,否
+扩展复测,1441,tvbox,library/filter/site/5/非凡资源/type/大陆综艺,226.75,200,20,成功,否
+扩展复测,1442,bili,pgc/filter/type/4/电视剧/style_id/古装,84.66,200,20,成功,否
+扩展复测,1443,dongpian,variety/filter/sort/1/最热,3163.04,200,24,超过1秒,是
+扩展复测,1444,dongpian,preview/variety/filter/sort/1/最热,0.23,200,16,命中,否
+扩展复测,1445,fanqie,category/女频/职场婚恋,637.36,200,6,成功,否
+扩展复测,1446,bili,pgc/filter/type/4/电视剧/style_id/历史,92.25,200,20,成功,否
+扩展复测,1447,tvbox,library/filter/site/5/非凡资源/type/港台综艺,412.87,200,20,成功,否
+扩展复测,1448,bili,pgc/filter/type/4/电视剧/style_id/奇幻,58.90,200,20,成功,否
+扩展复测,1449,fanqie,category/女频/双女主,663.73,200,6,成功,否
+扩展复测,1450,tvbox,library/filter/site/5/非凡资源/type/日韩综艺,190.89,200,20,成功,否
+扩展复测,1451,dongpian,variety/filter/sort/2/最新更新,770.66,200,24,成功,否
+扩展复测,1452,dongpian,preview/variety/filter/sort/2/最新更新,0.23,200,16,命中,否
+扩展复测,1453,bili,pgc/filter/type/4/电视剧/style_id/青春,76.67,200,20,成功,否
+扩展复测,1454,fanqie,category/女频/年代,614.54,200,6,成功,否
+扩展复测,1455,bili,pgc/filter/type/4/电视剧/style_id/战争,66.59,200,20,成功,否
+扩展复测,1456,tvbox,library/filter/site/5/非凡资源/type/欧美综艺,175.06,200,20,成功,否
+扩展复测,1457,bili,pgc/filter/type/4/电视剧/style_id/武侠,73.43,200,20,成功,否
+扩展复测,1458,fanqie,category/女频/种田,749.49,200,6,成功,否
+扩展复测,1459,tvbox,library/filter/site/5/非凡资源/type/国产动漫,232.40,200,20,成功,否
+扩展复测,1460,bili,pgc/filter/type/4/电视剧/style_id/励志,70.02,200,20,成功,否
+扩展复测,1461,fanqie,category/女频/快穿,569.45,200,6,成功,否
+扩展复测,1462,tvbox,library/filter/site/5/非凡资源/type/日韩动漫,185.96,200,20,成功,否
+扩展复测,1463,bili,pgc/filter/type/4/电视剧/style_id/短剧,66.45,200,20,成功,否
+扩展复测,1464,fanqie,category/男频,457.87,200,0,空列表或仅返回选项,否
+扩展复测,1465,bili,pgc/filter/type/4/电视剧/style_id/科幻,75.65,200,20,成功,否
+扩展复测,1466,tvbox,library/filter/site/5/非凡资源/type/欧美动漫,177.72,200,20,成功,否
+扩展复测,1467,dongpian,variety/filter/sort/3/年份,1821.53,200,24,超过1秒,是
+扩展复测,1468,dongpian,preview/variety/filter/sort/3/年份,0.25,200,16,命中,否
+扩展复测,1469,bili,pgc/filter/type/4/电视剧/style_id/其他,67.26,200,20,成功,否
+扩展复测,1470,tvbox,library/filter/site/5/非凡资源/type/港台动漫,187.05,200,20,成功,否
+扩展复测,1471,dongpian,calendar 追剧表,584.76,200,162,成功,否
+扩展复测,1472,dongpian,preview/calendar,0.30,200,24,命中,否
+扩展复测,1473,fanqie,category/男频/全部,886.54,200,6,成功,否
+扩展复测,1474,bili,pgc/filter/type/5/综艺,113.45,200,20,成功,否
+扩展复测,1475,bili,preview/pgc/filter/type/5/综艺,3.15,200,16,命中,否
+扩展复测,1476,tvbox,library/filter/site/5/非凡资源/type/海外动漫,175.40,200,20,成功,否
+扩展复测,1477,bili,pgc/filter/type/5/综艺/order/最多播放,61.07,200,20,成功,否
+扩展复测,1478,fanqie,category/男频/西方奇幻,754.36,200,6,成功,否
+扩展复测,1479,bili,pgc/filter/type/5/综艺/order/最近更新,57.56,200,20,成功,否
+扩展复测,1480,fanqie,category/男频/东方仙侠,526.92,200,6,成功,否
+扩展复测,1481,bili,pgc/filter/type/5/综艺/order/最新上映,86.47,200,20,成功,否
+扩展复测,1482,tvbox,library/filter/site/5/非凡资源/type/伦理片,886.87,200,20,成功,否
+扩展复测,1483,dongpian,detail,1741.30,200,-,超过1秒,是
+扩展复测,1484,dongpian,detail/revisit,1.09,200,-,成功,否
+扩展复测,1485,dongpian,comments,0.13,501,-,能力不可用,否
+扩展复测,1486,bili,pgc/filter/type/5/综艺/order/最高评分,78.49,200,20,成功,否
+扩展复测,1487,fanqie,category/男频/科幻末世,722.53,200,6,成功,否
+扩展复测,1488,tvbox,library/filter/site/5/非凡资源/type/短剧,190.41,200,20,成功,否
+扩展复测,1489,bili,pgc/filter/type/5/综艺/order/弹幕数量,67.99,200,20,成功,否
+扩展复测,1490,bili,pgc/filter/type/5/综艺/season_status/免费,77.46,200,20,成功,否
+扩展复测,1491,fanqie,category/男频/男频衍生,690.97,200,6,成功,否
+扩展复测,1492,dongpian,suggest,1300.07,200,-,超过1秒,是
+扩展复测,1493,bili,pgc/filter/type/5/综艺/season_status/大会员,61.95,200,20,成功,否
+扩展复测,1494,tvbox,library/filter/site/6/无尽资源,778.56,200,20,成功,否
+扩展复测,1495,tvbox,preview/library/filter/site/6/无尽资源,0.09,200,0,无预览,否
+扩展复测,1496,fanqie,category/男频/都市高武,624.77,200,6,成功,否
+扩展复测,1497,bili,pgc/filter/type/5/综艺/style_id/音乐,109.55,200,20,成功,否
+扩展复测,1498,dongpian,search,812.25,200,18,成功,否
+扩展复测,1499,tvbox,library/filter/site/6/无尽资源/type/电影,190.74,200,0,空列表或仅返回选项,否
+扩展复测,1500,bili,pgc/filter/type/5/综艺/style_id/访谈,66.02,200,20,成功,否
+扩展复测,1501,fanqie,category/男频/悬疑灵异,712.10,200,6,成功,否
+扩展复测,1502,dongpian,search/next,495.00,200,16,成功,否
+扩展复测,1503,tvbox,library/filter/site/6/无尽资源/type/连续剧,249.71,200,0,空列表或仅返回选项,否
+扩展复测,1504,bili,pgc/filter/type/5/综艺/style_id/脱口秀,65.19,200,20,成功,否
+扩展复测,1505,fanqie,category/男频/悬疑脑洞,716.40,200,6,成功,否
+扩展复测,1506,bili,pgc/filter/type/5/综艺/style_id/真人秀,67.53,200,20,成功,否
+扩展复测,1507,tvbox,library/filter/site/6/无尽资源/type/综艺,250.02,200,0,空列表或仅返回选项,否
+扩展复测,1508,bili,pgc/filter/type/5/综艺/style_id/选秀,52.51,200,2,成功,否
+扩展复测,1509,fanqie,category/男频/抗战谍战,605.26,200,6,成功,否
+扩展复测,1510,bili,pgc/filter/type/5/综艺/style_id/美食,73.64,200,9,成功,否
+扩展复测,1511,tvbox,library/filter/site/6/无尽资源/type/动漫,369.88,200,0,空列表或仅返回选项,否
+扩展复测,1512,dongpian,search/global,1750.24,200,18,超过1秒,是
+扩展复测,1513,bili,pgc/filter/type/5/综艺/style_id/旅游,80.35,200,20,成功,否
+扩展复测,1514,fanqie,category/男频/历史古代,718.93,200,6,成功,否
+扩展复测,1515,tvbox,library/filter/site/6/无尽资源/type/资讯,275.82,200,0,空列表或仅返回选项,否
+扩展复测,1516,bili,pgc/filter/type/5/综艺/style_id/晚会,62.82,200,20,成功,否
+扩展复测,1517,fanqie,category/男频/历史脑洞,651.61,200,6,成功,否
+扩展复测,1518,bili,pgc/filter/type/5/综艺/style_id/演唱会,67.66,200,20,成功,否
+扩展复测,1519,tvbox,library/filter/site/6/无尽资源/type/动作片,349.94,200,20,成功,否
+扩展复测,1520,bili,pgc/filter/type/5/综艺/style_id/情感,66.86,200,19,成功,否
+扩展复测,1521,fanqie,category/男频/都市种田,576.49,200,6,成功,否
+扩展复测,1522,bili,pgc/filter/type/5/综艺/style_id/喜剧,59.38,200,9,成功,否
+扩展复测,1523,tvbox,library/filter/site/6/无尽资源/type/喜剧片,361.56,200,20,成功,否
+扩展复测,1524,fanqie,category/男频/都市脑洞,736.09,200,6,成功,否
+扩展复测,1525,bili,pgc/filter/type/5/综艺/style_id/亲子,82.13,200,18,成功,否
+扩展复测,1526,tvbox,library/filter/site/6/无尽资源/type/爱情片,361.72,200,20,成功,否
+扩展复测,1527,bili,pgc/filter/type/5/综艺/style_id/文化,86.92,200,20,成功,否
+扩展复测,1528,fanqie,category/男频/都市日常,810.76,200,6,成功,否
+扩展复测,1529,bili,pgc/filter/type/5/综艺/style_id/职场,77.64,200,9,成功,否
+扩展复测,1530,tvbox,library/filter/site/6/无尽资源/type/科幻片,306.37,200,20,成功,否
+扩展复测,1531,fanqie,category/男频/玄幻脑洞,485.23,200,6,成功,否
+扩展复测,1532,bili,pgc/filter/type/5/综艺/style_id/萌宠,55.67,200,4,成功,否
+扩展复测,1533,tvbox,library/filter/site/6/无尽资源/type/恐怖片,347.82,200,20,成功,否
+扩展复测,1534,bili,pgc/filter/type/5/综艺/style_id/养成,63.04,200,1,成功,否
+扩展复测,1535,fanqie,category/男频/战神赘婿,734.56,200,6,成功,否
+扩展复测,1536,bili,pgc/filter/order/0/追番人数,59.88,200,20,成功,否
+扩展复测,1537,bili,preview/pgc/filter/order/0/追番人数,0.22,200,16,命中,否
+扩展复测,1538,tvbox,library/filter/site/6/无尽资源/type/剧情片,315.48,200,20,成功,否
+扩展复测,1539,bili,pgc/filter/order/1/更新时间,70.47,200,20,成功,否
+扩展复测,1540,bili,preview/pgc/filter/order/1/更新时间,0.17,200,16,命中,否
+扩展复测,1541,fanqie,category/男频/动漫衍生,663.06,200,6,成功,否
+扩展复测,1542,bili,pgc/filter/order/2/最高评分,62.11,200,20,成功,否
+扩展复测,1543,bili,preview/pgc/filter/order/2/最高评分,0.20,200,16,命中,否
+扩展复测,1544,tvbox,library/filter/site/6/无尽资源/type/战争片,291.70,200,20,成功,否
+扩展复测,1545,fanqie,category/男频/游戏体育,605.72,200,6,成功,否
+扩展复测,1546,bili,pgc/filter/order/3/播放数量,67.93,200,20,成功,否
+扩展复测,1547,bili,preview/pgc/filter/order/3/播放数量,0.18,200,16,命中,否
+扩展复测,1548,tvbox,library/filter/site/6/无尽资源/type/国产剧,336.41,200,20,成功,否
+扩展复测,1549,bili,pgc/filter/order/4/开播时间,68.67,200,20,成功,否
+扩展复测,1550,bili,preview/pgc/filter/order/4/开播时间,0.17,200,16,命中,否
+扩展复测,1551,fanqie,category/男频/传统玄幻,712.25,200,6,成功,否
+扩展复测,1552,bili,pgc/filter/is_finish/1/完结,69.21,200,20,成功,否
+扩展复测,1553,bili,preview/pgc/filter/is_finish/1/完结,0.16,200,16,命中,否
+扩展复测,1554,fanqie,category/男频/都市修真,684.94,200,6,成功,否
+扩展复测,1555,bili,pgc/filter/is_finish/2/连载,63.68,200,20,成功,否
+扩展复测,1556,bili,preview/pgc/filter/is_finish/2/连载,0.21,200,16,命中,否
+扩展复测,1557,tvbox,library/filter/site/6/无尽资源/type/香港剧,735.44,200,20,成功,否
+扩展复测,1558,bili,pgc/filter/season_status/1/免费,61.22,200,20,成功,否
+扩展复测,1559,bili,preview/pgc/filter/season_status/1/免费,0.18,200,16,命中,否
+扩展复测,1560,tvbox,library/filter/site/6/无尽资源/type/台湾剧,283.25,200,20,成功,否
+扩展复测,1561,bili,pgc/filter/season_status/2/付费,61.04,200,10,成功,否
+扩展复测,1562,bili,preview/pgc/filter/season_status/2/付费,0.16,200,10,命中,否
+扩展复测,1563,bili,pgc/filter/season_status/3/大会员,58.52,200,20,成功,否
+扩展复测,1564,bili,preview/pgc/filter/season_status/3/大会员,0.17,200,16,命中,否
+扩展复测,1565,tvbox,library/filter/site/6/无尽资源/type/美国剧,272.82,200,20,成功,否
+扩展复测,1566,bili,pgc/filter/area/1/日本,63.22,200,20,成功,否
+扩展复测,1567,bili,preview/pgc/filter/area/1/日本,0.19,200,16,命中,否
+扩展复测,1568,tvbox,library/filter/site/6/无尽资源/type/公告,262.73,200,0,空列表或仅返回选项,否
+扩展复测,1569,bili,pgc/filter/area/2/美国,74.27,200,20,成功,否
+扩展复测,1570,bili,preview/pgc/filter/area/2/美国,0.24,200,16,命中,否
+扩展复测,1571,bili,pgc/filter/area/3/其他,60.58,200,20,成功,否
+扩展复测,1572,bili,preview/pgc/filter/area/3/其他,0.37,200,16,命中,否
+扩展复测,1573,tvbox,library/filter/site/6/无尽资源/type/头条,287.23,200,0,空列表或仅返回选项,否
+扩展复测,1574,bili,pgc/filter/year/1/2027,50.83,200,0,空列表或仅返回选项,否
+扩展复测,1575,bili,preview/pgc/filter/year/1/2027,0.14,200,0,无预览,否
+扩展复测,1576,tvbox,library/filter/site/6/无尽资源/type/伦理片,311.80,200,5,成功,否
+扩展复测,1577,bili,pgc/filter/year/2/2026,82.96,200,20,成功,否
+扩展复测,1578,bili,preview/pgc/filter/year/2/2026,0.19,200,16,命中,否
+扩展复测,1579,bili,pgc/filter/year/3/2025,105.94,200,20,成功,否
+扩展复测,1580,bili,preview/pgc/filter/year/3/2025,0.17,200,16,命中,否
+扩展复测,1581,tvbox,library/filter/site/6/无尽资源/type/纪录片,313.21,200,20,成功,否
+扩展复测,1582,bili,pgc/filter/year/4/2024,66.65,200,20,成功,否
+扩展复测,1583,bili,preview/pgc/filter/year/4/2024,0.17,200,16,命中,否
+扩展复测,1584,bili,pgc/filter/year/5/2023,68.65,200,20,成功,否
+扩展复测,1585,bili,preview/pgc/filter/year/5/2023,0.19,200,16,命中,否
+扩展复测,1586,tvbox,library/filter/site/6/无尽资源/type/韩国剧,308.94,200,20,成功,否
+扩展复测,1587,bili,pgc/filter/year/6/2022,77.58,200,20,成功,否
+扩展复测,1588,bili,preview/pgc/filter/year/6/2022,0.31,200,16,命中,否
+扩展复测,1589,tvbox,library/filter/site/6/无尽资源/type/日本剧,363.12,200,20,成功,否
+扩展复测,1590,bili,pgc/filter/year/7/2021,62.49,200,20,成功,否
+扩展复测,1591,bili,preview/pgc/filter/year/7/2021,0.25,200,16,命中,否
+扩展复测,1592,bili,pgc/filter/year/8/2020,63.20,200,20,成功,否
+扩展复测,1593,bili,preview/pgc/filter/year/8/2020,0.18,200,16,命中,否
+扩展复测,1594,tvbox,library/filter/site/6/无尽资源/type/海外剧,320.33,200,20,成功,否
+扩展复测,1595,bili,pgc/filter/year/9/2019,67.21,200,20,成功,否
+扩展复测,1596,bili,preview/pgc/filter/year/9/2019,0.16,200,16,命中,否
+扩展复测,1597,bili,pgc/filter/year/10/2018,68.94,200,20,成功,否
+扩展复测,1598,bili,preview/pgc/filter/year/10/2018,0.39,200,16,命中,否
+扩展复测,1599,tvbox,library/filter/site/6/无尽资源/type/大陆综艺,391.76,200,20,成功,否
+扩展复测,1600,bili,pgc/filter/year/11/2017,65.37,200,20,成功,否
+扩展复测,1601,bili,preview/pgc/filter/year/11/2017,0.57,200,16,命中,否
+扩展复测,1602,tvbox,library/filter/site/6/无尽资源/type/日韩综艺,286.55,200,20,成功,否
+扩展复测,1603,bili,pgc/filter/year/12/2016,83.64,200,20,成功,否
+扩展复测,1604,bili,preview/pgc/filter/year/12/2016,0.19,200,16,命中,否
+扩展复测,1605,bili,pgc/filter/year/13/2015,65.50,200,20,成功,否
+扩展复测,1606,bili,preview/pgc/filter/year/13/2015,0.20,200,16,命中,否
+扩展复测,1607,tvbox,library/filter/site/6/无尽资源/type/港台综艺,538.44,200,20,成功,否
+扩展复测,1608,bili,pgc/filter/year/14/2014-2010,61.51,200,20,成功,否
+扩展复测,1609,bili,preview/pgc/filter/year/14/2014-2010,0.17,200,16,命中,否
+扩展复测,1610,bili,pgc/filter/year/15/2009-2005,63.18,200,20,成功,否
+扩展复测,1611,bili,preview/pgc/filter/year/15/2009-2005,0.16,200,16,命中,否
+扩展复测,1612,tvbox,library/filter/site/6/无尽资源/type/欧美综艺,227.43,200,20,成功,否
+扩展复测,1613,bili,pgc/filter/year/16/2004-2000,58.76,200,20,成功,否
+扩展复测,1614,bili,preview/pgc/filter/year/16/2004-2000,0.19,200,16,命中,否
+扩展复测,1615,tvbox,library/filter/site/6/无尽资源/type/国产动漫,238.50,200,20,成功,否
+扩展复测,1616,bili,pgc/filter/year/17/90年代,66.24,200,20,成功,否
+扩展复测,1617,bili,preview/pgc/filter/year/17/90年代,0.23,200,16,命中,否
+扩展复测,1618,bili,pgc/filter/year/18/80年代,61.99,200,20,成功,否
+扩展复测,1619,bili,preview/pgc/filter/year/18/80年代,0.21,200,16,命中,否
+扩展复测,1620,tvbox,library/filter/site/6/无尽资源/type/日韩动漫,284.71,200,20,成功,否
+扩展复测,1621,bili,pgc/filter/year/19/更早,65.87,200,20,成功,否
+扩展复测,1622,bili,preview/pgc/filter/year/19/更早,0.42,200,16,命中,否
+扩展复测,1623,tvbox,library/filter/site/6/无尽资源/type/欧美动漫,321.03,200,20,成功,否
+扩展复测,1624,bili,pgc/filter/style_id/1/原创,84.15,200,20,成功,否
+扩展复测,1625,bili,preview/pgc/filter/style_id/1/原创,0.22,200,16,命中,否
+扩展复测,1626,bili,pgc/filter/style_id/2/漫画改,57.13,200,20,成功,否
+扩展复测,1627,bili,preview/pgc/filter/style_id/2/漫画改,0.20,200,16,命中,否
+扩展复测,1628,tvbox,library/filter/site/6/无尽资源/type/悬疑片,312.76,200,20,成功,否
+扩展复测,1629,bili,pgc/filter/style_id/3/小说改,63.05,200,20,成功,否
+扩展复测,1630,bili,preview/pgc/filter/style_id/3/小说改,0.34,200,16,命中,否
+扩展复测,1631,tvbox,library/filter/site/6/无尽资源/type/动画片,257.48,200,20,成功,否
+扩展复测,1632,bili,pgc/filter/style_id/4/游戏改,73.50,200,20,成功,否
+扩展复测,1633,bili,preview/pgc/filter/style_id/4/游戏改,0.28,200,16,命中,否
+扩展复测,1634,bili,pgc/filter/style_id/5/特摄,62.29,200,20,成功,否
+扩展复测,1635,bili,preview/pgc/filter/style_id/5/特摄,0.36,200,16,命中,否
+扩展复测,1636,tvbox,library/filter/site/6/无尽资源/type/犯罪片,292.60,200,20,成功,否
+扩展复测,1637,bili,pgc/filter/style_id/6/布袋戏,66.09,200,4,成功,否
+扩展复测,1638,bili,preview/pgc/filter/style_id/6/布袋戏,0.43,200,4,命中,否
+扩展复测,1639,tvbox,library/filter/site/6/无尽资源/type/奇幻片,264.06,200,20,成功,否
+扩展复测,1640,bili,pgc/filter/style_id/7/热血,68.63,200,20,成功,否
+扩展复测,1641,bili,preview/pgc/filter/style_id/7/热血,0.22,200,16,命中,否
+扩展复测,1642,bili,pgc/filter/style_id/8/穿越,63.36,200,20,成功,否
+扩展复测,1643,bili,preview/pgc/filter/style_id/8/穿越,0.82,200,16,命中,否
+扩展复测,1644,tvbox,library/filter/site/6/无尽资源/type/邵氏电影,286.40,200,20,成功,否
+扩展复测,1645,bili,pgc/filter/style_id/9/奇幻,66.62,200,20,成功,否
+扩展复测,1646,bili,preview/pgc/filter/style_id/9/奇幻,0.40,200,16,命中,否
+扩展复测,1647,tvbox,library/filter/site/6/无尽资源/type/泰剧,311.33,200,20,成功,否
+扩展复测,1648,bili,pgc/filter/style_id/10/战斗,59.69,200,20,成功,否
+扩展复测,1649,bili,preview/pgc/filter/style_id/10/战斗,0.19,200,16,命中,否
+扩展复测,1650,bili,pgc/filter/style_id/11/搞笑,66.61,200,20,成功,否
+扩展复测,1651,bili,preview/pgc/filter/style_id/11/搞笑,0.21,200,16,命中,否
+扩展复测,1652,tvbox,library/filter/site/6/无尽资源/type/体育赛事,256.77,200,0,空列表或仅返回选项,否
+扩展复测,1653,bili,pgc/filter/style_id/12/日常,63.07,200,20,成功,否
+扩展复测,1654,bili,preview/pgc/filter/style_id/12/日常,0.24,200,16,命中,否
+扩展复测,1655,tvbox,library/filter/site/6/无尽资源/type/篮球,257.42,200,20,成功,否
+扩展复测,1656,bili,pgc/filter/style_id/13/科幻,64.26,200,20,成功,否
+扩展复测,1657,bili,preview/pgc/filter/style_id/13/科幻,0.26,200,16,命中,否
+扩展复测,1658,bili,pgc/filter/style_id/14/萌系,71.41,200,20,成功,否
+扩展复测,1659,bili,preview/pgc/filter/style_id/14/萌系,0.30,200,16,命中,否
+扩展复测,1660,tvbox,library/filter/site/6/无尽资源/type/影视解说,311.18,200,20,成功,否
+扩展复测,1661,bili,pgc/filter/style_id/15/治愈,63.62,200,20,成功,否
+扩展复测,1662,bili,preview/pgc/filter/style_id/15/治愈,0.25,200,16,命中,否
+扩展复测,1663,tvbox,library/filter/site/6/无尽资源/type/短剧,247.12,200,7,成功,否
+扩展复测,1664,bili,pgc/filter/style_id/16/校园,65.36,200,20,成功,否
+扩展复测,1665,bili,preview/pgc/filter/style_id/16/校园,0.26,200,16,命中,否
+扩展复测,1666,bili,pgc/filter/style_id/17/少儿,83.81,200,20,成功,否
+扩展复测,1667,bili,preview/pgc/filter/style_id/17/少儿,0.27,200,16,命中,否
+扩展复测,1668,tvbox,library/filter/site/6/无尽资源/type/港台动漫,297.93,200,20,成功,否
+扩展复测,1669,bili,pgc/filter/style_id/18/泡面,67.62,200,20,成功,否
+扩展复测,1670,bili,preview/pgc/filter/style_id/18/泡面,0.31,200,16,命中,否
+扩展复测,1671,tvbox,library/filter/site/6/无尽资源/type/海外动漫,276.81,200,20,成功,否
+扩展复测,1672,bili,pgc/filter/style_id/19/恋爱,68.72,200,20,成功,否
+扩展复测,1673,bili,preview/pgc/filter/style_id/19/恋爱,0.20,200,16,命中,否
+扩展复测,1674,bili,pgc/filter/style_id/20/少女,67.53,200,20,成功,否
+扩展复测,1675,bili,preview/pgc/filter/style_id/20/少女,0.23,200,16,命中,否
+扩展复测,1676,tvbox,library/filter/site/6/无尽资源/type/演唱会,268.63,200,20,成功,否
+扩展复测,1677,bili,pgc/filter/style_id/21/魔法,75.49,200,20,成功,否
+扩展复测,1678,bili,preview/pgc/filter/style_id/21/魔法,0.27,200,16,命中,否
+扩展复测,1679,tvbox,library/filter/site/6/无尽资源/type/足球,244.29,200,20,成功,否
+扩展复测,1680,bili,pgc/filter/style_id/22/冒险,92.24,200,20,成功,否
+扩展复测,1681,bili,preview/pgc/filter/style_id/22/冒险,0.24,200,16,命中,否
+扩展复测,1682,tvbox,library/filter/site/6/无尽资源/type/预告片,276.15,200,20,成功,否
+扩展复测,1683,bili,pgc/filter/style_id/23/历史,121.63,200,20,成功,否
+扩展复测,1684,bili,preview/pgc/filter/style_id/23/历史,0.20,200,16,命中,否
+扩展复测,1685,bili,pgc/filter/style_id/24/架空,74.96,200,20,成功,否
+扩展复测,1686,bili,preview/pgc/filter/style_id/24/架空,0.31,200,16,命中,否
+扩展复测,1687,tvbox,library/filter/site/6/无尽资源/type/港台三级,267.94,200,20,成功,否
+扩展复测,1688,bili,pgc/filter/style_id/25/机战,67.07,200,20,成功,否
+扩展复测,1689,bili,preview/pgc/filter/style_id/25/机战,0.31,200,16,命中,否
+扩展复测,1690,tvbox,library/filter/site/6/无尽资源/type/韩国伦理,251.41,200,20,成功,否
+扩展复测,1691,bili,pgc/filter/style_id/26/神魔,103.76,200,20,成功,否
+扩展复测,1692,bili,preview/pgc/filter/style_id/26/神魔,0.22,200,16,命中,否
+扩展复测,1693,bili,pgc/filter/style_id/27/声控,62.57,200,20,成功,否
+扩展复测,1694,bili,preview/pgc/filter/style_id/27/声控,0.33,200,16,命中,否
+扩展复测,1695,tvbox,library/filter/site/6/无尽资源/type/西方伦理,279.60,200,20,成功,否
+扩展复测,1696,bili,pgc/filter/style_id/28/运动,72.95,200,20,成功,否
+扩展复测,1697,bili,preview/pgc/filter/style_id/28/运动,0.21,200,16,命中,否
+扩展复测,1698,tvbox,library/filter/site/6/无尽资源/type/日本伦理,295.82,200,20,成功,否
+扩展复测,1699,bili,pgc/filter/style_id/29/励志,69.54,200,20,成功,否
+扩展复测,1700,bili,preview/pgc/filter/style_id/29/励志,0.36,200,16,命中,否
+扩展复测,1701,bili,pgc/filter/style_id/30/音乐,66.81,200,20,成功,否
+扩展复测,1702,bili,preview/pgc/filter/style_id/30/音乐,0.27,200,16,命中,否
+扩展复测,1703,tvbox,library/filter/site/6/无尽资源/type/两性课堂,312.68,200,3,成功,否
+扩展复测,1704,bili,pgc/filter/style_id/31/推理,69.87,200,20,成功,否
+扩展复测,1705,bili,preview/pgc/filter/style_id/31/推理,0.18,200,16,命中,否
+扩展复测,1706,tvbox,library/filter/site/6/无尽资源/type/写真热舞,248.53,200,6,成功,否
+扩展复测,1707,bili,pgc/filter/style_id/32/社团,60.43,200,20,成功,否
+扩展复测,1708,bili,preview/pgc/filter/style_id/32/社团,0.23,200,16,命中,否
+扩展复测,1709,bili,pgc/filter/style_id/33/智斗,65.63,200,20,成功,否
+扩展复测,1710,bili,preview/pgc/filter/style_id/33/智斗,0.65,200,16,命中,否
+扩展复测,1711,tvbox,library/filter/site/6/无尽资源/type/有声动漫,253.26,200,20,成功,否
+扩展复测,1712,bili,pgc/filter/style_id/34/催泪,63.25,200,20,成功,否
+扩展复测,1713,bili,preview/pgc/filter/style_id/34/催泪,0.18,200,16,命中,否
+扩展复测,1714,tvbox,library/filter/site/6/无尽资源/type/女频恋爱,269.28,200,20,成功,否
+扩展复测,1715,bili,pgc/filter/style_id/35/美食,95.07,200,20,成功,否
+扩展复测,1716,bili,preview/pgc/filter/style_id/35/美食,0.31,200,16,命中,否
+扩展复测,1717,bili,pgc/filter/style_id/36/偶像,67.45,200,20,成功,否
+扩展复测,1718,bili,preview/pgc/filter/style_id/36/偶像,0.26,200,16,命中,否
+扩展复测,1719,tvbox,library/filter/site/6/无尽资源/type/反转爽剧,253.79,200,20,成功,否
+扩展复测,1720,bili,pgc/filter/style_id/37/乙女,81.98,200,20,成功,否
+扩展复测,1721,bili,preview/pgc/filter/style_id/37/乙女,0.23,200,16,命中,否
+扩展复测,1722,tvbox,library/filter/site/6/无尽资源/type/脑洞悬疑,272.49,200,20,成功,否
+扩展复测,1723,bili,pgc/filter/style_id/38/职场,57.54,200,20,成功,否
+扩展复测,1724,bili,preview/pgc/filter/style_id/38/职场,0.29,200,16,命中,否
+扩展复测,1725,bili,live 直播,304.98,200,22,成功,否
+扩展复测,1726,bili,preview/live,0.18,200,0,无预览,否
+扩展复测,1727,bili,live/next,155.00,200,12,成功,否
+扩展复测,1728,bili,mine 我的,0.27,401,-,需要登录,否
+扩展复测,1729,tvbox,library/filter/site/6/无尽资源/type/年代穿越,309.03,200,20,成功,否
+扩展复测,1730,bili,detail,207.69,200,-,成功,否
+扩展复测,1731,bili,detail/revisit,122.04,200,-,成功,否
+扩展复测,1732,bili,comments,215.97,200,4,成功,否
+扩展复测,1733,bili,comments/replies,88.78,200,20,成功,否
+扩展复测,1734,tvbox,library/filter/site/6/无尽资源/type/古装仙侠,246.08,200,20,成功,否
+扩展复测,1735,tvbox,library/filter/site/6/无尽资源/type/现代都市,294.41,200,20,成功,否
+扩展复测,1736,tvbox,library/filter/site/6/无尽资源/type/Netflix电影,340.63,200,20,成功,否
+扩展复测,1737,tvbox,library/filter/site/6/无尽资源/type/Netflix自制剧,256.03,200,20,成功,否
+扩展复测,1738,tvbox,library/filter/site/6/无尽资源/type/擦边短剧,246.65,200,20,成功,否
+扩展复测,1739,tvbox,library/filter/site/6/无尽资源/type/漫剧,263.00,200,20,成功,否
+扩展复测,1740,tvbox,library/filter/site/6/无尽资源/type/儿童儿歌,323.83,200,20,成功,否
+扩展复测,1741,bili,author,4758.05,200,101,超过1秒,是
+扩展复测,1742,bili,suggest,43.24,200,-,成功,否
+扩展复测,1743,tvbox,library/filter/site/7/电影天堂,848.11,200,20,成功,否
+扩展复测,1744,tvbox,preview/library/filter/site/7/电影天堂,0.29,200,0,无预览,否
+扩展复测,1745,bili,search,472.80,200,24,成功,否
+扩展复测,1746,tvbox,library/filter/site/7/电影天堂/type/电影片,166.15,200,0,空列表或仅返回选项,否
+扩展复测,1747,bili,search/next,383.36,200,20,成功,否
+扩展复测,1748,tvbox,library/filter/site/7/电影天堂/type/连续剧,167.60,200,1,成功,否
+扩展复测,1749,bili,search/global,475.37,200,24,成功,否
+扩展复测,1750,tvbox,library/filter/site/7/电影天堂/type/综艺片,182.60,200,0,空列表或仅返回选项,否
+扩展复测,1751,tvbox,library/filter/site/7/电影天堂/type/动漫片,176.08,200,0,空列表或仅返回选项,否
+扩展复测,1752,tvbox,library/filter/site/7/电影天堂/type/动作片,198.70,200,20,成功,否
+扩展复测,1753,tvbox,library/filter/site/7/电影天堂/type/喜剧片,196.90,200,20,成功,否
+扩展复测,1754,tvbox,library/filter/site/7/电影天堂/type/爱情片,340.65,200,20,成功,否
+扩展复测,1755,tvbox,library/filter/site/7/电影天堂/type/科幻片,196.75,200,20,成功,否
+扩展复测,1756,tvbox,library/filter/site/7/电影天堂/type/恐怖片,189.68,200,20,成功,否
+扩展复测,1757,tvbox,library/filter/site/7/电影天堂/type/剧情片,199.13,200,20,成功,否
+扩展复测,1758,tvbox,library/filter/site/7/电影天堂/type/战争片,199.16,200,20,成功,否
+扩展复测,1759,tvbox,library/filter/site/7/电影天堂/type/国产剧,227.71,200,20,成功,否
+扩展复测,1760,tvbox,library/filter/site/7/电影天堂/type/香港剧,263.13,200,20,成功,否
+扩展复测,1761,tvbox,library/filter/site/7/电影天堂/type/韩国剧,222.27,200,20,成功,否
+扩展复测,1762,tvbox,library/filter/site/7/电影天堂/type/欧美剧,191.75,200,20,成功,否
+扩展复测,1763,tvbox,library/filter/site/7/电影天堂/type/记录片,195.24,200,20,成功,否
+扩展复测,1764,tvbox,library/filter/site/7/电影天堂/type/台湾剧,289.61,200,20,成功,否
+扩展复测,1765,tvbox,library/filter/site/7/电影天堂/type/日本剧,204.46,200,20,成功,否
+扩展复测,1766,tvbox,library/filter/site/7/电影天堂/type/海外剧,224.18,200,20,成功,否
+扩展复测,1767,tvbox,library/filter/site/7/电影天堂/type/泰国剧,193.01,200,20,成功,否
+扩展复测,1768,tvbox,library/filter/site/7/电影天堂/type/大陆综艺,459.81,200,20,成功,否
+扩展复测,1769,tvbox,library/filter/site/7/电影天堂/type/港台综艺,483.10,200,20,成功,否
+扩展复测,1770,tvbox,library/filter/site/7/电影天堂/type/日韩综艺,187.40,200,20,成功,否
+扩展复测,1771,tvbox,library/filter/site/7/电影天堂/type/欧美综艺,199.13,200,20,成功,否
+扩展复测,1772,tvbox,library/filter/site/7/电影天堂/type/国产动漫,335.18,200,20,成功,否
+扩展复测,1773,tvbox,library/filter/site/7/电影天堂/type/日韩动漫,272.68,200,20,成功,否
+扩展复测,1774,tvbox,library/filter/site/7/电影天堂/type/欧美动漫,182.37,200,20,成功,否
+扩展复测,1775,tvbox,library/filter/site/7/电影天堂/type/港台动漫,214.25,200,20,成功,否
+扩展复测,1776,tvbox,library/filter/site/7/电影天堂/type/海外动漫,181.03,200,0,空列表或仅返回选项,否
+扩展复测,1777,tvbox,library/filter/site/7/电影天堂/type/伦理片,202.15,200,20,成功,否
+扩展复测,1778,tvbox,library/filter/site/7/电影天堂/type/短剧,221.41,200,20,成功,否
+扩展复测,1779,tvbox,library/filter/site/7/电影天堂/type/动画片,294.39,200,20,成功,否
+扩展复测,1780,tvbox,library/filter/site/8/1080资源,1263.25,200,20,超过1秒,是
+扩展复测,1781,tvbox,preview/library/filter/site/8/1080资源,0.15,200,0,无预览,否
+扩展复测,1782,tvbox,library/filter/site/8/1080资源/type/电影,335.90,200,0,空列表或仅返回选项,否
+扩展复测,1783,tvbox,library/filter/site/8/1080资源/type/连续剧,327.62,200,1,成功,否
+扩展复测,1784,tvbox,library/filter/site/8/1080资源/type/综艺,323.84,200,0,空列表或仅返回选项,否
+扩展复测,1785,tvbox,library/filter/site/8/1080资源/type/动漫,331.80,200,0,空列表或仅返回选项,否
+扩展复测,1786,tvbox,library/filter/site/8/1080资源/type/动作片,260.97,200,20,成功,否
+扩展复测,1787,tvbox,library/filter/site/8/1080资源/type/喜剧片,466.92,200,20,成功,否
+扩展复测,1788,tvbox,library/filter/site/8/1080资源/type/爱情片,261.58,200,20,成功,否
+扩展复测,1789,tvbox,library/filter/site/8/1080资源/type/科幻片,423.84,200,20,成功,否
+扩展复测,1790,tvbox,library/filter/site/8/1080资源/type/恐怖片,269.64,200,20,成功,否
+扩展复测,1791,tvbox,library/filter/site/8/1080资源/type/剧情片,288.27,200,20,成功,否
+扩展复测,1792,tvbox,library/filter/site/8/1080资源/type/战争片,467.34,200,20,成功,否
+扩展复测,1793,tvbox,library/filter/site/8/1080资源/type/国产剧,306.92,200,20,成功,否
+扩展复测,1794,tvbox,library/filter/site/8/1080资源/type/台湾剧,525.70,200,20,成功,否
+扩展复测,1795,tvbox,library/filter/site/8/1080资源/type/韩国剧,352.66,200,20,成功,否
+扩展复测,1796,tvbox,library/filter/site/8/1080资源/type/欧美剧,275.42,200,20,成功,否
+扩展复测,1797,tvbox,library/filter/site/8/1080资源/type/香港剧,272.10,200,20,成功,否
+扩展复测,1798,tvbox,library/filter/site/8/1080资源/type/泰国剧,446.75,200,20,成功,否
+扩展复测,1799,tvbox,library/filter/site/8/1080资源/type/日本剧,286.10,200,20,成功,否
+扩展复测,1800,tvbox,library/filter/site/8/1080资源/type/福利,275.94,200,20,成功,否
+扩展复测,1801,tvbox,library/filter/site/8/1080资源/type/记录片,237.91,200,20,成功,否
+扩展复测,1802,tvbox,library/filter/site/8/1080资源/type/动画片,433.98,200,20,成功,否
+扩展复测,1803,tvbox,library/filter/site/8/1080资源/type/海外剧,463.47,200,20,成功,否
+扩展复测,1804,tvbox,library/filter/site/8/1080资源/type/倫理片,260.64,200,20,成功,否
+扩展复测,1805,tvbox,library/filter/site/8/1080资源/type/大陆综艺,468.45,200,20,成功,否
+扩展复测,1806,tvbox,library/filter/site/8/1080资源/type/港台综艺,480.40,200,20,成功,否
+扩展复测,1807,tvbox,library/filter/site/8/1080资源/type/日韩综艺,291.51,200,20,成功,否
+扩展复测,1808,tvbox,library/filter/site/8/1080资源/type/欧美综艺,416.22,200,20,成功,否
+扩展复测,1809,tvbox,library/filter/site/8/1080资源/type/国产动漫,299.21,200,20,成功,否
+扩展复测,1810,tvbox,library/filter/site/8/1080资源/type/日韩动漫,423.26,200,20,成功,否
+扩展复测,1811,tvbox,library/filter/site/8/1080资源/type/欧美动漫,424.84,200,20,成功,否
+扩展复测,1812,tvbox,library/filter/site/8/1080资源/type/港台动漫,343.31,200,5,成功,否
+扩展复测,1813,tvbox,library/filter/site/8/1080资源/type/海外动漫,163.89,200,4,成功,否
+扩展复测,1814,tvbox,library/filter/site/8/1080资源/type/搞笑,187.32,200,20,成功,否
+扩展复测,1815,tvbox,library/filter/site/8/1080资源/type/音乐,378.54,200,20,成功,否
+扩展复测,1816,tvbox,library/filter/site/8/1080资源/type/影视,364.23,200,20,成功,否
+扩展复测,1817,tvbox,library/filter/site/8/1080资源/type/汽车,340.36,200,20,成功,否
+扩展复测,1818,tvbox,library/filter/site/8/1080资源/type/短剧大全,334.42,200,0,空列表或仅返回选项,否
+扩展复测,1819,tvbox,library/filter/site/8/1080资源/type/体育,394.42,200,20,成功,否
+扩展复测,1820,tvbox,library/filter/site/8/1080资源/type/漫剧,400.86,200,20,成功,否
+扩展复测,1821,tvbox,library/filter/site/8/1080资源/type/玄幻,277.01,200,20,成功,否
+扩展复测,1822,tvbox,library/filter/site/8/1080资源/type/剧情,331.40,200,20,成功,否
+扩展复测,1823,tvbox,library/filter/site/8/1080资源/type/女性成长,310.41,200,20,成功,否
+扩展复测,1824,tvbox,library/filter/site/8/1080资源/type/权谋,478.30,200,20,成功,否
+扩展复测,1825,tvbox,library/filter/site/8/1080资源/type/豪门,328.70,200,6,成功,否
+扩展复测,1826,tvbox,library/filter/site/8/1080资源/type/奇幻,178.79,200,6,成功,否
+扩展复测,1827,tvbox,library/filter/site/8/1080资源/type/宫斗,290.45,200,20,成功,否
+扩展复测,1828,tvbox,library/filter/site/8/1080资源/type/脑洞,900.41,200,20,成功,否
+扩展复测,1829,tvbox,library/filter/site/8/1080资源/type/科幻,169.55,200,1,成功,否
+扩展复测,1830,tvbox,library/filter/site/8/1080资源/type/冒险,176.52,200,15,成功,否
+扩展复测,1831,tvbox,library/filter/site/8/1080资源/type/仙侠,386.05,200,20,成功,否
+扩展复测,1832,tvbox,library/filter/site/8/1080资源/type/喜剧,844.93,200,10,成功,否
+扩展复测,1833,tvbox,library/filter/site/8/1080资源/type/动作,232.47,200,20,成功,否
+扩展复测,1834,tvbox,library/filter/site/8/1080资源/type/悬疑,239.71,200,20,成功,否
+扩展复测,1835,tvbox,library/filter/site/8/1080资源/type/战神,231.71,200,20,成功,否
+扩展复测,1836,tvbox,library/filter/site/8/1080资源/type/刑侦,343.00,200,15,成功,否
+扩展复测,1837,tvbox,library/filter/site/8/1080资源/type/求生,331.00,200,8,成功,否
+扩展复测,1838,tvbox,library/filter/site/8/1080资源/type/商战,189.53,200,6,成功,否
+扩展复测,1839,tvbox,library/filter/site/8/1080资源/type/恐怖,347.40,200,20,成功,否
+扩展复测,1840,tvbox,library/filter/site/8/1080资源/type/武侠,259.50,200,20,成功,否
+扩展复测,1841,tvbox,library/filter/site/8/1080资源/type/爱情,448.78,200,20,成功,否
+扩展复测,1842,tvbox,library/filter/site/8/1080资源/type/AI漫剧,507.62,200,20,成功,否
+扩展复测,1843,tvbox,library/filter/site/8/1080资源/type/擦边剧,227.81,200,20,成功,否
+扩展复测,1844,tvbox,library/filter/site/9/暴风资源,762.12,200,20,成功,否
+扩展复测,1845,tvbox,preview/library/filter/site/9/暴风资源,0.22,200,0,无预览,否
+扩展复测,1846,tvbox,library/filter/site/9/暴风资源/type/电影片,536.35,200,14,成功,否
+扩展复测,1847,tvbox,library/filter/site/9/暴风资源/type/动作片,519.96,200,20,成功,否
+扩展复测,1848,tvbox,library/filter/site/9/暴风资源/type/喜剧片,558.95,200,20,成功,否
+扩展复测,1849,tvbox,library/filter/site/9/暴风资源/type/恐怖片,382.72,200,20,成功,否
+扩展复测,1850,tvbox,library/filter/site/9/暴风资源/type/科幻片,546.71,200,20,成功,否
+扩展复测,1851,tvbox,library/filter/site/9/暴风资源/type/爱情片,559.32,200,20,成功,否
+扩展复测,1852,tvbox,library/filter/site/9/暴风资源/type/剧情片,654.03,200,20,成功,否
+扩展复测,1853,tvbox,library/filter/site/9/暴风资源/type/战争片,545.69,200,20,成功,否
+扩展复测,1854,tvbox,library/filter/site/9/暴风资源/type/纪录片,648.82,200,20,成功,否
+扩展复测,1855,tvbox,library/filter/site/9/暴风资源/type/理论片,395.39,200,20,成功,否
+扩展复测,1856,tvbox,library/filter/site/9/暴风资源/type/连续剧,553.57,200,7,成功,否
+扩展复测,1857,tvbox,library/filter/site/9/暴风资源/type/国产剧,668.34,200,20,成功,否
+扩展复测,1858,tvbox,library/filter/site/9/暴风资源/type/欧美剧,558.87,200,20,成功,否
+扩展复测,1859,tvbox,library/filter/site/9/暴风资源/type/香港剧,434.28,200,20,成功,否
+扩展复测,1860,tvbox,library/filter/site/9/暴风资源/type/韩国剧,386.45,200,20,成功,否
+扩展复测,1861,tvbox,library/filter/site/9/暴风资源/type/台湾剧,679.64,200,20,成功,否
+扩展复测,1862,tvbox,library/filter/site/9/暴风资源/type/日本剧,412.34,200,20,成功,否
+扩展复测,1863,tvbox,library/filter/site/9/暴风资源/type/海外剧,668.48,200,20,成功,否
+扩展复测,1864,tvbox,library/filter/site/9/暴风资源/type/泰国剧,538.42,200,20,成功,否
+扩展复测,1865,tvbox,library/filter/site/9/暴风资源/type/动漫片,434.89,200,20,成功,否
+扩展复测,1866,tvbox,library/filter/site/9/暴风资源/type/国产动漫,755.73,200,20,成功,否
+扩展复测,1867,tvbox,library/filter/site/9/暴风资源/type/日韩动漫,669.20,200,20,成功,否
+扩展复测,1868,tvbox,library/filter/site/9/暴风资源/type/欧美动漫,658.87,200,20,成功,否
+扩展复测,1869,tvbox,library/filter/site/9/暴风资源/type/港台动漫,510.63,200,20,成功,否
+扩展复测,1870,tvbox,library/filter/site/9/暴风资源/type/海外动漫,649.90,200,20,成功,否
+扩展复测,1871,tvbox,library/filter/site/9/暴风资源/type/综艺片,399.80,200,20,成功,否
+扩展复测,1872,tvbox,library/filter/site/9/暴风资源/type/大陆综艺,846.38,200,20,成功,否
+扩展复测,1873,tvbox,library/filter/site/9/暴风资源/type/港台综艺,612.17,200,20,成功,否
+扩展复测,1874,tvbox,library/filter/site/9/暴风资源/type/日韩综艺,680.14,200,20,成功,否
+扩展复测,1875,tvbox,library/filter/site/9/暴风资源/type/欧美综艺,404.65,200,20,成功,否
+扩展复测,1876,tvbox,library/filter/site/9/暴风资源/type/动画片,397.67,200,20,成功,否
+扩展复测,1877,tvbox,library/filter/site/9/暴风资源/type/电影解说,667.88,200,20,成功,否
+扩展复测,1878,tvbox,library/filter/site/9/暴风资源/type/预告片,375.73,200,20,成功,否
+扩展复测,1879,tvbox,library/filter/site/9/暴风资源/type/体育赛事,651.37,200,0,空列表或仅返回选项,否
+扩展复测,1880,tvbox,library/filter/site/9/暴风资源/type/足球,562.97,200,20,成功,否
+扩展复测,1881,tvbox,library/filter/site/9/暴风资源/type/篮球,557.51,200,20,成功,否
+扩展复测,1882,tvbox,library/filter/site/9/暴风资源/type/网球,529.41,200,20,成功,否
+扩展复测,1883,tvbox,library/filter/site/9/暴风资源/type/斯诺克,531.73,200,20,成功,否
+扩展复测,1884,tvbox,library/filter/site/9/暴风资源/type/短剧大全,516.67,200,20,成功,否
+扩展复测,1885,tvbox,library/filter/site/9/暴风资源/type/重生民国,516.37,200,20,成功,否
+扩展复测,1886,tvbox,library/filter/site/9/暴风资源/type/穿越年代,520.95,200,20,成功,否
+扩展复测,1887,tvbox,library/filter/site/9/暴风资源/type/现代言情,584.34,200,20,成功,否
+扩展复测,1888,tvbox,library/filter/site/9/暴风资源/type/反转爽文,536.03,200,20,成功,否
+扩展复测,1889,tvbox,library/filter/site/9/暴风资源/type/女恋总裁,498.49,200,20,成功,否
+扩展复测,1890,tvbox,library/filter/site/9/暴风资源/type/闪婚离婚,520.55,200,20,成功,否
+扩展复测,1891,tvbox,library/filter/site/9/暴风资源/type/都市脑洞,351.18,200,20,成功,否
+扩展复测,1892,tvbox,library/filter/site/9/暴风资源/type/古装仙侠,365.64,200,20,成功,否
+扩展复测,1893,tvbox,library/filter/site/9/暴风资源/type/AI漫剧,613.56,200,20,成功,否
+扩展复测,1894,tvbox,library/filter/site/10/量子资源,1238.88,200,20,超过1秒,是
+扩展复测,1895,tvbox,preview/library/filter/site/10/量子资源,0.12,200,0,无预览,否
+扩展复测,1896,tvbox,library/filter/site/10/量子资源/type/电影片,357.13,200,1,成功,否
+扩展复测,1897,tvbox,library/filter/site/10/量子资源/type/连续剧,380.30,200,3,成功,否
+扩展复测,1898,tvbox,library/filter/site/10/量子资源/type/综艺片,366.32,200,1,成功,否
+扩展复测,1899,tvbox,library/filter/site/10/量子资源/type/动漫片,356.82,200,1,成功,否
+扩展复测,1900,tvbox,library/filter/site/10/量子资源/type/动作片,400.47,200,20,成功,否
+扩展复测,1901,tvbox,library/filter/site/10/量子资源/type/喜剧片,398.93,200,20,成功,否
+扩展复测,1902,tvbox,library/filter/site/10/量子资源/type/爱情片,430.77,200,20,成功,否
+扩展复测,1903,tvbox,library/filter/site/10/量子资源/type/科幻片,425.26,200,20,成功,否
+扩展复测,1904,tvbox,library/filter/site/10/量子资源/type/恐怖片,474.31,200,20,成功,否
+扩展复测,1905,tvbox,library/filter/site/10/量子资源/type/剧情片,434.91,200,20,成功,否
+扩展复测,1906,tvbox,library/filter/site/10/量子资源/type/战争片,465.02,200,20,成功,否
+扩展复测,1907,tvbox,library/filter/site/10/量子资源/type/国产剧,506.70,200,20,成功,否
+扩展复测,1908,tvbox,library/filter/site/10/量子资源/type/香港剧,719.43,200,20,成功,否
+扩展复测,1909,tvbox,library/filter/site/10/量子资源/type/韩国剧,441.60,200,20,成功,否
+扩展复测,1910,tvbox,library/filter/site/10/量子资源/type/欧美剧,403.75,200,20,成功,否
+扩展复测,1911,tvbox,library/filter/site/10/量子资源/type/记录片,466.17,200,20,成功,否
+扩展复测,1912,tvbox,library/filter/site/10/量子资源/type/台湾剧,410.17,200,20,成功,否
+扩展复测,1913,tvbox,library/filter/site/10/量子资源/type/日本剧,394.73,200,20,成功,否
+扩展复测,1914,tvbox,library/filter/site/10/量子资源/type/海外剧,395.55,200,20,成功,否
+扩展复测,1915,tvbox,library/filter/site/10/量子资源/type/泰国剧,386.57,200,20,成功,否
+扩展复测,1916,tvbox,library/filter/site/10/量子资源/type/大陆综艺,546.92,200,20,成功,否
+扩展复测,1917,tvbox,library/filter/site/10/量子资源/type/港台综艺,984.03,200,20,成功,否
+扩展复测,1918,tvbox,library/filter/site/10/量子资源/type/日韩综艺,413.02,200,20,成功,否
+扩展复测,1919,tvbox,library/filter/site/10/量子资源/type/欧美综艺,378.78,200,20,成功,否
+扩展复测,1920,tvbox,library/filter/site/10/量子资源/type/国产动漫,429.61,200,20,成功,否
+扩展复测,1921,tvbox,library/filter/site/10/量子资源/type/日韩动漫,359.93,200,20,成功,否
+扩展复测,1922,tvbox,library/filter/site/10/量子资源/type/欧美动漫,372.71,200,20,成功,否
+扩展复测,1923,tvbox,library/filter/site/10/量子资源/type/港台动漫,401.95,200,20,成功,否
+扩展复测,1924,tvbox,library/filter/site/10/量子资源/type/海外动漫,343.03,200,20,成功,否
+扩展复测,1925,tvbox,library/filter/site/10/量子资源/type/伦理片,343.24,200,20,成功,否
+扩展复测,1926,tvbox,library/filter/site/10/量子资源/type/电影解说,385.01,200,20,成功,否
+扩展复测,1927,tvbox,library/filter/site/10/量子资源/type/体育,384.49,200,3,成功,否
+扩展复测,1928,tvbox,library/filter/site/10/量子资源/type/足球,353.71,200,20,成功,否
+扩展复测,1929,tvbox,library/filter/site/10/量子资源/type/篮球,346.35,200,20,成功,否
+扩展复测,1930,tvbox,library/filter/site/10/量子资源/type/网球,354.25,200,20,成功,否
+扩展复测,1931,tvbox,library/filter/site/10/量子资源/type/斯诺克,361.82,200,20,成功,否
+扩展复测,1932,tvbox,library/filter/site/10/量子资源/type/预告片,357.23,200,20,成功,否
+扩展复测,1933,tvbox,library/filter/site/10/量子资源/type/短剧,360.29,200,20,成功,否
+扩展复测,1934,tvbox,library/filter/site/10/量子资源/type/动画片,360.69,200,20,成功,否
+扩展复测,1935,tvbox,library/filter/site/10/量子资源/type/AI漫剧,349.35,200,20,成功,否
+扩展复测,1936,tvbox,library/filter/type/1/电影,398.91,200,1,成功,否
+扩展复测,1937,tvbox,preview/library/filter/type/1/电影,0.22,200,0,无预览,否
+扩展复测,1938,tvbox,library/filter/type/2/连续剧,359.46,200,3,成功,否
+扩展复测,1939,tvbox,preview/library/filter/type/2/连续剧,0.21,200,0,无预览,否
+扩展复测,1940,tvbox,library/filter/type/3/综艺,373.46,200,1,成功,否
+扩展复测,1941,tvbox,preview/library/filter/type/3/综艺,0.14,200,0,无预览,否
+扩展复测,1942,tvbox,library/filter/type/4/动漫,358.12,200,1,成功,否
+扩展复测,1943,tvbox,preview/library/filter/type/4/动漫,0.13,200,0,无预览,否
+扩展复测,1944,tvbox,library/filter/type/5/伦理片,352.63,200,0,空列表或仅返回选项,否
+扩展复测,1945,tvbox,preview/library/filter/type/5/伦理片,0.20,200,0,无预览,否
+扩展复测,1946,tvbox,library/filter/type/6/动作片,391.25,200,20,成功,否
+扩展复测,1947,tvbox,preview/library/filter/type/6/动作片,0.17,200,0,无预览,否
+扩展复测,1948,tvbox,library/filter/type/7/喜剧片,424.93,200,20,成功,否
+扩展复测,1949,tvbox,preview/library/filter/type/7/喜剧片,0.15,200,0,无预览,否
+扩展复测,1950,tvbox,library/filter/type/8/爱情片,374.09,200,20,成功,否
+扩展复测,1951,tvbox,preview/library/filter/type/8/爱情片,0.11,200,0,无预览,否
+扩展复测,1952,tvbox,library/filter/type/9/科幻片,370.52,200,20,成功,否
+扩展复测,1953,tvbox,preview/library/filter/type/9/科幻片,0.14,200,0,无预览,否
+扩展复测,1954,tvbox,library/filter/type/10/恐怖片,601.17,200,20,成功,否
+扩展复测,1955,tvbox,preview/library/filter/type/10/恐怖片,0.13,200,0,无预览,否
+扩展复测,1956,tvbox,library/filter/type/11/剧情片,400.37,200,20,成功,否
+扩展复测,1957,tvbox,preview/library/filter/type/11/剧情片,0.16,200,0,无预览,否
+扩展复测,1958,tvbox,library/filter/type/12/战争片,428.50,200,20,成功,否
+扩展复测,1959,tvbox,preview/library/filter/type/12/战争片,0.14,200,0,无预览,否
+扩展复测,1960,tvbox,library/filter/type/13/国产剧,363.75,200,20,成功,否
+扩展复测,1961,tvbox,preview/library/filter/type/13/国产剧,0.13,200,0,无预览,否
+扩展复测,1962,tvbox,library/filter/type/14/香港剧,406.81,200,20,成功,否
+扩展复测,1963,tvbox,preview/library/filter/type/14/香港剧,0.16,200,0,无预览,否
+扩展复测,1964,tvbox,library/filter/type/15/韩国剧,400.61,200,20,成功,否
+扩展复测,1965,tvbox,preview/library/filter/type/15/韩国剧,0.17,200,0,无预览,否
+扩展复测,1966,tvbox,library/filter/type/16/欧美剧,385.25,200,20,成功,否
+扩展复测,1967,tvbox,preview/library/filter/type/16/欧美剧,0.16,200,0,无预览,否
+扩展复测,1968,tvbox,library/filter/type/17/体育,353.42,200,0,空列表或仅返回选项,否
+扩展复测,1969,tvbox,preview/library/filter/type/17/体育,0.15,200,0,无预览,否
+扩展复测,1970,tvbox,library/filter/type/18/NBA,343.42,200,0,空列表或仅返回选项,否
+扩展复测,1971,tvbox,preview/library/filter/type/18/NBA,0.17,200,0,无预览,否
+扩展复测,1972,tvbox,library/filter/type/19/惊悚片,409.09,200,20,成功,否
+扩展复测,1973,tvbox,preview/library/filter/type/19/惊悚片,0.16,200,0,无预览,否
+扩展复测,1974,tvbox,library/filter/type/20/家庭篇,394.67,200,20,成功,否
+扩展复测,1975,tvbox,preview/library/filter/type/20/家庭篇,0.12,200,0,无预览,否
+扩展复测,1976,tvbox,library/filter/type/21/古装片,442.19,200,20,成功,否
+扩展复测,1977,tvbox,preview/library/filter/type/21/古装片,0.16,200,0,无预览,否
+扩展复测,1978,tvbox,library/filter/type/22/历史片,405.38,200,20,成功,否
+扩展复测,1979,tvbox,preview/library/filter/type/22/历史片,0.14,200,0,无预览,否
+扩展复测,1980,tvbox,library/filter/type/23/悬疑片,392.02,200,20,成功,否
+扩展复测,1981,tvbox,preview/library/filter/type/23/悬疑片,0.17,200,0,无预览,否
+扩展复测,1982,tvbox,library/filter/type/24/犯罪片,478.94,200,20,成功,否
+扩展复测,1983,tvbox,preview/library/filter/type/24/犯罪片,0.17,200,0,无预览,否
+扩展复测,1984,tvbox,library/filter/type/25/灾难片,1483.54,200,20,超过1秒,是
+扩展复测,1985,tvbox,preview/library/filter/type/25/灾难片,0.15,200,0,无预览,否
+扩展复测,1986,tvbox,library/filter/type/26/纪录片,464.41,200,20,成功,否
+扩展复测,1987,tvbox,preview/library/filter/type/26/纪录片,0.10,200,0,无预览,否
+扩展复测,1988,tvbox,library/filter/type/27/短片,379.83,200,20,成功,否
+扩展复测,1989,tvbox,preview/library/filter/type/27/短片,0.24,200,0,无预览,否
+扩展复测,1990,tvbox,library/filter/type/28/动画片,598.60,200,20,成功,否
+扩展复测,1991,tvbox,preview/library/filter/type/28/动画片,0.46,200,0,无预览,否
+扩展复测,1992,tvbox,library/filter/type/29/台湾剧,418.57,200,20,成功,否
+扩展复测,1993,tvbox,preview/library/filter/type/29/台湾剧,0.13,200,0,无预览,否
+扩展复测,1994,tvbox,library/filter/type/30/日本剧,390.54,200,20,成功,否
+扩展复测,1995,tvbox,preview/library/filter/type/30/日本剧,0.16,200,0,无预览,否
+扩展复测,1996,tvbox,library/filter/type/31/海外剧,409.99,200,20,成功,否
+扩展复测,1997,tvbox,preview/library/filter/type/31/海外剧,0.13,200,0,无预览,否
+扩展复测,1998,tvbox,library/filter/type/32/泰国剧,418.84,200,20,成功,否
+扩展复测,1999,tvbox,preview/library/filter/type/32/泰国剧,0.14,200,0,无预览,否
+扩展复测,2000,tvbox,library/filter/type/33/大陆综艺,375.40,200,20,成功,否
+扩展复测,2001,tvbox,preview/library/filter/type/33/大陆综艺,0.24,200,0,无预览,否
+扩展复测,2002,tvbox,library/filter/type/34/港台综艺,473.41,200,20,成功,否
+扩展复测,2003,tvbox,preview/library/filter/type/34/港台综艺,0.15,200,0,无预览,否
+扩展复测,2004,tvbox,library/filter/type/35/日韩综艺,383.86,200,3,成功,否
+扩展复测,2005,tvbox,preview/library/filter/type/35/日韩综艺,0.15,200,0,无预览,否
+扩展复测,2006,tvbox,library/filter/type/36/欧美综艺,422.19,200,20,成功,否
+扩展复测,2007,tvbox,preview/library/filter/type/36/欧美综艺,0.25,200,0,无预览,否
+扩展复测,2008,tvbox,library/filter/type/37/国产动漫,375.62,200,20,成功,否
+扩展复测,2009,tvbox,preview/library/filter/type/37/国产动漫,0.20,200,0,无预览,否
+扩展复测,2010,tvbox,library/filter/type/38/欧美动漫,443.12,200,20,成功,否
+扩展复测,2011,tvbox,preview/library/filter/type/38/欧美动漫,0.13,200,0,无预览,否
+扩展复测,2012,tvbox,library/filter/type/39/日韩动漫,372.58,200,20,成功,否
+扩展复测,2013,tvbox,preview/library/filter/type/39/日韩动漫,0.15,200,0,无预览,否
+扩展复测,2014,tvbox,library/filter/type/40/足球,355.32,200,0,空列表或仅返回选项,否
+扩展复测,2015,tvbox,preview/library/filter/type/40/足球,0.13,200,0,无预览,否
+扩展复测,2016,tvbox,library/filter/type/41/篮球,353.98,200,0,空列表或仅返回选项,否
+扩展复测,2017,tvbox,preview/library/filter/type/41/篮球,0.17,200,0,无预览,否
+扩展复测,2018,tvbox,library/filter/type/42/未分类,433.53,200,0,空列表或仅返回选项,否
+扩展复测,2019,tvbox,preview/library/filter/type/42/未分类,0.16,200,0,无预览,否
+扩展复测,2020,tvbox,library/filter/type/43/西部片,637.66,200,20,成功,否
+扩展复测,2021,tvbox,preview/library/filter/type/43/西部片,0.20,200,0,无预览,否
+扩展复测,2022,tvbox,library/filter/type/44/爽文短剧,479.07,200,20,成功,否
+扩展复测,2023,tvbox,preview/library/filter/type/44/爽文短剧,0.19,200,0,无预览,否
+扩展复测,2024,tvbox,library/filter/type/45/现代都市,356.82,200,0,空列表或仅返回选项,否
+扩展复测,2025,tvbox,preview/library/filter/type/45/现代都市,0.14,200,0,无预览,否
+扩展复测,2026,tvbox,library/filter/type/46/脑洞悬疑,364.89,200,0,空列表或仅返回选项,否
+扩展复测,2027,tvbox,preview/library/filter/type/46/脑洞悬疑,0.17,200,0,无预览,否
+扩展复测,2028,tvbox,library/filter/type/47/年代穿越,415.71,200,20,成功,否
+扩展复测,2029,tvbox,preview/library/filter/type/47/年代穿越,0.13,200,0,无预览,否
+扩展复测,2030,tvbox,library/filter/type/48/古装仙侠,371.09,200,0,空列表或仅返回选项,否
+扩展复测,2031,tvbox,preview/library/filter/type/48/古装仙侠,0.13,200,0,无预览,否
+扩展复测,2032,tvbox,library/filter/type/49/反转爽剧,372.14,200,0,空列表或仅返回选项,否
+扩展复测,2033,tvbox,preview/library/filter/type/49/反转爽剧,0.12,200,0,无预览,否
+扩展复测,2034,tvbox,library/filter/type/50/女频恋爱,357.85,200,20,成功,否
+扩展复测,2035,tvbox,preview/library/filter/type/50/女频恋爱,0.10,200,0,无预览,否
+扩展复测,2036,tvbox,library/filter/type/51/成长逆袭,371.47,200,0,空列表或仅返回选项,否
+扩展复测,2037,tvbox,preview/library/filter/type/51/成长逆袭,0.21,200,0,无预览,否
+扩展复测,2038,tvbox,disk 网盘,0.29,200,-,成功,否
+扩展复测,2039,tvbox,live 直播,0.18,501,-,能力不可用,否
+扩展复测,2040,tvbox,sources 片源,0.18,200,-,成功,否
+扩展复测,2041,tvbox,detail,804.77,200,-,成功,否
+扩展复测,2042,tvbox,detail/revisit,0.18,200,-,成功,否
+扩展复测,2043,tvbox,comments,0.15,501,-,能力不可用,否
+扩展复测,2044,tvbox,suggest,0.11,200,-,成功,否
+扩展复测,2045,tvbox,search,8002.05,200,85,超过1秒,是
+扩展复测,2046,tvbox,search/global,8001.73,200,85,超过1秒,是

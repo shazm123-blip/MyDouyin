@@ -71,11 +71,17 @@ func NewOHGCatalog(opts OHGOptions) (*OHGCatalog, error) {
 		scores:  make(map[string]string),
 	}
 	transport = &ohgScoreSnifferTransport{base: transport, onScores: cat.recordScores}
+	// The SDK's old registration host no longer resolves. Use the same
+	// endpoint as the Fanqie app client, preserving explicit overrides.
+	registerOrigin := strings.TrimSpace(opts.RegisterOrigin)
+	if registerOrigin == "" {
+		registerOrigin = "https://" + appRegisterHost
+	}
 	sc, err := sdk.NewClient(sdk.Options{
 		Transport:          transport,
 		ProfileStore:       store,
 		APIOrigin:          strings.TrimSpace(opts.APIOrigin),
-		RegisterOrigin:     strings.TrimSpace(opts.RegisterOrigin),
+		RegisterOrigin:     registerOrigin,
 		DistributionOrigin: strings.TrimSpace(opts.DistributionOrigin),
 		RetryAttempts:      2,
 	})

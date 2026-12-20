@@ -860,6 +860,11 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 	if err != nil {
 		return nil, err
 	}
+	// An empty HTTP 200 is a temporary failure, not the end of the list.
+	// Let the caller retain the current page and retry that same cursor.
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, fmt.Errorf("番茄暂未返回%s书目，请稍后重试", name)
+	}
 	var env struct {
 		Code            flexInt       `json:"code"`
 		Msg             string        `json:"message"`
@@ -1132,10 +1137,41 @@ func extractInitialState(doc string) (json.RawMessage, error) {
 		dec := json.NewDecoder(strings.NewReader(tail))
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
+			// Some chart pages serialize absent fields as JavaScript undefined.
+			// Retry only on that token, without evaluating the script or
+			// replacing the same text inside titles and descriptions.
+			if syntax, ok := err.(*json.SyntaxError); ok && syntax.Offset > 0 &&
+				strings.HasPrefix(tail[syntax.Offset-1:], "undefined") {
+				fixed := normalizeUndefined(tail)
+				if json.NewDecoder(strings.NewReader(fixed)).Decode(&raw) == nil {
+					return raw, nil
+				}
+			}
 			return nil, fmt.Errorf("fq: decode window.__INITIAL_STATE__: %w", err)
 		}
 		return raw, nil
 	}
+}
+
+func normalizeUndefined(input string) string {
+	b := []byte(input)
+	quoted := false
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '"':
+			quoted = !quoted
+		case '\\':
+			if quoted {
+				i++
+			}
+		case 'u':
+			if !quoted && strings.HasPrefix(input[i:], "undefined") {
+				copy(b[i:], "null     ")
+				i += len("undefined") - 1
+			}
+		}
+	}
+	return string(b)
 }
 
 // Flexible JSON scalar helpers for ByteDance APIs that mix strings and numbers.

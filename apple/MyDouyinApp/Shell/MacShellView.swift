@@ -118,7 +118,9 @@ public struct MacShellView: View {
             .opacity(hasFullWindowOverlay ? 0 : 1)
             .accessibilityHidden(hasFullWindowOverlay)
             .allowsHitTesting(!hasFullWindowOverlay)
-
+            .onChange(of: selection) { _, selected in
+                if case .mode(let mode) = selected { store.prepareRecommendations(entering: mode) }
+            }
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {

@@ -65,6 +65,20 @@ func (s *PlaySession) setDiskCacheKeys(profile, account string, req PlayRequest)
 			break
 		}
 	}
+	eff := func(resolved, requested string) string {
+		if resolved != "" {
+			return resolved
+		}
+		return requested
+	}
+	effRoute := eff(route, req.RouteID)
+	effQuality := eff(activeQuality(s.Qualities), req.Quality)
+	effAudioQuality := eff(activeQuality(s.AudioQualities), req.AudioQuality)
+	effAudioTrack := eff(activeQuality(s.AudioTracks), req.AudioTrack)
+	effEpisode := s.CurrentEpisodeIndex
+	if effEpisode == 0 {
+		effEpisode = req.EpisodeIndex
+	}
 	key := func(kind, rawURL string) string {
 		if rawURL == "" {
 			return ""
@@ -74,9 +88,9 @@ func (s *PlaySession) setDiskCacheKeys(profile, account string, req PlayRequest)
 			return ""
 		}
 		data, _ := json.Marshal([]string{
-			"vod-v1", profile, account, string(s.Source), s.ID, req.ID, req.RouteID, route,
-			strconv.Itoa(s.CurrentEpisodeIndex), strconv.Itoa(req.EpisodeIndex), req.EpisodeID, req.Quality, activeQuality(s.Qualities),
-			req.AudioQuality, activeQuality(s.AudioQualities), req.AudioTrack, activeQuality(s.AudioTracks),
+			"vod-v1", profile, account, string(s.Source), s.ID, effRoute,
+			strconv.Itoa(effEpisode), req.EpisodeID, effQuality,
+			effAudioQuality, effAudioTrack,
 			s.VideoCodec, s.StreamType, kind, version,
 		})
 		sum := sha256.Sum256(data)

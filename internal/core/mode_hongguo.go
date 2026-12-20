@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/assetcache"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
@@ -72,6 +73,7 @@ type hongguoMode struct {
 	series   *adaptCache[hg.Series]
 	episodes *adaptCache[[]hg.Episode]
 	seasons  *adaptCache[[]hg.Season]
+	related  *adaptCache[hg.RelatedWorks]
 
 	mu            sync.Mutex
 	lastUpload    map[string]time.Time
@@ -105,6 +107,7 @@ func newHongguoMode(e *env) (adapter, error) {
 		series:        newAdaptCache[hg.Series](64),
 		episodes:      newAdaptCache[[]hg.Episode](16),
 		seasons:       newAdaptCache[[]hg.Season](32),
+		related:       newAdaptCache[hg.RelatedWorks](12),
 		lastUpload:    map[string]time.Time{},
 		pendingUpload: map[string]hgPendingProgress{},
 		cloudFavs:     map[string]hg.Series{},
@@ -265,7 +268,10 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		ch = hgChRecommend
 	}
 	if name, ok := hgDiscoverChannel[ch]; ok {
-		p, err := h.svc.Discover(ctx, name, q.Cursor)
+		p, err := h.channelPage(ctx, name, q)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return FeedPage{}, err
+		}
 		if err != nil {
 			return FeedPage{}, hgError(err)
 		}
@@ -907,9 +913,8 @@ func (h *hongguoMode) seriesAndEpisodes(ctx context.Context, id string) (hg.Seri
 		eerr error
 		wg   sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() { defer wg.Done(); s, serr = h.getSeries(ctx, id) }()
-	go func() { defer wg.Done(); eps, eerr = h.listEpisodes(ctx, id) }()
+	catalogPart(ctx, &wg, func() { s, serr = h.getSeries(ctx, id) })
+	catalogPart(ctx, &wg, func() { eps, eerr = h.listEpisodes(ctx, id) })
 	wg.Wait()
 	if serr != nil {
 		return s, nil, serr
@@ -975,7 +980,8 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		// opening detail never stalls up to 3s every 45s.
 		h.triggerCloudHistorySync()
 	}
-	s, eps, err := h.seriesAndEpisodes(ctx, q.ID)
+	content, err := h.detailContent(ctx, q.ID)
+	s, eps := content.Series, content.Episodes
 	wg.Wait()
 	if err != nil {
 		return Detail{}, err
@@ -986,6 +992,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		Routes:        []Route{{ID: hgRoute, Name: "选集", Episodes: hgEpisodes(eps, hist)}},
 		ResumeRouteID: hgRoute, CanCollect: true, Collected: h.isFavorited(s.ID),
 	}
+	h.e.bindContentCover(&d.Card, content.CoverKey)
 	if !s.PublishAt.IsZero() {
 		d.Year = strconv.Itoa(s.PublishAt.Year())
 	}
@@ -999,17 +1006,26 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		d.Card.Episode, d.Card.ProgressSec = idx+1, d.ResumePositionSec
 	}
 	var seasons []hg.Season
-	d.Related, seasons = h.relatedWorks(ctx, s)
+	related, err := h.catalogRelated(ctx, s)
+	if err != nil {
+		return Detail{}, err
+	}
+	d.Related, seasons = h.relatedCards(related.Works)
+	for i := range d.Related {
+		h.e.bindContentCover(&d.Related[i], related.Keys[d.Related[i].ID])
+	}
 	if len(seasons) >= 2 {
 		items := make([]map[string]any, 0, len(seasons))
 		for i, sn := range seasons {
 			label := adaptFirst(sn.Label, "第"+strconv.Itoa(i+1)+"季")
+			poster := MediaCard{Cover: h.e.coverURL(ModeHongguo, sn.SeriesID, sn.CoverURL)}
+			h.e.bindContentCover(&poster, related.Keys[sn.SeriesID])
 			items = append(items, map[string]any{
 				"id":           strings.TrimSpace(sn.SeriesID),
 				"title":        strings.TrimSpace(sn.Title),
 				"label":        label,
 				"seasonNumber": i + 1,
-				"cover":        h.e.ImageURL(ModeHongguo, sn.CoverURL),
+				"cover":        poster.Cover,
 				"episodeCount": sn.EpisodeCount,
 				"upcoming":     sn.IsUpcoming(),
 				"statusText":   sn.DisplayStatus(),
@@ -1024,15 +1040,32 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 	return d, nil
 }
 
-func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) ([]MediaCard, []hg.Season) {
+func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) hg.RelatedWorks {
+	// Only reuse related catalog data. Rebuild progress, favorites and the
+	// watched episodes for each visit, including after an account switch.
+	scope := previewScope(h, hgChDiscover)
+	key := scope + ":" + s.ID
+	if h.related != nil && scope != "" {
+		if rel, ok := h.related.get(key); ok {
+			return rel
+		}
+	}
 	preloaded, _ := h.seasons.get(s.ID)
 	rel := hg.ResolveRelated(ctx, h.svc, s, hg.RelatedOptions{
+		Serial:           assetcache.IsSpeculative(ctx),
 		PreloadedSeasons: preloaded,
 		Timeout:          hg.DefaultRelatedTimeout,
 	})
 	if len(rel.Seasons) > 0 {
 		h.seasons.put(s.ID, rel.Seasons)
 	}
+	if h.related != nil && scope != "" && ctx.Err() == nil && (len(rel.Recommends) > 0 || len(rel.Adaptations) > 1) {
+		h.related.put(key, rel.Clone())
+	}
+	return rel
+}
+
+func (h *hongguoMode) relatedCards(rel hg.RelatedWorks) ([]MediaCard, []hg.Season) {
 	var out []MediaCard
 	for _, ad := range rel.OtherAdaptations() {
 		if ad.Kind == hg.AdaptationSeason {
@@ -1811,8 +1844,12 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 	if r.Finished && uploadPos <= 0 && dur > 0 {
 		uploadPos = dur
 	}
+	scope := previewScope(h, hgChRecommend)
 	if err := h.hist.RecordProgress(s, ep, uploadPos); err != nil {
 		return err
+	}
+	if uploadPos > 0 || r.Finished {
+		h.markPlayed(ctx, scope, s.ID)
 	}
 	if r.Finished {
 		if r.EpisodeIndex == count-1 {
@@ -2057,6 +2094,9 @@ func (h *hongguoMode) Trim() {
 	h.series.clear()
 	h.episodes.clear()
 	h.seasons.clear()
+	if h.related != nil {
+		h.related.clear()
+	}
 }
 
 func (h *hongguoMode) Close() {

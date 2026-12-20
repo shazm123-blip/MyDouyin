@@ -12,7 +12,7 @@ import (
 func TestLibraryAndSubchart(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/author/library/book_list/v0/":
+		case "/api/library/book_list":
 			for k, v := range map[string]string{"gender": "0", "category_id": "747", "creation_status": "0", "word_count": "2", "sort": "1", "page_count": "6", "page_index": "2"} {
 				if r.URL.Query().Get(k) != v {
 					t.Errorf("%s: %s", k, r.URL.RawQuery)

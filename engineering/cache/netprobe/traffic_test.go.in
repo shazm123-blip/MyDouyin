@@ -1,0 +1,110 @@
+package core
+
+import (
+	"context"
+	"douyin/internal/hg"
+	"douyin/internal/netproxy"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestWarmupTraffic(t *testing.T) {
+	old := http.DefaultTransport
+	tr := old.(*http.Transport).Clone()
+	tr.DialContext = netproxy.CountDial(tr.DialContext)
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = old }()
+	e := catalogEnv(t, t.TempDir())
+	e.profileDir = t.TempDir()
+	f, err := newFanqieMode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.(*fanqieMode).Close()
+	h, err := newHongguoMode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.(*hongguoMode).CloseIdleConnections()
+	t.Log("WIRE,source,channel,gender,category,ms,rx,tx,disk_delta,books,options,ok")
+	measure := func(m Mode, a adapter, ch, preview string, filter url.Values) FeedPage {
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		if m == ModeHongguo {
+			ctx = context.WithValue(ctx, hgFirstKey{}, hgFirstRequest{preloadHome: true, show: func([]hg.Series, string) bool { return true }})
+		}
+		in, out, used := netproxy.Rx.Load(), netproxy.Tx.Load(), e.catalog.disk.Stats().Used
+		start := time.Now()
+		page, err := e.cachedFeed(ctx, m, a, FeedQuery{Channel: ch, Filter: filter}, preview, "prefer")
+		elapsed := time.Since(start)
+		options := 0
+		if len(page.Filters) > 0 {
+			options = len(page.Filters[0].Options)
+		}
+		if preview == "public" {
+			ch = "public"
+		}
+		ok := err == nil && (len(page.Items) > 0 || options > 0)
+		t.Logf("WIRE,%s,%s,%s,%s,%.2f,%d,%d,%d,%d,%d,%t", m, ch, filter.Get("gender"), filter.Get("category"), elapsed.Seconds()*1000, netproxy.Rx.Load()-in, netproxy.Tx.Load()-out, e.catalog.disk.Stats().Used-used, len(page.Items), options, ok)
+		return page
+	}
+	if os.Getenv("MYDOUYIN_VIDEO_TRAFFIC") == "1" {
+		e.settings = openSettings(e.profileDir + "/settings.json")
+		e.thumbnails = newThumbnailStore(e.cacheDir, 512)
+		defer e.thumbnails.Close()
+		c := &Core{env: e, modes: map[Mode]*lazyMode{}}
+		for _, m := range []Mode{ModeBili, ModeYouTube} {
+			c.modes[m] = &lazyMode{mode: m}
+			a, err := c.modeLocked(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := measure(m, a, "home", "save", nil)
+			var urls []string
+			for _, card := range page.Items {
+				u, err := url.Parse(card.Cover)
+				if err == nil && u.Query().Get("cache") == thumbnailStore && !card.IsLive {
+					urls = append(urls, card.Cover)
+					if len(urls) == 8 {
+						break
+					}
+				}
+			}
+			if len(urls) == 0 {
+				t.Error("missing thumbnails", m)
+				continue
+			}
+			for _, part := range []string{"image", "repeat"} {
+				for i, u := range urls {
+					req := httptest.NewRequest("GET", u, nil)
+					w := httptest.NewRecorder()
+					in, out, used := netproxy.Rx.Load(), netproxy.Tx.Load(), e.thumbnails.Stats().Used
+					start := time.Now()
+					c.image(w, req)
+					t.Logf("WIRE,%s,%s,,%d,%.2f,%d,%d,%d,%d,0,%t", m, part, i+1, time.Since(start).Seconds()*1000, netproxy.Rx.Load()-in, netproxy.Tx.Load()-out, e.thumbnails.Stats().Used-used, w.Body.Len(), w.Code == 200)
+				}
+			}
+		}
+		return
+	}
+	for _, ch := range []string{hgChComic, hgChLive, hgChRecommend} {
+		measure(ModeHongguo, h, ch, "save", nil)
+	}
+	for _, gender := range []string{"-1", "1", "0"} {
+		dir := measure(ModeFanqie, f, "category", "save", url.Values{"gender": {gender}})
+		if len(dir.Filters) == 0 {
+			t.Fatal("no directory")
+		}
+		if gender == "-1" {
+			measure(ModeFanqie, f, "discover", "public", nil)
+			measure(ModeFanqie, f, "discover", "save", nil)
+		}
+		for _, opt := range dir.Filters[0].Options {
+			measure(ModeFanqie, f, "category", "save", url.Values{"gender": {gender}, "category": {opt.Value}, "status": {"-1"}, "words": {"-1"}, "sort": {"0"}})
+		}
+	}
+}

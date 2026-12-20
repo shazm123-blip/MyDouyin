@@ -31,14 +31,22 @@ struct FanqieReviews: View {
                         Label("\(comment.likeCount)", systemImage: "hand.thumbsup").font(.caption)
                     }
                 }
+                .background {
+                    if !failed, !next.isEmpty, comment.id == reviews.last?.id {
+                        let cursor = next
+                        PageBoundary {
+                            guard !busy, cursor == next else { return }
+                            await load(cursor)
+                        }
+                        .id(cursor)
+                    }
+                }
                 Divider()
             }
             if busy { ProgressView() }
             else if failed {
                 Text("暂时无法获取番茄评论").foregroundStyle(.secondary)
                 Button("重试") { Task { await load(next) } }
-            } else if !next.isEmpty {
-                Button("更多评论") { Task { await load(next) } }
             } else if reviews.isEmpty {
                 ContentUnavailableView("暂无评论", systemImage: "text.bubble")
             }
@@ -59,8 +67,9 @@ struct FanqieReviews: View {
                                                  item: itemID, paragraph: paragraph, sort: sort)
             guard ticket == id, !Task.isCancelled else { return }
             var seen = Set(reviews.map(\.id))
-            reviews += page.items.filter { seen.insert($0.id).inserted }
-            next = page.hasMore && page.nextCursor != cursor ? page.nextCursor : ""
+            let fresh = page.items.filter { seen.insert($0.id).inserted }
+            reviews += fresh
+            next = page.hasMore && !fresh.isEmpty && page.nextCursor != cursor ? page.nextCursor : ""
         } catch {
             if id == ticket && !Task.isCancelled { failed = true }
         }

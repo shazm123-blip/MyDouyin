@@ -14,6 +14,12 @@ public struct MediaDetailView: View {
     @State private var detail: CoreDetail?
     @State private var selectedRouteID: String = ""
     @State private var comments: [CoreComment] = []
+    @State private var detailWindow = YouTubeWindow()
+    @State private var relatedVisible = Set<String>()
+    @State private var commentVisible = Set<String>()
+    @State private var commentCursor = ""
+    @State private var commentTask: Task<Void, Never>?
+    @State private var commentFailed = false
     @State private var selectedTab: DetailTab = .episodes
     @State private var showHongguoRecommends = false
     @State private var selectedDownloadIndices: Set<Int> = []
@@ -104,8 +110,24 @@ public struct MediaDetailView: View {
         .sheet(isPresented: $showAlbumRuleSheet) {
             ximalayaAlbumRuleSheet
         }
+        .onChange(of: relatedVisible) { _, ids in
+            guard mode == .youtube, let detail else { return }
+            detailWindow.update(store, key: "related:" + card.id, items: detail.related, visible: ids)
+        }
+        .onChange(of: commentVisible) { _, _ in loadCommentsIfNeeded() }
+        .onChange(of: commentCursor) { _, _ in loadCommentsIfNeeded() }
+        .onDisappear { stopComments() }
         .task(id: card.stableKey) {
+            stopComments()
+            commentCursor = ""
+            comments = []
+            commentFailed = false
             await loadDetail()
+        }
+        .task(id: detail?.card.stableKey, priority: .utility) {
+            if mode == .hongguo, detail?.card.id == card.id, !Task.isCancelled {
+                await store.prepareNextDrama(after: card)
+            }
         }
     }
 
@@ -463,8 +485,35 @@ public struct MediaDetailView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: mode.defaultAspectRatio >= 1.3 ? 230 : 132), spacing: 14)], spacing: 16) {
                 ForEach(det.related, id: \.stableKey) { item in
                     MediaCardView(card: item, onSelect: { onOpenRelated(item) })
+                        .trackYouTube(item.stableKey, in: $relatedVisible, enabled: mode == .youtube)
                 }
             }
+        }
+    }
+
+    private func stopComments() {
+        detailWindow.reset()
+        commentTask?.cancel()
+        commentTask = nil
+    }
+
+    private func loadCommentsIfNeeded(manual: Bool = false) {
+        guard mode == .youtube, selectedTab == .comments, let client = store.client,
+              commentTask == nil, !commentCursor.isEmpty, let id = detail?.card.id,
+              manual || (!commentFailed && detailWindow.needsComments(store, video: id, ids: comments.map(\.id), visible: commentVisible)) else { return }
+        let token = commentCursor
+        commentFailed = false
+        commentTask = Task {
+            defer { if !Task.isCancelled { commentTask = nil } }
+            do {
+                let page = try await client.comments(mode: .youtube, id: id, cursor: token, prefetch: !manual)
+                guard !Task.isCancelled, token == commentCursor, detail?.card.id == id, store.client === client else { return }
+                var seen = Set(comments.map(\.id))
+                let fresh = page.items.filter { seen.insert($0.id).inserted }
+                comments.append(contentsOf: fresh)
+                if comments.count > 300 { comments.removeFirst(comments.count - 300) }
+                commentCursor = page.hasMore && page.nextCursor != token && !fresh.isEmpty ? page.nextCursor : ""
+            } catch { if !Task.isCancelled { commentFailed = true } }
         }
     }
 
@@ -509,6 +558,11 @@ public struct MediaDetailView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .trackYouTube(c.id, in: $commentVisible, enabled: mode == .youtube)
+                }
+                if mode == .youtube && !commentCursor.isEmpty {
+                    Button(commentFailed ? "重试加载评论" : "加载更多评论") { loadCommentsIfNeeded(manual: true) }
+                        .disabled(commentTask != nil)
                 }
             }
         }
@@ -584,7 +638,9 @@ public struct MediaDetailView: View {
                 forPosition: resumePos, totalCount: episodes.count
             )
             if mode != .fanqie, let page = try? await client.comments(mode: mode, id: det.card.id) {
+                guard !Task.isCancelled, detail?.card.id == det.card.id else { return }
                 comments = page.items
+                if mode == .youtube { commentCursor = page.hasMore ? page.nextCursor : "" }
             }
         } catch {
             if !Task.isCancelled { loadError = error.localizedDescription }

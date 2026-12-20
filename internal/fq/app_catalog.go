@@ -363,6 +363,18 @@ func (c *appClient) FetchBookScores(ctx context.Context, bookIDs []string) (map[
 }
 
 func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, covers map[string]string) (map[string]string, error) {
+	rows, err := c.fetchBookRows(ctx, bookIDs)
+	scores := make(map[string]string, len(rows))
+	for id, row := range rows {
+		scores[id] = NormalizeBookScore(row.Score.String())
+		if covers != nil {
+			covers[id] = sanitizeCloudCoverURL(firstNonEmpty(row.ThumbURL, row.ExpandThumbURL))
+		}
+	}
+	return scores, err
+}
+
+func (c *appClient) fetchBookRows(ctx context.Context, bookIDs []string) (map[string]appDirectoryBook, error) {
 	if c == nil || len(bookIDs) == 0 {
 		return nil, nil
 	}
@@ -383,7 +395,7 @@ func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, cov
 		return nil, nil
 	}
 
-	out := make(map[string]string, len(valid))
+	out := make(map[string]appDirectoryBook, len(valid))
 	var firstErr error
 	for start := 0; start < len(valid); start += appMultiDetailBatchSize {
 		if err := ctx.Err(); err != nil {
@@ -403,17 +415,11 @@ func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, cov
 			}
 			continue
 		}
-		type bookRow struct {
-			BookID         flexString `json:"book_id"`
-			Score          flexString `json:"score"`
-			ThumbURL       string     `json:"thumb_url"`
-			ExpandThumbURL string     `json:"expand_thumb_url"`
-		}
-		var rows []bookRow
+		var rows []appDirectoryBook
 		if err := json.Unmarshal(data, &rows); err != nil {
 			// Some responses wrap the array inside an object.
 			var wrapped struct {
-				Data []bookRow `json:"data"`
+				Data []appDirectoryBook `json:"data"`
 			}
 			if werr := json.Unmarshal(data, &wrapped); werr != nil {
 				if firstErr == nil {
@@ -428,9 +434,8 @@ func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, cov
 			if id == "" {
 				continue
 			}
-			out[id] = NormalizeBookScore(r.Score.String())
-			if covers != nil {
-				covers[id] = sanitizeCloudCoverURL(firstNonEmpty(r.ThumbURL, r.ExpandThumbURL))
+			if _, requested := seen[id]; requested {
+				out[id] = r
 			}
 		}
 	}

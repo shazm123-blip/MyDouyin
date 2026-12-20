@@ -1,0 +1,279 @@
+﻿环境,完成序号,平台,频道,操作,毫秒,条数,结果
+iPhone 14 模拟器,1,bili,home,首屏请求,690.68,35,成功
+iPhone 14 模拟器,2,bili,home,读取预览,0.69,16,命中
+iPhone 14 模拟器,3,bili,home,翻页,283.65,17,成功
+iPhone 14 模拟器,4,bili,dynamic,首屏请求,1.93,-1,未返回页面
+iPhone 14 模拟器,5,bili,hot,首屏请求,96.52,20,成功
+iPhone 14 模拟器,6,bili,hot,读取预览,0.41,16,命中
+iPhone 14 模拟器,7,bili,hot,翻页,85.71,20,成功
+iPhone 14 模拟器,8,bili,pgc,首屏请求,120.74,20,成功
+iPhone 14 模拟器,9,bili,pgc,读取预览,0.35,16,命中
+iPhone 14 模拟器,10,bili,pgc,翻页,62.91,20,成功
+iPhone 14 模拟器,11,bili,live,首屏请求,219.27,21,成功
+iPhone 14 模拟器,12,bili,live,翻页,191.32,12,成功
+iPhone 14 模拟器,13,bili,mine,首屏请求,0.19,-1,未返回页面
+iPhone 14 模拟器,14,youtube,home,首屏请求,2455.35,404,超过1秒
+iPhone 14 模拟器,15,youtube,home,读取预览,0.44,16,命中
+iPhone 14 模拟器,16,youtube,home,翻页,690.03,20,成功
+iPhone 14 模拟器,17,youtube,subs,首屏请求,0.16,-1,未返回页面
+iPhone 14 模拟器,18,youtube,music,首屏请求,690.28,59,成功
+iPhone 14 模拟器,19,youtube,music,读取预览,0.36,16,命中
+iPhone 14 模拟器,20,youtube,music,翻页,730.66,20,成功
+iPhone 14 模拟器,21,youtube,news,首屏请求,1144.76,198,超过1秒
+iPhone 14 模拟器,22,youtube,news,读取预览,0.46,16,命中
+iPhone 14 模拟器,23,youtube,news,翻页,897.07,20,成功
+iPhone 14 模拟器,24,youtube,courses,首屏请求,2029.06,107,超过1秒
+iPhone 14 模拟器,25,youtube,courses,读取预览,0.45,16,命中
+iPhone 14 模拟器,26,youtube,courses,翻页,893.41,20,成功
+iPhone 14 模拟器,27,youtube,sports,首屏请求,807.44,30,成功
+iPhone 14 模拟器,28,youtube,sports,读取预览,0.73,16,命中
+iPhone 14 模拟器,29,youtube,sports,翻页,705.21,20,成功
+iPhone 14 模拟器,30,youtube,live,首屏请求,748.45,65,成功
+iPhone 14 模拟器,31,youtube,live,读取预览,0.38,16,命中
+iPhone 14 模拟器,32,youtube,library,首屏请求,0.12,-1,未返回页面
+iPhone 14 模拟器,33,hongguo,recommend,首屏请求,4945.45,9,超过1秒
+iPhone 14 模拟器,34,hongguo,recommend,读取预览,0.33,9,命中
+iPhone 14 模拟器,35,hongguo,recommend,翻页,1957.05,6,超过1秒
+iPhone 14 模拟器,36,hongguo,discover,首屏请求,4081.8,8,超过1秒
+iPhone 14 模拟器,37,hongguo,discover,读取预览,0.32,8,命中
+iPhone 14 模拟器,38,hongguo,discover,翻页,2055.44,6,超过1秒
+iPhone 14 模拟器,39,hongguo,live_action,首屏请求,2701.4,8,超过1秒
+iPhone 14 模拟器,40,hongguo,live_action,读取预览,0.34,8,命中
+iPhone 14 模拟器,41,hongguo,live_action,翻页,1423.18,6,超过1秒
+iPhone 14 模拟器,42,hongguo,comic,首屏请求,3370.43,9,超过1秒
+iPhone 14 模拟器,43,hongguo,comic,读取预览,0.4,9,命中
+iPhone 14 模拟器,44,hongguo,comic,翻页,2150.82,6,超过1秒
+iPhone 14 模拟器,45,hongguo,rank,首屏请求,1290.6,10,超过1秒
+iPhone 14 模拟器,46,hongguo,rank,读取预览,0.51,10,命中
+iPhone 14 模拟器,47,hongguo,rank,翻页,1204.63,10,超过1秒
+iPhone 14 模拟器,48,hongguo,track,首屏请求,0.47,0,空列表或仅返回选项
+iPhone 14 模拟器,49,fanqie,discover,首屏请求,3127.33,34,超过1秒
+iPhone 14 模拟器,50,fanqie,discover,读取预览,0.6,16,命中
+iPhone 14 模拟器,51,fanqie,discover,翻页,1194.39,16,超过1秒
+iPhone 14 模拟器,52,fanqie,hot,首屏请求,909.02,30,成功
+iPhone 14 模拟器,53,fanqie,hot,读取预览,0.75,16,命中
+iPhone 14 模拟器,54,fanqie,publication,首屏请求,420.86,20,成功
+iPhone 14 模拟器,55,fanqie,publication,读取预览,0.71,16,命中
+iPhone 14 模拟器,56,fanqie,publication,翻页,344.41,20,成功
+iPhone 14 模拟器,57,fanqie,category,首屏请求,137.07,0,空列表或仅返回选项
+iPhone 14 模拟器,58,fanqie,shelf,首屏请求,0.3,0,空列表或仅返回选项
+iPhone 14 模拟器,59,fanqie,recent,首屏请求,0.18,0,空列表或仅返回选项
+iPhone 14 模拟器,60,fanqie,rank,首屏请求,860.81,10,成功
+iPhone 14 模拟器,61,fanqie,rank,读取预览,0.68,8,命中
+iPhone 14 模拟器,62,ximalaya,home,首屏请求,355.37,30,成功
+iPhone 14 模拟器,63,ximalaya,home,读取预览,0.33,8,命中
+iPhone 14 模拟器,64,ximalaya,hc:22,首屏请求,98.85,30,成功
+iPhone 14 模拟器,65,ximalaya,hc:22,读取预览,0.35,8,命中
+iPhone 14 模拟器,66,ximalaya,hc:4,首屏请求,133.13,30,成功
+iPhone 14 模拟器,67,ximalaya,hc:4,读取预览,0.34,8,命中
+iPhone 14 模拟器,68,ximalaya,hc:6,首屏请求,128.46,30,成功
+iPhone 14 模拟器,69,ximalaya,hc:6,读取预览,0.52,8,命中
+iPhone 14 模拟器,70,ximalaya,hc:7,首屏请求,125.83,30,成功
+iPhone 14 模拟器,71,ximalaya,hc:7,读取预览,0.33,8,命中
+iPhone 14 模拟器,72,ximalaya,hc:19,首屏请求,151.19,30,成功
+iPhone 14 模拟器,73,ximalaya,hc:19,读取预览,0.35,8,命中
+iPhone 14 模拟器,74,ximalaya,hc:10,首屏请求,118.31,30,成功
+iPhone 14 模拟器,75,ximalaya,hc:10,读取预览,0.51,8,命中
+iPhone 14 模拟器,76,ximalaya,hc:12,首屏请求,190.19,30,成功
+iPhone 14 模拟器,77,ximalaya,hc:12,读取预览,0.35,8,命中
+iPhone 14 模拟器,78,ximalaya,hc:89,首屏请求,106.15,30,成功
+iPhone 14 模拟器,79,ximalaya,hc:89,读取预览,0.23,8,命中
+iPhone 14 模拟器,80,ximalaya,hc:8,首屏请求,157.67,30,成功
+iPhone 14 模拟器,81,ximalaya,hc:8,读取预览,0.44,8,命中
+iPhone 14 模拟器,82,ximalaya,hc:14,首屏请求,198.13,30,成功
+iPhone 14 模拟器,83,ximalaya,hc:14,读取预览,0.92,8,命中
+iPhone 14 模拟器,84,ximalaya,filter,首屏请求,109.54,30,成功
+iPhone 14 模拟器,85,ximalaya,filter,读取预览,1.02,16,命中
+iPhone 14 模拟器,86,ximalaya,filter,翻页,87.1,30,成功
+iPhone 14 模拟器,87,ximalaya,rank,首屏请求,175.89,94,成功
+iPhone 14 模拟器,88,ximalaya,rank,读取预览,0.79,16,命中
+iPhone 14 模拟器,89,ximalaya,mine,首屏请求,0.31,0,空列表或仅返回选项
+Mac,1,bili,home,首屏请求,404.08,18,成功
+Mac,2,bili,home,读取预览,0.58,16,命中
+Mac,3,bili,home,翻页,249.78,17,成功
+Mac,4,bili,dynamic,首屏请求,0.47,-1,未返回页面
+Mac,5,bili,hot,首屏请求,84.07,20,成功
+Mac,6,bili,hot,读取预览,0.35,16,命中
+Mac,7,bili,hot,翻页,79.23,20,成功
+Mac,8,bili,pgc,首屏请求,105.96,20,成功
+Mac,9,bili,pgc,读取预览,0.42,16,命中
+Mac,10,bili,pgc,翻页,62.01,20,成功
+Mac,11,bili,live,首屏请求,213.55,22,成功
+Mac,12,bili,live,翻页,138.74,12,成功
+Mac,13,bili,mine,首屏请求,0.16,-1,未返回页面
+Mac,14,youtube,home,首屏请求,2508.51,404,超过1秒
+Mac,15,youtube,home,读取预览,0.49,16,命中
+Mac,16,youtube,home,翻页,599.13,19,成功
+Mac,17,youtube,subs,首屏请求,0.18,-1,未返回页面
+Mac,18,youtube,music,首屏请求,743.68,59,成功
+Mac,19,youtube,music,读取预览,0.43,16,命中
+Mac,20,youtube,music,翻页,710.05,20,成功
+Mac,21,youtube,news,首屏请求,1312.23,198,超过1秒
+Mac,22,youtube,news,读取预览,0.54,16,命中
+Mac,23,youtube,news,翻页,754.49,20,成功
+Mac,24,youtube,courses,首屏请求,2356.98,102,超过1秒
+Mac,25,youtube,courses,读取预览,0.54,16,命中
+Mac,26,youtube,courses,翻页,873.13,20,成功
+Mac,27,youtube,sports,首屏请求,1040.2,30,超过1秒
+Mac,28,youtube,sports,读取预览,0.39,16,命中
+Mac,29,youtube,sports,翻页,701.05,15,成功
+Mac,30,youtube,live,首屏请求,1022.85,65,超过1秒
+Mac,31,youtube,live,读取预览,0.36,16,命中
+Mac,32,youtube,library,首屏请求,0.06,-1,未返回页面
+Mac,33,hongguo,recommend,首屏请求,4641.1,9,超过1秒
+Mac,34,hongguo,recommend,读取预览,0.27,9,命中
+Mac,35,hongguo,recommend,翻页,1815.95,6,超过1秒
+Mac,36,hongguo,discover,首屏请求,3836.13,9,超过1秒
+Mac,37,hongguo,discover,读取预览,0.35,9,命中
+Mac,38,hongguo,discover,翻页,1923.12,6,超过1秒
+Mac,39,hongguo,live_action,首屏请求,2903.6,8,超过1秒
+Mac,40,hongguo,live_action,读取预览,0.28,8,命中
+Mac,41,hongguo,live_action,翻页,1244.63,6,超过1秒
+Mac,42,hongguo,comic,首屏请求,3254.02,9,超过1秒
+Mac,43,hongguo,comic,读取预览,0.37,9,命中
+Mac,44,hongguo,comic,翻页,2017.12,6,超过1秒
+Mac,45,hongguo,rank,首屏请求,1057.76,10,超过1秒
+Mac,46,hongguo,rank,读取预览,0.34,10,命中
+Mac,47,hongguo,rank,翻页,1211.26,10,超过1秒
+Mac,48,hongguo,track,首屏请求,0.26,0,空列表或仅返回选项
+Mac,49,fanqie,discover,首屏请求,3035.18,34,超过1秒
+Mac,50,fanqie,discover,读取预览,0.5,16,命中
+Mac,51,fanqie,discover,翻页,1282.03,16,超过1秒
+Mac,52,fanqie,hot,首屏请求,877.41,30,成功
+Mac,53,fanqie,hot,读取预览,0.4,16,命中
+Mac,54,fanqie,publication,首屏请求,488.66,20,成功
+Mac,55,fanqie,publication,读取预览,1.04,16,命中
+Mac,56,fanqie,publication,翻页,378.04,20,成功
+Mac,57,fanqie,category,首屏请求,150.57,0,空列表或仅返回选项
+Mac,58,fanqie,shelf,首屏请求,0.34,0,空列表或仅返回选项
+Mac,59,fanqie,recent,首屏请求,0.1,0,空列表或仅返回选项
+Mac,60,fanqie,rank,首屏请求,802.86,10,成功
+Mac,61,fanqie,rank,读取预览,0.56,8,命中
+Mac,62,ximalaya,home,首屏请求,331.52,30,成功
+Mac,63,ximalaya,home,读取预览,0.52,8,命中
+Mac,64,ximalaya,hc:22,首屏请求,98.27,30,成功
+Mac,65,ximalaya,hc:22,读取预览,0.41,8,命中
+Mac,66,ximalaya,hc:4,首屏请求,134.81,30,成功
+Mac,67,ximalaya,hc:4,读取预览,0.37,8,命中
+Mac,68,ximalaya,hc:6,首屏请求,111.16,30,成功
+Mac,69,ximalaya,hc:6,读取预览,0.36,8,命中
+Mac,70,ximalaya,hc:7,首屏请求,138.81,30,成功
+Mac,71,ximalaya,hc:7,读取预览,0.54,8,命中
+Mac,72,ximalaya,hc:19,首屏请求,101.68,30,成功
+Mac,73,ximalaya,hc:19,读取预览,0.41,8,命中
+Mac,74,ximalaya,hc:10,首屏请求,116.28,30,成功
+Mac,75,ximalaya,hc:10,读取预览,0.38,8,命中
+Mac,76,ximalaya,hc:12,首屏请求,158.47,30,成功
+Mac,77,ximalaya,hc:12,读取预览,0.41,8,命中
+Mac,78,ximalaya,hc:89,首屏请求,157.58,30,成功
+Mac,79,ximalaya,hc:89,读取预览,0.61,8,命中
+Mac,80,ximalaya,hc:8,首屏请求,124.34,30,成功
+Mac,81,ximalaya,hc:8,读取预览,0.56,8,命中
+Mac,82,ximalaya,hc:14,首屏请求,242.38,30,成功
+Mac,83,ximalaya,hc:14,读取预览,0.48,8,命中
+Mac,84,ximalaya,filter,首屏请求,102.95,30,成功
+Mac,85,ximalaya,filter,读取预览,1.03,16,命中
+Mac,86,ximalaya,filter,翻页,57.08,30,成功
+Mac,87,ximalaya,rank,首屏请求,149.53,94,成功
+Mac,88,ximalaya,rank,读取预览,0.62,16,命中
+Mac,89,ximalaya,mine,首屏请求,0.35,0,空列表或仅返回选项
+Android TV 测试包（安卓模拟器）,1,dongpian,home,首屏请求,1082.57,36,超过1秒
+Android TV 测试包（安卓模拟器）,2,bili,home,首屏请求,1103.87,34,超过1秒
+Android TV 测试包（安卓模拟器）,3,renren,home,首屏请求,1076.62,87,超过1秒
+Android TV 测试包（安卓模拟器）,4,bili,home,读取预览,157.13,16,命中
+Android TV 测试包（安卓模拟器）,5,dongpian,home,读取预览,160.35,24,命中
+Android TV 测试包（安卓模拟器）,6,renren,home,读取预览,168.24,24,命中
+Android TV 测试包（安卓模拟器）,7,renren,home,翻页,341.5,30,成功
+Android TV 测试包（安卓模拟器）,8,dongpian,short,首屏请求,505.82,12,成功
+Android TV 测试包（安卓模拟器）,9,bili,home,翻页,513.63,18,成功
+Android TV 测试包（安卓模拟器）,10,bili,dynamic,首屏请求,44.28,-1,未返回页面
+Android TV 测试包（安卓模拟器）,11,renren,cat:CHANNEL_MOVIE,首屏请求,307.32,68,成功
+Android TV 测试包（安卓模拟器）,12,renren,cat:CHANNEL_MOVIE,读取预览,50.82,24,命中
+Android TV 测试包（安卓模拟器）,13,bili,hot,首屏请求,224.47,20,成功
+Android TV 测试包（安卓模拟器）,14,bili,hot,读取预览,71.96,16,命中
+Android TV 测试包（安卓模拟器）,15,dongpian,short,翻页,351.44,12,成功
+Android TV 测试包（安卓模拟器）,16,tvbox,discover,首屏请求,2263.97,260,超过1秒
+Android TV 测试包（安卓模拟器）,17,tvbox,discover,读取预览,41.4,24,命中
+Android TV 测试包（安卓模拟器）,18,bili,hot,翻页,186.95,20,成功
+Android TV 测试包（安卓模拟器）,19,renren,cat:CHANNEL_MOVIE,翻页,333.72,20,成功
+Android TV 测试包（安卓模拟器）,20,tvbox,library,首屏请求,47.16,20,成功
+Android TV 测试包（安卓模拟器）,21,tvbox,disk,首屏请求,3.24,0,空列表或仅返回选项
+Android TV 测试包（安卓模拟器）,22,tvbox,live,首屏请求,7.19,-1,未返回页面
+Android TV 测试包（安卓模拟器）,23,tvbox,sources,首屏请求,17.85,0,空列表或仅返回选项
+Android TV 测试包（安卓模拟器）,24,renren,cat:CHANNEL_USK,首屏请求,170.0,76,成功
+Android TV 测试包（安卓模拟器）,25,bili,pgc,首屏请求,192.73,20,成功
+Android TV 测试包（安卓模拟器）,26,renren,cat:CHANNEL_USK,读取预览,28.24,24,命中
+Android TV 测试包（安卓模拟器）,27,bili,pgc,读取预览,26.16,16,命中
+Android TV 测试包（安卓模拟器）,28,bili,pgc,翻页,61.4,20,成功
+Android TV 测试包（安卓模拟器）,29,dongpian,movie,首屏请求,647.75,24,成功
+Android TV 测试包（安卓模拟器）,30,dongpian,movie,读取预览,9.53,16,命中
+Android TV 测试包（安卓模拟器）,31,bili,live,首屏请求,216.13,22,成功
+Android TV 测试包（安卓模拟器）,32,renren,cat:CHANNEL_USK,翻页,310.44,20,成功
+Android TV 测试包（安卓模拟器）,33,youtube,home,首屏请求,2848.19,390,超过1秒
+Android TV 测试包（安卓模拟器）,34,youtube,home,读取预览,4.27,16,命中
+Android TV 测试包（安卓模拟器）,35,renren,cat:CHANNEL_KR,首屏请求,106.45,79,成功
+Android TV 测试包（安卓模拟器）,36,renren,cat:CHANNEL_KR,读取预览,6.57,24,命中
+Android TV 测试包（安卓模拟器）,37,bili,live,翻页,152.44,12,成功
+Android TV 测试包（安卓模拟器）,38,bili,mine,首屏请求,14.6,-1,未返回页面
+Android TV 测试包（安卓模拟器）,39,dongpian,movie,翻页,274.49,24,成功
+Android TV 测试包（安卓模拟器）,40,renren,cat:CHANNEL_KR,翻页,278.47,20,成功
+Android TV 测试包（安卓模拟器）,41,renren,cat:CHANNEL_PLAYLET,首屏请求,32.31,0,空列表或仅返回选项
+Android TV 测试包（安卓模拟器）,42,renren,cat:CHANNEL_PLAYLET,读取预览,2.8,0,无预览
+Android TV 测试包（安卓模拟器）,43,dongpian,series,首屏请求,251.26,24,成功
+Android TV 测试包（安卓模拟器）,44,dongpian,series,读取预览,2.94,16,命中
+Android TV 测试包（安卓模拟器）,45,renren,cat:CHANNEL_PLAYLET,翻页,107.97,20,成功
+Android TV 测试包（安卓模拟器）,46,renren,cat:CHANNEL_JP,首屏请求,66.29,73,成功
+Android TV 测试包（安卓模拟器）,47,renren,cat:CHANNEL_JP,读取预览,2.56,24,命中
+Android TV 测试包（安卓模拟器）,48,dongpian,series,翻页,254.22,24,成功
+Android TV 测试包（安卓模拟器）,49,renren,cat:CHANNEL_JP,翻页,279.72,20,成功
+Android TV 测试包（安卓模拟器）,50,renren,cat:CHANNEL_UK,首屏请求,74.78,67,成功
+Android TV 测试包（安卓模拟器）,51,renren,cat:CHANNEL_UK,读取预览,2.19,17,命中
+Android TV 测试包（安卓模拟器）,52,youtube,home,翻页,942.72,20,成功
+Android TV 测试包（安卓模拟器）,53,youtube,subs,首屏请求,1.51,-1,未返回页面
+Android TV 测试包（安卓模拟器）,54,renren,cat:CHANNEL_UK,翻页,266.63,20,成功
+Android TV 测试包（安卓模拟器）,55,dongpian,anime,首屏请求,517.19,24,成功
+Android TV 测试包（安卓模拟器）,56,dongpian,anime,读取预览,2.97,16,命中
+Android TV 测试包（安卓模拟器）,57,renren,filter,首屏请求,154.44,30,成功
+Android TV 测试包（安卓模拟器）,58,renren,filter,读取预览,5.87,16,命中
+Android TV 测试包（安卓模拟器）,59,dongpian,anime,翻页,246.57,24,成功
+Android TV 测试包（安卓模拟器）,60,renren,filter,翻页,158.56,30,成功
+Android TV 测试包（安卓模拟器）,61,renren,rank,首屏请求,137.17,30,成功
+Android TV 测试包（安卓模拟器）,62,renren,rank,读取预览,6.2,16,命中
+Android TV 测试包（安卓模拟器）,63,dongpian,variety,首屏请求,267.22,24,成功
+Android TV 测试包（安卓模拟器）,64,dongpian,variety,读取预览,3.44,16,命中
+Android TV 测试包（安卓模拟器）,65,renren,rank,翻页,98.39,20,成功
+Android TV 测试包（安卓模拟器）,66,renren,mine,首屏请求,1.76,-1,未返回页面
+Android TV 测试包（安卓模拟器）,67,youtube,music,首屏请求,937.12,59,成功
+Android TV 测试包（安卓模拟器）,68,youtube,music,读取预览,5.56,16,命中
+Android TV 测试包（安卓模拟器）,69,dongpian,variety,翻页,170.14,0,空列表或仅返回选项
+Android TV 测试包（安卓模拟器）,70,dongpian,calendar,首屏请求,140.84,162,成功
+Android TV 测试包（安卓模拟器）,71,dongpian,calendar,读取预览,3.86,24,命中
+Android TV 测试包（安卓模拟器）,72,hongguo,recommend,首屏请求,5130.73,9,超过1秒
+Android TV 测试包（安卓模拟器）,73,hongguo,recommend,读取预览,1.69,9,命中
+Android TV 测试包（安卓模拟器）,74,youtube,music,翻页,850.32,20,成功
+Android TV 测试包（安卓模拟器）,75,hongguo,recommend,翻页,2019.47,6,超过1秒
+Android TV 测试包（安卓模拟器）,76,youtube,news,首屏请求,1805.06,198,超过1秒
+Android TV 测试包（安卓模拟器）,77,youtube,news,读取预览,1.96,16,命中
+Android TV 测试包（安卓模拟器）,78,youtube,news,翻页,885.95,20,成功
+Android TV 测试包（安卓模拟器）,79,youtube,courses,首屏请求,2440.71,99,超过1秒
+Android TV 测试包（安卓模拟器）,80,youtube,courses,读取预览,6.56,16,命中
+Android TV 测试包（安卓模拟器）,81,hongguo,discover,首屏请求,3827.03,8,超过1秒
+Android TV 测试包（安卓模拟器）,82,hongguo,discover,读取预览,1.69,8,命中
+Android TV 测试包（安卓模拟器）,83,youtube,courses,翻页,706.72,20,成功
+Android TV 测试包（安卓模拟器）,84,youtube,sports,首屏请求,766.43,30,成功
+Android TV 测试包（安卓模拟器）,85,youtube,sports,读取预览,2.04,16,命中
+Android TV 测试包（安卓模拟器）,86,hongguo,discover,翻页,1712.14,6,超过1秒
+Android TV 测试包（安卓模拟器）,87,youtube,sports,翻页,931.14,20,成功
+Android TV 测试包（安卓模拟器）,88,youtube,live,首屏请求,549.36,66,成功
+Android TV 测试包（安卓模拟器）,89,youtube,live,读取预览,1.88,16,命中
+Android TV 测试包（安卓模拟器）,90,youtube,library,首屏请求,1.04,-1,未返回页面
+Android TV 测试包（安卓模拟器）,91,hongguo,live_action,首屏请求,2787.35,9,超过1秒
+Android TV 测试包（安卓模拟器）,92,hongguo,live_action,读取预览,2.47,9,命中
+Android TV 测试包（安卓模拟器）,93,hongguo,live_action,翻页,1649.97,6,超过1秒
+Android TV 测试包（安卓模拟器）,94,hongguo,comic,首屏请求,3404.7,9,超过1秒
+Android TV 测试包（安卓模拟器）,95,hongguo,comic,读取预览,1.51,9,命中
+Android TV 测试包（安卓模拟器）,96,hongguo,comic,翻页,2128.45,6,超过1秒
+Android TV 测试包（安卓模拟器）,97,hongguo,rank,首屏请求,1265.39,10,超过1秒
+Android TV 测试包（安卓模拟器）,98,hongguo,rank,读取预览,2.61,10,命中
+Android TV 测试包（安卓模拟器）,99,hongguo,rank,翻页,1246.72,10,超过1秒
+Android TV 测试包（安卓模拟器）,100,hongguo,track,首屏请求,1.73,0,空列表或仅返回选项

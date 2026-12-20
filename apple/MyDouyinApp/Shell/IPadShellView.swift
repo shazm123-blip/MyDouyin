@@ -86,6 +86,13 @@ public struct IPadShellView: View {
                     }
             }
         }
+        .onChange(of: selectedTab) { _, tab in
+            switch tab {
+            case .videoHub: store.prepareRecommendations(entering: selectedVideoSubMode)
+            case .mode(let mode): store.prepareRecommendations(entering: mode)
+            default: break
+            }
+        }
         .onChange(of: sizeClass) { _, width in
             guard width == .compact else { return }
             switch selectedTab {
