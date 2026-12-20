@@ -45,11 +45,11 @@ func TestRestartCorruptionAndClear(t *testing.T) {
 		t.Fatal("reading a preview scanned the pool")
 	}
 	// Valid data with another resource's digest is still corrupt.
-	b, err := os.ReadFile(filepath.Join(dir, key(1)))
+	b, err := os.ReadFile(filepath.Join(dir, key(1)[:2], key(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(dir, key(2)), b, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, key(2)[:2], key(2)), b, 0600); err != nil {
 		t.Fatal(err)
 	}
 	miss(t, s, 2)
@@ -222,9 +222,22 @@ func TestBoundedPool(t *testing.T) {
 	}
 	wg.Wait()
 	st := s.Stats()
-	files, err := os.ReadDir(s.dir)
-	if err != nil || int64(len(files))*4096 != st.Used {
-		t.Fatalf("files %d stats %+v err %v", len(files), st, err)
+	count := 0
+	err := filepath.WalkDir(s.dir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == indexSubdir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		count++
+		return nil
+	})
+	if err != nil || int64(count)*4096 != st.Used {
+		t.Fatalf("files %d stats %+v err %v", count, st, err)
 	}
 }
 

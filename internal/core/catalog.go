@@ -37,6 +37,7 @@ type catalogCache struct {
 	tvPublishedAt       time.Time
 }
 type catalogEntry struct {
+	mode        Mode
 	page        *sharedFeed
 	cost        int
 	data        []byte
@@ -50,6 +51,7 @@ type catalogStats struct {
 type promoteCatalogKey struct{}
 
 type catalogFlight struct {
+	mode       Mode
 	promote    chan struct{}
 	done       chan struct{}
 	data       []byte
@@ -65,7 +67,7 @@ func newCatalogCache(dir string, size int) *catalogCache {
 		limit = 32 << 20
 	}
 	return &catalogCache{disk: assetcache.New(filepath.Join(dir, "catalog-v2"), assetcache.Policy{
-		Limit: pages, MaxEntry: 2 << 20, Fresh: 24 * time.Hour, Retain: 7 * 24 * time.Hour,
+		Limit: pages, MaxEntry: 2 << 20, Fresh: 24 * time.Hour, Retain: 7 * 24 * time.Hour, Flat: true,
 	}), now: time.Now, started: time.Now(), limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
 }
 func catalogKey(parts ...string) string {
@@ -117,7 +119,43 @@ func (s *catalogCache) reset() {
 	clear(s.loading)
 	s.stats.Bytes = 0
 }
+
+// resetMode drops in-memory entries and flights belonging to mode m on
+// single-provider auth changes without evicting unrelated modes.
+func (s *catalogCache) resetMode(m Mode) {
+	if s == nil {
+		return
+	}
+	if m == "" {
+		s.reset()
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.disk.DropPreload()
+	s.cardIndex.Delete(m)
+	if m == ModeHongguo {
+		s.hgNext, s.hgLastPlayed = "", hgPlayed{}
+		s.hgStaged = nil
+	}
+	if m == ModeTVBox {
+		s.tvPublishedAt = time.Time{}
+	}
+	for k, e := range s.entries {
+		if e.mode == "" || e.mode == m {
+			s.forgetLocked(k)
+		}
+	}
+	for k, f := range s.loading {
+		if f.mode == "" || f.mode == m {
+			delete(s.loading, k)
+		}
+	}
+}
 func (s *catalogCache) putLocked(key string, b []byte, ttl time.Duration, page *sharedFeed) {
+	s.putModeLocked("", key, b, ttl, page)
+}
+func (s *catalogCache) putModeLocked(mode Mode, key string, b []byte, ttl time.Duration, page *sharedFeed) {
 	if len(b) > 2<<20 || len(b) > s.limit || ttl <= 0 {
 		return
 	}
@@ -143,7 +181,7 @@ func (s *catalogCache) putLocked(key string, b []byte, ttl time.Duration, page *
 	if page != nil {
 		b = nil
 	}
-	s.entries[key] = catalogEntry{page: page, cost: cost, data: b, revision: s.revision, until: now.Add(ttl), used: now}
+	s.entries[key] = catalogEntry{mode: mode, page: page, cost: cost, data: b, revision: s.revision, until: now.Add(ttl), used: now}
 	s.stats.Bytes += cost
 }
 
@@ -151,6 +189,11 @@ func (s *catalogCache) putLocked(key string, b []byte, ttl time.Duration, page *
 // independently. If the owner disconnects, another waiter takes over.
 // A newer forced request, profile reset or Trim fences older completions.
 func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl func() time.Duration, force bool, valid func() bool,
+	fetch func() (T, error), accept func(T) bool, publish func(T, []byte), pack func(T) *sharedFeed) (T, error) {
+	return catalogLoadMode(ctx, s, "", key, ttl, force, valid, fetch, accept, publish, pack)
+}
+
+func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
 	fetch func() (T, error), accept func(T) bool, publish func(T, []byte), pack func(T) *sharedFeed) (T, error) {
 	var zero T
 	for {
@@ -212,7 +255,7 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 			}
 			return hit, nil
 		}
-		f := &catalogFlight{done: make(chan struct{}), predicted: assetcache.IsSpeculative(ctx)}
+		f := &catalogFlight{mode: mode, done: make(chan struct{}), predicted: assetcache.IsSpeculative(ctx)}
 		f.promote, _ = ctx.Value(promoteCatalogKey{}).(chan struct{})
 		s.loading[key] = f
 		s.stats.Misses++
@@ -243,7 +286,7 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 				// Bulk sweeps can exceed the memory LRU. Keep six foreground slots
 				// free and publish remaining pages to disk only.
 				if !f.predicted || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
-					s.putLocked(key, encoded, ttl(), page)
+					s.putModeLocked(mode, key, encoded, ttl(), page)
 				}
 				if publish != nil {
 					publish(result, encoded)

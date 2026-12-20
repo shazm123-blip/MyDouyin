@@ -249,6 +249,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		bridge:             &bridge{disableWebView: cfg.DisableWebView},
 	}
 	c.env.events.onAuth = c.env.catalog.reset
+	c.env.events.onAuthMode = c.env.catalog.resetMode
 	for _, m := range baseModes {
 		c.modes[m] = &lazyMode{mode: m}
 	}

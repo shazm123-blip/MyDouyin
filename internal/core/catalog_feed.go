@@ -149,9 +149,20 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		ttl = 0
 	}
 	var restored time.Time
+	diskDirHit := false
 	resume := policy == "resume" && q.Cursor == "" && len(q.Filter) == 0 &&
 		(queue || (m == ModeFanqie && q.Channel == fqChDiscover))
+	staticCategoryDir := category && q.Filter.Get("category") == "" && q.Cursor == "" && policy == "prefer"
 	fetch := func() (FeedPage, error) {
+		if staticCategoryDir {
+			if snap, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil && len(snap.Filters) > 0 && valid() {
+				if age := s.now().Sub(snap.Saved); age >= 0 && age < ttl {
+					diskDirHit = true
+					ttl -= age
+					return FeedPage{Filters: snap.Filters}, nil
+				}
+			}
+		}
 		p, err := a.Feed(ctx, q)
 		if err == nil && category && q.Filter.Get("category") != "" && q.Cursor == "" && len(p.Items) == 0 && ctx.Err() == nil {
 			if _, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil {
@@ -193,7 +204,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		return true
 	}
 	publish := func(p FeedPage, encoded []byte) {
-		if q.Cursor != "" {
+		if q.Cursor != "" || diskDirHit {
 			return
 		}
 		// TVBox recomposes private shelves on each request. Skip rewriting
@@ -251,7 +262,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			}
 		}
 	}
-	page, err := catalogLoad(ctx, s, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
+	page, err := catalogLoadMode(ctx, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
 	if err == nil && q.Cursor == "" {
 		page.PositionKey = key
 	}

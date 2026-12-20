@@ -4,6 +4,7 @@
 package fq
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,15 +25,17 @@ const (
 	dirCacheSubdir  = "dir"
 	fontCacheSubdir = "fonts"
 	maxSafeIDLen    = 128
+	chtimesInterval = time.Minute
 )
 
 type cacheEntry struct {
-	path  string
-	size  int64
-	atime time.Time
+	path    string
+	size    int64
+	atime   time.Time
+	chtimed time.Time
 }
 
-// DiskCache manages bounded LRU disk caching for decoded chapters, book
+// DiskCache manages bounded O(1) LRU disk caching for decoded chapters, book
 // directories (with TTL), and unpacked fallback fonts under <dir>/cache/.
 type DiskCache struct {
 	mu           sync.Mutex
@@ -40,7 +43,8 @@ type DiskCache struct {
 	limitBytes   int64
 	directoryTTL time.Duration
 	now          func() time.Time
-	entries      map[string]cacheEntry
+	lru          *list.List
+	entries      map[string]*list.Element
 	totalBytes   int64
 }
 
@@ -60,7 +64,8 @@ func NewDiskCache(dir string, limitBytes int64, directoryTTL time.Duration, now 
 		limitBytes:   limitBytes,
 		directoryTTL: directoryTTL,
 		now:          now,
-		entries:      make(map[string]cacheEntry),
+		lru:          list.New(),
+		entries:      make(map[string]*list.Element),
 	}
 	dir = strings.TrimSpace(dir)
 	if dir != "" {
@@ -80,11 +85,13 @@ func (c *DiskCache) enabledLocked() bool {
 
 func (c *DiskCache) scanLocked() error {
 	clear(c.entries)
+	c.lru.Init()
 	c.totalBytes = 0
 	if _, err := os.Stat(c.root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
+	var scanned []*cacheEntry
+	err := filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -102,14 +109,30 @@ func (c *DiskCache) scanLocked() error {
 			return nil
 		}
 		clean := filepath.Clean(p)
-		c.entries[clean] = cacheEntry{
-			path:  clean,
-			size:  info.Size(),
-			atime: info.ModTime(),
-		}
+		mod := info.ModTime()
+		scanned = append(scanned, &cacheEntry{
+			path:    clean,
+			size:    info.Size(),
+			atime:   mod,
+			chtimed: mod,
+		})
 		c.totalBytes += info.Size()
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// Order MRU at front, LRU (oldest atime, smallest path) at back.
+	sort.Slice(scanned, func(i, j int) bool {
+		if !scanned[i].atime.Equal(scanned[j].atime) {
+			return scanned[i].atime.After(scanned[j].atime)
+		}
+		return scanned[i].path > scanned[j].path
+	})
+	for _, e := range scanned {
+		c.entries[e.path] = c.lru.PushBack(e)
+	}
+	return nil
 }
 
 func isSafeToken(s string) bool {
@@ -221,8 +244,10 @@ func (c *DiskCache) removeEntryLocked(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if prev, ok := c.entries[path]; ok {
+	if el, ok := c.entries[path]; ok {
+		prev := el.Value.(*cacheEntry)
 		c.totalBytes -= prev.size
+		c.lru.Remove(el)
 		delete(c.entries, path)
 		if c.totalBytes < 0 {
 			c.totalBytes = 0
@@ -240,10 +265,12 @@ func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
 	if size > c.limitBytes {
 		return c.removeEntryLocked(path)
 	}
-	prev, hadPrev := c.entries[path]
+	prevEl, hadPrev := c.entries[path]
 	delta := size
+	var prevSize int64
 	if hadPrev {
-		delta = size - prev.size
+		prevSize = prevEl.Value.(*cacheEntry).size
+		delta = size - prevSize
 	}
 	if err := c.evictForLocked(delta, path); err != nil {
 		return err
@@ -251,15 +278,23 @@ func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
 	if err := writeFileAtomic(path, data, 0o600); err != nil {
 		return err
 	}
-	if hadPrev {
-		c.totalBytes -= prev.size
-	}
 	now := c.now()
 	_ = os.Chtimes(path, now, now)
-	c.entries[path] = cacheEntry{
-		path:  path,
-		size:  size,
-		atime: now,
+	if hadPrev {
+		c.totalBytes -= prevSize
+		e := prevEl.Value.(*cacheEntry)
+		e.size = size
+		e.atime = now
+		e.chtimed = now
+		c.lru.MoveToFront(prevEl)
+	} else {
+		e := &cacheEntry{
+			path:    path,
+			size:    size,
+			atime:   now,
+			chtimed: now,
+		}
+		c.entries[path] = c.lru.PushFront(e)
 	}
 	c.totalBytes += size
 	if c.totalBytes < 0 {
@@ -270,9 +305,15 @@ func (c *DiskCache) writeEntryLocked(path string, data []byte) error {
 
 func (c *DiskCache) touchLocked(path string) {
 	now := c.now()
-	if e, ok := c.entries[path]; ok {
+	if el, ok := c.entries[path]; ok {
+		e := el.Value.(*cacheEntry)
 		e.atime = now
-		c.entries[path] = e
+		c.lru.MoveToFront(el)
+		if now.Sub(e.chtimed) >= chtimesInterval {
+			e.chtimed = now
+			_ = os.Chtimes(path, now, now)
+		}
+		return
 	}
 	_ = os.Chtimes(path, now, now)
 }
@@ -281,34 +322,27 @@ func (c *DiskCache) evictForLocked(incoming int64, excludePath string) error {
 	if c.totalBytes+incoming <= c.limitBytes {
 		return nil
 	}
-	list := make([]cacheEntry, 0, len(c.entries))
-	for _, e := range c.entries {
-		if e.path == excludePath {
-			continue
-		}
-		list = append(list, e)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].atime.Equal(list[j].atime) {
-			return list[i].atime.Before(list[j].atime)
-		}
-		return list[i].path < list[j].path
-	})
 	var removeErr error
-	for _, e := range list {
-		if c.totalBytes+incoming <= c.limitBytes {
-			break
+	for el := c.lru.Back(); el != nil && c.totalBytes+incoming > c.limitBytes; {
+		prev := el.Prev()
+		e := el.Value.(*cacheEntry)
+		if e.path == excludePath {
+			el = prev
+			continue
 		}
 		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			removeErr = err
+			el = prev
 			continue
 		}
+		c.lru.Remove(el)
 		delete(c.entries, e.path)
 		c.totalBytes -= e.size
 		parent := filepath.Dir(e.path)
 		if parent != c.root {
 			_ = os.Remove(parent) // succeeds only if empty
 		}
+		el = prev
 	}
 	if c.totalBytes < 0 {
 		c.totalBytes = 0
@@ -545,6 +579,7 @@ func (c *DiskCache) Clear() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	clear(c.entries)
+	c.lru.Init()
 	c.totalBytes = 0
 	if c.root == "" {
 		return nil

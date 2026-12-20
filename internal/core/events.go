@@ -12,15 +12,24 @@ import (
 // events is WS /api/v1/events: every connected TV screen gets every event.
 // A subscriber that falls 64 events behind loses the oldest.
 type events struct {
-	onAuth func()
-	mu     sync.Mutex
-	subs   map[chan Event]struct{}
+	onAuth     func()
+	onAuthMode func(Mode)
+	mu         sync.Mutex
+	subs       map[chan Event]struct{}
 }
 
 // Emit sends an event of typ to every subscriber.
 func (ev *events) Emit(typ string, payload any) {
-	if typ == EvAuthUpdated && ev.onAuth != nil {
-		ev.onAuth()
+	if typ == EvAuthUpdated {
+		if m, ok := payload.(map[string]any); ok && ev.onAuthMode != nil {
+			if mode, ok := m["mode"].(Mode); ok && mode != "" {
+				ev.onAuthMode(mode)
+			} else if ev.onAuth != nil {
+				ev.onAuth()
+			}
+		} else if ev.onAuth != nil {
+			ev.onAuth()
+		}
 	}
 	e := Event{Type: typ, Payload: payload}
 	ev.mu.Lock()

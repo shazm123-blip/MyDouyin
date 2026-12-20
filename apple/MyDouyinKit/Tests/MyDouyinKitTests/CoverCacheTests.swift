@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import MyDouyinKit
 
@@ -46,4 +48,74 @@ import Testing
     #expect(warm.value("cover", now: start.advanced(by: .seconds(900))) == nil)
     warm.insert(Data(count: 512 * 1024 + 1), key: "large")
     #expect(warm.value("large") == nil)
+}
+
+@Test func pixelBucketQuantizesStandardSizes() {
+    #expect(ImagePipeline.pixelBucket(100) == 256)
+    #expect(ImagePipeline.pixelBucket(240) == 256)
+    #expect(ImagePipeline.pixelBucket(360) == 520)
+    #expect(ImagePipeline.pixelBucket(520) == 520)
+    #expect(ImagePipeline.pixelBucket(800) == 1024)
+    #expect(ImagePipeline.pixelBucket(1600) == 1440)
+}
+
+private func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let ctx = try #require(CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    ctx.setFillColor(CGColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let img = try #require(ctx.makeImage())
+    let out = NSMutableData()
+    let dest = try #require(CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil))
+    CGImageDestinationAddImage(dest, img, nil)
+    #expect(CGImageDestinationFinalize(dest))
+    return out as Data
+}
+
+@Test func cachedCoverPopulatesMemoryCacheAndSharesPixelBucket() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let pipeline = ImagePipeline(cacheDirectory: dir)
+    let key = String(repeating: "c", count: 64)
+    let png = try makeSamplePNG()
+    await pipeline.storeEncodedCover(png, key: key)
+
+    let first = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 360)
+    #expect(first != nil)
+
+    // Remove encoded disk/URLCache copy: subsequent load in same pixel bucket (520) must hit NSCache.
+    await pipeline.clearEncodedCache()
+    let second = await pipeline.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 520)
+    #expect(second != nil)
+}
+
+@Test func offlineBookCacheIncrementalMetaTracksOverwriteAndDeferredBatch() async {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = OfflineBookCache(rootDir: dir)
+    func chapter(_ item: String, text: String) -> CoreReadChapter {
+        CoreReadChapter(bookId: "b1", bookTitle: "TestBook", itemId: item, title: "Ch \(item)", index: 0, total: 10, paragraphs: [text])
+    }
+
+    #expect(await cache.saveChapter(chapter("1", text: "short"), author: "A"))
+    #expect(await cache.saveChapter(chapter("2", text: "second"), author: "A"))
+    let afterTwo = await cache.listBooks()
+    #expect(afterTwo.count == 1)
+    #expect(afterTwo[0].cachedChapterCount == 2)
+    let sizeBeforeOverwrite = afterTwo[0].sizeBytes
+
+    // Overwrite chapter 2 with larger content -> count stays 2, size increases accurately.
+    #expect(await cache.saveChapter(chapter("2", text: String(repeating: "long", count: 100)), author: "A"))
+    let afterOverwrite = await cache.listBooks()
+    #expect(afterOverwrite[0].cachedChapterCount == 2)
+    #expect(afterOverwrite[0].sizeBytes > sizeBeforeOverwrite)
+
+    // Deferred batch followed by non-deferred save must reconcile via full scan cleanly.
+    #expect(await cache.saveChapter(chapter("3", text: "third"), deferMeta: true))
+    #expect(await cache.saveChapter(chapter("4", text: "fourth"), deferMeta: false))
+    let afterDeferred = await cache.listBooks()
+    #expect(afterDeferred[0].cachedChapterCount == 4)
 }

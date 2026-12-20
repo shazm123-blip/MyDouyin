@@ -101,6 +101,14 @@ public actor ImagePipeline {
         inFlight.removeAll()
     }
 
+    func storeEncodedCover(_ data: Data, key: String) {
+        Self.storeCover(data, key: key, cache: encodedCache)
+    }
+
+    func clearEncodedCache() {
+        encodedCache.removeAllCachedResponses()
+    }
+
     nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
         // A recommendation snapshot is cache-only, including on YouTube.
         if rawURL.hasPrefix("cached-cover:") || URL(string: rawURL).map({ thumbnailMode($0) == .preview }) == true {
@@ -142,19 +150,39 @@ public actor ImagePipeline {
         }
     }
 
+    nonisolated static func pixelBucket(_ maxPixelDimension: Int) -> Int {
+        let clamped = max(120, min(maxPixelDimension, 1440))
+        if clamped <= 256 { return 256 }
+        if clamped <= 520 { return 520 }
+        if clamped <= 1024 { return 1024 }
+        return 1440
+    }
+
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
-        let clampedPx = max(120, min(maxPixelDimension, 1440))
+        let bucketPx = Self.pixelBucket(maxPixelDimension)
         // Local recommendation previews have no live URL. A miss must not
         // trigger a detail request or share a failed flight with the live cover.
         if rawURL.hasPrefix("cached-cover:") {
             let key = String(rawURL.dropFirst("cached-cover:".count))
             guard Self.isCoverKey(key) else { return nil }
-            // The warmed public cover may still be decoded even if no native
-            // disk copy was written. Never fall through to a network fetch.
-            if let hit = cache.object(forKey: "\(source)|\(clampedPx)|\(key)" as NSString) { return hit.image }
-            guard let data = warmCovers.value(key) ?? Self.cachedCover(key: key, cache: encodedCache) else { return nil }
-            return Self.downsample(data: data, maxPixelDimension: clampedPx)
+            let memoryKey = "\(source)|\(bucketPx)|\(key)"
+            if let hit = cache.object(forKey: memoryKey as NSString) { return hit.image }
+            let flightKey = "preview|\(memoryKey)"
+            if let existing = inFlight[flightKey] {
+                return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
+            }
+            let warm = self.warmCovers
+            let encodedCache = self.encodedCache
+            let task = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
+                guard !Task.isCancelled,
+                      let data = warm.value(key) ?? Self.cachedCover(key: key, cache: encodedCache),
+                      !Task.isCancelled else { return nil }
+                return Self.downsample(data: data, maxPixelDimension: bucketPx)
+            }
+            let flight = Flight(task: task)
+            inFlight[flightKey] = flight
+            return await receive(flight, flightKey: flightKey, memoryKey: memoryKey)
         }
         guard let targetURL = resolveURL(rawURL: rawURL, source: source) else { return nil }
         let base = endpoint.flatMap { URL(string: $0.apiBaseUrl) }
@@ -164,13 +192,15 @@ public actor ImagePipeline {
         let digest = (direct || mode != nil) ? Self.coverKey(targetURL) : nil
         // Keep preview misses out of live flights. Go owns the only encoded copy.
         let nativeDigest = mode == nil ? digest : nil
-        let scope = mode.map { "\($0.rawValue)|\(Int(Date().timeIntervalSince1970) / 3600)|" } ?? ""
-        let cacheKey = "\(scope)\(source)|\(clampedPx)|\(digest ?? rawURL)"
-        if let hit = cache.object(forKey: cacheKey as NSString) {
+        // Share decoded CGImage across preview and live hits for the same digest and pixel bucket.
+        let memoryKey = "\(source)|\(bucketPx)|\(digest ?? rawURL)"
+        if let hit = cache.object(forKey: memoryKey as NSString) {
             return hit.image
         }
-        if let existing = inFlight[cacheKey] {
-            return await receive(existing, key: cacheKey)
+        let flightScope = mode.map { "\($0.rawValue)|" } ?? ""
+        let flightKey = "\(flightScope)\(memoryKey)"
+        if let existing = inFlight[flightKey] {
+            return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
         }
 
         let token = local ? endpoint?.token ?? "" : ""
@@ -192,16 +222,16 @@ public actor ImagePipeline {
             if direct {
                 if let digest = nativeDigest,
                    let data = warm.value(digest) ?? Self.cachedCover(key: digest, cache: encodedCache),
-                   let image = Self.downsample(data: data, maxPixelDimension: clampedPx) {
+                   let image = Self.downsample(data: data, maxPixelDimension: bucketPx) {
                     return image
                 }
                 guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status), !Task.isCancelled,
-                      let image = Self.downsample(data: data, maxPixelDimension: clampedPx) else { return nil }
+                      let image = Self.downsample(data: data, maxPixelDimension: bucketPx) else { return nil }
                 if let digest = nativeDigest, !Task.isCancelled {
                     if !prefetch {
                         Self.storeCover(data, key: digest, cache: encodedCache)
-                    } else if source == "hongguo" || source == "fanqie" {
+                    } else if source == "hongguo" || source == "fanqie" || source == "ximalaya" {
                         warm.insert(data, key: digest)
                     }
                 }
@@ -214,12 +244,12 @@ public actor ImagePipeline {
                   !data.isEmpty else {
                 return nil
             }
-            return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: clampedPx)
+            return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: bucketPx)
         }
 
         let flight = Flight(task: task)
-        inFlight[cacheKey] = flight
-        return await receive(flight, key: cacheKey)
+        inFlight[flightKey] = flight
+        return await receive(flight, flightKey: flightKey, memoryKey: memoryKey)
     }
 
     private func release(_ consumer: UUID, key: String, flightID: UUID) {
@@ -230,19 +260,19 @@ public actor ImagePipeline {
         }
     }
 
-    private func receive(_ flight: Flight, key: String) async -> CGImage? {
+    private func receive(_ flight: Flight, flightKey: String, memoryKey: String) async -> CGImage? {
         let consumer = UUID()
-        inFlight[key]?.consumers.insert(consumer)
+        inFlight[flightKey]?.consumers.insert(consumer)
         let decoded = await withTaskCancellationHandler {
             await flight.task.value
         } onCancel: {
-            Task { await self.release(consumer, key: key, flightID: flight.id) }
+            Task { await self.release(consumer, key: flightKey, flightID: flight.id) }
         }
         // A memory warning or the final cancelled consumer invalidates this generation.
-        if let current = inFlight[key], current.id == flight.id {
-            inFlight[key] = nil
+        if let current = inFlight[flightKey], current.id == flight.id {
+            inFlight[flightKey] = nil
             if let decoded, !Task.isCancelled || current.consumers.contains(where: { $0 != consumer }) {
-                cache.setObject(Box(decoded), forKey: key as NSString, cost: decoded.bytesPerRow * decoded.height)
+                cache.setObject(Box(decoded), forKey: memoryKey as NSString, cost: decoded.bytesPerRow * decoded.height)
             }
         }
         return Task.isCancelled || flight.task.isCancelled ? nil : decoded

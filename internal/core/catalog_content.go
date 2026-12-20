@@ -54,7 +54,14 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 			s.disk.Put(key, raw)
 		}
 	}
-	return catalogLoad(ctx, s, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
+	var mode Mode
+	switch a.(type) {
+	case *hongguoMode:
+		mode = ModeHongguo
+	case *fanqieMode:
+		mode = ModeFanqie
+	}
+	return catalogLoadMode(ctx, s, mode, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
 }
 
 type dramaContent struct {
@@ -169,7 +176,7 @@ func (e *env) cachedDetail(ctx context.Context, m Mode, a adapter, q DetailQuery
 		}
 		return true
 	}
-	return catalogLoad(ctx, e.catalog, key, func() time.Duration { return 5 * time.Minute }, false, valid, fetch, accept, nil, nil)
+	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return 5 * time.Minute }, false, valid, fetch, accept, nil, nil)
 }
 
 type dramaRelated struct {

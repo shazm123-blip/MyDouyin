@@ -296,14 +296,28 @@ internal fun jpegFallbackCoverUrl(url: String): String? {
     return base + "&format=jpeg" + url.substring(base.length)
 }
 
+internal fun coverMemoryBucket(maxDecodeWidthPx: Int, maxDecodeHeightPx: Int, speculative: Boolean): String {
+    val edge = when {
+        maxDecodeWidthPx > 0 || maxDecodeHeightPx > 0 -> maxOf(maxDecodeWidthPx, maxDecodeHeightPx)
+        speculative -> 640
+        else -> 0
+    }
+    return when {
+        edge == 0 -> "orig"
+        edge <= 640 -> "m"
+        else -> "l"
+    }
+}
+
 internal fun coverRequest(
     context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
     speculative: Boolean = false,
 ): Any {
     val mode = coreThumbnailMode(activeUrl)
     val key = if (mode == null) stableCoverKey(activeUrl) else {
-        // Short-lived decoded variants only. Disk freshness belongs to the core.
-        "thumb:$mode:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
+        // Share decoded memory bitmaps across preview and live hits for the same digest.
+        // Disk freshness and preview-miss isolation remain owned by Go core.
+        "thumb:" + stableCoverKey(activeUrl, System.currentTimeMillis() / 3_600_000L)
     }
     val preview = activeUrl.startsWith("cached-cover:")
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
@@ -318,7 +332,8 @@ internal fun coverRequest(
             if (preview) networkCachePolicy(CachePolicy.DISABLED)
             if (key != null) {
                 if (mode != null) diskCachePolicy(CachePolicy.DISABLED) else diskCacheKey(key)
-                memoryCacheKey("$key:$maxDecodeWidthPx:$maxDecodeHeightPx")
+                val bucket = coverMemoryBucket(maxDecodeWidthPx, maxDecodeHeightPx, speculative)
+                memoryCacheKey("$key:$bucket")
             }
             if (sized) size(maxDecodeWidthPx, maxDecodeHeightPx).precision(Precision.INEXACT)
         }

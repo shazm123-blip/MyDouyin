@@ -16,4 +16,12 @@ class SharedThumbnailTest {
         assertNull(jpegFallbackCoverUrl(preview))
         assertNotNull(jpegFallbackCoverUrl(live))
     }
+
+    @Test fun previewAndPreloadedMemoryKeysAlignWithLiveCard() {
+        assertEquals("m", coverMemoryBucket(0, 0, speculative = true))
+        assertEquals("m", coverMemoryBucket(320, 180, speculative = false))
+        assertEquals("m", coverMemoryBucket(640, 360, speculative = false))
+        assertEquals("l", coverMemoryBucket(1280, 720, speculative = false))
+        assertEquals("orig", coverMemoryBucket(0, 0, speculative = false))
+    }
 }
