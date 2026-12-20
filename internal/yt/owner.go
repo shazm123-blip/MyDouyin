@@ -12,6 +12,8 @@ type owner struct {
 	avatar    string
 }
 
+const maxOwnersCache = 1024
+
 // FillOwners gives the videos of a signed-in feed their channel and avatar.
 // The TV client those feeds come from sends neither, only the author's name,
 // so each owner is asked of the video's TV watch-next (150 KB in 0.7 s; a
@@ -25,8 +27,16 @@ func (c *Client) FillOwners(ctx context.Context, items []Video) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	sem := make(chan struct{}, 8)
-	var wg sync.WaitGroup
+
+	// Deduplicate authors within a single feed batch so multiple videos from
+	// the same channel issue only one InnerTube "next" request.
+	type batchGroup struct {
+		videoID string
+		indices []int
+	}
+	var groups []batchGroup
+	byAuthor := make(map[string]int)
+
 	for i := range items {
 		v := &items[i]
 		if v.PlaylistID != "" || v.AuthorAvatar != "" || v.Author == "" {
@@ -39,12 +49,27 @@ func (c *Client) FillOwners(ctx context.Context, items []Video) {
 			v.setOwner(o)
 			continue
 		}
+		if gi, seen := byAuthor[v.Author]; seen {
+			groups[gi].indices = append(groups[gi].indices, i)
+		} else {
+			byAuthor[v.Author] = len(groups)
+			groups = append(groups, batchGroup{videoID: v.ID, indices: []int{i}})
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, g := range groups {
+		author := items[g.indices[0]].Author
 		wg.Add(1)
-		go func() {
+		go func(author, videoID string, indices []int) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			doc, err := c.postTVInnerTube(ctx, "next", map[string]any{"videoId": v.ID})
+			doc, err := c.postTVInnerTube(ctx, "next", map[string]any{"videoId": videoID})
 			if err != nil {
 				return
 			}
@@ -52,11 +77,16 @@ func (c *Client) FillOwners(ctx context.Context, items []Video) {
 			if o.avatar == "" {
 				return
 			}
-			v.setOwner(o)
+			for _, idx := range indices {
+				items[idx].setOwner(o)
+			}
 			c.mu.Lock()
-			c.owners[v.Author] = o
+			if len(c.owners) >= maxOwnersCache {
+				clear(c.owners)
+			}
+			c.owners[author] = o
 			c.mu.Unlock()
-		}()
+		}(author, g.videoID, g.indices)
 	}
 	wg.Wait()
 }

@@ -77,14 +77,14 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         }
     }
 
-    /// Restrained light-mode brand accent hex (WCAG AA >= 4.9:1 with white foreground).
+    /// Restrained light-mode brand accent hex (WCAG AA >= 4.5:1 on both white and #F2F2F7 tinted pills).
     public var lightAccentHex: UInt32 {
         switch self {
-        case .bili: 0xC22758
-        case .youtube: 0xD70015
-        case .hongguo: 0xC93314
-        case .fanqie: 0xB35200
-        case .ximalaya: 0xC63A1F
+        case .bili: 0xB01D4C
+        case .youtube: 0xB80012
+        case .hongguo: 0xAF280C
+        case .fanqie: 0x9E4600
+        case .ximalaya: 0xAD2E16
         }
     }
 

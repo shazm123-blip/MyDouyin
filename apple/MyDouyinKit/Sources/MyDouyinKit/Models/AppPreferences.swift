@@ -47,12 +47,17 @@ public enum ReaderPaperTheme: String, CaseIterable, Codable, Sendable, Identifia
 
     public var secondaryHex: UInt32 {
         switch self {
-        case .paper: 0x6E6E73
-        case .sepia: 0x7A6A56
-        case .mistGreen: 0x556B5C
-        case .charcoal: 0x8E8E93
-        case .oledBlack: 0x6E6E73
+        case .paper: 0x616166
+        case .sepia: 0x635544
+        case .mistGreen: 0x475C4E
+        case .charcoal: 0x98989D
+        case .oledBlack: 0x8E8E93
         }
+    }
+
+    /// WCAG AA (>= 5.1:1) accent color for TTS active paragraph highlight & badge.
+    public var ttsAccentHex: UInt32 {
+        isDark ? 0xFF9F0A : 0xB54708
     }
 }
 

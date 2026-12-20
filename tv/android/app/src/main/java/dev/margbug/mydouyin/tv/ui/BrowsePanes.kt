@@ -205,7 +205,7 @@ internal fun ModeSearchBar(
                     // A visible card gets first chance to reclaim focus from its context menu.
                     withFrameNanos { }
                     if (vm.returningToFeed) {
-                        if (isTv) searchFocus.requestFocus()
+                        if (isTv) searchFocus.requestFocusSafely()
                         vm.restoreFocusKey = null
                     }
                 }
@@ -280,7 +280,9 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
     Column(Modifier.fillMaxSize().trackBrowseInput(vm, key)) {
         if (grid) {
             GridFilters(page?.filters ?: state.pendingFilters, state.filter, filtersExpanded,
-                toggleFilters = { filtersExpanded = !filtersExpanded }, onSelect = vm::setFilter)
+                toggleFilters = { filtersExpanded = !filtersExpanded },
+                onNonCardFocused = vm::onNonCardContentFocused,
+                onSelect = vm::setFilter)
         }
         when (val load = state.load) {
             Load.Loading -> FeedPlaceholder()
@@ -528,6 +530,7 @@ internal fun GridFilters(
     filtersExpanded: Boolean,
     toggleFilters: () -> Unit,
     sideBySide: Boolean = false,
+    onNonCardFocused: () -> Unit = {},
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
@@ -551,7 +554,12 @@ internal fun GridFilters(
                         count > 0 -> "筛选 · $count"
                         else -> "筛选"
                     }
-                    PillButton(label, toggleFilters, selected = filtersExpanded || count > 0)
+                    PillButton(
+                        label,
+                        toggleFilters,
+                        selected = filtersExpanded || count > 0,
+                        onFocus = { if (it) onNonCardFocused() },
+                    )
                 }
                 LazyRow(
                     modifier = Modifier.weight(1f).focusRestorer(),
@@ -560,7 +568,12 @@ internal fun GridFilters(
                 ) {
                     itemsIndexed(group.options, key = { i, opt -> "${opt.value}:$i" }) { _, opt ->
                         val selected = (filter[group.key] ?: group.options.first().value) == opt.value
-                        PillButton(opt.label, { onSelect(group.key, opt.value) }, selected = selected)
+                        PillButton(
+                            opt.label,
+                            { onSelect(group.key, opt.value) },
+                            selected = selected,
+                            onFocus = { if (it) onNonCardFocused() },
+                        )
                     }
                 }
             }

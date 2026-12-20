@@ -71,6 +71,12 @@ func newCompanionState(c *Core) *companionState {
 	return s
 }
 
+func (s *companionState) setSuspended(suspended bool) {
+	if s.client != nil {
+		s.client.SetSuspended(suspended)
+	}
+}
+
 func (s *companionState) close() {
 	s.cancel()
 	s.mu.Lock()
@@ -150,7 +156,10 @@ func (s *companionState) historyChanged() {
 		s.syncTime.Stop()
 	}
 	s.syncTime = time.AfterFunc(10*time.Second, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if s.ctx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()
 		_, _ = s.syncHistory(ctx)
 	})

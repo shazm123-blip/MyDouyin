@@ -21,6 +21,7 @@ final class BookLayout {
     let paper: UIColor
     let backPaper: UIColor
     let secondaryInk: UIColor
+    let ttsInk: UIColor
     let isDark: Bool
 
     init(
@@ -40,6 +41,7 @@ final class BookLayout {
         paper = UIColor(theme.backgroundColor)
         backPaper = Self.backPaperColor(for: theme)
         secondaryInk = UIColor(theme.secondaryColor)
+        ttsInk = UIColor(theme.ttsAccentColor)
         isDark = theme.isDark
         let width = floor(size.width - inset * 2)
         let height = floor(size.height - 68)
@@ -159,7 +161,8 @@ final class BookLayout {
         let rightX = bounds.width - safeInsets.trailing - footerHorizontalInset
         guard rightX > leftX else { return }
 
-        let pageFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let pageFont = UIFontMetrics(forTextStyle: .caption2)
+            .scaledFont(for: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular))
         let titleFont = UIFont.preferredFont(forTextStyle: .caption2)
         let lineHeight = max(pageFont.lineHeight, titleFont.lineHeight)
         let footerY = bounds.height - safeInsets.bottom - 10 - lineHeight
@@ -178,7 +181,7 @@ final class BookLayout {
             let badgeFont = UIFont.systemFont(ofSize: titleFont.pointSize, weight: .medium)
             let badgeAttrs: [NSAttributedString.Key: Any] = [
                 .font: badgeFont,
-                .foregroundColor: UIColor.systemOrange
+                .foregroundColor: ttsInk
             ]
             let label = "♪ \(badge)" as NSString
             let badgeSize = label.size(withAttributes: badgeAttrs)

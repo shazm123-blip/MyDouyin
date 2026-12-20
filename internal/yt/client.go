@@ -118,6 +118,14 @@ func (c *Client) SetProxy(raw string) error {
 	return nil
 }
 
+// Trim clears rebuildable in-memory caches (channel owners and translation cache).
+func (c *Client) Trim() {
+	c.mu.Lock()
+	clear(c.owners)
+	clear(c.transCache)
+	c.mu.Unlock()
+}
+
 func (c *Client) MediaClient() *http.Client { return c.mediaHTTP }
 
 func (c *Client) MediaHeaders() map[string]string {

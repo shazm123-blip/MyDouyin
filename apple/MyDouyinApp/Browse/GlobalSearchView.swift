@@ -130,7 +130,12 @@ public struct GlobalSearchView: View {
     private var modeFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filterPill(title: "全部平台", active: selectedMode == nil, accent: .accentColor, activeInk: .white) {
+                filterPill(
+                    title: "全部平台",
+                    active: selectedMode == nil,
+                    accent: .accentColor,
+                    activeInk: Color.accentPillForeground(for: scheme)
+                ) {
                     selectedMode = nil
                     if !query.isEmpty { triggerSearch() }
                 }
@@ -158,7 +163,7 @@ public struct GlobalSearchView: View {
                 .foregroundStyle(active ? activeInk : .primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .frame(minHeight: 36)
+                .frame(minHeight: PlatformMetrics.minPillHeight)
                 .background(active ? accent : Color.appSurfaceControl, in: Capsule())
         }
         .buttonStyle(.plain)

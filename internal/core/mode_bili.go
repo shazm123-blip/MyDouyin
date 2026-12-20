@@ -2235,6 +2235,7 @@ func (b *biliMode) invalidatePortBoundCaches() {
 type adaptCache[V any] struct {
 	mu  sync.Mutex
 	max int
+	ttl time.Duration
 	ll  *list.List
 	m   map[string]*list.Element
 }
@@ -2248,7 +2249,14 @@ type adaptEntry[V any] struct {
 const adaptCacheTTL = 5 * time.Minute
 
 func newAdaptCache[V any](n int) *adaptCache[V] {
-	return &adaptCache[V]{max: n, ll: list.New(), m: map[string]*list.Element{}}
+	return newAdaptCacheWithTTL[V](n, adaptCacheTTL)
+}
+
+func newAdaptCacheWithTTL[V any](n int, ttl time.Duration) *adaptCache[V] {
+	if ttl <= 0 {
+		ttl = adaptCacheTTL
+	}
+	return &adaptCache[V]{max: n, ttl: ttl, ll: list.New(), m: map[string]*list.Element{}}
 }
 
 func (c *adaptCache[V]) get(k string) (V, bool) {
@@ -2260,7 +2268,11 @@ func (c *adaptCache[V]) get(k string) (V, bool) {
 		return zero, false
 	}
 	e := el.Value.(adaptEntry[V])
-	if time.Since(e.at) > adaptCacheTTL {
+	ttl := c.ttl
+	if ttl <= 0 {
+		ttl = adaptCacheTTL
+	}
+	if time.Since(e.at) > ttl {
 		c.ll.Remove(el)
 		delete(c.m, k)
 		var zero V

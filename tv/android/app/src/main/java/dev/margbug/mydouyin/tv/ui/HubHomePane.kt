@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,7 +88,10 @@ fun HubHomePane(vm: AppViewModel) {
     LaunchedEffect(loading, failure, retrying) {
         if (!loading) {
             retrying = false
-            if (restorePrimary) resumeFocus.requestFocus()
+            if (restorePrimary) {
+                withFrameNanos { }
+                resumeFocus.requestFocusSafely()
+            }
         }
     }
     val ground = TvColors.ground

@@ -229,15 +229,20 @@ type Store struct {
 	nextSeq           uint64
 	closed            bool
 
-	walPending    []walOp
-	walOps        int
-	snapGen       uint32
-	needCompact   bool
-	hasSnapshot   bool
-	closing       chan struct{}
-	indexDirty    bool
-	indexFlushing bool
-	indexWg       sync.WaitGroup
+	walPending     []walOp
+	walOps         int
+	snapGen        uint32
+	needCompact    bool
+	hasSnapshot    bool
+	snapChecked    bool
+	closing        chan struct{}
+	indexDirty     bool
+	indexFlushing  bool
+	indexWg        sync.WaitGroup
+
+	// Protected by persistMu: avoids re-verifying the WAL header on every append.
+	walVerified    bool
+	walVerifiedGen uint32
 
 	wg sync.WaitGroup
 }
@@ -291,15 +296,15 @@ func writeTempNoSync(dir string, sum, data []byte) (string, error) {
 	return tmp, nil
 }
 
-// ensureIndexed loads the persistent index (or falls back to a disk scan on
-// first upgrade or corruption) without holding s.mu during disk I/O.
-func (s *Store) ensureIndexed() bool {
+// ensureSnapshotIndex loads an existing persistent .index/snap (+ WAL) on cold
+// start without falling back to a full directory scan.
+func (s *Store) ensureSnapshotIndex() bool {
 	s.mu.Lock()
 	if s.indexed {
 		s.mu.Unlock()
 		return true
 	}
-	if s.dir == "" || s.policy.Limit <= 0 {
+	if s.snapChecked || s.closed || s.dir == "" || s.policy.Limit <= 0 {
 		s.mu.Unlock()
 		return false
 	}
@@ -313,22 +318,24 @@ func (s *Store) ensureIndexed() bool {
 		s.mu.Unlock()
 		return true
 	}
-	if s.dir == "" || s.policy.Limit <= 0 {
+	if s.snapChecked || s.closed || s.dir == "" || s.policy.Limit <= 0 {
 		s.mu.Unlock()
 		return false
 	}
 	s.mu.Unlock()
 
 	records, loadedGen, replayed, truncatedWAL, ok := s.loadPersistentIndex()
-	fromScan := false
 	if !ok {
-		records, ok = s.scanDisk()
-		if !ok {
-			return false
-		}
-		fromScan = true
+		s.mu.Lock()
+		s.snapChecked = true
+		s.mu.Unlock()
+		return false
 	}
+	s.applyLoadedIndex(records, loadedGen, replayed, truncatedWAL, false)
+	return true
+}
 
+func (s *Store) applyLoadedIndex(records []indexRecord, loadedGen uint32, replayed int, truncatedWAL, fromScan bool) bool {
 	s.mu.Lock()
 	if s.indexed {
 		s.mu.Unlock()
@@ -404,6 +411,7 @@ func (s *Store) ensureIndexed() bool {
 
 	s.index = index
 	s.indexed = true
+	s.snapChecked = true
 	s.stats.Used = total
 	s.stats.Unused = unused
 	s.buildListsLocked()
@@ -423,6 +431,46 @@ func (s *Store) ensureIndexed() bool {
 		s.deleteVictims(victims)
 	}
 	return true
+}
+
+// ensureIndexed loads the persistent index (or falls back to a disk scan on
+// first upgrade or corruption) without holding s.mu during disk I/O.
+func (s *Store) ensureIndexed() bool {
+	s.mu.Lock()
+	if s.indexed {
+		s.mu.Unlock()
+		return true
+	}
+	if s.dir == "" || s.policy.Limit <= 0 {
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Unlock()
+
+	s.initMu.Lock()
+	defer s.initMu.Unlock()
+
+	s.mu.Lock()
+	if s.indexed {
+		s.mu.Unlock()
+		return true
+	}
+	if s.dir == "" || s.policy.Limit <= 0 {
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Unlock()
+
+	records, loadedGen, replayed, truncatedWAL, ok := s.loadPersistentIndex()
+	fromScan := false
+	if !ok {
+		records, ok = s.scanDisk()
+		if !ok {
+			return false
+		}
+		fromScan = true
+	}
+	return s.applyLoadedIndex(records, loadedGen, replayed, truncatedWAL, fromScan)
 }
 
 func (s *Store) insertNodeLocked(n *entryNode) {
@@ -618,6 +666,14 @@ func (s *Store) deleteVictims(victims []evictTarget) {
 func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expectedModNano int64, fallbackPath string) {
 	b := digest[0]
 	s.bucketMu[b].Lock()
+	var fallbackMatches bool
+	if expectedSeq == 0 && fallbackPath != "" {
+		// Perform Lstat outside s.mu; bucketMu[b] already serializes all path
+		// mutations for keys in this bucket.
+		if fi, err := os.Lstat(fallbackPath); err == nil && fi.ModTime().UnixNano() == expectedModNano {
+			fallbackMatches = true
+		}
+	}
 	s.mu.Lock()
 	var removePath string
 	if cur := s.index[digest]; cur != nil {
@@ -626,26 +682,20 @@ func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expe
 				target := s.detachLocked(cur)
 				removePath = target.path
 			}
-		} else if fallbackPath != "" && cur.saved == expectedModNano && s.nodePath(cur) == fallbackPath {
-			// Cold-start probe observed a bad/expired file before unlocking RLock.
-			// Re-verify it was not replaced at the same path before detaching.
-			if fi, err := os.Lstat(fallbackPath); err == nil && fi.ModTime().UnixNano() == expectedModNano {
-				target := s.detachLocked(cur)
-				removePath = target.path
-			}
+		} else if fallbackMatches && cur.saved == expectedModNano && s.nodePath(cur) == fallbackPath {
+			target := s.detachLocked(cur)
+			removePath = target.path
 		}
-	} else if fallbackPath != "" {
-		if fi, err := os.Lstat(fallbackPath); err == nil && fi.ModTime().UnixNano() == expectedModNano {
-			removePath = fallbackPath
-			if !s.indexed {
-				if s.deletedBeforeInit == nil {
-					s.deletedBeforeInit = make(map[[32]byte]struct{})
-				}
-				s.deletedBeforeInit[digest] = struct{}{}
+	} else if fallbackMatches {
+		removePath = fallbackPath
+		if !s.indexed {
+			if s.deletedBeforeInit == nil {
+				s.deletedBeforeInit = make(map[[32]byte]struct{})
 			}
-			s.stats.Evictions++
-			s.enqueueWALLocked(walOp{op: walOpDelete, digest: digest})
+			s.deletedBeforeInit[digest] = struct{}{}
 		}
+		s.stats.Evictions++
+		s.enqueueWALLocked(walOp{op: walOpDelete, digest: digest})
 	}
 	s.mu.Unlock()
 	if removePath != "" {
@@ -1491,6 +1541,7 @@ func (s *Store) Clear() error {
 
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
+	s.walVerified = false
 	if err := s.writeSnapFile(nil, gen); err != nil {
 		return err
 	}
@@ -1664,13 +1715,14 @@ func (s *Store) DropPreload() {
 	clear(s.warm)
 }
 
-// Contains reports whether this process still tracks a previously written key.
-// It does not scan the directory on a cold start.
+// Contains reports whether this store tracks a previously written key, loading
+// an existing persistent snapshot if available without scanning the directory.
 func (s *Store) Contains(key string) bool {
 	digest, ok := parseKey(key)
 	if !ok {
 		return false
 	}
+	s.ensureSnapshotIndex()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.validLocked(s.index[digest], s.policy.Retain)
@@ -1681,6 +1733,7 @@ func (s *Store) Fresh(key string) bool {
 	if !ok {
 		return false
 	}
+	s.ensureSnapshotIndex()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.validLocked(s.index[digest], min(s.policy.Retain, s.policy.Fresh))

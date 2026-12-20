@@ -187,6 +187,7 @@ public actor CoreRuntime {
         ) { [weak self] _ in
             Task {
                 await ImagePipeline.shared.clearMemory()
+                await FanqieAlignmentCache.shared.clearMemory()
                 await self?.trim(level: 15)
             }
         }
@@ -196,6 +197,7 @@ public actor CoreRuntime {
         source.setEventHandler { [weak self] in
             Task {
                 await ImagePipeline.shared.clearMemory()
+                await FanqieAlignmentCache.shared.clearMemory()
                 await self?.trim(level: 15)
             }
         }

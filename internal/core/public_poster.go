@@ -115,6 +115,18 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 		}
 	}
 	start := time.Now()
+	if !warm && !acceptsHEIF(r) {
+		jpgKey := heicJPEGKey(key)
+		if c.env.thumbnails.Fresh(jpgKey) {
+			if jpg, hit, err := c.env.thumbnails.GetHit(r.Context(), jpgKey, nil); err == nil && len(jpg) > 0 {
+				if !assetcache.IsSpeculative(r.Context()) {
+					c.env.cacheAccess(false, time.Since(start), hit)
+				}
+				writeImage(w, "image/jpeg", jpg)
+				return
+			}
+		}
+	}
 	data, hit, err := c.env.thumbnails.GetHit(r.Context(), key, fetch)
 	if err != nil {
 		if err == assetcache.ErrMiss {
@@ -131,7 +143,7 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 	if !assetcache.IsSpeculative(r.Context()) {
 		c.env.cacheAccess(false, time.Since(start), hit)
 	}
-	data, ct := maybeTranscodeHEIC(r, hgImageType(data), data)
+	data, ct := c.maybeTranscodeCachedHEIC(r, key, hgImageType(data), data)
 	writeImage(w, ct, data)
 }
 

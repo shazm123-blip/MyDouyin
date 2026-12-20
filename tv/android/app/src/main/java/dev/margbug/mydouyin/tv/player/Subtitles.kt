@@ -56,5 +56,28 @@ class CueTrack(private val cues: List<Cue>, private val bilingual: Boolean) {
         return out
     }
 
+    /** Returns milliseconds until the next cue start or active cue end boundary, clamped to [minDelayMs, maxDelayMs]. */
+    fun nextChangeDelayMs(positionMs: Long, minDelayMs: Long = 80L, maxDelayMs: Long = 1_500L): Long {
+        if (starts.isEmpty()) return maxDelayMs
+        var i = starts.binarySearch(positionMs).let { if (it >= 0) it else -it - 2 }
+        while (i + 1 < starts.size && starts[i + 1] == positionMs) i++
+        var nextBoundary = Long.MAX_VALUE
+        var j = i
+        var scanned = 0
+        while (j >= 0 && scanned < 8) {
+            val end = cues[j].endMs
+            if (end > positionMs && end < nextBoundary) nextBoundary = end
+            j--
+            scanned++
+        }
+        val nextIdx = i + 1
+        if (nextIdx in starts.indices) {
+            val start = starts[nextIdx]
+            if (start > positionMs && start < nextBoundary) nextBoundary = start
+        }
+        if (nextBoundary == Long.MAX_VALUE) return maxDelayMs
+        return (nextBoundary - positionMs).coerceIn(minDelayMs, maxDelayMs)
+    }
+
     val all: List<Cue> get() = cues
 }

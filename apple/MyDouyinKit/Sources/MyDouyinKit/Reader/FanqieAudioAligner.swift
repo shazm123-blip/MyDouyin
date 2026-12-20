@@ -726,27 +726,91 @@ public enum FanqieAudioAligner {
     }
 }
 
-/// Bounded in-memory cache of aligned paragraph start timestamps keyed by `(bookId, itemId, toneId)`.
+/// Bounded in-memory + disk-persisted cache of aligned paragraph start timestamps
+/// keyed by `(bookId, itemId, toneId)` so relaunches skip re-downloading and re-decoding audio.
 public actor FanqieAlignmentCache {
     public static let shared = FanqieAlignmentCache()
 
     private let maxEntries = 32
     private var storage: [String: [Int: Int64]] = [:]
     private var order: [String] = []
+    private let diskDir: URL?
+
+    public init(directory: URL? = nil) {
+        if let directory {
+            self.diskDir = directory
+        } else {
+            let caches = try? FileManager.default.url(
+                for: .cachesDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            self.diskDir = caches?.appending(path: "FanqieAlignments", directoryHint: .isDirectory)
+        }
+        if let diskDir {
+            try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        }
+    }
+
+    private func fileURL(for key: String) -> URL? {
+        guard let diskDir else { return nil }
+        let safe = key.replacingOccurrences(of: "|", with: "_")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "..", with: "_")
+        return diskDir.appending(path: "\(safe).json")
+    }
 
     public func get(bookId: String, itemId: String, toneId: Int64) -> [Int: Int64]? {
         let key = "\(bookId)|\(itemId)|\(toneId)"
-        guard let value = storage[key] else { return nil }
-        if let idx = order.firstIndex(of: key) {
-            order.remove(at: idx)
-            order.append(key)
+        if let value = storage[key] {
+            if let idx = order.firstIndex(of: key) {
+                order.remove(at: idx)
+                order.append(key)
+            }
+            return value
         }
-        return value
+        if let url = fileURL(for: key),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([String: Int64].self, from: data) {
+            var map: [Int: Int64] = [:]
+            for (k, v) in decoded {
+                if let idx = Int(k) { map[idx] = v }
+            }
+            if !map.isEmpty {
+                storeInMemory(map, key: key)
+                return map
+            }
+        }
+        return nil
     }
 
     public func set(_ value: [Int: Int64], bookId: String, itemId: String, toneId: Int64) {
         guard !value.isEmpty else { return }
         let key = "\(bookId)|\(itemId)|\(toneId)"
+        storeInMemory(value, key: key)
+        if let url = fileURL(for: key) {
+            let stringKeyed = Dictionary(uniqueKeysWithValues: value.map { (String($0.key), $0.value) })
+            if let data = try? JSONEncoder().encode(stringKeyed) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
+    public func clearMemory() {
+        storage.removeAll()
+        order.removeAll()
+    }
+
+    public func clearAll() {
+        clearMemory()
+        if let diskDir {
+            try? FileManager.default.removeItem(at: diskDir)
+            try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        }
+    }
+
+    private func storeInMemory(_ value: [Int: Int64], key: String) {
         storage[key] = value
         if let idx = order.firstIndex(of: key) {
             order.remove(at: idx)

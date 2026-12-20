@@ -928,7 +928,11 @@ class PlaybackController(
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(memInfo) }
-        val lowRamBudget = isLowRamBudget(am?.isLowRamDevice == true, memInfo.totalMem)
+        val lowRamBudget = isLowRamBudget(
+            isLowRamDevice = am?.isLowRamDevice == true,
+            totalMemBytes = memInfo.totalMem,
+            is64Bit = android.os.Process.is64Bit(),
+        )
         val isLive = session?.isLive == true
         val load = createLoadControl(isLive, lowRamBudget)
         builtForLive = isLive
@@ -1345,8 +1349,12 @@ class PlaybackController(
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
 
-        internal fun isLowRamBudget(isLowRamDevice: Boolean, totalMemBytes: Long): Boolean =
-            isLowRamDevice || totalMemBytes in 1L..LOW_RAM_TOTAL_MEM_BYTES
+        internal fun isLowRamBudget(
+            isLowRamDevice: Boolean,
+            totalMemBytes: Long,
+            is64Bit: Boolean = true,
+        ): Boolean =
+            !is64Bit || isLowRamDevice || totalMemBytes in 1L..LOW_RAM_TOTAL_MEM_BYTES
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES

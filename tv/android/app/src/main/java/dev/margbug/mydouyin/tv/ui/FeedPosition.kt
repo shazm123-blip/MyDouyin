@@ -7,6 +7,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 internal val generalCacheOptions = listOf(256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192)
 
@@ -46,9 +51,11 @@ internal class FeedPosition(
     private val ids: List<String>,
 ) {
     private fun read() = if (scope.isBlank()) null else FeedAnchor.decode(prefs.getString(scope, null))
-    private val target = read()?.target(ids, System.currentTimeMillis())
-    val index = target?.first ?: 0
-    val offset = target?.second ?: 0
+    private val target: Pair<Int, Int>? by lazy(LazyThreadSafetyMode.NONE) {
+        read()?.target(ids, System.currentTimeMillis())
+    }
+    val index: Int get() = target?.first ?: 0
+    val offset: Int get() = target?.second ?: 0
 
     fun save(first: Int, pixels: Int) {
         if (scope.isBlank() || first !in ids.indices) return
@@ -74,6 +81,12 @@ internal fun rememberFeedPosition(scope: String, ids: List<String>): FeedPositio
 @Composable
 internal fun SaveFeedPosition(position: FeedPosition, whenIdle: () -> Pair<Int, Int>?) {
     LaunchedEffect(position) {
-        snapshotFlow(whenIdle).collect { it?.let { (index, offset) -> position.save(index, offset) } }
+        var lastSaved: Pair<Int, Int>? = null
+        snapshotFlow(whenIdle).distinctUntilChanged().collectLatest { pos ->
+            if (pos == null || pos == lastSaved) return@collectLatest
+            delay(800L)
+            withContext(Dispatchers.IO) { position.save(pos.first, pos.second) }
+            lastSaved = pos
+        }
     }
 }

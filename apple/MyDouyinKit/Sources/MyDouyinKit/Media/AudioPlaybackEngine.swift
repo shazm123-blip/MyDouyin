@@ -60,10 +60,10 @@ public final class AudioPlaybackEngine {
         }
     }
 
-    private let cleanupBox: CleanupBox
-    private var skipOutroSec: Int = 0
-    private var finishHandled = false
-    private var progressReportCounter = 0
+    @ObservationIgnored private let cleanupBox: CleanupBox
+    @ObservationIgnored private var skipOutroSec: Int = 0
+    @ObservationIgnored private var finishHandled = false
+    @ObservationIgnored private var progressReportCounter = 0
 
     public init() {
         player.preventsDisplaySleepDuringVideoPlayback = false

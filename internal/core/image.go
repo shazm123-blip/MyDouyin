@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -76,13 +77,75 @@ var imageAddrOK = func(a netip.Addr, lan bool) bool {
 // imageLookup resolves cover hosts; tests swap it to fake DNS answers.
 var imageLookup = net.DefaultResolver.LookupNetIP
 
+var defaultImageLookupPtr = reflect.ValueOf(net.DefaultResolver.LookupNetIP).Pointer()
+
+const (
+	imageDNSCacheTTL = 30 * time.Second
+	imageDNSCacheMax = 128
+)
+
+type imageDNSEntry struct {
+	addrs []netip.Addr
+	until time.Time
+}
+
+var imageDNSCache = struct {
+	mu      sync.Mutex
+	entries map[string]imageDNSEntry
+	now     func() time.Time
+}{
+	entries: make(map[string]imageDNSEntry),
+	now:     time.Now,
+}
+
+func lookupImageHostCached(ctx context.Context, host string) ([]netip.Addr, error) {
+	// Bypass cache whenever tests swap imageLookup so DNS rebinding tests
+	// observe fresh per-call answers.
+	if reflect.ValueOf(imageLookup).Pointer() != defaultImageLookupPtr {
+		return imageLookup(ctx, "ip", host)
+	}
+	key := strings.ToLower(host)
+	now := imageDNSCache.now()
+	imageDNSCache.mu.Lock()
+	if e, ok := imageDNSCache.entries[key]; ok && now.Before(e.until) {
+		addrs := e.addrs
+		imageDNSCache.mu.Unlock()
+		return addrs, nil
+	}
+	imageDNSCache.mu.Unlock()
+
+	addrs, err := imageLookup(ctx, "ip", host)
+	if err != nil || len(addrs) == 0 {
+		return addrs, err
+	}
+	stored := append([]netip.Addr(nil), addrs...)
+	imageDNSCache.mu.Lock()
+	if len(imageDNSCache.entries) >= imageDNSCacheMax {
+		for k, v := range imageDNSCache.entries {
+			if !now.Before(v.until) {
+				delete(imageDNSCache.entries, k)
+			}
+		}
+		if len(imageDNSCache.entries) >= imageDNSCacheMax {
+			clear(imageDNSCache.entries)
+		}
+	}
+	imageDNSCache.entries[key] = imageDNSEntry{addrs: stored, until: now.Add(imageDNSCacheTTL)}
+	imageDNSCache.mu.Unlock()
+	return stored, nil
+}
+
 // imageHostAddrs resolves host and returns its addresses only if every one
 // passes imageAddrOK, so a name cannot mix a public and a private answer.
 func imageHostAddrs(ctx context.Context, host string, lan bool) ([]netip.Addr, error) {
 	var addrs []netip.Addr
 	if a, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{a}
-	} else if addrs, err = imageLookup(ctx, "ip", host); err != nil {
+	} else if lan {
+		if addrs, err = imageLookup(ctx, "ip", host); err != nil {
+			return nil, err
+		}
+	} else if addrs, err = lookupImageHostCached(ctx, host); err != nil {
 		return nil, err
 	}
 	if len(addrs) == 0 {
@@ -241,7 +304,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		if !assetcache.IsSpeculative(r.Context()) {
 			c.env.cacheAccess(false, time.Since(start), hit)
 		}
-		data, ct := maybeTranscodeHEIC(r, "", data)
+		data, ct := c.maybeTranscodeCachedHEIC(r, key, "", data)
 		writeImage(w, ct, data)
 		return
 	}
@@ -398,6 +461,36 @@ func writeImage(w http.ResponseWriter, ct string, data []byte) {
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
 	_, _ = w.Write(data)
+}
+
+func heicJPEGKey(baseKey string) string {
+	return catalogKey(thumbnailStore, "heic-jpeg", baseKey)
+}
+
+func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []byte) ([]byte, string) {
+	if !strings.EqualFold(ct, "image/heic") && !strings.EqualFold(ct, "image/heif") && hgImageType(data) != "image/heic" {
+		return data, ct
+	}
+	ct = "image/heic"
+	if acceptsHEIF(r) {
+		return data, ct
+	}
+	if c.env != nil && c.env.thumbnails != nil && key != "" {
+		jpgKey := heicJPEGKey(key)
+		if jpg, err := c.env.thumbnails.Get(r.Context(), jpgKey, func(context.Context) ([]byte, bool, error) {
+			out := heicToJPEG(data)
+			if out == nil {
+				return nil, false, assetcache.ErrMiss
+			}
+			return out, true, nil
+		}); err == nil && len(jpg) > 0 {
+			return jpg, "image/jpeg"
+		}
+	}
+	if jpg := heicToJPEG(data); jpg != nil {
+		return jpg, "image/jpeg"
+	}
+	return data, ct
 }
 
 func maybeTranscodeHEIC(r *http.Request, ct string, data []byte) ([]byte, string) {

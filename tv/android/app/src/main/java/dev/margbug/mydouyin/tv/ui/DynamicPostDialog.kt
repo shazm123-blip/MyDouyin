@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -740,7 +741,13 @@ private fun DynamicImageGalleryPane(
                             container = TvColors.surfaceHigh,
                             focusScale = 1.04f,
                         ) {
-                            GalleryPhoto(url = url, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            GalleryPhoto(
+                                url = url,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                                maxDecodeWidthPx = 256,
+                                maxDecodeHeightPx = 180,
+                            )
                         }
                     }
                 }
@@ -865,14 +872,20 @@ private fun GalleryPhoto(
     url: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    maxDecodeWidthPx: Int = 1280,
+    maxDecodeHeightPx: Int = 1280,
 ) {
     val loader = LocalImageLoader.current
     if (url.isBlank() || loader == null) {
         Box(modifier.background(TvColors.surfaceHigh))
         return
     }
+    val context = LocalContext.current
+    val model = remember(url, maxDecodeWidthPx, maxDecodeHeightPx) {
+        coverRequest(context, url, maxDecodeWidthPx, maxDecodeHeightPx)
+    }
     AsyncImage(
-        model = url,
+        model = model,
         imageLoader = loader,
         contentDescription = null,
         contentScale = contentScale,

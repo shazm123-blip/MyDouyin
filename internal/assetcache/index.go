@@ -41,6 +41,7 @@ const (
 	// cross-restart LRU ordering without read-path write amplification.
 	touchPersistInterval = int64(time.Minute)
 	walCompactMinOps     = 1024
+	walFlushCoalesce     = 150 * time.Millisecond
 )
 
 var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
@@ -672,7 +673,7 @@ func (s *Store) runIndexFlush() {
 		if !s.closed && !s.needCompact && len(s.walPending) < 128 {
 			s.mu.Unlock()
 			select {
-			case <-time.After(5 * time.Millisecond):
+			case <-time.After(walFlushCoalesce):
 			case <-s.closing:
 			}
 			s.mu.Lock()
@@ -701,9 +702,13 @@ func (s *Store) runIndexFlush() {
 			err = s.writeSnapFile(snapRecords, gen)
 			if err == nil {
 				_ = os.Remove(s.walPath())
+				s.walVerified = false
 			}
 		} else if len(ops) > 0 {
 			err = s.appendWALFile(ops, gen)
+			if err != nil {
+				s.walVerified = false
+			}
 		}
 		s.persistMu.Unlock()
 		if err != nil {
@@ -734,10 +739,24 @@ func (s *Store) writeSnapFile(records []indexRecord, snapGen uint32) error {
 }
 
 func (s *Store) appendWALFile(ops []walOp, snapGen uint32) (err error) {
+	walPath := s.walPath()
+	// Fast path: header & directory already verified for this snapGen.
+	if s.walVerified && s.walVerifiedGen == snapGen {
+		f, err := os.OpenFile(walPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err == nil {
+			_, err = f.Write(encodeWALRecords(ops))
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err == nil {
+				return nil
+			}
+		}
+		s.walVerified = false
+	}
 	if err := os.MkdirAll(s.indexDir(), 0o700); err != nil {
 		return err
 	}
-	walPath := s.walPath()
 	reset := false
 	if rf, err := os.Open(walPath); err == nil {
 		var hdr [walHeaderLen]byte
@@ -775,8 +794,12 @@ func (s *Store) appendWALFile(ops []walOp, snapGen uint32) (err error) {
 			return err
 		}
 	}
-	_, err = f.Write(encodeWALRecords(ops))
-	return err
+	if _, err = f.Write(encodeWALRecords(ops)); err != nil {
+		return err
+	}
+	s.walVerified = true
+	s.walVerifiedGen = snapGen
+	return nil
 }
 
 func (s *Store) flushSnapSync() bool {

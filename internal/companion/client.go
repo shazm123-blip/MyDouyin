@@ -54,12 +54,13 @@ type Client struct {
 	deviceName string
 	http       *http.Client
 
-	mu       sync.Mutex
-	activeID string
-	saved    []Pairing
-	streams  map[context.Context]context.CancelFunc
-	online   atomic.Bool
-	wake     chan struct{} // a pairing change wakes Run from its backoff
+	mu        sync.Mutex
+	activeID  string
+	saved     []Pairing
+	streams   map[context.Context]context.CancelFunc
+	online    atomic.Bool
+	suspended atomic.Bool
+	wake      chan struct{} // a pairing or suspend change wakes Run from its backoff
 }
 
 // The TV pings the desktop on its event stream. A desktop that loses power
@@ -538,16 +539,48 @@ func (c *Client) EngineURL() string {
 	return "http://" + net.JoinHostPort(p.Peer.Host, strconv.Itoa(p.Peer.Port)) + "/companion/v1/tvbox/engine/" + engineKey(key)
 }
 
+// SetSuspended pauses background companion reconnects and drops active event
+// streams while the app is suspended, avoiding periodic mobile/LAN wakeups.
+func (c *Client) SetSuspended(suspended bool) {
+	prev := c.suspended.Swap(suspended)
+	if prev == suspended {
+		return
+	}
+	if suspended {
+		c.mu.Lock()
+		for _, cancel := range c.streams {
+			cancel()
+		}
+		c.mu.Unlock()
+	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Run holds the desktop's event stream open while paired, reconnecting
 // with backoff, and hands each event to onEvent and each change of being
 // online to onStatus. It returns when ctx ends.
 func (c *Client) Run(ctx context.Context, onEvent func(Event), onStatus func(online bool)) {
 	backoff := time.Second
 	for ctx.Err() == nil {
+		if c.suspended.Load() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.wake:
+				backoff = time.Second
+				continue
+			}
+		}
 		announced, err := c.stream(ctx, onEvent, onStatus)
 		c.setOnline(false)
 		if announced && onStatus != nil {
 			onStatus(false)
+		}
+		if c.suspended.Load() {
+			continue
 		}
 		if errors.Is(err, ErrNotPaired) {
 			select {
@@ -568,7 +601,7 @@ func (c *Client) Run(ctx context.Context, onEvent func(Event), onStatus func(onl
 			continue
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 30*time.Second)
+		backoff = min(backoff*2, 5*time.Minute)
 	}
 }
 

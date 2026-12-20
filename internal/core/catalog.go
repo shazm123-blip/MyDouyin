@@ -116,6 +116,26 @@ func catalogKey(parts ...string) string {
 	var sum [sha256.Size]byte
 	return hex.EncodeToString(h.Sum(sum[:0]))
 }
+
+// catalogHashBytes hashes a namespace and raw byte slice directly without
+// string copies or JSON escaping for in-memory card deduplication keys.
+func catalogHashBytes(namespace string, b []byte) string {
+	h := sha256.New()
+	var hdr [16]byte
+	hdr[0] = byte(len(namespace) >> 24)
+	hdr[1] = byte(len(namespace) >> 16)
+	hdr[2] = byte(len(namespace) >> 8)
+	hdr[3] = byte(len(namespace))
+	hdr[4] = byte(len(b) >> 24)
+	hdr[5] = byte(len(b) >> 16)
+	hdr[6] = byte(len(b) >> 8)
+	hdr[7] = byte(len(b))
+	h.Write(hdr[:8])
+	h.Write([]byte(namespace))
+	h.Write(b)
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
+}
 func (s *catalogCache) metrics() catalogStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()

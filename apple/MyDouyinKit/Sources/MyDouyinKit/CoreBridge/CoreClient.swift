@@ -40,6 +40,14 @@ public final class CoreClient: Sendable {
         self.session = URLSession(configuration: Self.loopbackConfiguration(configuration), delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
     }
 
+    deinit {
+        session.finishTasksAndInvalidate()
+    }
+
+    public func invalidate() {
+        session.finishTasksAndInvalidate()
+    }
+
     public static func loopbackConfiguration(_ base: URLSessionConfiguration = .ephemeral) -> URLSessionConfiguration {
         let config = base
         config.connectionProxyDictionary = [:]

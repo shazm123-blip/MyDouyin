@@ -124,7 +124,7 @@ public struct MacShellView: View {
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {
-                MacPlayerContainer {
+                MacPlayerContainer(sessionID: session.sessionId) {
                     if session.appleMode == .hongguo {
                         HongguoSplitPlayerView(session: session) {
                             Task { await store.closeVideoPlayer() }
@@ -207,7 +207,7 @@ public struct MacAuxiliaryPlayerWindow: View {
     public var body: some View {
         Group {
             if let localSession {
-                MacPlayerContainer {
+                MacPlayerContainer(sessionID: localSession.sessionId) {
                     AuxiliaryVideoSurface(
                         session: localSession,
                         engine: engine,
@@ -949,9 +949,16 @@ struct MacVideoScreenButton: View {
 
 private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
     @Environment(AppStore.self) private var store
+    let sessionID: String
     @ViewBuilder let content: () -> Content
 
-    func makeCoordinator() -> MacVideoScreen { MacVideoScreen() }
+    @MainActor
+    final class Coordinator {
+        let screen = MacVideoScreen()
+        var lastSessionID: String = ""
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     // A preferred color scheme on an embedded hosting view changes its whole
     // NSWindow. Keep the theater dark locally, including after a full-screen move.
@@ -961,27 +968,31 @@ private struct MacPlayerContainer<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
-        let host = NSHostingView(rootView: playerRoot(context.coordinator))
+        let screen = context.coordinator.screen
+        context.coordinator.lastSessionID = sessionID
+        let host = NSHostingView(rootView: playerRoot(screen))
         host.sizingOptions = []
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
-        context.coordinator.attach(host)
+        screen.attach(host)
         DispatchQueue.main.async {
             container.window?.acceptsMouseMovedEvents = true
-            context.coordinator.syncTopSafeInset()
+            screen.syncTopSafeInset()
         }
         return container
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        let screen = context.coordinator
+        guard context.coordinator.lastSessionID != sessionID else { return }
+        context.coordinator.lastSessionID = sessionID
+        let screen = context.coordinator.screen
         (screen.player as? NSHostingView<AnyView>)?.rootView = playerRoot(screen)
         DispatchQueue.main.async {
             screen.syncTopSafeInset()
         }
     }
 
-    static func dismantleNSView(_ view: NSView, coordinator: MacVideoScreen) { coordinator.detach() }
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) { coordinator.screen.detach() }
 }
 #endif

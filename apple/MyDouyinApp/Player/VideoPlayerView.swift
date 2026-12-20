@@ -321,6 +321,7 @@ struct VideoTimelineRow: View {
 ///     landscape 16:9 videos (Bili / YouTube / landscape Hongguo anime) default to full-width cinema with on-demand side pane.
 public struct VideoPlayerView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @ScaledMetric(relativeTo: .title) private var skipIconSize: CGFloat = 32
@@ -444,6 +445,7 @@ public struct VideoPlayerView: View {
                     VStack(spacing: 0) {
                         HStack {
                             Button("返回", action: onClose)
+                                .frame(minHeight: PlatformMetrics.minTouchTarget)
                             #if os(macOS)
                             Text("YouTube 官方播放器").foregroundStyle(.secondary)
                             #endif
@@ -456,13 +458,19 @@ public struct VideoPlayerView: View {
                                         isPortraitVideo: isPortraitVideo
                                     )
                                 }
+                                .frame(minHeight: PlatformMetrics.minTouchTarget)
                             }
                             #endif
                             Button("切回原生画质") { showControlsSheet = true }
-                            if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(Int(engine.currentTimeSec))") {
-                                Link("在 YouTube 打开", destination: url)
+                                .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            Button("在 YouTube 打开") {
+                                let t = max(0, Int(engine.currentTimeSec))
+                                if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(t)") {
+                                    openURL(url)
+                                }
                             }
-                        }.padding(10)
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                        }.padding(.horizontal, 10)
                         YouTubePlayerSurface(engine: engine, session: session)
                             .id(session.sessionId)
                     }
@@ -2072,7 +2080,7 @@ struct WebMVideoSurface: PlatformWebMView {
                         guard await changes.next() != nil else { break }
                         waiting = 0
                     } else {
-                        try? await Task.sleep(for: .milliseconds(125))
+                        try? await Task.sleep(for: .milliseconds(350))
                     }
                 }
             }

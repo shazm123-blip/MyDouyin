@@ -94,8 +94,9 @@ type Core struct {
 	// import, from the old adapters' final flush through the last file write.
 	profileMu sync.RWMutex
 
-	api    *http.Server
-	apiLn  net.Listener
+	api        *http.Server
+	apiLn      net.Listener
+	apiHandler atomic.Pointer[http.Handler]
 	remote *http.Server
 	// remotePort is the phone remote's port on every interface.
 	remotePort string
@@ -232,7 +233,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	}
 	coversLimit, pagesLimit := loadCacheShares(cacheDir, runtime.GOOS, settings.Get().CacheMiB, settings.adaptiveEnabled())
 	c.env = &env{
-		posterURLs:         newAdaptCache[string](1024),
+		posterURLs:         newAdaptCacheWithTTL[string](4096, 2*time.Hour),
 		applePlayback:      cfg.ApplePlayback,
 		appleAV1:           cfg.AppleAV1,
 		androidVideoLimits: cfg.AndroidVideoLimits,
@@ -273,7 +274,9 @@ func (c *Core) listen() error {
 		return err
 	}
 	apiBase := "http://" + ln.Addr().String()
-	apiSrv := &http.Server{Handler: c.routes(), ReadHeaderTimeout: 10 * time.Second}
+	apiH := c.routes()
+	c.apiHandler.Store(&apiH)
+	apiSrv := &http.Server{Handler: apiH, ReadHeaderTimeout: 10 * time.Second}
 	c.mu.Lock()
 	c.apiLn = ln
 	c.api = apiSrv
@@ -450,6 +453,9 @@ func (c *Core) closeModeIdleConnections() {
 // idle upstream connections and drops active media headRest streams while
 // keeping registered routes intact for fresh Range requests on resume.
 func (c *Core) Suspend() {
+	if c.comp != nil {
+		c.comp.setSuspended(true)
+	}
 	media.SuspendLoopback()
 	closeDefaultIdleConnections()
 	closeIdleImageConnections()
@@ -463,6 +469,9 @@ func (c *Core) Resume() Info {
 	c.resumeMu.Lock()
 	defer c.resumeMu.Unlock()
 
+	if c.comp != nil {
+		c.comp.setSuspended(false)
+	}
 	closeDefaultIdleConnections()
 	closeIdleImageConnections()
 	c.closeModeIdleConnections()
@@ -536,7 +545,9 @@ func (c *Core) rebindAPI(prevAPIBase string) {
 		}
 	}
 
-	srv := &http.Server{Handler: c.routes(), ReadHeaderTimeout: 10 * time.Second}
+	apiH := c.routes()
+	c.apiHandler.Store(&apiH)
+	srv := &http.Server{Handler: apiH, ReadHeaderTimeout: 10 * time.Second}
 	newBase := "http://" + ln.Addr().String()
 	c.mu.Lock()
 	if c.stopped {
@@ -814,7 +825,8 @@ func (c *Core) Trim(_ int) {
 	c.marketMu.Unlock()
 
 	media.TrimCaches()
-	imageClient.CloseIdleConnections()
+	closeIdleImageConnections()
+	closeDefaultIdleConnections()
 	debug.FreeOSMemory()
 }
 

@@ -39,7 +39,14 @@ public actor ImagePipeline {
         var consumers = Set<UUID>()
         var prefetch: Bool
     }
+    private struct DataFlight {
+        let id = UUID()
+        let task: Task<Data?, Never>
+        var consumers = Set<UUID>()
+        var prefetch: Bool
+    }
     private var inFlight: [String: Flight] = [:]
+    private var dataInFlight: [String: DataFlight] = [:]
 
     public init(cacheDirectory: URL? = nil) {
         let cfg = CoreClient.loopbackConfiguration(.default)
@@ -94,6 +101,10 @@ public actor ImagePipeline {
             flight.task.cancel()
             inFlight.removeValue(forKey: key)
         }
+        for (key, flight) in dataInFlight where flight.prefetch {
+            flight.task.cancel()
+            dataInFlight.removeValue(forKey: key)
+        }
     }
 
     func storeEncodedCover(_ data: Data, key: String) {
@@ -108,6 +119,10 @@ public actor ImagePipeline {
             flight.task.cancel()
         }
         inFlight.removeAll()
+        for (_, flight) in dataInFlight {
+            flight.task.cancel()
+        }
+        dataInFlight.removeAll()
         Self.markCleared(encodedCache, persist: persistClearFloor)
         encodedCache.removeAllCachedResponses()
     }
@@ -162,8 +177,12 @@ public actor ImagePipeline {
         let digest: String
         if rawURL.hasPrefix("cached-cover:") {
             digest = String(rawURL.dropFirst("cached-cover:".count))
+        } else if let url = URL(string: rawURL), let ck = Self.coverKey(url) {
+            digest = ck
+        } else if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
+            digest = cdn
         } else {
-            digest = URL(string: rawURL).flatMap(Self.coverKey) ?? rawURL
+            digest = rawURL
         }
         return decodedCover(source: source, digest: digest, minimum: Self.pixelBucket(maxPixels))
     }
@@ -213,6 +232,7 @@ public actor ImagePipeline {
         let clamped = max(120, min(maxPixelDimension, 1440))
         if clamped <= 256 { return 256 }
         if clamped <= 520 { return 520 }
+        if clamped <= 640 { return 640 }
         if clamped <= 1024 { return 1024 }
         return 1440
     }
@@ -220,7 +240,7 @@ public actor ImagePipeline {
     // Prefer the smallest sufficient decoded cover. Larger views still
     // decode at their own resolution and previews never start a live fetch.
     private nonisolated func decodedCover(source: String, digest: String, minimum: Int) -> CGImage? {
-        for size in [256, 520, 1024, 1440] where size >= minimum {
+        for size in [256, 520, 640, 1024, 1440] where size >= minimum {
             if let hit = cache.object(forKey: "\(source)|\(size)|\(digest)" as NSString) {
                 return hit.image
             }
@@ -292,57 +312,109 @@ public actor ImagePipeline {
             return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
         }
 
-        let token = local ? endpoint?.token ?? "" : ""
-        let encodedCache = self.encodedCache
-        let clearGen = Self.clearGeneration(for: encodedCache)
-        let session = local ? self.loopbackSession : self.session
+        // Coalesce encoded fetches across pixel buckets so concurrent views at
+        // different resolutions share one network/core fetch and downsample independently.
+        let dataFlightKey = "\(flightScope)\(source)|\(cacheID)"
+        let dataFlight: DataFlight
+        if var existing = dataInFlight[dataFlightKey] {
+            if !prefetch && existing.prefetch {
+                existing.prefetch = false
+                dataInFlight[dataFlightKey] = existing
+            }
+            dataFlight = existing
+        } else {
+            let token = local ? endpoint?.token ?? "" : ""
+            let encodedCache = self.encodedCache
+            let clearGen = Self.clearGeneration(for: encodedCache)
+            let session = local ? self.loopbackSession : self.session
 
-        // Only tag our own loopback requests. Never forward credentials to a CDN.
-        guard !prefetch || local else { return nil }
-        let requestURL = prefetch ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
-        let task = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
-            guard !Task.isCancelled else { return nil }
-            var req = URLRequest(url: requestURL)
-            req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
-            if !token.isEmpty {
-                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            }
-            if local, let key = nativeDigest ?? legacy,
-               let data = Self.cachedCover(key: key, cache: encodedCache),
-               let image = Self.downsample(data: data, maxPixelDimension: bucketPx) {
-                return image
-            }
-            #if canImport(MyDouyinCore)
-            if direct {
-                guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
-                      (200..<300).contains(status), !Task.isCancelled,
-                      let image = Self.downsample(data: data, maxPixelDimension: bucketPx) else { return nil }
-                // The decoded image is disposable. Commit the validated
-                // encoded bytes on the first miss, including preloads.
-                if let digest = nativeDigest, !Task.isCancelled {
-                    Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
+            // Only tag our own loopback requests. Never forward credentials to a CDN.
+            guard !prefetch || local else { return nil }
+            let requestURL = prefetch ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
+            let fetchTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                var req = URLRequest(url: requestURL)
+                req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
+                if !token.isEmpty {
+                    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 }
-                return image
+                if local, let key = nativeDigest ?? legacy,
+                   let data = Self.cachedCover(key: key, cache: encodedCache) {
+                    return data
+                }
+                #if canImport(MyDouyinCore)
+                if direct {
+                    guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
+                          (200..<300).contains(status), !data.isEmpty, !Task.isCancelled else { return nil }
+                    // Validate decodability before persisting to encoded cache.
+                    guard Self.isValidEncodedImage(data) else { return nil }
+                    if let digest = nativeDigest, !Task.isCancelled {
+                        Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
+                    }
+                    return data
+                }
+                #endif
+                guard let (data, response) = try? await session.data(for: req),
+                      let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode),
+                      !data.isEmpty, !Task.isCancelled,
+                      Self.isValidEncodedImage(data) else {
+                    return nil
+                }
+                if local, let digest = nativeDigest, !Task.isCancelled {
+                    Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
+                } else if !local, !Task.isCancelled {
+                    Self.markPopulated(encodedCache, expectedClearGen: clearGen)
+                }
+                return data
             }
-            #endif
-            guard let (data, response) = try? await session.data(for: req),
-                  let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  !data.isEmpty, !Task.isCancelled,
-                  let image = Self.downsample(data: data, maxPixelDimension: bucketPx) else {
-                return nil
-            }
-            if local, let digest = nativeDigest, !Task.isCancelled {
-                Self.storeCover(data, key: digest, cache: encodedCache, expectedClearGen: clearGen)
-            } else if !local, !Task.isCancelled {
-                Self.markPopulated(encodedCache, expectedClearGen: clearGen)
-            }
-            return image
+            let created = DataFlight(task: fetchTask, prefetch: prefetch)
+            dataInFlight[dataFlightKey] = created
+            dataFlight = created
         }
 
-        let flight = Flight(task: task, prefetch: prefetch)
+        guard let encodedData = await receiveData(dataFlight, flightKey: dataFlightKey), !Task.isCancelled else {
+            return nil
+        }
+        if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
+            return image
+        }
+        let decodeTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
+            guard !Task.isCancelled else { return nil }
+            return Self.downsample(data: encodedData, maxPixelDimension: bucketPx)
+        }
+        let flight = Flight(task: decodeTask, prefetch: prefetch)
         inFlight[flightKey] = flight
         return await receive(flight, flightKey: flightKey, memoryKey: memoryKey)
+    }
+
+    private func releaseData(_ consumer: UUID, key: String, flightID: UUID) {
+        guard dataInFlight[key]?.id == flightID else { return }
+        dataInFlight[key]?.consumers.remove(consumer)
+        if dataInFlight[key]?.consumers.isEmpty == true {
+            dataInFlight.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
+    private func receiveData(_ flight: DataFlight, flightKey: String) async -> Data? {
+        let consumer = UUID()
+        dataInFlight[flightKey]?.consumers.insert(consumer)
+        let data = await withTaskCancellationHandler {
+            await flight.task.value
+        } onCancel: {
+            Task { await self.releaseData(consumer, key: flightKey, flightID: flight.id) }
+        }
+        if let current = dataInFlight[flightKey], current.id == flight.id {
+            dataInFlight[flightKey] = nil
+        }
+        return Task.isCancelled || flight.task.isCancelled ? nil : data
+    }
+
+    private nonisolated static func isValidEncodedImage(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return false
+        }
+        return CGImageSourceGetCount(source) > 0
     }
 
     private func release(_ consumer: UUID, key: String, flightID: UUID) {
@@ -398,8 +470,17 @@ public actor ImagePipeline {
     private nonisolated static func staticCDNDigest(_ proxyURL: URL, source: String) -> String? {
         guard proxyURL.path == "/api/v1/image",
               let rawUpstream = URLComponents(url: proxyURL, resolvingAgainstBaseURL: false)?.queryItems?
-                .first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let upstream = URL(string: rawUpstream),
+                .first(where: { $0.name == "url" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return staticCDNDigest(forUpstreamURL: rawUpstream, source: source)
+    }
+
+    private nonisolated static func staticCDNDigest(forRawURL rawURL: String, source: String) -> String? {
+        let candidate = unwrapProxyURL(rawURL)
+        return staticCDNDigest(forUpstreamURL: candidate, source: source)
+    }
+
+    private nonisolated static func staticCDNDigest(forUpstreamURL rawUpstream: String, source: String) -> String? {
+        guard let upstream = URL(string: rawUpstream),
               upstream.scheme?.lowercased() == "https",
               upstream.user == nil,
               let host = upstream.host?.lowercased(), !host.isEmpty else { return nil }

@@ -108,6 +108,8 @@ public struct HubHomeView: View {
                             if displayedHistory.count > 4 {
                                 Button(expanded ? "收起" : "查看全部") { expanded.toggle() }
                                     .font(.subheadline)
+                                    .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    .contentShape(Rectangle())
                             }
                         }
                         ForEach(displayedHistory.dropFirst().prefix(expanded ? displayedHistory.count : 3), id: \.stableKey) { card in

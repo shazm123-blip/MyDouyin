@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -457,7 +458,10 @@ private fun SourceMenu(
                     } else if (!entry.fromSub) {
                         PillButton("删除", { confirm = true })
                     }
-                    LaunchedEffect(Unit) { cancel.requestFocus() }
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        cancel.requestFocusSafely()
+                    }
                 }
             }
         }
@@ -492,7 +496,8 @@ private fun SourceRow(group: SourceGroup, sources: TvboxSources, vm: AppViewMode
     @Composable
     fun RestoreFocus() {
         LaunchedEffect(Unit) {
-            focus.requestFocus()
+            withFrameNanos { }
+            focus.requestFocusSafely()
             restore = -1
         }
     }
@@ -781,6 +786,8 @@ private fun LiveChannelGrid(vm: AppViewModel, groups: List<LiveGroup>, group: In
                                         vm.client?.imageUrl(channel.logo, Mode.TVBOX) ?: channel.logo,
                                         Modifier.size(width = 56.dp, height = 36.dp),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                        maxDecodeWidthPx = 160,
+                                        maxDecodeHeightPx = 104,
                                     )
                                 }
                                 Text(

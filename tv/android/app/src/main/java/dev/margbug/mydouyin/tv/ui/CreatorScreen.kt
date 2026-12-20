@@ -267,6 +267,8 @@ private fun CreatorHeader(
             Cover(
                 avatarUrl,
                 Modifier.size(if (isTv) 76.dp else 64.dp).clip(CircleShape),
+                maxDecodeWidthPx = 192,
+                maxDecodeHeightPx = 192,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(name, style = MaterialTheme.typography.headlineSmall, color = TvColors.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)

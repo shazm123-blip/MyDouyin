@@ -233,6 +233,10 @@ fun TvSurface(
     )
 }
 
+// Safely request Compose focus without crashing on composition/layout races.
+internal fun FocusRequester.requestFocusSafely(): Boolean =
+    runCatching { requestFocus(); true }.getOrDefault(false)
+
 // TV Material handles D-pad activation itself. This adds only pointer gestures.
 @Composable
 internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier {
@@ -382,9 +386,16 @@ internal fun coverRequest(
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
     val sourceParam = activeUrl.toHttpUrlOrNull()?.queryParameter("source")
     val portraitPoster = mode != null && (sourceParam == Mode.HONGGUO.id || sourceParam == Mode.FANQIE.id)
+    val requestData: Any = when {
+        preview -> "http://127.0.0.1/preview/$key"
+        speculative && mode != null ->
+            activeUrl.toHttpUrlOrNull()?.newBuilder()?.setQueryParameter("prefetch", "1")?.build()?.toString()
+                ?: "$activeUrl&prefetch=1"
+        else -> activeUrl
+    }
     return if (!speculative && key == null && proxyIdentity == null && !sized) activeUrl else ImageRequest.Builder(context)
         // Use Coil's HTTP disk reader, with network disabled on a preview miss.
-        .data(if (preview) "http://127.0.0.1/preview/$key" else if (speculative && mode != null) "$activeUrl&prefetch=1" else activeUrl)
+        .data(requestData)
         .apply {
             if (speculative) {
                 size(640, 480).precision(Precision.INEXACT)
@@ -503,8 +514,10 @@ fun ModeIcon(
             )
         }
         if (resolvedUrl.isNotEmpty() && loader != null) {
+            val context = LocalContext.current
+            val iconModel = remember(resolvedUrl) { coverRequest(context, resolvedUrl, 128, 128) }
             AsyncImage(
-                model = resolvedUrl,
+                model = iconModel,
                 imageLoader = loader,
                 onSuccess = { iconLoaded = true },
                 onError = { iconLoaded = false },

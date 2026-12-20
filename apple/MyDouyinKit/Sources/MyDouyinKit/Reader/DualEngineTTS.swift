@@ -989,14 +989,19 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             isSpeakingTitle = false
         }
         cleanupBox.removeStreamObservers()
-        streamPlayer?.pause()
-        streamPlayer?.replaceCurrentItem(with: nil)
-
         let asset = AVURLAsset(url: url, options: ["AVURLAssetUsesNoPersistentCacheKey": true])
         let item = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: item)
-        player.preventsDisplaySleepDuringVideoPlayback = false
-        streamPlayer = player
+        let player: AVPlayer
+        if let existing = streamPlayer {
+            existing.pause()
+            existing.replaceCurrentItem(with: item)
+            player = existing
+        } else {
+            let created = AVPlayer(playerItem: item)
+            created.preventsDisplaySleepDuringVideoPlayback = false
+            streamPlayer = created
+            player = created
+        }
 
         let itemID = ObjectIdentifier(item)
         cleanupBox.streamStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self, weak player] observedItem, _ in
@@ -1251,11 +1256,11 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             }
         }
         let observer = player.addPeriodicTimeObserver(
-            forInterval: CMTime(value: 1, timescale: 10),
+            forInterval: CMTime(value: 1, timescale: 4),
             queue: .main
         ) { [weak self, weak player] time in
             let seconds = time.seconds
-            Task { @MainActor [weak self, weak player] in
+            MainActor.assumeIsolated {
                 guard let self, let player, self.streamPlayer === player else { return }
                 let durSec = player.currentItem?.duration.seconds ?? 0
                 self.syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)

@@ -144,7 +144,9 @@ object CoverImages {
         val memoryClassMb = am?.memoryClass ?: 128
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(memInfo) }
-        val lowRam = (am?.isLowRamDevice ?: false) || memInfo.totalMem in 1L..(2_200L * 1024L * 1024L)
+        val lowRam = !android.os.Process.is64Bit() ||
+            (am?.isLowRamDevice ?: false) ||
+            memInfo.totalMem in 1L..(2_200L * 1024L * 1024L)
         return coverMemoryCacheMaxBytes(memoryClassMb, lowRam)
     }
 

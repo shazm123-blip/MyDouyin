@@ -117,9 +117,9 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 			return infoJSON(core.Info{Error: "configJson: " + err.Error()})
 		}
 	}
-	// A TV box has 1.5 to 2 GB for everything: the core keeps its heap
-	// near 96 MiB and collects early, beside the decoder and the posters.
-	debug.SetGCPercent(25)
+	// Let GOMEMLIMIT throttle GC dynamically under memory pressure instead of
+	// running aggressive mark-sweep cycles at low RSS on TV SoCs.
+	debug.SetGCPercent(100)
 	debug.SetMemoryLimit(96 << 20)
 	c, err := core.Start(dataDir, cacheDir, cfg)
 	if err != nil {

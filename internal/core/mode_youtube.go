@@ -1370,6 +1370,9 @@ func (m *ytMode) Trim() {
 	clear(m.devCodes)
 	clear(m.windows)
 	m.mu.Unlock()
+	if tr, ok := m.svc.(interface{ Trim() }); ok {
+		tr.Trim()
+	}
 	if m.sign != nil {
 		m.sign.local.trim()
 	}

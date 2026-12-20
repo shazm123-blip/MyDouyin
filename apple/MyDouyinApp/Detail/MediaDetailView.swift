@@ -153,7 +153,7 @@ public struct MediaDetailView: View {
                         if !detCard.score.isEmpty {
                             Label(detCard.score, systemImage: "star.fill")
                                 .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Color.semanticScore(for: scheme))
                         }
                         if let year = detail?.year, !year.isEmpty {
                             Text(year).font(.caption).foregroundStyle(.secondary)
@@ -191,6 +191,8 @@ public struct MediaDetailView: View {
                     if desc.count > 42 || desc.contains("\n") {
                         Button(expanded ? "收起简介" : "展开简介") { expanded.toggle() }
                             .font(.subheadline)
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                 }
             }
@@ -534,7 +536,7 @@ public struct MediaDetailView: View {
                             if c.isAuthor {
                                 Text("作者")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.accentPillForeground(for: scheme))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(Color.accentColor, in: Capsule())

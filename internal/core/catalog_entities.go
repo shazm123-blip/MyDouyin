@@ -123,7 +123,7 @@ func shareCards(namespace string, rows []MediaCard) []pageCard {
 		card.Badge, card.Subtitle, card.ProgressSec = "", "", 0
 		// The complete page has already passed JSON encoding.
 		b, _ := json.Marshal(card)
-		ref.version = catalogKey(namespace, string(b))
+		ref.version = catalogHashBytes(namespace, b)
 		ref.card = sharedCard(ref.version, card)
 	}
 	return refs

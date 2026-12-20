@@ -29,8 +29,8 @@ public final class AppStore {
 
     public private(set) var browseErrors: [String: String] = [:]
     public private(set) var loadMoreErrors: [String: String] = [:]
-    private var starting = false
-    private var checkingConnection = false
+    @ObservationIgnored private var starting = false
+    @ObservationIgnored private var checkingConnection = false
 
     // Hub (0-network local state)
     public private(set) var history: [CoreMediaCard] = []
@@ -48,15 +48,15 @@ public final class AppStore {
     // Keep the controls available while a new filter has no results yet.
     public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
     @ObservationIgnored var feedNow: () -> Date = { Date() }
-    private var feedLoadedAt: [String: Date] = [:]
+    @ObservationIgnored private var feedLoadedAt: [String: Date] = [:]
     private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
     // Detached heads are placeholders only. Their cursors may already be spent.
     private struct HeadKey: Hashable {
         let feed: String
         let filter: [String: String]
     }
-    private var heads: [(HeadKey, CoreFeedPage)] = []
-    private var protectedRequests: Set<UUID> = []
+    @ObservationIgnored private var heads: [(HeadKey, CoreFeedPage)] = []
+    @ObservationIgnored private var protectedRequests: Set<UUID> = []
     public private(set) var feedVisits: [String: UUID] = [:]
     public private(set) var accountEpoch = UUID()
     public private(set) var subscriptionID = ""
@@ -91,7 +91,7 @@ public final class AppStore {
     public var activeVideoSession: CorePlaySession?
     public private(set) var isAutoAdvancingVideo: Bool = false
     public private(set) var lastAutoAdvancedSessionID: String = ""
-    private var playbackRequestID = UUID()
+    @ObservationIgnored private var playbackRequestID = UUID()
     @ObservationIgnored private var progressWrites: [String: Task<Void, Never>] = [:]
 
     private func invalidatePlaybackRequests() {
@@ -274,7 +274,7 @@ public final class AppStore {
     // Foreground consumers take ownership of a running page. The optional
     // category request only populates Go's cache, never the selected feed.
     @ObservationIgnored private var catalogSize = CGSize(width: 390, height: 800)
-    private var quietUntil = ContinuousClock.now
+    @ObservationIgnored private var quietUntil = ContinuousClock.now
     @ObservationIgnored private var lookahead = FeedLookahead()
     @ObservationIgnored private var windowCovers = Set<String>()
     @ObservationIgnored private var coverTail = CoverTail()
@@ -619,7 +619,7 @@ public final class AppStore {
         posterTask = Task(priority: .utility) { [weak self] in
             defer { if !Task.isCancelled { self?.posterTask = nil } }
             var failures = 0
-            while let self, self.client === client, self.canPrepare(), !self.posterQueue.isEmpty {
+            while let self, self.client === client, await self.waitForIdle(), !self.posterQueue.isEmpty {
                 let card = self.posterQueue.removeFirst()
                 if await self.catalogImages.warmPublicPoster(card) { failures = 0 }
                 else { failures += 1 }
@@ -806,6 +806,7 @@ public final class AppStore {
 
     func replaceClient(_ newClient: CoreClient?) {
         guard client !== newClient else { return }
+        let oldClient = client
         stopLaunchWarmup()
         preparedModes.removeAll()
         feedPreviews.removeAll()
@@ -813,6 +814,7 @@ public final class AppStore {
         clearFeedCache()
         activeFiltersByFeed = filters
         client = newClient
+        oldClient?.invalidate()
     }
 
     public func bootstrap() async {
@@ -924,6 +926,16 @@ public final class AppStore {
             await self?.reportAudioProgress(flush: true, closeSession: false)
             await self?.silentWebDAVUploadIfConfigured()
             if shouldSuspendCore {
+                await self?.catalogImages.clearMemory()
+                await FanqieAlignmentCache.shared.clearMemory()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.activeVideoSession == nil {
+                        self.videoEngine.teardown()
+                    }
+                    self.evictInactiveFeeds()
+                }
+                await CoreRuntime.shared.trim(level: 15)
                 await CoreRuntime.shared.suspend()
             }
         }
@@ -941,10 +953,12 @@ public final class AppStore {
         }
         guard shouldSuspendCore else { return }
 
+        #if !os(iOS)
         backgroundTrimTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
             await self?.catalogImages.clearMemory()
+            await FanqieAlignmentCache.shared.clearMemory()
             await CoreRuntime.shared.trim(level: 15)
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -954,6 +968,7 @@ public final class AppStore {
                 self.evictInactiveFeeds()
             }
         }
+        #endif
     }
 
     public func handleEnterForeground() {

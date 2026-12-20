@@ -123,12 +123,13 @@ fun SearchPane(vm: AppViewModel) {
     // Result loading and pagination must not dismiss an active picker or steal its focus.
     LaunchedEffect(locked, s.layout, keyboardOpen) {
         if (!keyboardOpen) {
-            queryBoxFocus.requestFocus()
+            withFrameNanos { }
+            queryBoxFocus.requestFocusSafely()
         } else if (s.picking == null && (locked != null || s.submission != null)) {
             repeat(3) {
                 withFrameNanos { }
                 if (vm.search.picking != null) return@LaunchedEffect
-                if (runCatching { firstKeyFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                if (firstKeyFocus.requestFocusSafely()) return@LaunchedEffect
             }
         }
     }
@@ -159,7 +160,7 @@ fun SearchPane(vm: AppViewModel) {
             var queryFocused by remember { mutableStateOf(false) }
             TvSurface(
                 onClick = {
-                    if (keyboardOpen && s.picking == null) firstKeyFocus.requestFocus()
+                    if (keyboardOpen && s.picking == null) firstKeyFocus.requestFocusSafely()
                     else vm.setKeyboardOpen(true)
                 },
                 modifier = Modifier.weight(1f).focusRequester(queryBoxFocus),
@@ -592,7 +593,7 @@ private fun UserCardView(card: MediaCard, onClick: () -> Unit, onFocused: (() ->
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(48.dp)) {
-                Cover(coverUrl, Modifier.fillMaxSize().clip(CircleShape))
+                Cover(coverUrl, Modifier.fillMaxSize().clip(CircleShape), maxDecodeWidthPx = 128, maxDecodeHeightPx = 128)
                 if (card.badge.isNotEmpty()) {
                     Text(
                         card.badge,

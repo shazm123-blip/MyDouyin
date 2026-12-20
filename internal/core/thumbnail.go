@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"image"
 	_ "image/jpeg"
@@ -100,9 +101,92 @@ func validRaster(data []byte, maxPixels int) bool {
 		cfg.Width < 121 || cfg.Height < 68 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > maxPixels {
 		return false
 	}
-	// Reject truncated objects, not just bad headers, before making them durable.
-	_, _, err = image.Decode(bytes.NewReader(data))
-	return err == nil
+	// Reject truncated objects by checking container structure and trailers
+	// without allocating multi-megabyte decoded RGBA buffers in Go heap.
+	switch kind {
+	case "jpeg":
+		return validJPEGStructure(data)
+	case "png":
+		return validPNGStructure(data)
+	case "webp":
+		return validWebPStructure(data)
+	default:
+		return false
+	}
+}
+
+func validJPEGStructure(data []byte) bool {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return false
+	}
+	// Walk markers until Start of Scan (0xFF 0xDA) to confirm header segments
+	// are intact, then verify an End of Image (0xFF 0xD9) trailer exists.
+	i := 2
+	foundSOS := false
+	for i+1 < len(data) {
+		if data[i] != 0xFF {
+			return false
+		}
+		for i < len(data) && data[i] == 0xFF {
+			i++
+		}
+		if i >= len(data) {
+			return false
+		}
+		marker := data[i]
+		i++
+		if marker == 0xD9 {
+			return false // EOI before SOS
+		}
+		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
+			continue
+		}
+		if i+2 > len(data) {
+			return false
+		}
+		segLen := int(binary.BigEndian.Uint16(data[i : i+2]))
+		if segLen < 2 || i+segLen > len(data) {
+			return false
+		}
+		i += segLen
+		if marker == 0xDA {
+			foundSOS = true
+			break
+		}
+	}
+	if !foundSOS || i+2 > len(data) {
+		return false
+	}
+	tailStart := max(i, len(data)-64)
+	return bytes.LastIndex(data[tailStart:], []byte{0xFF, 0xD9}) >= 0
+}
+
+func validPNGStructure(data []byte) bool {
+	const pngSig = "\x89PNG\r\n\x1a\n"
+	if len(data) < len(pngSig)+12 || string(data[:len(pngSig)]) != pngSig {
+		return false
+	}
+	pos := len(pngSig)
+	for pos+12 <= len(data) {
+		chunkLen := int(binary.BigEndian.Uint32(data[pos : pos+4]))
+		if chunkLen < 0 || pos+12+chunkLen > len(data) {
+			return false
+		}
+		chunkType := string(data[pos+4 : pos+8])
+		pos += 12 + chunkLen
+		if chunkType == "IEND" {
+			return chunkLen == 0
+		}
+	}
+	return false
+}
+
+func validWebPStructure(data []byte) bool {
+	if len(data) < 20 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	riffSize := binary.LittleEndian.Uint32(data[4:8])
+	return riffSize >= 12 && uint64(len(data)) >= 8+uint64(riffSize)
 }
 
 func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]byte, bool, error) {

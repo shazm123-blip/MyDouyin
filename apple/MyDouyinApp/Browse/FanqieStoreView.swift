@@ -4,6 +4,7 @@ import SwiftUI
 
 struct FanqieStoreView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
     let refreshID: UUID?
     let open: (CoreMediaCard) -> Void
@@ -134,6 +135,8 @@ struct FanqieStoreView: View {
                     Text("“\(search)”").font(.headline).lineLimit(1)
                     Spacer()
                     Button("结束搜索") { searching = false; query = ""; search = "" }
+                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                 }.padding(.horizontal, 16)
             }
             ScrollView {
@@ -366,7 +369,7 @@ struct FanqieStoreView: View {
                 HStack(spacing: 12) {
                     if section == .charts && search.isEmpty {
                         Text("\(index + 1)").font(.title3.bold().monospacedDigit())
-                            .foregroundStyle(index < 3 ? Color.orange : Color.secondary)
+                            .foregroundStyle(index < 3 ? Color.semanticScore(for: scheme) : Color.secondary)
                             .frame(minWidth: 26)
                     }
                     Button { didBrowse(); open(book) } label: {
@@ -376,7 +379,7 @@ struct FanqieStoreView: View {
                                 Text(book.title).font(.headline).lineLimit(2)
                                 if !book.author.isEmpty { Text(book.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                                 if !book.subtitle.isEmpty { Text(book.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                                if !book.score.isEmpty { Label(book.score, systemImage: "star.fill").font(.caption).foregroundStyle(.orange) }
+                                if !book.score.isEmpty { Label(book.score, systemImage: "star.fill").font(.caption).foregroundStyle(Color.semanticScore(for: scheme)) }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.contentShape(Rectangle()).multilineTextAlignment(.leading)
                     }.buttonStyle(.plain)

@@ -2372,17 +2372,18 @@ class AppViewModel internal constructor(
             feedKey(mode, "author:$subscriptionId") else null
 
     private fun touchFeedLru(key: String, reused: Boolean = false) {
+        val limit = maxCachedFeeds()
         if (reused) {
             reusedFeeds.remove(key)
             reusedFeeds.addLast(key)
-            if (reusedFeeds.size > MAX_CACHED_FEEDS / 2) reusedFeeds.removeFirst()
+            if (reusedFeeds.size > limit / 2) reusedFeeds.removeFirst()
         }
         feedAccessOrder.remove(key)
         feedAccessOrder.addLast(key)
-        if (feeds.size <= MAX_CACHED_FEEDS) return
+        if (feeds.size <= limit) return
         val activeKey = channelId?.let { feedKey(mode, it) }
         val playingKey = playbackQueue?.feedKey
-        while (feeds.size > MAX_CACHED_FEEDS) {
+        while (feeds.size > limit) {
             val candidates = feedAccessOrder.filter { it != key && it != activeKey && it != playingKey && it != subscriptionFeedKey }
             val victim = candidates.firstOrNull { it !in reusedFeeds } ?: candidates.firstOrNull() ?: break
             feeds.remove(victim)
@@ -2495,7 +2496,6 @@ class AppViewModel internal constructor(
         if (m == mode) channelsJob?.cancel()
         if (m == Mode.YOUTUBE) subscriptionId = ""
         clearPrefetched()
-        imageLoader?.memoryCache?.clear()
         restartCatalogs()
         val prefix = "${m.id}/"
         feeds.keys.filter { it.startsWith(prefix) }.forEach(feeds::remove)
@@ -5657,6 +5657,10 @@ class AppViewModel internal constructor(
     companion object {
         internal const val HONGGUO_CLOUD_SYNC_DEBOUNCE_MS = 45_000L
         private const val MAX_CACHED_FEEDS = 16
+        private const val MAX_CACHED_FEEDS_32BIT = 8
+
+        private fun maxCachedFeeds(): Int =
+            if (runCatching { android.os.Process.is64Bit() }.getOrDefault(true)) MAX_CACHED_FEEDS else MAX_CACHED_FEEDS_32BIT
     }
 }
 

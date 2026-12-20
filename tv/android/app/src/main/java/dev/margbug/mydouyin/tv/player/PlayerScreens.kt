@@ -158,6 +158,7 @@ import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.image.downloadImages
+import dev.margbug.mydouyin.tv.ui.requestFocusSafely
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.LongPhase
@@ -447,9 +448,10 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
     LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs) {
         while (true) {
-            lines = cues.linesAt((pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L), settings.subtitlesBilingual)
+            val pos = (pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L)
+            lines = cues.linesAt(pos, settings.subtitlesBilingual)
             if (!pb.isPlaying) break
-            delay(150L)
+            delay(cues.nextChangeDelayMs(pos))
         }
     }
     if (lines.isEmpty()) return
@@ -867,8 +869,8 @@ private fun AudioPlayerStage(info: AudioStageInfo, oledPureBlack: Boolean, modif
         if (!oledPureBlack && info.coverUrl.isNotEmpty()) {
             Cover(
                 info.coverUrl,
-                Modifier.fillMaxSize().blur(56.dp),
-                alpha = 0.28f,
+                Modifier.fillMaxSize(),
+                alpha = 0.22f,
                 maxDecodeWidthPx = 256,
                 maxDecodeHeightPx = 256,
             )
@@ -1028,7 +1030,7 @@ private fun AudioArtworkCard(coverUrl: String, artSize: Dp, showVinyl: Boolean) 
         ) {
             XimalayaArtworkFallback(Modifier.fillMaxSize())
             if (coverUrl.isNotBlank() && LocalImageLoader.current != null) {
-                Cover(coverUrl, Modifier.fillMaxSize())
+                Cover(coverUrl, Modifier.fillMaxSize(), maxDecodeWidthPx = 384, maxDecodeHeightPx = 384)
             }
         }
     }
@@ -1811,7 +1813,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
             if (focusChapter) LaunchedEffect(target) {
                 list.scrollToItem(target)
                 withFrameNanos { }
-                focus.requestFocus()
+                focus.requestFocusSafely()
                 focusChapter = false
             }
             LazyColumn(
@@ -2012,8 +2014,10 @@ private fun SeasonWorkCard(card: MediaCard, modifier: Modifier, onClick: () -> U
             Cover(
                 LocalCoverUrl.current(card),
                 Modifier.size(width = 48.dp, height = 64.dp).clip(RoundedCornerShape(6.dp)),
+                maxDecodeWidthPx = 160,
+                maxDecodeHeightPx = 214,
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (card.badge.isNotEmpty() || card.score.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (card.badge.isNotEmpty()) {
@@ -2694,7 +2698,12 @@ private fun ShortInfo(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (avatarUrl.isNotEmpty()) Cover(avatarUrl, Modifier.size(24.dp).clip(CircleShape))
+                    if (avatarUrl.isNotEmpty()) Cover(
+                        avatarUrl,
+                        Modifier.size(24.dp).clip(CircleShape),
+                        maxDecodeWidthPx = 96,
+                        maxDecodeHeightPx = 96,
+                    )
                     Text("@$author", modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
                         color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("›", style = MaterialTheme.typography.titleMedium, color = Color.White)
@@ -2985,6 +2994,8 @@ private fun RelatedWorkRow(card: MediaCard, modifier: Modifier, onClick: () -> U
             Cover(
                 LocalCoverUrl.current(card),
                 Modifier.size(width = 48.dp, height = 64.dp).clip(RoundedCornerShape(6.dp)),
+                maxDecodeWidthPx = 160,
+                maxDecodeHeightPx = 214,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (card.badge.isNotEmpty() || card.score.isNotEmpty()) {
@@ -3308,7 +3319,7 @@ private fun CommentAvatar(url: String, name: String, size: Dp, modifier: Modifie
         if (url.isBlank()) {
             Text(name.trim().take(1).ifEmpty { "?" }, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
         } else {
-            Cover(url, Modifier.fillMaxSize())
+            Cover(url, Modifier.fillMaxSize(), maxDecodeWidthPx = 96, maxDecodeHeightPx = 96)
         }
     }
 }
@@ -3343,7 +3354,7 @@ private fun CommentImages(images: List<String>, onSave: ((List<String>) -> Unit)
                 onClick = { selected = index },
                 modifier = Modifier.size(84.dp).semantics { contentDescription = "评论图片 ${index + 1} / ${images.size}" },
             ) {
-                Cover(url, Modifier.fillMaxSize())
+                Cover(url, Modifier.fillMaxSize(), maxDecodeWidthPx = 256, maxDecodeHeightPx = 256)
             }
         }
     }

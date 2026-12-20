@@ -33,7 +33,7 @@ struct MyDouyinLiveActivityWidget: Widget {
                     Link(destination: actionURL(for: context.attributes.kind)) {
                         Image(systemName: actionIcon(for: context))
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
                             .frame(width: 34, height: 34)
                             .background(accentColor(context), in: Circle())
                     }
@@ -260,7 +260,7 @@ private struct LockScreenLiveActivityView: View {
                 Link(destination: URL(string: "mydouyin://audio/toggle")!) {
                     Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
                         .frame(width: 34, height: 34)
                         .background(tint, in: Circle())
                 }

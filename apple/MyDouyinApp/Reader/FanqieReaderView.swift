@@ -105,7 +105,7 @@ public struct FanqieReaderView: View {
             if store.ttsEngine.isSpeaking {
                 Label(store.ttsEngine.activeEngineLabel, systemImage: "waveform")
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.ttsAccentColor)
             }
             if settings.pageTurnMode != .verticalScroll && !pages.isEmpty {
                 Text("\(spread.pageNumbers) / \(pages.count) 页")
@@ -229,12 +229,21 @@ public struct FanqieReaderView: View {
                       old.autoNightDarkTheme != new.autoNightDarkTheme else { return }
                 let position = old.pageTurnMode == .verticalScroll ? scrollParagraph :
                     (pages.indices.contains(pagePosition.index) ? pages[pagePosition.index].firstParagraphIndex : nil)
-                repaginate(for: containerSize)
-                if new.pageTurnMode == .verticalScroll {
-                    scrollParagraph = position
-                    if isAutoReading { toggleAutoRead() }
-                } else if old.pageTurnMode == .verticalScroll {
-                    pagePosition.index = pageIndex(forParagraph: position ?? 0)
+                let modeSwitched = old.pageTurnMode != new.pageTurnMode || old.columnMode != new.columnMode || old.paperTheme != new.paperTheme
+                resizeTask?.cancel()
+                if modeSwitched {
+                    repaginate(for: containerSize)
+                    if new.pageTurnMode == .verticalScroll {
+                        scrollParagraph = position
+                        if isAutoReading { toggleAutoRead() }
+                    } else if old.pageTurnMode == .verticalScroll {
+                        pagePosition.index = pageIndex(forParagraph: position ?? 0)
+                    }
+                } else {
+                    resizeTask = Task { @MainActor in
+                        do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                        repaginate(for: containerSize)
+                    }
                 }
             }
         }
@@ -242,7 +251,18 @@ public struct FanqieReaderView: View {
             if let notice, settings.ttsEngine == .fanqieOfficial { store.showToast(notice) }
         }
         .onChange(of: showHUD) { _, visible in if visible { showTip = false } }
-        .onChange(of: systemScheme) { _, _ in repaginate(for: containerSize) }
+        .onChange(of: systemScheme) { _, _ in
+            guard settings.autoNightDarkTheme && !settings.paperTheme.isDark else { return }
+            repaginate(for: containerSize)
+        }
+        #if os(iOS)
+        .onChange(of: isAutoReading) { _, active in
+            UIApplication.shared.isIdleTimerDisabled = active
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        #endif
         .onChange(of: scale) { _, _ in repaginate(for: containerSize) }
         .onChange(of: phase) { _, phase in
             if phase == .background { Task { await persistProgress() } }
@@ -410,7 +430,7 @@ public struct FanqieReaderView: View {
             LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
                 Text(chapter.title)
                     .font(readerFont(size: settings.fontSize + 5, weight: .bold))
-                    .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? Color.orange : theme.textColor)
+                    .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? theme.ttsAccentColor : theme.textColor)
                     .padding(.bottom, 8)
 
                 ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { idx, para in
@@ -419,7 +439,7 @@ public struct FanqieReaderView: View {
                         Text("　　\(para)")
                             .font(readerFont(size: settings.fontSize, weight: .regular))
                             .lineSpacing(settings.fontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
-                            .foregroundStyle(speakingThis ? Color.orange : theme.textColor)
+                            .foregroundStyle(speakingThis ? theme.ttsAccentColor : theme.textColor)
                         if settings.showParagraphCommentBadges {
                             Button {
                                 commentParagraph = idx
@@ -427,7 +447,7 @@ public struct FanqieReaderView: View {
                             } label: {
                                 Image(systemName: "text.bubble")
                                     .font(.caption2)
-                                    .foregroundStyle(theme.secondaryColor.opacity(0.65))
+                                    .foregroundStyle(theme.secondaryColor.opacity(0.92))
                                     .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
                                     .contentShape(Rectangle())
                             }
@@ -459,6 +479,7 @@ public struct FanqieReaderView: View {
             .padding(.top, 28)
         }
         .scrollPosition(id: $scrollParagraph, anchor: .top)
+        .modifier(pageActions())
         .onTapGesture {
             withAnimation(.easeInOut(duration: 0.16)) { showHUD.toggle() }
         }
@@ -573,6 +594,8 @@ public struct FanqieReaderView: View {
                 if let ch = chapter {
                     HStack {
                         Button("上一章") { Task { await loadChapter(itemID: ch.prevId) } }
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                             .disabled(ch.prevId.isEmpty)
                         Spacer()
                         Text("第 \(ch.index + 1) / \(max(ch.total, 1)) 章")
@@ -580,6 +603,8 @@ public struct FanqieReaderView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("下一章") { Task { await loadChapter(itemID: ch.nextId) } }
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                             .disabled(ch.nextId.isEmpty)
                     }
                 }
@@ -598,7 +623,7 @@ public struct FanqieReaderView: View {
                     Button { toggleTTS() } label: {
                         VStack(spacing: 4) {
                             Image(systemName: store.ttsEngine.isSpeaking ? "stop.circle.fill" : "headphones")
-                                .foregroundStyle(store.ttsEngine.isSpeaking ? .orange : .primary)
+                                .foregroundStyle(store.ttsEngine.isSpeaking ? theme.ttsAccentColor : .primary)
                             Text(store.ttsEngine.isSpeaking ? "停听书" : "听书").font(.caption2)
                         }
                     }

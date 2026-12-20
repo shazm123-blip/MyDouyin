@@ -67,6 +67,16 @@ public extension Color {
     static let badgeTechBlue = Color(hex: 0x38D4F5)
     /// Global app brand accent from Assets.xcassets/AccentColor (Light #005EC4, Dark #148CFF + High Contrast).
     static let appBrandAccent = Color.accentColor
+
+    /// WCAG AA (>= 6.1:1) foreground ink for filled `Color.accentColor` pills in light, dark, and high-contrast modes.
+    static func accentPillForeground(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x121214) : Color.white
+    }
+
+    /// WCAG AA (>= 5.8:1) warm rating/score highlight safe on both white/grouped light cards and dark surfaces.
+    static func semanticScore(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
+    }
 }
 
 public extension AppleMode {
@@ -83,6 +93,7 @@ public extension ReaderPaperTheme {
     var backgroundColor: Color { Color(hex: backgroundHex) }
     var textColor: Color { Color(hex: textHex) }
     var secondaryColor: Color { Color(hex: secondaryHex) }
+    var ttsAccentColor: Color { Color(hex: ttsAccentHex) }
 }
 
 public enum MediaFormatting {

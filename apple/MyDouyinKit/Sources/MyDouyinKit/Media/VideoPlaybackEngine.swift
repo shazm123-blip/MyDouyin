@@ -78,15 +78,15 @@ public final class VideoPlaybackEngine {
     @ObservationIgnored private var subtitleGeneration: UInt64 = 0
     @ObservationIgnored private var subtitleRequest: Task<Void, Never>?
     @ObservationIgnored private var danmakuRequest: UUID?
-    private var progressReportCounter = 0
+    @ObservationIgnored private var progressReportCounter = 0
     // Initial HLS seek may report an earlier keyframe, even when no media
     // ever arrived. Do not move the saved resume point back on each retry.
-    private var pendingResume: Double?
-    private var finishHandled = false
-    private var regularRate = 1.0
-    private var seekingOnLoad = false
-    private var isSeeking = false
-    private var seekGeneration: UInt64 = 0
+    @ObservationIgnored private var pendingResume: Double?
+    @ObservationIgnored private var finishHandled = false
+    @ObservationIgnored private var regularRate = 1.0
+    @ObservationIgnored private var seekingOnLoad = false
+    @ObservationIgnored private var isSeeking = false
+    @ObservationIgnored private var seekGeneration: UInt64 = 0
 
     static func preferredForwardBufferDuration(isLive: Bool) -> Double {
         isLive ? 0 : 12
