@@ -22,6 +22,7 @@ public actor OfflineBookCache {
     // In-actor incremental index avoids O(chapters) directory rescans on every saveChapter.
     private var chapterSizesByBook: [String: [String: Int64]] = [:]
     private var summaryByBook: [String: CachedBookSummary] = [:]
+    private var loadedSummaries = false
 
     public init(rootDir: URL? = nil) {
         if let rootDir {
@@ -130,7 +131,16 @@ public actor OfflineBookCache {
         return Set(sizes.keys)
     }
 
+    public func hasChapter(bookId: String, itemId: String) -> Bool {
+        guard !bookId.isEmpty, !itemId.isEmpty else { return false }
+        let safeKey = Self.safePathComponent(itemId, avoidReserved: true)
+        return cachedItemIDs(bookId: bookId).contains(safeKey)
+    }
+
     public func listBooks() -> [CachedBookSummary] {
+        if loadedSummaries {
+            return summaryByBook.values.sorted { $0.updatedAt > $1.updatedAt }
+        }
         guard let entries = try? FileManager.default.contentsOfDirectory(at: rootDir, includingPropertiesForKeys: nil) else {
             return []
         }
@@ -177,6 +187,10 @@ public actor OfflineBookCache {
                 }
             }
         }
+        for summary in results {
+            summaryByBook[summary.bookId] = summary
+        }
+        loadedSummaries = true
         return results.sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -193,6 +207,7 @@ public actor OfflineBookCache {
     public func clearAll() {
         chapterSizesByBook.removeAll()
         summaryByBook.removeAll()
+        loadedSummaries = false
         try? FileManager.default.removeItem(at: rootDir)
         try? FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
         Self.excludeFromBackup(rootDir)

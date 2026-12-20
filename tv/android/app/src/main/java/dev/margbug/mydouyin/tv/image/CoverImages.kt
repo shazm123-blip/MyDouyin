@@ -97,10 +97,8 @@ object CoverImages {
      */
     fun loader(context: Context, client: CoreClient): ImageLoader {
         val oldDir = context.cacheDir.resolve("covers")
-        if (oldDir.exists()) {
-            thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
-                runCatching { oldDir.deleteRecursively() }
-            }
+        thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
+            runCatching { if (oldDir.exists()) oldDir.deleteRecursively() }
         }
         val http = client.http.newBuilder()
             .dispatcher(Dispatcher().apply {
@@ -108,6 +106,8 @@ object CoverImages {
                 maxRequestsPerHost = 6
             })
             .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .pingInterval(0, TimeUnit.MILLISECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()

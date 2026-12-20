@@ -58,8 +58,13 @@ public actor ImagePipeline {
             appropriateFor: nil,
             create: true
         ))?.appending(path: "MyDouyinCovers", directoryHint: .isDirectory)
+        #if os(macOS)
+        let encodedMemCapacity = 4 * 1024 * 1024
+        #else
+        let encodedMemCapacity = 0
+        #endif
         encodedCache = URLCache(
-            memoryCapacity: 4 * 1024 * 1024,
+            memoryCapacity: encodedMemCapacity,
             diskCapacity: 50 * 1024 * 1024,
             directory: cachesDir
         )
@@ -157,9 +162,18 @@ public actor ImagePipeline {
     }
 
     public func loadCover(rawURL: String, source: String, mediaID: String, previous: String, maxPixels: Int) async -> CGImage? {
-        for candidate in Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous) {
+        let candidates = Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous)
+        for (idx, candidate) in candidates.enumerated() {
             guard !Task.isCancelled else { return nil }
             if let image = await loadImage(rawURL: candidate, source: source, maxPixelDimension: maxPixels) {
+                // Alias successful fallback under primary rawURL key so subsequent
+                // memoryCover(rawURL:) lookups hit RAM immediately without retrying failed primary.
+                if idx > 0, !rawURL.isEmpty {
+                    let bucket = Self.pixelBucket(maxPixels)
+                    let primaryDigest = Self.memoryDigest(rawURL: rawURL, source: source)
+                    let primaryKey = "\(source)|\(bucket)|\(primaryDigest)" as NSString
+                    cache.setObject(Box(image), forKey: primaryKey, cost: image.bytesPerRow * image.height)
+                }
                 return image
             }
         }
@@ -172,22 +186,27 @@ public actor ImagePipeline {
         !covers.isEmpty && covers.allSatisfy { raw in
             guard !Task.isCancelled, raw.hasPrefix("cached-cover:") else { return false }
             let key = String(raw.dropFirst("cached-cover:".count))
-            return Self.isCoverKey(key) && Self.cachedCover(key: key, cache: encodedCache) != nil
+            return Self.isCoverKey(key) && Self.hasCachedCover(key: key, cache: encodedCache)
         }
+    }
+
+    private nonisolated static func memoryDigest(rawURL: String, source: String) -> String {
+        if rawURL.hasPrefix("cached-cover:") {
+            return String(rawURL.dropFirst("cached-cover:".count))
+        }
+        if let url = URL(string: rawURL) {
+            if let ck = Self.coverKey(url) { return ck }
+            if let pid = Self.publicCoverDigest(url, source: source) { return pid }
+        }
+        if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
+            return cdn
+        }
+        return rawURL
     }
 
     public nonisolated func memoryCover(rawURL: String, source: String, maxPixels: Int) -> CGImage? {
         guard !rawURL.isEmpty else { return nil }
-        let digest: String
-        if rawURL.hasPrefix("cached-cover:") {
-            digest = String(rawURL.dropFirst("cached-cover:".count))
-        } else if let url = URL(string: rawURL), let ck = Self.coverKey(url) {
-            digest = ck
-        } else if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
-            digest = cdn
-        } else {
-            digest = rawURL
-        }
+        let digest = Self.memoryDigest(rawURL: rawURL, source: source)
         return decodedCover(source: source, digest: digest, minimum: Self.pixelBucket(maxPixels))
     }
 
@@ -247,7 +266,7 @@ public actor ImagePipeline {
               let items = parts.queryItems, items.contains(URLQueryItem(name: "token", value: endpoint.token)),
               items.contains(URLQueryItem(name: "source", value: card.source)),
               items.contains(URLQueryItem(name: "cover", value: card.id)) else { return false }
-        if let legacy = Self.legacyKey(url), Self.cachedCover(key: legacy, cache: encodedCache) != nil { return true }
+        if let legacy = Self.legacyKey(url), Self.hasCachedCover(key: legacy, cache: encodedCache) { return true }
         parts.queryItems = items.filter { ["cache", "ck", "token", "source", "cover"].contains($0.name) }
             + [URLQueryItem(name: "prefetch", value: "1"), URLQueryItem(name: "warm", value: "1")]
         guard let target = parts.url else { return false }
@@ -314,13 +333,12 @@ public actor ImagePipeline {
         let direct = embedded && local && targetURL.path == "/api/v1/image"
         let mode = local ? Self.thumbnailMode(targetURL) : nil
         let explicitDigest = local ? Self.coverKey(targetURL) : nil
-        // For non-ck static HTTPS CDN covers wrapped by resolveURL (e.g. offline book
-        // covers or YouTube fallback thumbnails), derive a stable digest so they still
-        // hit encodedCache across restarts instead of re-fetching on every launch.
-        let cdnDigest: String? = (explicitDigest == nil && mode == nil && local)
-            ? Self.staticCDNDigest(targetURL, source: source)
+        // For non-ck static HTTPS CDN covers or cover-ID proxy URLs (publicCoverURL / dramaCoverURL),
+        // derive a stable digest so they still hit encodedCache across restarts and port rebinds.
+        let derivedDigest: String? = (explicitDigest == nil && mode == nil && local)
+            ? (Self.publicCoverDigest(targetURL, source: source) ?? Self.staticCDNDigest(targetURL, source: source))
             : nil
-        let digest = explicitDigest ?? cdnDigest
+        let digest = explicitDigest ?? derivedDigest
         // Keep preview misses out of live flights. Go owns the only encoded copy.
         let nativeDigest = mode == nil ? digest : nil
         let legacy = mode != nil ? Self.legacyKey(targetURL) : nil
@@ -526,6 +544,31 @@ public actor ImagePipeline {
         return staticCDNDigest(forUpstreamURL: candidate, source: source)
     }
 
+    private nonisolated static let hexTable: [UInt8] = Array("0123456789abcdef".utf8)
+
+    private nonisolated static func sha256Hex(_ input: String) -> String {
+        let digest = SHA256.hash(data: Data(input.utf8))
+        var out = [UInt8]()
+        out.reserveCapacity(64)
+        for byte in digest {
+            out.append(hexTable[Int(byte >> 4)])
+            out.append(hexTable[Int(byte & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    nonisolated static func publicCoverDigest(_ proxyURL: URL, source: String) -> String? {
+        guard NetworkPrivacy.isCoreAddress(proxyURL), proxyURL.path == "/api/v1/image",
+              let items = URLComponents(url: proxyURL, resolvingAgainstBaseURL: false)?.queryItems,
+              !items.contains(where: { $0.name == "url" }),
+              let cover = items.first(where: { $0.name == "cover" })?.value, !cover.isEmpty else {
+            return nil
+        }
+        let src = items.first(where: { $0.name == "source" })?.value ?? source
+        guard !src.isEmpty else { return nil }
+        return sha256Hex("cover-v1|\(src)|\(cover)")
+    }
+
     private nonisolated static func staticCDNDigest(forUpstreamURL rawUpstream: String, source: String) -> String? {
         guard let upstream = URL(string: rawUpstream),
               upstream.scheme?.lowercased() == "https",
@@ -536,8 +579,7 @@ public actor ImagePipeline {
         if queryNames.contains("x-signature") || queryNames.contains("x-expires") || queryNames.contains("token") || queryNames.contains("auth") {
             return nil
         }
-        let digest = SHA256.hash(data: Data("cdn-v1|\(source)|\(rawUpstream)".utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return sha256Hex("cdn-v1|\(source)|\(rawUpstream)")
     }
 
     // Serialize URLCache reads, stores, and removeAllCachedResponses() so
@@ -592,6 +634,25 @@ public actor ImagePipeline {
         return clearFloorLock.withLock { clearFloors[id] ?? 0 }
     }
 
+    nonisolated static func hasCachedCover(key: String, cache: URLCache, now: Date? = nil) -> Bool {
+        guard let url = URL(string: "https://covers.invalid/\(key)") else { return false }
+        let request = URLRequest(url: url)
+        let floor = clearFloor(for: cache)
+        return urlCacheLock.withLock {
+            guard let entry = cache.cachedResponse(for: request) else { return false }
+            guard let response = entry.response as? HTTPURLResponse,
+                  let value = response.value(forHTTPHeaderField: "X-Cover-Time"),
+                  let time = Double(value),
+                  time > floor,
+                  (0..<86400).contains((now ?? Date()).timeIntervalSince1970 - time)
+            else {
+                cache.removeCachedResponse(for: request)
+                return false
+            }
+            return !entry.data.isEmpty
+        }
+    }
+
     nonisolated static func cachedCover(key: String, cache: URLCache, now: Date? = nil) -> Data? {
         guard let url = URL(string: "https://covers.invalid/\(key)") else { return nil }
         let request = URLRequest(url: url)
@@ -607,7 +668,7 @@ public actor ImagePipeline {
                 cache.removeCachedResponse(for: request)
                 return nil
             }
-            return Data(entry.data)
+            return entry.data
         }
     }
 
@@ -624,9 +685,6 @@ public actor ImagePipeline {
             if let expectedClearGen, clearGeneration(for: cache) != expectedClearGen { return }
             let floor = clearFloor(for: cache)
             if expectedClearGen != nil && ts <= floor { return }
-            // Concurrent size buckets can both miss before either finishes.
-            // The second completion must not rewrite the same encoded file,
-            // EXCEPT when the existing entry predates a recent clearFloor.
             let request = URLRequest(url: url)
             if let old = cache.cachedResponse(for: request),
                let http = old.response as? HTTPURLResponse,
@@ -634,7 +692,7 @@ public actor ImagePipeline {
                let time = Double(value),
                time > floor,
                (0..<86400).contains(ts - time),
-               old.data == data {
+               old.data.count == data.count {
                 markPopulated(cache, expectedClearGen: expectedClearGen)
                 return
             }

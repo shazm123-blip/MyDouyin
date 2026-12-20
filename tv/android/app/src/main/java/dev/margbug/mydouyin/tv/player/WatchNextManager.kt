@@ -33,6 +33,7 @@ object WatchNextManager {
     private const val MIN_REMAINING_SEC = 120
     private const val FINISHED_RATIO = 0.92
     internal const val MAX_PROGRAM_ID_CACHE = 256
+    internal const val PROGRAM_ID_ABSENT = -1L
     private val programIdCacheLock = Any()
     private val programIdCache = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
@@ -40,11 +41,23 @@ object WatchNextManager {
     }
 
     internal fun getCachedProgramId(contentId: String): Long? = synchronized(programIdCacheLock) {
+        programIdCache[contentId]?.takeIf { it > 0L }
+    }
+
+    private fun getRawCachedProgramId(contentId: String): Long? = synchronized(programIdCacheLock) {
         programIdCache[contentId]
     }
 
     internal fun putCachedProgramId(contentId: String, id: Long) = synchronized(programIdCacheLock) {
         programIdCache[contentId] = id
+    }
+
+    internal fun putAbsentProgramId(contentId: String) = synchronized(programIdCacheLock) {
+        programIdCache[contentId] = PROGRAM_ID_ABSENT
+    }
+
+    internal fun isCachedAbsent(contentId: String): Boolean = synchronized(programIdCacheLock) {
+        programIdCache[contentId] == PROGRAM_ID_ABSENT
     }
 
     internal fun removeCachedProgramId(contentId: String) = synchronized(programIdCacheLock) {
@@ -137,13 +150,25 @@ object WatchNextManager {
         val contentId = "${report.source.id}:${report.id}"
         runCatching {
             val resolver = context.contentResolver
-            val existingId = getCachedProgramId(contentId)
-                ?: findProgramId(context, contentId)?.also { putCachedProgramId(contentId, it) }
+            val cached = getRawCachedProgramId(contentId)
             val totalEps = report.card?.totalEpisodes ?: 0
-            if (!shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)) {
+            val publish = shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)
+            if (!publish && cached == PROGRAM_ID_ABSENT) {
+                return
+            }
+            val existingId: Long? = when {
+                cached == PROGRAM_ID_ABSENT -> null
+                cached != null && cached > 0L -> cached
+                else -> findProgramId(context, contentId)?.also { putCachedProgramId(contentId, it) }
+                    ?: run {
+                        putAbsentProgramId(contentId)
+                        null
+                    }
+            }
+            if (!publish) {
                 if (existingId != null) {
                     resolver.delete(TvContract.buildWatchNextProgramUri(existingId), null, null)
-                    removeCachedProgramId(contentId)
+                    putAbsentProgramId(contentId)
                 }
                 return
             }

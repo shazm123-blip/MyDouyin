@@ -119,6 +119,9 @@ func (h *hongguoMode) CloseIdleConnections() {
 	if closer, ok := h.svc.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
+	if closer, ok := h.acct.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 }
 
 func (h *hongguoMode) isFavorited(seriesID string) bool {
@@ -2067,6 +2070,7 @@ func (h *hongguoMode) Close() {
 		cancel()
 	}
 	_ = h.hist.Flush()
+	h.CloseIdleConnections()
 }
 
 func (c *Core) hongguo() (*hongguoMode, error) {

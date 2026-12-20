@@ -27,12 +27,20 @@ struct FeedAnchor: Codable {
 
 @MainActor
 struct FeedPositionStore {
+    private static var memoryCache: [ObjectIdentifier: [String: FeedAnchor]] = [:]
     private let name = "catalog.positions.v1"
     let defaults: UserDefaults
 
     private var entries: [String: FeedAnchor] {
-        guard let data = defaults.data(forKey: name) else { return [:] }
-        return (try? JSONDecoder().decode([String: FeedAnchor].self, from: data)) ?? [:]
+        let key = ObjectIdentifier(defaults)
+        if let cached = Self.memoryCache[key] { return cached }
+        guard let data = defaults.data(forKey: name),
+              let decoded = try? JSONDecoder().decode([String: FeedAnchor].self, from: data) else {
+            Self.memoryCache[key] = [:]
+            return [:]
+        }
+        Self.memoryCache[key] = decoded
+        return decoded
     }
 
     func read(_ key: String) -> FeedAnchor? { key.isEmpty ? nil : entries[key] }
@@ -43,6 +51,7 @@ struct FeedPositionStore {
     }
 
     func clear() {
+        Self.memoryCache[ObjectIdentifier(defaults)] = [:]
         defaults.removeObject(forKey: name)
     }
 
@@ -53,6 +62,7 @@ struct FeedPositionStore {
         if records.count > 64, let oldest = records.min(by: { $0.value.saved < $1.value.saved }) {
             records[oldest.key] = nil
         }
+        Self.memoryCache[ObjectIdentifier(defaults)] = records
         if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: name) }
     }
 }

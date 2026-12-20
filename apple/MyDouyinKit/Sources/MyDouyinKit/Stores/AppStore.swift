@@ -33,7 +33,15 @@ public final class AppStore {
 
     // Hub (0-network local state)
     public private(set) var history: [CoreMediaCard] = []
-    public private(set) var downloads: [CoreDownloadItem] = []
+    public private(set) var downloads: [CoreDownloadItem] = [] {
+        didSet {
+            let count = downloads.count { $0.phase == .active }
+            if activeDownloadCount != count {
+                activeDownloadCount = count
+            }
+        }
+    }
+    public private(set) var activeDownloadCount: Int = 0
     public private(set) var offlineBooks: [CachedBookSummary] = []
 
     // Mode browsing state (lazy per mode)
@@ -97,8 +105,9 @@ public final class AppStore {
         playbackRequestID = UUID()
         audioEngine.cancelPendingLoad()
     }
-    private var automaticVideoQuality = false
-    private var recoveryAttempts: Set<String> = []
+    @ObservationIgnored private var automaticVideoQuality = false
+    @ObservationIgnored private var recoveryAttempts: Set<String> = []
+    @ObservationIgnored private var preferencesSaveTask: Task<Void, Never>?
     public var activeReaderCard: CoreMediaCard? {
         didSet {
             if oldValue != nil && activeReaderCard == nil {
@@ -917,6 +926,9 @@ public final class AppStore {
     /// Called when the app moves to background: trims memory aggressively when idle.
     public func handleEnterBackground() {
         inBackground = true
+        flushPreferences()
+        audioEngine.setBackgroundMode(true)
+        ttsEngine.setBackgroundMode(true)
         stopLaunchWarmup()
         backgroundTrimTask?.cancel()
         let hasActiveVideo = activeVideoSession != nil && videoEngine.isPlaying
@@ -994,6 +1006,8 @@ public final class AppStore {
 
     public func handleEnterForeground() {
         inBackground = false
+        audioEngine.setBackgroundMode(false)
+        ttsEngine.setBackgroundMode(false)
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
         Task { await resumeFromBackground() }
@@ -1157,9 +1171,18 @@ public final class AppStore {
 
     public func saveHead(_ page: CoreFeedPage, feed: String, filters: [String: String]) {
         let key = HeadKey(feed: feed, filter: filters)
+        var compact = page
+        if compact.items.count > 40 {
+            compact.items = Array(compact.items.prefix(40))
+        }
         heads.removeAll { $0.0 == key }
-        heads.append((key, page))
-        if heads.count > Self.maxCachedFeeds * 2 { heads.removeFirst() }
+        heads.append((key, compact))
+        #if os(macOS)
+        let maxHeads = Self.maxCachedFeeds * 2
+        #else
+        let maxHeads = Self.maxCachedFeeds
+        #endif
+        if heads.count > maxHeads { heads.removeFirst(heads.count - maxHeads) }
     }
 
     /// Only explicit navigation enters here. Returning from a player or detail reuses the live window.
@@ -2279,7 +2302,7 @@ public final class AppStore {
         var lastTotal = chapters.count
         for ep in slice {
             if Task.isCancelled { break }
-            if let existing = await OfflineBookCache.shared.chapter(bookId: book.id, itemId: ep.id), !existing.paragraphs.isEmpty {
+            if await OfflineBookCache.shared.hasChapter(bookId: book.id, itemId: ep.id) {
                 cachedCount += 1
                 continue
             }
@@ -2350,8 +2373,7 @@ public final class AppStore {
             if useTOC {
                 for itemID in plannedIDs {
                     guard !Task.isCancelled else { break }
-                    if let existing = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: itemID),
-                       !existing.paragraphs.isEmpty {
+                    if await OfflineBookCache.shared.hasChapter(bookId: bookID, itemId: itemID) {
                         continue
                     }
                     if let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: itemID),
@@ -2562,6 +2584,22 @@ public final class AppStore {
     }
 
     private func savePreferences() {
+        let snapshot = preferences
+        let key = Self.preferencesKey
+        preferencesSaveTask?.cancel()
+        preferencesSaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            let encoded = await Task.detached(priority: .utility) {
+                try? CoreJSON.encoder().encode(snapshot)
+            }.value
+            guard !Task.isCancelled, let self, let data = encoded else { return }
+            self.preferenceDefaults.set(data, forKey: key)
+        }
+    }
+
+    private func flushPreferences() {
+        preferencesSaveTask?.cancel()
+        preferencesSaveTask = nil
         if let data = try? CoreJSON.encoder().encode(preferences) {
             preferenceDefaults.set(data, forKey: Self.preferencesKey)
         }
@@ -2593,9 +2631,66 @@ public final class AppStore {
         }
     }
 
+    private enum ParsedCoreEvent: Sendable {
+        case hongguoPreview(channel: String, requestId: String, stage: String, page: CoreFeedPage)
+        case downloadUpdated(CoreDownloadItem)
+        case authUpdated(mode: String?)
+        case toast(String)
+        case unknown
+    }
+
+    private nonisolated static func parseCoreEvent(_ data: Data) -> ParsedCoreEvent? {
+        struct Envelope: Decodable {
+            let type: String
+        }
+        guard let env = try? CoreJSON.decoder().decode(Envelope.self, from: data) else { return nil }
+        switch env.type {
+        case "hongguo.preview":
+            struct PreviewPayload: Decodable {
+                let channel: String?
+                let requestId: String?
+                let stage: String?
+            }
+            struct PreviewEvent: Decodable {
+                let payload: PreviewPayload
+            }
+            struct PreviewPageEvent: Decodable {
+                let payload: CoreFeedPage
+            }
+            guard let meta = try? CoreJSON.decoder().decode(PreviewEvent.self, from: data),
+                  let page = try? CoreJSON.decoder().decode(PreviewPageEvent.self, from: data) else { return nil }
+            return .hongguoPreview(
+                channel: meta.payload.channel ?? "discover",
+                requestId: meta.payload.requestId ?? "",
+                stage: meta.payload.stage ?? "",
+                page: page.payload
+            )
+        case CoreEvent.downloadUpdated:
+            struct DownloadEvent: Decodable {
+                let payload: CoreDownloadItem
+            }
+            guard let parsed = try? CoreJSON.decoder().decode(DownloadEvent.self, from: data) else { return nil }
+            return .downloadUpdated(parsed.payload)
+        case CoreEvent.authUpdated:
+            struct AuthPayload: Decodable { let mode: String? }
+            struct AuthEvent: Decodable { let payload: AuthPayload }
+            let mode = (try? CoreJSON.decoder().decode(AuthEvent.self, from: data))?.payload.mode
+            return .authUpdated(mode: mode)
+        case CoreEvent.toast:
+            struct ToastPayload: Decodable { let message: String? }
+            struct ToastEvent: Decodable { let payload: ToastPayload }
+            guard let msg = (try? CoreJSON.decoder().decode(ToastEvent.self, from: data))?.payload.message, !msg.isEmpty else {
+                return .unknown
+            }
+            return .toast(msg)
+        default:
+            return .unknown
+        }
+    }
+
     private func startEventStream(client: CoreClient) {
         eventTask?.cancel()
-        eventTask = Task { [weak self] in
+        eventTask = Task.detached(priority: .utility) { [weak self] in
             var backoffSec: UInt64 = 2
             while !Task.isCancelled {
                 guard let ws = try? client.eventsWebSocket() else {
@@ -2613,10 +2708,10 @@ public final class AppStore {
                         case .data(let d): data = d
                         @unknown default: data = nil
                         }
-                        guard let data, let event = try? CoreJSON.decoder().decode(CoreEvent.self, from: data) else {
+                        guard let data, let parsed = Self.parseCoreEvent(data) else {
                             continue
                         }
-                        await self?.handleCoreEvent(event)
+                        await self?.handleParsedCoreEvent(parsed)
                     } catch {
                         break
                     }
@@ -2629,32 +2724,26 @@ public final class AppStore {
         }
     }
 
-    private func handleCoreEvent(_ event: CoreEvent) async {
-        switch event.type {
-        case "hongguo.preview":
-            let channel = event.payload["channel"]?.stringValue ?? "discover"
+    private func handleParsedCoreEvent(_ event: ParsedCoreEvent) async {
+        switch event {
+        case .hongguoPreview(let channel, let id, let stage, let page):
             guard ["discover", "recommend", "live_action", "comic"].contains(channel) else { return }
             let key = feedKey(mode: .hongguo, channel: channel)
-            guard let id = event.payload["requestId"]?.stringValue, let requestID = feedRequests[key]?.id, requestID.uuidString == id,
+            guard !id.isEmpty, let requestID = feedRequests[key]?.id, requestID.uuidString == id,
                   feedByModeChannel[key] == nil,
-                  let data = try? CoreJSON.encoder().encode(event.payload),
-                  let page = try? CoreJSON.decoder().decode(CoreFeedPage.self, from: data),
                   !page.items.isEmpty, !page.hasMore, page.nextCursor.isEmpty else { return }
             guard !protectedRequests.contains(requestID) else { return }
             if let previous = feedPreviews[key] {
-                guard event.payload["stage"]?.stringValue == "tab",
+                guard stage == "tab",
                       page.extendsHongguoPreview(previous) else { return }
             }
             feedPreviews[key] = page
             touchFeedLRU(key)
-        case CoreEvent.downloadUpdated:
-            if let data = try? CoreJSON.encoder().encode(event.payload),
-               let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) {
-                upsertDownload(item)
-            }
-        case CoreEvent.authUpdated:
+        case .downloadUpdated(let item):
+            upsertDownload(item)
+        case .authUpdated(let raw):
             stopLaunchWarmup()
-            if let raw = event.payload["mode"]?.stringValue, let mode = AppleMode(rawValue: raw) {
+            if let raw, let mode = AppleMode(rawValue: raw) {
                 for key in Set(feedLRUOrder).union(feedRequests.keys) where key.hasPrefix(raw + "::") || (mode == .fanqie && key == "hongguo::track") {
                     evictFeed(key)
                 }
@@ -2676,11 +2765,9 @@ public final class AppStore {
             accountRevision = UUID()
             await refreshAuthAndSettings()
             scheduleLaunchWarmup()
-        case CoreEvent.toast:
-            if let msg = event.payload["message"]?.stringValue, !msg.isEmpty {
-                showToast(msg)
-            }
-        default:
+        case .toast(let msg):
+            showToast(msg)
+        case .unknown:
             break
         }
     }

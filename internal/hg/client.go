@@ -167,6 +167,9 @@ func (c *Client) MediaClient() *http.Client {
 func (c *Client) CloseIdleConnections() {
 	c.mu.RLock()
 	clients := []*http.Client{c.sdkHTTP, c.imgClient, c.commentClient, c.mediaClient, c.fallbackClient}
+	if c.playbackCfg != nil && c.playbackCfg.client != nil {
+		clients = append(clients, c.playbackCfg.client)
+	}
 	c.mu.RUnlock()
 	for _, hc := range clients {
 		if hc != nil {

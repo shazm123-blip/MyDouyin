@@ -65,9 +65,8 @@ public struct MacShellView: View {
                     }
 
                     Section("媒体库") {
-                        let activeCount = store.downloads.filter { $0.phase == .active }.count
                         Label("离线缓存", systemImage: "arrow.down.circle.fill")
-                            .badge(activeCount)
+                            .badge(store.activeDownloadCount)
                             .tag(AppDestination.downloads)
                     }
                 }

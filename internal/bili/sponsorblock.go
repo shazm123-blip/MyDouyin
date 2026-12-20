@@ -106,8 +106,30 @@ func (c *SponsorClient) Segments(ctx context.Context, server, bvid string) ([]Sp
 		}
 	}
 	if bk == nil {
-		if c.buckets == nil || len(c.buckets) >= sponsorBuckets {
+		if c.buckets == nil {
 			c.buckets = map[string]*sponsorBucket{}
+		} else if len(c.buckets) >= sponsorBuckets {
+			now := time.Now()
+			var oldestKey string
+			var oldestAt time.Time
+			for k, existing := range c.buckets {
+				select {
+				case <-existing.ready:
+					ttl := sponsorTTL
+					if existing.err != nil {
+						ttl = sponsorFailTTL
+					}
+					if now.Sub(existing.at) > ttl {
+						delete(c.buckets, k)
+					} else if oldestKey == "" || existing.at.Before(oldestAt) {
+						oldestKey, oldestAt = k, existing.at
+					}
+				default:
+				}
+			}
+			if len(c.buckets) >= sponsorBuckets && oldestKey != "" {
+				delete(c.buckets, oldestKey)
+			}
 		}
 		bk = &sponsorBucket{ready: make(chan struct{})}
 		c.buckets[key] = bk
@@ -140,6 +162,7 @@ func (c *SponsorClient) Check(ctx context.Context, server string) error {
 }
 
 var defaultSponsorHTTP = &http.Client{
+	Timeout:   sponsorTimeout,
 	Transport: netproxy.NewTransport((*netproxy.Resolver)(nil).Proxy),
 }
 var errNotSponsorServer = errors.New("这不是空降助手服务器的回应，请检查地址")

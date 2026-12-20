@@ -175,6 +175,7 @@ func (c *Client) CloseIdleConnections() {
 	if c.mediaHTTP != nil {
 		c.mediaHTTP.CloseIdleConnections()
 	}
+	defaultSponsorHTTP.CloseIdleConnections()
 }
 
 func (c *Client) now() time.Time {

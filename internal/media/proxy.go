@@ -794,6 +794,7 @@ var lanProxy = &streamProxy{
 // connections pooled with the one that stalled may be dead as well (#121).
 func DropIdleConnections() {
 	localProxy.client.CloseIdleConnections()
+	subtitleMediaClient.CloseIdleConnections()
 }
 
 // SuspendLoopback prepares the loopback proxy for OS background suspension:
@@ -3039,7 +3040,8 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, rewritten)
 	}
 	if method == http.MethodGet && leaf == "seg.ts" && wholeResponse(resp) && !route.hasByteRange.Load() && !route.hasEncryption.Load() {
-		br := bufio.NewReaderSize(resp.Body, tsDisguisePeek)
+		br := getTSPeekReader(resp.Body)
+		defer putTSPeekReader(br)
 		head, _ := br.Peek(tsDisguisePeek)
 		peekPlaylist = head
 		// Cloudflare in front of such a CDN at times gzips the segment
@@ -3115,7 +3117,9 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = &progressReader{r: body, onBytes: route.noteBytes}
 		if route.renamesHEV1(r.URL.Path, ct) {
 			pw := &hev1PatchWriter{dst: w}
-			_, _ = io.Copy(pw, body)
+			bufp := vodCopyBufPool.Get().(*[]byte)
+			_, _ = io.CopyBuffer(pw, body, *bufp)
+			vodCopyBufPool.Put(bufp)
 			_ = pw.Flush()
 			return
 		}
@@ -3123,8 +3127,27 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			copyLiveFlushing(w, body)
 			return
 		}
-		_, _ = io.Copy(w, body)
+		bufp := vodCopyBufPool.Get().(*[]byte)
+		_, _ = io.CopyBuffer(w, body, *bufp)
+		vodCopyBufPool.Put(bufp)
 	}
+}
+
+var tsPeekReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, tsDisguisePeek)
+	},
+}
+
+func getTSPeekReader(r io.Reader) *bufio.Reader {
+	br := tsPeekReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+func putTSPeekReader(br *bufio.Reader) {
+	br.Reset(nil)
+	tsPeekReaderPool.Put(br)
 }
 
 func copyLiveFlushing(w http.ResponseWriter, body io.Reader) {

@@ -143,7 +143,7 @@ public struct MediaDetailView: View {
                     source: detCard.source,
                     mediaID: card.id,
                     previous: card.cover,
-                    maxPixels: stacked ? 640 : (isPortrait ? 480 : 640),
+                    maxPixels: stacked ? 640 : ((isPortrait || mode == .ximalaya) ? 480 : 640),
                     alignment: .center
                 )
                     .aspectRatio(isPortrait ? 2.0 / 3.0 : (mode == .ximalaya ? 1.0 : 16.0 / 9.0), contentMode: .fit)

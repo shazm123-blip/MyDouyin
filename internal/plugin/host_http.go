@@ -680,16 +680,23 @@ func (h *pluginNetHost) applyConfig(cfg RuntimeConfig) error {
 	return nil
 }
 
-func (h *pluginNetHost) close() {
-	h.mu.Lock()
-	h.detachWebLocked()
-	h.mu.Unlock()
+func (h *pluginNetHost) closeIdleConnections() {
+	if h == nil {
+		return
+	}
 	if h.tr != nil {
 		h.tr.CloseIdleConnections()
 	}
 	if h.mediaTr != nil {
 		h.mediaTr.CloseIdleConnections()
 	}
+}
+
+func (h *pluginNetHost) close() {
+	h.mu.Lock()
+	h.detachWebLocked()
+	h.mu.Unlock()
+	h.closeIdleConnections()
 }
 
 func (h *pluginNetHost) snapshotConfig() (baseURL, proxyURL, baseHost string, direct bool) {

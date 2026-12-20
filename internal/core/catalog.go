@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"douyin/internal/assetcache"
 )
@@ -78,41 +79,120 @@ func newCatalogCacheWithLimit(dir string, pages int64) *catalogCache {
 		Limit: pages, MaxEntry: 2 << 20, Fresh: 24 * time.Hour, Retain: 7 * 24 * time.Hour, Flat: true,
 	}), now: time.Now, started: time.Now(), limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
 }
-// stripTrailingNLWriter forwards writes to w while holding back a single
-// trailing '\n' so json.NewEncoder(w).Encode(v) produces the exact bytes of
-// json.Marshal(v) without allocating a full-sized intermediate buffer.
-type stripTrailingNLWriter struct {
-	w         interface{ Write([]byte) (int, error) }
-	pendingNL bool
-}
-
-func (s *stripTrailingNLWriter) Write(p []byte) (int, error) {
-	n := len(p)
-	if n == 0 {
-		return 0, nil
-	}
-	if s.pendingNL {
-		if _, err := s.w.Write([]byte{'\n'}); err != nil {
-			return 0, err
-		}
-		s.pendingNL = false
-	}
-	if p[n-1] == '\n' {
-		s.pendingNL = true
-		p = p[:n-1]
-	}
-	if len(p) > 0 {
-		if _, err := s.w.Write(p); err != nil {
-			return 0, err
-		}
-	}
-	return n, nil
-}
 
 func catalogKey(parts ...string) string {
 	h := sha256.New()
-	w := stripTrailingNLWriter{w: h}
-	_ = json.NewEncoder(&w).Encode(parts)
+	_, _ = h.Write([]byte{'['})
+	for i, p := range parts {
+		if i > 0 {
+			_, _ = h.Write([]byte{','})
+		}
+		writeJSONStringEscaped(h, []byte(p))
+	}
+	_, _ = h.Write([]byte{']'})
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
+}
+
+// writeJSONStringEscaped writes s as a JSON string literal (matching encoding/json
+// HTMLEscape=true rules) into h using a small stack buffer, avoiding string(b)
+// heap copies and intermediate encodeState buffers on 10–200 KiB catalog packs.
+func writeJSONStringEscaped(h interface{ Write([]byte) (int, error) }, b []byte) {
+	const hexDigits = "0123456789abcdef"
+	var buf [512]byte
+	n := 0
+	flush := func() {
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+			n = 0
+		}
+	}
+	putByte := func(c byte) {
+		if n == len(buf) {
+			flush()
+		}
+		buf[n] = c
+		n++
+	}
+	putBytes := func(p []byte) {
+		if len(p) == 0 {
+			return
+		}
+		if n+len(p) <= len(buf) {
+			copy(buf[n:], p)
+			n += len(p)
+			return
+		}
+		flush()
+		_, _ = h.Write(p)
+	}
+	putByte('"')
+	start := 0
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c < 0x80 {
+			if c >= 0x20 && c != '\\' && c != '"' && c != '<' && c != '>' && c != '&' {
+				i++
+				continue
+			}
+			putBytes(b[start:i])
+			switch c {
+			case '\\', '"':
+				putByte('\\')
+				putByte(c)
+			case '\b':
+				putBytes([]byte(`\b`))
+			case '\f':
+				putBytes([]byte(`\f`))
+			case '\n':
+				putBytes([]byte(`\n`))
+			case '\r':
+				putBytes([]byte(`\r`))
+			case '\t':
+				putBytes([]byte(`\t`))
+			default:
+				putBytes([]byte{'\\', 'u', '0', '0', hexDigits[c>>4], hexDigits[c&0xF]})
+			}
+			i++
+			start = i
+			continue
+		}
+		// Match encoding/json: escape U+2028 (e2 80 a8), U+2029 (e2 80 a9),
+		// and replace invalid UTF-8 bytes with UTF-8 U+FFFD.
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			putBytes(b[start:i])
+			putBytes([]byte("\ufffd"))
+			i++
+			start = i
+			continue
+		}
+		if r == '\u2028' || r == '\u2029' {
+			putBytes(b[start:i])
+			putBytes([]byte{'\\', 'u', '2', '0', '2', hexDigits[r&0xF]})
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	putBytes(b[start:])
+	putByte('"')
+	flush()
+}
+
+// catalogKeyBytes computes the exact same SHA-256 hex digest as
+// catalogKey(append(prefix, string(tail))...) without allocating a string copy
+// of tail or a full JSON-escaped buffer.
+func catalogKeyBytes(prefix []string, tail []byte) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte{'['})
+	for _, p := range prefix {
+		writeJSONStringEscaped(h, []byte(p))
+		_, _ = h.Write([]byte{','})
+	}
+	writeJSONStringEscaped(h, tail)
+	_, _ = h.Write([]byte{']'})
 	var sum [sha256.Size]byte
 	return hex.EncodeToString(h.Sum(sum[:0]))
 }

@@ -224,7 +224,7 @@ func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope
 	var lost [maxCatalogPacks]bool
 	for i, id := range page.Batches {
 		b, err := s.disk.Get(ctx, id, nil)
-		if err != nil || catalogKey("cards-v1", string(m), scope, string(b)) != id || decodeCatalog(b, &batches[i]) != nil {
+		if err != nil || catalogKeyBytes([]string{"cards-v1", string(m), scope}, b) != id || decodeCatalog(b, &batches[i]) != nil {
 			if !allowPartial || ctx.Err() != nil {
 				return feedPreview{}, errIncompleteSnapshot
 			}
@@ -445,7 +445,7 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 				if !checked {
 					b, err := s.disk.Get(inspect, addr.key, nil)
 					// Don't bind a fresh snapshot to a pack near its retention limit.
-					ok = err == nil && catalogKey("cards-v1", string(m), h.Scope, string(b)) == addr.key && s.disk.Fresh(addr.key)
+					ok = err == nil && catalogKeyBytes([]string{"cards-v1", string(m), h.Scope}, b) == addr.key && s.disk.Fresh(addr.key)
 					available[addr.key] = ok
 				}
 				found = ok
@@ -490,10 +490,10 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		if err != nil {
 			return false
 		}
-		id := catalogKey("cards-v1", string(m), h.Scope, string(b))
-		// A different page may already own the exact pack after a restart,
-		// even before it has populated this process's reverse index.
-		if prior, err := s.disk.Get(inspect, id, nil); err != nil || !bytes.Equal(prior, b) || !s.disk.Fresh(id) {
+		id := catalogKeyBytes([]string{"cards-v1", string(m), h.Scope}, b)
+		// id is a SHA-256 content hash of b; skip redundant disk reads when
+		// assetcache already reports this content-addressed pack fresh in RAM.
+		if !s.disk.Fresh(id) {
 			if !s.disk.PutContext(ctx, id, b) {
 				return false
 			}

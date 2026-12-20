@@ -325,7 +325,22 @@ func (p *pluginMode) Trim() {
 	}
 }
 
+func (p *pluginMode) CloseIdleConnections() {
+	if pluginCoreDirectInst != nil {
+		pluginCoreDirectInst.CloseIdleConnections()
+	}
+	if p == nil || p.inst == nil {
+		return
+	}
+	if c, ok := p.inst.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	} else if mc := p.inst.MediaClient(); mc != nil {
+		mc.CloseIdleConnections()
+	}
+}
+
 func (p *pluginMode) Close() {
+	p.CloseIdleConnections()
 	if h := p.hist(); h != nil {
 		_ = h.Flush()
 	}

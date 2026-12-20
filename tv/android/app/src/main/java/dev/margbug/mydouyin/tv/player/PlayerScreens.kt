@@ -392,7 +392,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     var now by remember { mutableLongStateOf(0L) }
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }
-    val playing = live || pb.isPlaying
+    val playing = pb.isPlaying
     val rate = if (live) 1f else pb.rate
     LaunchedEffect(session.sessionId, live, playing, rate, pb.positionRevision) {
         while (true) {
@@ -1617,25 +1617,36 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
     ) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp), modifier = if (isTv) Modifier.focusRestorer(first) else Modifier) {
             items(tabs) { t ->
-                val text = when (t) {
-                    DrawerTab.SEASONS -> if (seasonCount > 0) "${t.labelFor(s.source)} ($seasonCount)" else t.labelFor(s.source)
-                    DrawerTab.COMMENTS -> commentTabLabel(s.actions.commentCount)
-                    DrawerTab.SLEEP -> sleepTimerButtonLabel(vm.sleepTimer.state)
-                    else -> t.labelFor(s.source)
+                val tabModifier = if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier
+                val onSelect: () -> Unit = {
+                    tab = t
+                    if (t == DrawerTab.EPISODES || t == DrawerTab.COLLECTION) episodeFocusTick++
+                    if (t == DrawerTab.SEASONS) seasonFocusTick++
+                    focusChapter = isTv && t == DrawerTab.CHAPTERS
+                    if (t == DrawerTab.COMMENTS) commentsFocusTick++
                 }
-                PillButton(
-                    text,
-                    {
-                        tab = t
-                        if (t == DrawerTab.EPISODES || t == DrawerTab.COLLECTION) episodeFocusTick++
-                        if (t == DrawerTab.SEASONS) seasonFocusTick++
-                        focusChapter = isTv && t == DrawerTab.CHAPTERS
-                        if (t == DrawerTab.COMMENTS) commentsFocusTick++
-                    },
-                    if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier,
-                    selected = t == activeTab,
-                    onFocus = { if (it) tab = t },
-                )
+                if (t == DrawerTab.SLEEP) {
+                    BottomDrawerSleepTabButton(
+                        vm = vm,
+                        selected = t == activeTab,
+                        modifier = tabModifier,
+                        onClick = onSelect,
+                        onFocus = { if (it) tab = t },
+                    )
+                } else {
+                    val text = when (t) {
+                        DrawerTab.SEASONS -> if (seasonCount > 0) "${t.labelFor(s.source)} ($seasonCount)" else t.labelFor(s.source)
+                        DrawerTab.COMMENTS -> commentTabLabel(s.actions.commentCount)
+                        else -> t.labelFor(s.source)
+                    }
+                    PillButton(
+                        text,
+                        onSelect,
+                        tabModifier,
+                        selected = t == activeTab,
+                        onFocus = { if (it) tab = t },
+                    )
+                }
             }
             if (s.isLive) {
                 item(key = "reconnect-live") {
@@ -2226,13 +2237,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
             val rawRelated = vm.relatedWorks?.valueOrNull.orEmpty()
             val relatedCount = if (session?.source == Mode.HONGGUO) rawRelated.count { it.isHongguoSameWork } else rawRelated.size
-            val sleepState = if (docked || drawer || options) {
-                vm.sleepTimer.state
-            } else if (vm.sleepTimer.isActive) {
-                SleepTimerState.EndOfEpisode
-            } else {
-                SleepTimerState.Off
-            }
+            val sleepState = if (vm.sleepTimer.isActive) SleepTimerState.EndOfEpisode else SleepTimerState.Off
             val canOpenCreator = canOpenCreatorPage(session, card)
             val canOpenDetail = canOpenPlayerDetail(session, card)
             val danmakuEnabled = vm.settings.danmakuEnabled
@@ -3726,13 +3731,23 @@ private fun ActionDock(
             )
         }
         buttons.forEachIndexed { index, button ->
-            PillButton(
-                button.text,
-                { vm.pressDock(button.action, toggleClean) },
-                if (!canSeek && index == 0) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth(),
-                leading = button.icon,
-                selected = button.selected,
-            )
+            val btnModifier = if (!canSeek && index == 0) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth()
+            if (button.action == DockAction.SleepTimer) {
+                ActionDockSleepButton(
+                    vm = vm,
+                    leading = button.icon,
+                    modifier = btnModifier,
+                    onClick = { vm.pressDock(button.action, toggleClean) },
+                )
+            } else {
+                PillButton(
+                    button.text,
+                    { vm.pressDock(button.action, toggleClean) },
+                    btnModifier,
+                    leading = button.icon,
+                    selected = button.selected,
+                )
+            }
         }
     }
     LaunchedEffect(buttons.size, canSeek) {
@@ -3771,4 +3786,40 @@ private fun ActionDockSeekReadout(
             drawRoundRect(accent, Offset.Zero, Size(size.width * fraction, size.height), corner)
         }
     }
+}
+
+/** Leaf scope for 1 Hz sleep timer countdown inside BottomDrawer's tab strip. */
+@Composable
+private fun BottomDrawerSleepTabButton(
+    vm: AppViewModel,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onFocus: (Boolean) -> Unit,
+) {
+    PillButton(
+        text = sleepTimerButtonLabel(vm.sleepTimer.state),
+        onClick = onClick,
+        modifier = modifier,
+        selected = selected,
+        onFocus = onFocus,
+    )
+}
+
+/** Leaf scope for 1 Hz sleep timer countdown inside ShortFeed's ActionDock. */
+@Composable
+private fun ActionDockSleepButton(
+    vm: AppViewModel,
+    leading: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val sleepState = vm.sleepTimer.state
+    PillButton(
+        text = sleepTimerButtonLabel(sleepState),
+        onClick = onClick,
+        modifier = modifier,
+        leading = leading,
+        selected = sleepState.isActive,
+    )
 }

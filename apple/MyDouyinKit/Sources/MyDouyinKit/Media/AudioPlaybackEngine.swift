@@ -31,6 +31,7 @@ public final class AudioPlaybackEngine {
     private final class CleanupBox: @unchecked Sendable {
         let player: AVPlayer
         var timeObserver: Any?
+        var outroBoundaryObserver: Any?
         var endObserver: (any NSObjectProtocol)?
         var failedObserver: (any NSObjectProtocol)?
         var statusObservation: NSKeyValueObservation?
@@ -58,6 +59,10 @@ public final class AudioPlaybackEngine {
                 player.removeTimeObserver(obs)
                 timeObserver = nil
             }
+            if let obs = outroBoundaryObserver {
+                player.removeTimeObserver(obs)
+                outroBoundaryObserver = nil
+            }
         }
     }
 
@@ -65,6 +70,8 @@ public final class AudioPlaybackEngine {
     @ObservationIgnored private var skipOutroSec: Int = 0
     @ObservationIgnored private var finishHandled = false
     @ObservationIgnored private var progressReportCounter = 0
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var backgroundProgressTask: Task<Void, Never>?
 
     public init() {
         player.preventsDisplaySleepDuringVideoPlayback = false
@@ -73,14 +80,72 @@ public final class AudioPlaybackEngine {
     }
 
     deinit {
+        backgroundProgressTask?.cancel()
         cleanupBox.cleanup()
+    }
+
+    /// Coarsens main-thread time observation while app is backgrounded/locked
+    /// to eliminate ~7,200/hr 2 Hz wakeups during screen-off audiobook playback.
+    public func setBackgroundMode(_ background: Bool) {
+        guard inBackground != background else { return }
+        inBackground = background
+        if background {
+            if let obs = cleanupBox.timeObserver {
+                player.removeTimeObserver(obs)
+                cleanupBox.timeObserver = nil
+            }
+            installOutroBoundaryIfNeeded()
+            backgroundProgressTask?.cancel()
+            backgroundProgressTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled, let self else { break }
+                    if self.isPlaying && self.session != nil {
+                        let sec = self.player.currentTime().seconds
+                        if sec.isFinite && sec >= 0 { self.currentTimeSec = sec }
+                        self.onPeriodicProgress?()
+                    }
+                }
+            }
+        } else {
+            backgroundProgressTask?.cancel()
+            backgroundProgressTask = nil
+            if let obs = cleanupBox.outroBoundaryObserver {
+                player.removeTimeObserver(obs)
+                cleanupBox.outroBoundaryObserver = nil
+            }
+            if cleanupBox.timeObserver == nil {
+                installTimeObserver()
+            }
+            let sec = player.currentTime().seconds
+            if sec.isFinite && sec >= 0 {
+                currentTimeSec = sec
+                updateActiveTranscript(at: sec)
+            }
+        }
+    }
+
+    private func installOutroBoundaryIfNeeded() {
+        if let obs = cleanupBox.outroBoundaryObserver {
+            player.removeTimeObserver(obs)
+            cleanupBox.outroBoundaryObserver = nil
+        }
+        guard skipOutroSec > 0, let dur = player.currentItem?.duration.seconds,
+              dur.isFinite, dur > Double(skipOutroSec) + 10 else { return }
+        let trigger = CMTime(seconds: dur - Double(skipOutroSec), preferredTimescale: 600)
+        cleanupBox.outroBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: trigger)], queue: .main) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.inBackground, !self.finishHandled, self.isPlaying else { return }
+                self.finishPlayback()
+            }
+        }
     }
 
     public var hasActiveSession: Bool {
         session != nil
     }
 
-    private var loadID = UUID()
+    @ObservationIgnored private var loadID = UUID()
     func cancelPendingLoad() { loadID = UUID() }
 
     public func load(session: CorePlaySession, client: CoreClient, albumRule: AlbumAudioRule) async {

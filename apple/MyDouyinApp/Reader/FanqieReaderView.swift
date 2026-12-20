@@ -1099,7 +1099,7 @@ public struct FanqieReaderView: View {
         } else {
             let saved = UserDefaults.standard.dictionary(forKey: "reader.position." + book.id)
             if itemID.isEmpty, let last = saved?["item"] as? String,
-               await OfflineBookCache.shared.chapter(bookId: book.id, itemId: last) != nil {
+               await OfflineBookCache.shared.hasChapter(bookId: book.id, itemId: last) {
                 await loadChapter(itemID: last)
             } else {
                 await loadChapter(itemID: itemID)

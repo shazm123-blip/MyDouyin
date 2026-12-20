@@ -259,6 +259,19 @@ func (s *AccountService) httpClient() *http.Client {
 	return s.rpcClient
 }
 
+// CloseIdleConnections releases idle pooled sockets held by the account RPC client.
+func (s *AccountService) CloseIdleConnections() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	hc := s.rpcClient
+	s.mu.Unlock()
+	if hc != nil {
+		hc.CloseIdleConnections()
+	}
+}
+
 func (s *AccountService) LoggedIn() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

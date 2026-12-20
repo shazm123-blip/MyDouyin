@@ -285,9 +285,9 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	}
 	c.mu.Unlock()
 
-	// Perform atomic file write + fsync outside DiskCache.mu so foreground reads
-	// are never blocked behind background prefetch disk writes.
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
+	// Perform atomic temp+rename write outside DiskCache.mu without per-file fsync
+	// (cache entries are rebuildable and match assetcache's writeTempNoSync policy).
+	if err := writeCacheFileNoSync(path, data, 0o600); err != nil {
 		return err
 	}
 	now := c.now()
@@ -383,9 +383,13 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 		return nil, false, nil
 	}
 	p, err := c.chapterPath(sourceID, bookID, itemID)
+	_, present := c.entries[p]
 	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
+	}
+	if !present {
+		return nil, false, nil
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
@@ -506,9 +510,13 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 	}
 	p, err := c.dirPath(sourceID, bookID)
 	ttl := c.directoryTTL
+	_, present := c.entries[p]
 	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
+	}
+	if !present {
+		return nil, false, nil
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {

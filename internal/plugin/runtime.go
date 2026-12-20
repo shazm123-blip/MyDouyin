@@ -134,6 +134,14 @@ func (s *scriptInstance) Trim() {
 	}
 }
 
+// CloseIdleConnections drops pooled idle sockets on the plugin's API and media transports.
+func (s *scriptInstance) CloseIdleConnections() {
+	if s == nil || s.net == nil {
+		return
+	}
+	s.net.closeIdleConnections()
+}
+
 func (s *scriptInstance) Close() error {
 	s.poolMu.Lock()
 	s.closed = true

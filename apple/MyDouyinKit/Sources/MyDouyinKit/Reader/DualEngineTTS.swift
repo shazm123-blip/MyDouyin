@@ -587,6 +587,50 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
+    @ObservationIgnored private var inBackground = false
+
+    /// Removes the 4 Hz UI progress observer while backgrounded/locked to avoid
+    /// ~14,400/hr main-thread wakeups during screen-off TTS listening.
+    public func setBackgroundMode(_ background: Bool) {
+        guard inBackground != background else { return }
+        inBackground = background
+        if background {
+            if let obs = cleanupBox.timeObserver, let obsPlayer = cleanupBox.timeObserverPlayer {
+                obsPlayer.removeTimeObserver(obs)
+                cleanupBox.timeObserver = nil
+                cleanupBox.timeObserverPlayer = nil
+            }
+        } else if let player = streamPlayer, cleanupBox.timeObserver == nil {
+            attachOfficialTimeObserver(to: player)
+            let seconds = player.currentTime().seconds
+            let durSec = player.currentItem?.duration.seconds ?? 0
+            if seconds.isFinite && seconds >= 0 {
+                syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
+            }
+        }
+    }
+
+    private func attachOfficialTimeObserver(to player: AVPlayer) {
+        if let obs = cleanupBox.timeObserver, let obsPlayer = cleanupBox.timeObserverPlayer {
+            obsPlayer.removeTimeObserver(obs)
+            cleanupBox.timeObserver = nil
+            cleanupBox.timeObserverPlayer = nil
+        }
+        let observer = player.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 4),
+            queue: .main
+        ) { [weak self, weak player] time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated {
+                guard let self, let player, self.streamPlayer === player else { return }
+                let durSec = player.currentItem?.duration.seconds ?? 0
+                self.syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
+            }
+        }
+        cleanupBox.timeObserverPlayer = player
+        cleanupBox.timeObserver = observer
+    }
+
     private func handleOfficialStreamReady(player: AVPlayer, item: AVPlayerItem) {
         guard isSpeaking, streamPlayer === player, player.currentItem === item else { return }
         let durSec = item.duration.seconds
@@ -1289,19 +1333,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 }
             }
         }
-        let observer = player.addPeriodicTimeObserver(
-            forInterval: CMTime(value: 1, timescale: 4),
-            queue: .main
-        ) { [weak self, weak player] time in
-            let seconds = time.seconds
-            MainActor.assumeIsolated {
-                guard let self, let player, self.streamPlayer === player else { return }
-                let durSec = player.currentItem?.duration.seconds ?? 0
-                self.syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
-            }
+        if !inBackground {
+            attachOfficialTimeObserver(to: player)
         }
-        self.cleanupBox.timeObserverPlayer = player
-        self.cleanupBox.timeObserver = observer
 
         self.cleanupBox.streamEndObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,

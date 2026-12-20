@@ -287,13 +287,16 @@ internal data class CoverIdentity(val digest: String, val format: String, val mo
 
 private fun String.isCoverDigest() = length == 64 && all { it in '0'..'9' || it in 'a'..'f' }
 
-internal fun coverIdentity(url: String): CoverIdentity? {
+internal fun coverIdentity(url: String): CoverIdentity? =
+    coverIdentity(url, if ("ck=" in url && !url.startsWith("cached-cover:")) url.toHttpUrlOrNull() else null)
+
+private fun coverIdentity(url: String, parsed: okhttp3.HttpUrl?): CoverIdentity? {
     if (url.startsWith("cached-cover:")) {
         val digest = url.removePrefix("cached-cover:")
         return if (digest.isCoverDigest()) CoverIdentity(digest, "auto", null) else null
     }
     if ("ck=" !in url) return null
-    val proxy = url.toHttpUrlOrNull() ?: return null
+    val proxy = parsed ?: return null
     if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
     if (proxy.encodedPath != "/api/v1/image" || proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
     val key = proxy.queryParameter("ck") ?: return null
@@ -338,13 +341,28 @@ internal fun ByteArray.toFastHex(): String {
     return String(out)
 }
 
-private fun sha256Hex(input: String): String =
-    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8)).toFastHex()
+private val sha256ThreadLocal = object : ThreadLocal<MessageDigest>() {
+    override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-256")
+}
 
-internal fun nonCkProxyCacheIdentity(url: String): NonCkProxyCacheIdentity? {
-    val proxy = url.toHttpUrlOrNull() ?: return null
+private fun sha256Hex(input: String): String {
+    val md = sha256ThreadLocal.get() ?: MessageDigest.getInstance("SHA-256")
+    md.reset()
+    return md.digest(input.toByteArray(Charsets.UTF_8)).toFastHex()
+}
+
+internal fun nonCkProxyCacheIdentity(url: String): NonCkProxyCacheIdentity? =
+    nonCkProxyCacheIdentity(url.toHttpUrlOrNull())
+
+private fun nonCkProxyCacheIdentity(proxy: okhttp3.HttpUrl?): NonCkProxyCacheIdentity? {
+    if (proxy == null) return null
     if (proxy.host != "127.0.0.1" && proxy.host != "localhost" && proxy.host != "::1") return null
-    if (proxy.encodedPath != "/api/v1/image" || proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
+    if (proxy.username.isNotEmpty() || proxy.password.isNotEmpty()) return null
+    if (proxy.encodedPath.startsWith("/api/v1/plugins/")) {
+        val key = "plugin-asset:${sha256Hex(proxy.encodedPath)}"
+        return NonCkProxyCacheIdentity(memoryKey = key, diskKey = key)
+    }
+    if (proxy.encodedPath != "/api/v1/image") return null
     if (!proxy.queryParameter("ck").isNullOrEmpty()) return null
     val source = proxy.queryParameter("source").orEmpty()
     val format = when (proxy.queryParameter("format")?.lowercase()) {
@@ -390,6 +408,7 @@ internal fun coverMemoryBucket(maxDecodeWidthPx: Int, maxDecodeHeightPx: Int, sp
     }
     return when {
         edge == 0 -> "orig"
+        edge <= 256 -> "s"
         edge <= 640 -> "m"
         else -> "l"
     }
@@ -400,18 +419,19 @@ internal fun coverRequest(
     speculative: Boolean = false,
     memoryWrite: Boolean = true,
 ): Any {
-    val identity = coverIdentity(activeUrl)
-    val proxyIdentity = if (identity == null) nonCkProxyCacheIdentity(activeUrl) else null
+    val preview = activeUrl.startsWith("cached-cover:")
+    val parsed = if (preview) null else activeUrl.toHttpUrlOrNull()
+    val identity = coverIdentity(activeUrl, parsed)
+    val proxyIdentity = if (identity == null) nonCkProxyCacheIdentity(parsed) else null
     val mode = identity?.mode
     val key = identity?.requestKey()
-    val preview = activeUrl.startsWith("cached-cover:")
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
-    val sourceParam = activeUrl.toHttpUrlOrNull()?.queryParameter("source")
+    val sourceParam = parsed?.queryParameter("source")
     val portraitPoster = mode != null && (sourceParam == Mode.HONGGUO.id || sourceParam == Mode.FANQIE.id)
     val requestData: Any = when {
         preview -> "http://127.0.0.1/preview/$key"
         speculative && mode != null ->
-            activeUrl.toHttpUrlOrNull()?.newBuilder()?.setQueryParameter("prefetch", "1")?.build()?.toString()
+            parsed?.newBuilder()?.setQueryParameter("prefetch", "1")?.build()?.toString()
                 ?: "$activeUrl&prefetch=1"
         else -> activeUrl
     }

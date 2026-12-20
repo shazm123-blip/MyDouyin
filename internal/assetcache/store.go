@@ -229,16 +229,16 @@ type Store struct {
 	nextSeq           uint64
 	closed            bool
 
-	walPending     []walOp
-	walOps         int
-	snapGen        uint32
-	needCompact    bool
-	hasSnapshot    bool
-	snapChecked    bool
-	closing        chan struct{}
-	indexDirty     bool
-	indexFlushing  bool
-	indexWg        sync.WaitGroup
+	walPending    []walOp
+	walOps        int
+	snapGen       uint32
+	needCompact   bool
+	hasSnapshot   bool
+	snapChecked   bool
+	closing       chan struct{}
+	indexDirty    bool
+	indexFlushing bool
+	indexWg       sync.WaitGroup
 
 	// Protected by persistMu: avoids re-verifying the WAL header on every append.
 	walVerified    bool
@@ -788,16 +788,14 @@ type probeCandidate struct {
 	flat   bool
 }
 
-func (s *Store) probeCandidates(key string, digest [32]byte) [4]probeCandidate {
+func (s *Store) probeCandidates(key string, digest [32]byte) []probeCandidate {
 	if s.policy.Flat {
-		return [4]probeCandidate{
+		return []probeCandidate{
 			{s.pathFor(key, digest, false, true), false, true},
 			{s.pathFor(key, digest, true, true), true, true},
-			{s.pathFor(key, digest, false, false), false, false},
-			{s.pathFor(key, digest, true, false), true, false},
 		}
 	}
-	return [4]probeCandidate{
+	return []probeCandidate{
 		{s.pathFor(key, digest, false, false), false, false},
 		{s.pathFor(key, digest, true, false), true, false},
 		{s.pathFor(key, digest, false, true), false, true},
