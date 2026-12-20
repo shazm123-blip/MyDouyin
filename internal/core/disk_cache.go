@@ -31,11 +31,24 @@ func (c *Core) diskCacheAccount(a adapter) string {
 			return "guest"
 		}
 		id = m.svc.CurrentAccount().ChannelID
+		if id == "" {
+			if accounts, ok := m.svc.(ytAccounts); ok {
+				for _, login := range accounts.Accounts() {
+					if login.Active && login.ID != "" {
+						id = "login:" + login.ID
+						break
+					}
+				}
+			}
+		}
 	case *hongguoMode:
 		if !m.signedIn() {
 			return "guest"
 		}
-		id = m.acct.CurrentAccount().UserID
+		acct := m.acct.CurrentAccount()
+		if acct.UserID != "" || acct.BizUserID != "" {
+			id = acct.UserID + "/" + acct.BizUserID
+		}
 	}
 	if id == "" {
 		return ""
@@ -79,6 +92,7 @@ func (s *PlaySession) setDiskCacheKeys(profile, account string, req PlayRequest)
 	if effEpisode == 0 {
 		effEpisode = req.EpisodeIndex
 	}
+	splitTracks := s.StreamURL != "" && s.AudioURL != ""
 	key := func(kind, rawURL string) string {
 		if rawURL == "" {
 			return ""
@@ -87,11 +101,20 @@ func (s *PlaySession) setDiskCacheKeys(profile, account string, req PlayRequest)
 		if version == "" {
 			return ""
 		}
+		videoQ, videoCodec := effQuality, s.VideoCodec
+		audioQ, audioTrack := effAudioQuality, effAudioTrack
+		if splitTracks {
+			if kind == "video" {
+				audioQ, audioTrack = "", ""
+			} else {
+				videoQ, videoCodec = "", ""
+			}
+		}
 		data, _ := json.Marshal([]string{
 			"vod-v1", profile, account, string(s.Source), s.ID, effRoute,
-			strconv.Itoa(effEpisode), req.EpisodeID, effQuality,
-			effAudioQuality, effAudioTrack,
-			s.VideoCodec, s.StreamType, kind, version,
+			strconv.Itoa(effEpisode), req.EpisodeID, videoQ,
+			audioQ, audioTrack,
+			videoCodec, s.StreamType, kind, version,
 		})
 		sum := sha256.Sum256(data)
 		return hex.EncodeToString(sum[:])

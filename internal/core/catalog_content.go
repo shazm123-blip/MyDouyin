@@ -45,13 +45,13 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 		}
 		return load()
 	}
-	publish := func(v T, _ []byte) {
+	publish := func(pubCtx context.Context, v T, _ []byte) {
 		if diskHit {
 			return
 		}
 		raw, err := json.Marshal(contentRecord[T]{s.now(), redact(v)})
 		if err == nil && safeCatalogJSON(raw) {
-			s.disk.PutContext(ctx, key, raw)
+			s.disk.PutContext(pubCtx, key, raw)
 		}
 	}
 	var mode Mode
@@ -61,7 +61,7 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 	case *fanqieMode:
 		mode = ModeFanqie
 	}
-	return catalogLoadMode(ctx, s, mode, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
+	return catalogLoadModeCtx(ctx, s, mode, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
 }
 
 type dramaContent struct {
@@ -141,11 +141,22 @@ func (e *env) bindContentCover(card *MediaCard, key string) {
 	card.Cover = u.String()
 }
 
+func hasNonEmptyToken(extra map[string]any) bool {
+	v, ok := extra["token"]
+	if !ok || v == nil {
+		return false
+	}
+	if s, ok := v.(string); ok {
+		return s != ""
+	}
+	return true
+}
+
 // Other catalogs keep complete details only for the adapter session. Never
 // replay the local resume overlay, a signed stream, live room or private site.
 func (e *env) cachedDetail(ctx context.Context, m Mode, a adapter, q DetailQuery, policy string) (Detail, error) {
 	fetch := func() (Detail, error) { return a.Detail(ctx, q) }
-	if e.catalog == nil || policy != "prefer" || q.SiteKey != "" || strings.Contains(q.ID, "://") {
+	if e.catalog == nil || (policy != "prefer" && policy != "refresh") || q.SiteKey != "" || strings.Contains(q.ID, "://") {
 		return fetch()
 	}
 	switch m {
@@ -166,19 +177,19 @@ func (e *env) cachedDetail(ctx context.Context, m Mode, a adapter, q DetailQuery
 	key := "detail:" + string(m) + ":" + catalogKey(scope, q.ID, channel, endpoint)
 	valid := func() bool { return scope == previewScope(a, "home") && endpoint == e.getAPIBase() }
 	accept := func(d Detail) bool {
-		if d.Card.ID == "" || d.Card.IsLive || d.Card.Extra["token"] != nil || d.PostBody != nil || d.ResumePositionSec != 0 {
+		if d.Card.ID == "" || d.Card.IsLive || hasNonEmptyToken(d.Card.Extra) || d.PostBody != nil || d.ResumePositionSec != 0 {
 			return false
 		}
 		for _, r := range d.Routes {
 			for _, ep := range r.Episodes {
-				if ep.URL != "" || ep.Watched || ep.Extra["token"] != nil {
+				if ep.URL != "" || ep.Watched || hasNonEmptyToken(ep.Extra) {
 					return false
 				}
 			}
 		}
 		return true
 	}
-	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return 5 * time.Minute }, false, valid, fetch, accept, nil, nil)
+	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return 5 * time.Minute }, policy == "refresh", valid, fetch, accept, nil, nil)
 }
 
 type dramaRelated struct {

@@ -24,6 +24,7 @@ import dev.margbug.mydouyin.tv.core.CoreClient
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -46,7 +47,9 @@ internal fun buildAcceptHeader(sdkInt: Int, heifEnabled: Boolean): String = buil
 }
 
 object CoverImages {
+    internal const val HEIF_DISABLE_THRESHOLD = 3
     internal val heifSupported by lazy { AtomicBoolean(probePlatformHeif()) }
+    internal val consecutiveHeifFailures = AtomicInteger(0)
 
     private fun probePlatformHeif(): Boolean {
         if (Build.VERSION.SDK_INT < 28) return false
@@ -62,13 +65,24 @@ object CoverImages {
         return supported
     }
 
-    internal fun disableHeif(reason: Throwable? = null) {
-        if (heifSupported.getAndSet(false)) {
-            Log.w("CoverImages", "HEIF cover decode failed, requesting JPEG from core (${reason?.javaClass?.simpleName})")
+    internal fun recordHeifSuccess() {
+        consecutiveHeifFailures.set(0)
+    }
+
+    internal fun recordHeifFailure(reason: Throwable? = null) {
+        if (consecutiveHeifFailures.incrementAndGet() >= HEIF_DISABLE_THRESHOLD) {
+            disableHeif(reason)
         }
     }
 
-    private fun acceptHeader() = buildAcceptHeader(Build.VERSION.SDK_INT, heifSupported.get())
+    internal fun disableHeif(reason: Throwable? = null) {
+        if (heifSupported.getAndSet(false)) {
+            Log.w("CoverImages", "HEIF cover decode failed repeatedly, requesting JPEG from core (${reason?.javaClass?.simpleName})")
+        }
+    }
+
+    private fun acceptHeader(forceJpeg: Boolean = false) =
+        buildAcceptHeader(Build.VERSION.SDK_INT, !forceJpeg && heifSupported.get())
 
     /**
      * Coil loader for posters and covers. Requests go through [CoreClient.http], so `/api/v1/image`
@@ -91,7 +105,9 @@ object CoverImages {
             .addInterceptor { chain ->
                 val req = chain.request()
                 if (client.isCoreUrl(req.url)) {
-                    chain.proceed(req.newBuilder().header("Accept", acceptHeader()).build())
+                    val fmt = req.url.queryParameter("format")?.lowercase()
+                    val forceJpeg = fmt == "jpeg" || fmt == "jpg"
+                    chain.proceed(req.newBuilder().header("Accept", acceptHeader(forceJpeg)).build())
                 } else {
                     chain.proceed(req)
                 }
@@ -152,14 +168,18 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
             ImageDecoder.createSource(ByteBuffer.wrap(bytes))
         }
         try {
-            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_DEFAULT)
+            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_DEFAULT).also {
+                CoverImages.recordHeifSuccess()
+            }
         } catch (_: Exception) {
             // Some TV firmwares can only allocate a software bitmap for this cover.
         }
         try {
-            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_SOFTWARE)
+            return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_SOFTWARE).also {
+                CoverImages.recordHeifSuccess()
+            }
         } catch (e: Exception) {
-            CoverImages.disableHeif(e)
+            CoverImages.recordHeifFailure(e)
             throw e
         }
     }

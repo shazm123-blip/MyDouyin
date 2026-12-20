@@ -286,7 +286,33 @@ func (c *bookScoreCache) PutBatch(scores map[string]string) {
 	}
 }
 
+func (c *bookScoreCache) Clear() error {
+	c.mu.Lock()
+	clear(c.entries)
+	clear(c.neg)
+	path := c.path
+	c.mu.Unlock()
+	if path != "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *bookScoreCache) pruneLocked() {
+	if len(c.neg) > scoreCacheMaxEntries {
+		nowUnix := c.now().Unix()
+		negTTL := int64(scoreNegCacheTTL.Seconds())
+		for id, at := range c.neg {
+			if nowUnix-at >= negTTL {
+				delete(c.neg, id)
+			}
+		}
+		if len(c.neg) > scoreCacheMaxEntries {
+			clear(c.neg)
+		}
+	}
 	if len(c.entries) <= scoreCacheMaxEntries {
 		return
 	}

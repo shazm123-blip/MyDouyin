@@ -809,7 +809,13 @@ func (x *ximalayaMode) Play(ctx context.Context, scope *PlayScope, req PlayReque
 		epTitle = eps[idx].Title
 	}
 	durSec := max(playSrc.DurationSec, track.DurationSec)
-	coverRaw := xm.NormalizeImageURL(adaptFirst(track.CoverURL, bundle.Album.CoverURL))
+	albumCover := xm.NormalizeImageURL(bundle.Album.CoverURL)
+	trackCover := xm.NormalizeImageURL(track.CoverURL)
+	sessionCover := x.e.coverURL(ModeXimalaya, bundle.Album.ID, albumCover)
+	if trackCover != "" && trackCover != albumCover {
+		// Track artwork must not overwrite the album's shared public poster key.
+		sessionCover = x.e.ImageURL(ModeXimalaya, trackCover)
+	}
 
 	var qualities []Quality
 	if playSrc.Quality != "" {
@@ -821,7 +827,7 @@ func (x *ximalayaMode) Play(ctx context.Context, scope *PlayScope, req PlayReque
 		Title:               adaptFirst(bundle.Album.Title, track.Title, bundle.Album.ID),
 		Subtitle:            epTitle,
 		Author:              adaptFirst(bundle.Album.Author, track.Author),
-		Cover:               x.e.coverURL(ModeXimalaya, bundle.Album.ID, coverRaw),
+		Cover:               sessionCover,
 		AspectRatio:         16.0 / 9,
 		StreamURL:           streamURL,
 		StreamType:          adaptStreamType(playSrc.URL),
@@ -986,7 +992,7 @@ func (x *ximalayaMode) Report(ctx context.Context, p ProgressReport) error {
 	var trackTitle, albumTitle, author, cover string
 	albumTitle = p.Card.Title
 	author = p.Card.Author
-	cover = rawCover(p.Card.Cover)
+	cover = x.e.rawCover(p.Card.Cover)
 
 	if b, ok := x.bundles.get(albumID); ok {
 		albumTitle = adaptFirst(albumTitle, b.Album.Title)
@@ -1122,6 +1128,19 @@ func (x *ximalayaMode) QRStart(ctx context.Context) (QRStart, error) {
 	}, nil
 }
 
+func (x *ximalayaMode) resetAccountState() {
+	x.bundles.clear()
+	x.mu.Lock()
+	clear(x.emptyRanks)
+	clear(x.lastReport)
+	clear(x.quotaTracks)
+	x.listenTrack = ""
+	x.listenLastPos = 0
+	x.listenLastAt = time.Time{}
+	x.listenAcc = 0
+	x.mu.Unlock()
+}
+
 func (x *ximalayaMode) QRPoll(ctx context.Context, sessionID string) (QRPoll, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return QRPoll{}, errBadRequest("缺少 sessionId")
@@ -1135,7 +1154,7 @@ func (x *ximalayaMode) QRPoll(ctx context.Context, sessionID string) (QRPoll, er
 	}
 	switch res.Status {
 	case xm.QROK:
-		x.bundles.clear()
+		x.resetAccountState()
 		return QRPoll{Status: QRConfirmed, Account: res.Session.Nickname}, nil
 	case xm.QRExpired:
 		return QRPoll{Status: QRExpired, Message: adaptFirst(res.Message, "二维码已过期")}, nil
@@ -1155,12 +1174,12 @@ func (x *ximalayaMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, e
 		}
 		return AuthState{}, xmError(err)
 	}
-	x.bundles.clear()
+	x.resetAccountState()
 	return x.Auth(ctx), nil
 }
 
 func (x *ximalayaMode) Logout(ctx context.Context) error {
-	x.bundles.clear()
+	x.resetAccountState()
 	return x.svc.Logout(ctx)
 }
 

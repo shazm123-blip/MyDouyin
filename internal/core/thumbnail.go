@@ -25,6 +25,10 @@ const thumbnailStore = "thumb-v1"
 
 func newThumbnailStore(dir string, size int) *assetcache.Store {
 	limit, _ := cacheShares(runtime.GOOS, size)
+	return newThumbnailStoreWithLimit(dir, limit)
+}
+
+func newThumbnailStoreWithLimit(dir string, limit int64) *assetcache.Store {
 	return assetcache.New(filepath.Join(dir, thumbnailStore), assetcache.Policy{
 		Limit: limit, MaxEntry: 2 << 20, Fresh: 7 * 24 * time.Hour, Retain: 30 * 24 * time.Hour,
 	})
@@ -125,7 +129,7 @@ func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]by
 	}
 	// Renew once per flight. A different image must not poison the old version.
 	if refresh, ok := a.(coverRefresher); ok && ctx.Err() == nil && asError(err).Status >= 500 {
-		fresh := refresh.freshCover(ctx, id, raw)
+		fresh := normalizeArtwork(m, id, refresh.freshCover(ctx, id, raw))
 		if fresh != "" && fresh != raw && !expiredCover(fresh) && ctx.Err() == nil {
 			b, _, err = c.fetchImage(ctx, a, m, fresh)
 		}

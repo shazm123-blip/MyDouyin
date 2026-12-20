@@ -158,6 +158,7 @@ type Client struct {
 }
 
 type cloudHistLookup struct {
+	uid     string
 	albumID string
 	entry   HistoryEntry
 	found   bool

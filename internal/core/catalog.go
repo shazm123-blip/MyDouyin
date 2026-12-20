@@ -61,10 +61,15 @@ type catalogFlight struct {
 	err        error
 	superseded bool
 	predicted  bool
+	promoted   bool
 }
 
 func newCatalogCache(dir string, size int) *catalogCache {
 	_, pages := cacheShares(runtime.GOOS, size)
+	return newCatalogCacheWithLimit(dir, pages)
+}
+
+func newCatalogCacheWithLimit(dir string, pages int64) *catalogCache {
 	limit := 8 << 20
 	if runtime.GOOS == "darwin" {
 		limit = 32 << 20
@@ -123,6 +128,26 @@ func (s *catalogCache) beginPublication(mode Mode) func() {
 		s.publicationBarrier.RUnlock()
 		writer.Unlock()
 	}
+}
+
+// trim drops rebuildable in-memory catalog entries under memory pressure
+// without cancelling or fencing active foreground in-flight requests.
+func (s *catalogCache) trim() {
+	if s == nil {
+		return
+	}
+	s.publicationBarrier.Lock()
+	defer s.publicationBarrier.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.disk.DropPreload()
+	s.cardIndex.Clear()
+	s.windows.Clear()
+	s.hgLastPlayed = hgPlayed{}
+	s.tvPublishedAt = time.Time{}
+	clear(s.entries)
+	s.nextExpiry = time.Time{}
+	s.stats.Bytes = 0
 }
 
 func (s *catalogCache) reset() {
@@ -263,6 +288,15 @@ func catalogLoad[T any](ctx context.Context, s *catalogCache, key string, ttl fu
 
 func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
 	fetch func() (T, error), accept func(T) bool, publish func(T, []byte), pack func(T) *sharedFeed) (T, error) {
+	var pub func(context.Context, T, []byte)
+	if publish != nil {
+		pub = func(_ context.Context, v T, b []byte) { publish(v, b) }
+	}
+	return catalogLoadModeCtx(ctx, s, mode, key, ttl, force, valid, fetch, accept, pub, pack)
+}
+
+func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
+	fetch func() (T, error), accept func(T) bool, publish func(context.Context, T, []byte), pack func(T) *sharedFeed) (T, error) {
 	var zero T
 	for {
 		if err := ctx.Err(); err != nil {
@@ -298,9 +332,12 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 		}
 		if pending := s.loading[key]; pending != nil {
 			s.stats.Joined++
-			if pending.promote != nil && !assetcache.IsSpeculative(ctx) {
-				close(pending.promote)
-				pending.promote = nil
+			if !assetcache.IsSpeculative(ctx) {
+				pending.promoted = true
+				if pending.promote != nil {
+					close(pending.promote)
+					pending.promote = nil
+				}
 			}
 			s.mu.Unlock()
 			select {
@@ -357,6 +394,7 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 			}
 		}
 		s.mu.Lock()
+		speculativeOnly := f.predicted && !f.promoted
 		if s.loading[key] != f {
 			f.superseded = true
 			err = context.Canceled
@@ -365,10 +403,10 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 			if shouldSave {
 				// Bulk sweeps can exceed the memory LRU. Keep six foreground slots
 				// free and publish remaining pages to disk only.
-				if f.predicted {
+				if speculativeOnly {
 					s.expireLocked(s.now())
 				}
-				if !f.predicted || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
+				if !speculativeOnly || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
 					s.putModeLocked(mode, key, encoded, ttl(), page)
 				}
 			}
@@ -377,7 +415,11 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 		close(f.done)
 		s.mu.Unlock()
 		if err == nil && shouldSave && publish != nil {
-			publish(result, encoded)
+			pubCtx := ctx
+			if !speculativeOnly && assetcache.IsSpeculative(ctx) {
+				pubCtx = assetcache.Foreground(ctx)
+			}
+			publish(pubCtx, result, encoded)
 		}
 		if err != nil {
 			return zero, err

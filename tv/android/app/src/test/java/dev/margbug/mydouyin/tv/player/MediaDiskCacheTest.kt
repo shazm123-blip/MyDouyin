@@ -199,4 +199,42 @@ class MediaDiskCacheTest {
         }
         assertNotEquals(key(a), key(a.copy(isLive = true)))
     }
+
+    @Test fun uncertifiedAndManifestSessionsBypassDiskCache() = runBlocking {
+        val disk = checkNotNull(MediaDiskCache.initialize(app))
+        val unverified = session("no-key").copy(diskCacheKey = "")
+        val hls = session("hls-1").copy(streamType = "hls")
+        val dash = session("dash-1").copy(streamType = "dash")
+        for (s in listOf(unverified, hls, dash)) {
+            assertTrue("expected bypass for ${s.sessionId}", MediaDiskCache.wrapForVod(upstream, s) === upstream)
+        }
+        assertEquals(0L, disk.cacheSpace)
+        assertTrue(disk.keys.isEmpty())
+    }
+
+    @Test fun prefetchCancellationTriggersOnCancelCallback() = runBlocking {
+        checkNotNull(MediaDiskCache.initialize(app))
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancelInvoked = java.util.concurrent.atomic.AtomicBoolean(false)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val blockingUpstream = DataSource.Factory {
+            object : DataSource by ByteArrayDataSource(data) {
+                override fun open(dataSpec: DataSpec): Long {
+                    started.complete(Unit)
+                    latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    throw IOException("aborted")
+                }
+            }
+        }
+        val job = async(Dispatchers.IO) {
+            MediaDiskCache.prefetchProgressiveHead(app, blockingUpstream, session("cancel-test"), 16_384) {
+                cancelInvoked.set(true)
+                latch.countDown()
+            }
+        }
+        started.await()
+        job.cancel()
+        runCatching { job.await() }
+        assertTrue("expected onCancel hook to fire when prefetch job is cancelled", cancelInvoked.get())
+    }
 }

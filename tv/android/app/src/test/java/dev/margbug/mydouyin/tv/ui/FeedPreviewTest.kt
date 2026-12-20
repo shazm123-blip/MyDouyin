@@ -36,8 +36,8 @@ class FeedPreviewTest {
 
     @Test fun localCoverMatchesOnlyPublicDigest() {
         val key = "c".repeat(64)
-        assertEquals(stableCoverKey("http://127.0.0.1/api/v1/image?ck=$key", 123), stableCoverKey("cached-cover:$key", 123))
-        assertNull(stableCoverKey("cached-cover:bad", 123))
+        assertEquals(stableCoverKey("http://127.0.0.1/api/v1/image?ck=$key"), stableCoverKey("cached-cover:$key"))
+        assertNull(stableCoverKey("cached-cover:bad"))
     }
 
     @Test fun windowSkipsHistoryLiveAndRepeatedCovers() {

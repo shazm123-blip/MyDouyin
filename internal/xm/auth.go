@@ -199,8 +199,10 @@ func (c *Client) QRPoll(ctx context.Context, qrID string) (QRPollResult, error) 
 
 	c.mu.Lock()
 	c.session = sess
+	c.clearAccountCachesLocked()
 	_ = c.saveSessionLocked()
 	c.mu.Unlock()
+	c.clearQuotaState()
 	c.deleteQRJar(id)
 
 	return QRPollResult{
@@ -312,11 +314,13 @@ func (c *Client) ImportCookie(ctx context.Context, raw string) (Session, error) 
 	}
 	c.mu.Lock()
 	c.session = sess
+	c.clearAccountCachesLocked()
 	if err := c.saveSessionLocked(); err != nil {
 		c.mu.Unlock()
 		return Session{}, err
 	}
 	c.mu.Unlock()
+	c.clearQuotaState()
 	return sess, nil
 }
 
@@ -545,6 +549,19 @@ func (c *Client) fetchProfile(ctx context.Context, sess Session) (Session, error
 	return sess, nil
 }
 
+func (c *Client) clearAccountCachesLocked() {
+	clear(c.cloudSubIDs)
+	c.cloudHistLookup = cloudHistLookup{}
+}
+
+func (c *Client) clearQuotaState() {
+	c.quotaMu.Lock()
+	c.quotaCached = nil
+	c.quotaUID = ""
+	clear(c.rewardReqIDs)
+	c.quotaMu.Unlock()
+}
+
 func (c *Client) Logout(context.Context) error {
 	c.mu.Lock()
 	devID := c.session.DeviceID
@@ -552,9 +569,10 @@ func (c *Client) Logout(context.Context) error {
 		devID = newUUIDv4()
 	}
 	c.session = Session{DeviceID: devID}
-	clear(c.cloudSubIDs)
+	c.clearAccountCachesLocked()
 	err := c.saveSessionLocked()
 	c.mu.Unlock()
+	c.clearQuotaState()
 	return err
 }
 
@@ -1089,23 +1107,29 @@ func numOrString(s string) any {
 // back to the local resume position instead of delaying playback.
 func (c *Client) HistoryEntryFor(ctx context.Context, albumID string) (HistoryEntry, bool, error) {
 	albumID = strings.TrimSpace(albumID)
-	if albumID == "" || !c.CurrentSession().LoggedIn() {
+	sess := c.CurrentSession()
+	if albumID == "" || !sess.LoggedIn() {
 		return HistoryEntry{}, false, nil
 	}
+	uid := sess.UID
 	// Flipping between episodes of one album would otherwise re-query every
 	// time; the freshest value it can answer is what the player itself will
 	// merge seconds later anyway.
 	c.mu.Lock()
 	hit := c.cloudHistLookup
-	fresh := hit.albumID == albumID && time.Since(hit.at) < 30*time.Second
+	fresh := hit.uid == uid && hit.albumID == albumID && time.Since(hit.at) < 30*time.Second
 	c.mu.Unlock()
 	if fresh {
 		return hit.entry, hit.found, nil
 	}
 	entry, found, err := c.scanNyxHistoryFor(ctx, albumID)
-	c.mu.Lock()
-	c.cloudHistLookup = cloudHistLookup{albumID: albumID, entry: entry, found: found, at: time.Now()}
-	c.mu.Unlock()
+	if err == nil {
+		c.mu.Lock()
+		if c.session.UID == uid {
+			c.cloudHistLookup = cloudHistLookup{uid: uid, albumID: albumID, entry: entry, found: found, at: time.Now()}
+		}
+		c.mu.Unlock()
+	}
 	return entry, found, err
 }
 

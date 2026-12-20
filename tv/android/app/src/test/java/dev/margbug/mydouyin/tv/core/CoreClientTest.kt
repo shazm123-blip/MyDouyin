@@ -44,6 +44,14 @@ class CoreClientTest {
         assertEquals("/api/v1/cache/usage", server.takeRequest().path)
     }
 
+    @Test fun clearCacheSendsDeleteWithScope() = runBlocking {
+        server.enqueue(json("""{"usedBytes":0}"""))
+        assertEquals(0L, client.clearCache("all"))
+        val req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/api/v1/cache?scope=all", req.path)
+    }
+
     @Test fun rejectsNonLoopbackAndConfusedCoreOrigins() {
         for (base in listOf("http://public.invalid", "http://user@127.0.0.1", "http://127.0.0.1.evil.invalid")) {
             assertTrue(runCatching { CoreClient(CoreEndpoint(apiBaseUrl = base, token = "dummy")) }.isFailure)

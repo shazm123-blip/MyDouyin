@@ -230,6 +230,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		remoteKey:      randHex(6),
 		hidden:         openHidden(filepath.Join(dataDir, "hub-hidden.json")),
 	}
+	coversLimit, pagesLimit := loadCacheShares(cacheDir, runtime.GOOS, settings.Get().CacheMiB, settings.adaptiveEnabled())
 	c.env = &env{
 		filteredPreviews:   newAdaptCache[FeedPage](24),
 		posterURLs:         newAdaptCache[string](1024),
@@ -239,8 +240,8 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		androidAudioCodecs: cfg.AndroidAudioCodecs,
 		dataDir:            dataDir,
 		cacheDir:           cacheDir,
-		thumbnails:         newThumbnailStore(cacheDir, settings.Get().CacheMiB),
-		catalog:            newCatalogCache(cacheDir, settings.Get().CacheMiB),
+		thumbnails:         newThumbnailStoreWithLimit(cacheDir, coversLimit),
+		catalog:            newCatalogCacheWithLimit(cacheDir, pagesLimit),
 		profileDir:         profileDir,
 		token:              randHex(32),
 		settings:           settings,
@@ -772,15 +773,14 @@ func (c *Core) snapshotLazyModes() []*lazyMode {
 
 // Trim drops rebuildable caches only. The newest session can be a prefetch,
 // so session ownership stays with closeSession and the bounded addSession list.
+// Keep in-flight catalog requests and posterURLs intact so active screens do not
+// fail with context.Canceled or trigger per-card cover repair storms.
 func (c *Core) Trim(_ int) {
 	if c.env != nil {
-		c.env.catalog.reset()
+		c.env.catalog.trim()
 	}
 	if c.env != nil && c.env.filteredPreviews != nil {
 		c.env.filteredPreviews.clear()
-		if c.env.posterURLs != nil {
-			c.env.posterURLs.clear()
-		}
 	}
 	c.profileMu.RLock()
 	for _, l := range c.snapshotLazyModes() {

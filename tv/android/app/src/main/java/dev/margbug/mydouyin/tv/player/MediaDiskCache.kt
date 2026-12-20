@@ -23,15 +23,20 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
+internal fun PlaySession.hasReusableDiskCacheKey(audio: Boolean): Boolean {
+    val token = if (audio) audioDiskCacheKey else diskCacheKey
+    return !isLive && streamKind == StreamType.PROGRESSIVE &&
+        streamType in listOf("progressive", "webm-vp9") &&
+        token.length == 64 && token.all { it in '0'..'9' || it in 'a'..'f' }
+}
+
 /** Only the exact progressive resource certified by Core may ignore a rotating loopback URL. */
 @OptIn(UnstableApi::class)
 internal fun vodCacheKeys(session: PlaySession, audio: Boolean): CacheKeyFactory {
     val role = if (audio) "audio" else "video"
     val url = if (audio) session.audioUrl else session.streamUrl
     val token = if (audio) session.audioDiskCacheKey else session.diskCacheKey
-    val stable = !session.isLive && session.streamKind == StreamType.PROGRESSIVE &&
-        session.streamType in listOf("progressive", "webm-vp9") &&
-        token.length == 64 && token.all { it in '0'..'9' || it in 'a'..'f' }
+    val stable = session.hasReusableDiskCacheKey(audio)
     val sessionId = session.sessionId
     return CacheKeyFactory { spec ->
         if (stable && spec.httpMethod == DataSpec.HTTP_METHOD_GET && spec.uri.toString() == url && spec.key == null) {
@@ -59,6 +64,20 @@ internal object MediaDiskCache {
     @Volatile private var ready: Store? = null
 
     fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats(0, 0, 0)
+
+    fun cachedBytes(): Long = ready?.disk?.cacheSpace ?: 0L
+
+    /** Removes all cached VOD resources while keeping the SimpleCache instance open. */
+    suspend fun clear() {
+        val disk = ready?.disk ?: return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                for (k in disk.keys.toList()) {
+                    disk.removeResource(k)
+                }
+            }
+        }
+    }
 
     // The first successful open owns the directory until release(). Switching it
     // while a player or prefetch still holds a data source would invalidate that source.
@@ -102,7 +121,9 @@ internal object MediaDiskCache {
     }
 
     fun wrapForVod(upstream: DataSource.Factory, session: PlaySession, audio: Boolean = false): DataSource.Factory {
-        if (session.isLive || session.sessionId.isBlank()) return upstream
+        // Only cache Core-certified reusable progressive VOD streams so single-use
+        // HLS/DASH or unverified sessions cannot evict reusable vod-v1 entries.
+        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return upstream
         return ready?.factory(upstream, session, audio) ?: upstream
     }
 
@@ -120,10 +141,11 @@ internal object MediaDiskCache {
     }
 
     suspend fun prefetchProgressiveHead(
-        context: Context, upstream: DataSource.Factory, session: PlaySession, lengthBytes: Long = PREFETCH_BYTES,
+        context: Context, upstream: DataSource.Factory, session: PlaySession,
+        lengthBytes: Long = PREFETCH_BYTES, onCancel: (() -> Unit)? = null,
     ) {
         val url = session.streamUrl
-        if (session.isLive || session.sessionId.isBlank() || session.streamKind != StreamType.PROGRESSIVE) return
+        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio = false)) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         initialize(context) ?: return
         val store = ready ?: return
@@ -132,7 +154,10 @@ internal object MediaDiskCache {
             val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
             val writer = CacheWriter(source, spec, null, null)
             suspendCancellableCoroutine<Unit> { cont ->
-                cont.invokeOnCancellation { writer.cancel() }
+                cont.invokeOnCancellation {
+                    writer.cancel()
+                    onCancel?.invoke()
+                }
                 try {
                     writer.cache()
                 } catch (e: CancellationException) {

@@ -1018,7 +1018,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		items := make([]map[string]any, 0, len(seasons))
 		for i, sn := range seasons {
 			label := adaptFirst(sn.Label, "第"+strconv.Itoa(i+1)+"季")
-			poster := MediaCard{Cover: h.e.coverURL(ModeHongguo, sn.SeriesID, sn.CoverURL)}
+			poster := MediaCard{Source: ModeHongguo, ID: sn.SeriesID, Cover: h.e.coverURL(ModeHongguo, sn.SeriesID, sn.CoverURL)}
 			h.e.bindContentCover(&poster, related.Keys[sn.SeriesID])
 			items = append(items, map[string]any{
 				"id":           strings.TrimSpace(sn.SeriesID),
@@ -1829,7 +1829,7 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 		s.Title = r.Card.Title
 	}
 	if s.CoverURL == "" {
-		s.CoverURL = rawCover(r.Card.Cover)
+		s.CoverURL = h.e.rawCover(r.Card.Cover)
 	}
 	if s.EpisodeCount <= 0 {
 		s.EpisodeCount = count
@@ -1980,6 +1980,7 @@ func (h *hongguoMode) SMSVerify(ctx context.Context, code string) (SMSVerifyResp
 		Notice:          res.Notice,
 	}
 	if res.Success {
+		h.resetAccountState()
 		go func() {
 			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -2046,6 +2047,7 @@ func (h *hongguoMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 		if err != nil {
 			return QRPoll{Status: QRFailed, Message: err.Error()}, nil
 		}
+		h.resetAccountState()
 		go func() {
 			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
@@ -2057,16 +2059,25 @@ func (h *hongguoMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 	return QRPoll{Status: QRWaiting, Message: "请使用红果短剧 App 扫码登录"}, nil
 }
 
-func (h *hongguoMode) Logout(context.Context) error {
+func (h *hongguoMode) resetAccountState() {
+	h.series.clear()
+	h.episodes.clear()
+	h.seasons.clear()
+	h.related.clear()
 	h.mu.Lock()
 	h.cloudSyncedAt = time.Time{}
 	clear(h.cloudFavs)
+	clear(h.lastUpload)
 	clear(h.pendingUpload)
 	if h.uploadTimer != nil {
 		h.uploadTimer.Stop()
 		h.uploadTimer = nil
 	}
 	h.mu.Unlock()
+}
+
+func (h *hongguoMode) Logout(context.Context) error {
+	h.resetAccountState()
 	if h.acct == nil {
 		return nil
 	}

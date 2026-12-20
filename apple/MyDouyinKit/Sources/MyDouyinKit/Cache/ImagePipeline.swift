@@ -29,11 +29,13 @@ public actor ImagePipeline {
     private var endpoint: CoreEndpoint?
     private var embedded = false
     private let session: URLSession
+    private let loopbackSession: URLSession
     private let encodedCache: URLCache
     private struct Flight {
         let id = UUID()
         let task: Task<CGImage?, Never>
         var consumers = Set<UUID>()
+        var prefetch: Bool
     }
     private var inFlight: [String: Flight] = [:]
 
@@ -54,6 +56,14 @@ public actor ImagePipeline {
         )
         cfg.urlCache = encodedCache
         self.session = URLSession(configuration: cfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
+        // Loopback fetches carry ephemeral ports, Bearer tokens, and prefetch=1
+        // query params; keep them out of URLCache and persist validated bytes
+        // explicitly under clean digest keys via storeCover.
+        let loopbackCfg = CoreClient.loopbackConfiguration(.ephemeral)
+        loopbackCfg.timeoutIntervalForRequest = 20
+        loopbackCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        loopbackCfg.urlCache = nil
+        self.loopbackSession = URLSession(configuration: loopbackCfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
     }
 
     public func configure(endpoint: CoreEndpoint?, embedded: Bool = false) {
@@ -69,15 +79,24 @@ public actor ImagePipeline {
 
     public func clearMemory() {
         cache.removeAllObjects()
-        for flight in inFlight.values { flight.task.cancel() }
-        inFlight.removeAll()
+        for (key, flight) in inFlight where flight.prefetch {
+            flight.task.cancel()
+            inFlight.removeValue(forKey: key)
+        }
     }
 
     func storeEncodedCover(_ data: Data, key: String) {
         Self.storeCover(data, key: key, cache: encodedCache)
     }
 
+    public func clearDiskCache() {
+        clearMemory()
+        Self.markCleared(encodedCache)
+        encodedCache.removeAllCachedResponses()
+    }
+
     func clearEncodedCache() {
+        Self.markCleared(encodedCache)
         encodedCache.removeAllCachedResponses()
     }
 
@@ -203,7 +222,11 @@ public actor ImagePipeline {
             let memoryKey = "\(source)|\(bucketPx)|\(key)"
             if let image = decodedCover(source: source, digest: key, minimum: bucketPx) { return image }
             let flightKey = "preview|\(memoryKey)"
-            if let existing = inFlight[flightKey] {
+            if var existing = inFlight[flightKey] {
+                if !prefetch && existing.prefetch {
+                    existing.prefetch = false
+                    inFlight[flightKey] = existing
+                }
                 return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
             }
             let encodedCache = self.encodedCache
@@ -213,7 +236,7 @@ public actor ImagePipeline {
                       !Task.isCancelled else { return nil }
                 return Self.downsample(data: data, maxPixelDimension: bucketPx)
             }
-            let flight = Flight(task: task)
+            let flight = Flight(task: task, prefetch: prefetch)
             inFlight[flightKey] = flight
             return await receive(flight, flightKey: flightKey, memoryKey: memoryKey)
         }
@@ -222,29 +245,32 @@ public actor ImagePipeline {
         let local = NetworkPrivacy.isCoreAddress(targetURL) && base?.scheme == targetURL.scheme && base?.host == targetURL.host && base?.port == targetURL.port
         let direct = embedded && local && targetURL.path == "/api/v1/image"
         let mode = local ? Self.thumbnailMode(targetURL) : nil
-        let digest = (direct || mode != nil) ? Self.coverKey(targetURL) : nil
+        let digest = local ? Self.coverKey(targetURL) : nil
         // Keep preview misses out of live flights. Go owns the only encoded copy.
         let nativeDigest = mode == nil ? digest : nil
         let legacy = mode != nil ? Self.legacyKey(targetURL) : nil
-        // Share decoded CGImage across preview and live hits for the same digest and pixel bucket.
-        let memoryKey = "\(source)|\(bucketPx)|\(digest ?? rawURL)"
-        if let digest {
-            if let image = decodedCover(source: source, digest: digest, minimum: bucketPx) { return image }
-        } else if let hit = cache.object(forKey: memoryKey as NSString) {
-            return hit.image
+        // Share decoded CGImage across preview and live hits for the same key and pixel bucket.
+        let cacheID = digest ?? rawURL
+        let memoryKey = "\(source)|\(bucketPx)|\(cacheID)"
+        if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
+            return image
         }
         // A strict local preview must never suppress a concurrent visible repair.
         let repairs = mode == .preview && (URLComponents(url: targetURL, resolvingAgainstBaseURL: false)?.queryItems?
             .contains(URLQueryItem(name: "repair", value: "1")) == true) && !prefetch
         let flightScope = repairs ? "repair|" : (mode.map { "\($0.rawValue)|" } ?? "")
         let flightKey = "\(flightScope)\(memoryKey)"
-        if let existing = inFlight[flightKey] {
+        if var existing = inFlight[flightKey] {
+            if !prefetch && existing.prefetch {
+                existing.prefetch = false
+                inFlight[flightKey] = existing
+            }
             return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
         }
 
         let token = local ? endpoint?.token ?? "" : ""
         let encodedCache = self.encodedCache
-        let session = self.session
+        let session = local ? self.loopbackSession : self.session
 
         // Only tag our own loopback requests. Never forward credentials to a CDN.
         guard !prefetch || local else { return nil }
@@ -256,13 +282,13 @@ public actor ImagePipeline {
             if !token.isEmpty {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
+            if local, let key = nativeDigest ?? legacy,
+               let data = Self.cachedCover(key: key, cache: encodedCache),
+               let image = Self.downsample(data: data, maxPixelDimension: bucketPx) {
+                return image
+            }
             #if canImport(MyDouyinCore)
             if direct {
-                if let digest = nativeDigest ?? legacy,
-                   let data = Self.cachedCover(key: digest, cache: encodedCache),
-                   let image = Self.downsample(data: data, maxPixelDimension: bucketPx) {
-                    return image
-                }
                 guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                       (200..<300).contains(status), !Task.isCancelled,
                       let image = Self.downsample(data: data, maxPixelDimension: bucketPx) else { return nil }
@@ -277,13 +303,17 @@ public actor ImagePipeline {
             guard let (data, response) = try? await session.data(for: req),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
-                  !data.isEmpty else {
+                  !data.isEmpty, !Task.isCancelled,
+                  let image = Self.downsample(data: data, maxPixelDimension: bucketPx) else {
                 return nil
             }
-            return Task.isCancelled ? nil : Self.downsample(data: data, maxPixelDimension: bucketPx)
+            if local, let digest = nativeDigest, !Task.isCancelled {
+                Self.storeCover(data, key: digest, cache: encodedCache)
+            }
+            return image
         }
 
-        let flight = Flight(task: task)
+        let flight = Flight(task: task, prefetch: prefetch)
         inFlight[flightKey] = flight
         return await receive(flight, flightKey: flightKey, memoryKey: memoryKey)
     }
@@ -341,15 +371,33 @@ public actor ImagePipeline {
     // Serialize expiry with replacement for the same cover. URLCache only
     // synchronizes individual calls, so an old read could remove a new write.
     private static let coverLocks = (0..<16).map { _ in NSLock() }
+    private static let clearFloorLock = NSLock()
+    private nonisolated(unsafe) static var clearFloors: [ObjectIdentifier: TimeInterval] = [:]
+
+    private nonisolated static func markCleared(_ cache: URLCache, now: Date = Date()) {
+        let id = ObjectIdentifier(cache)
+        let ts = now.timeIntervalSince1970
+        clearFloorLock.withLock {
+            clearFloors[id] = max(clearFloors[id] ?? 0, ts)
+        }
+    }
+
+    private nonisolated static func clearFloor(for cache: URLCache) -> TimeInterval {
+        let id = ObjectIdentifier(cache)
+        return clearFloorLock.withLock { clearFloors[id] ?? 0 }
+    }
 
     nonisolated static func cachedCover(key: String, cache: URLCache, now: Date? = nil) -> Data? {
         guard let url = URL(string: "https://covers.invalid/\(key)") else { return nil }
         let request = URLRequest(url: url)
+        let floor = clearFloor(for: cache)
         return coverLocks[key.hashValue & 15].withLock {
             guard let entry = cache.cachedResponse(for: request) else { return nil }
             guard let response = entry.response as? HTTPURLResponse,
                   let value = response.value(forHTTPHeaderField: "X-Cover-Time"),
-                  let time = Double(value), (0..<86400).contains((now ?? Date()).timeIntervalSince1970 - time)
+                  let time = Double(value),
+                  time > floor,
+                  (0..<86400).contains((now ?? Date()).timeIntervalSince1970 - time)
             else {
                 cache.removeCachedResponse(for: request)
                 return nil

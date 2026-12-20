@@ -45,15 +45,14 @@ internal fun SemanticsNodeInteraction.renderedPixel(x: Int, y: Int): Color {
 class CoverFallbackTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun coverKeysIgnoreCoreRestartButSeparateFormatAndExpiry() {
+    @Test fun coverKeysIgnoreCoreRestartAndClockRolloverButSeparateFormat() {
         val key = "b".repeat(64)
         val url = "http://127.0.0.1:8888/api/v1/image?ck=$key&cover=123&token=secret"
-        val previous = requireNotNull(stableCoverKey(url, 123))
-        assertEquals(previous, stableCoverKey(url.replace(":8888", ":7777").replace("secret", "new"), 123))
-        org.junit.Assert.assertNotEquals(previous, stableCoverKey(url, 124))
-        org.junit.Assert.assertNotEquals(previous, stableCoverKey("$url&format=jpeg", 123))
-        assertNull(stableCoverKey(url.replace("127.0.0.1", "example.com"), 123))
-        assertNull(stableCoverKey(url.replace(key, "untrusted"), 123))
+        val previous = requireNotNull(stableCoverKey(url))
+        assertEquals(previous, stableCoverKey(url.replace(":8888", ":7777").replace("secret", "new")))
+        org.junit.Assert.assertNotEquals(previous, stableCoverKey("$url&format=jpeg"))
+        assertNull(stableCoverKey(url.replace("127.0.0.1", "example.com")))
+        assertNull(stableCoverKey(url.replace(key, "untrusted")))
     }
 
     @Test fun onlyCoreImagesGetOneJpegRetry() {
@@ -160,7 +159,30 @@ class CoverFallbackTest {
             } finally {
                 loader.shutdown()
                 CoverImages.heifSupported.set(supported)
+                CoverImages.consecutiveHeifFailures.set(0)
             }
+        }
+    }
+
+    @Test fun transientHeifFailureDoesNotDisableHeifUntilThreshold() {
+        val prevSupported = CoverImages.heifSupported.getAndSet(true)
+        val prevFailures = CoverImages.consecutiveHeifFailures.getAndSet(0)
+        try {
+            CoverImages.recordHeifFailure(IllegalStateException("corrupt-1"))
+            org.junit.Assert.assertTrue("single corrupt image must not disable HEIF", CoverImages.heifSupported.get())
+            CoverImages.recordHeifFailure(IllegalStateException("corrupt-2"))
+            org.junit.Assert.assertTrue("two failures below threshold must keep HEIF enabled", CoverImages.heifSupported.get())
+            // A successful HEIF decode resets consecutive failure counter.
+            CoverImages.recordHeifSuccess()
+            assertEquals(0, CoverImages.consecutiveHeifFailures.get())
+            // Reaching threshold disables HEIF process-wide.
+            repeat(CoverImages.HEIF_DISABLE_THRESHOLD) {
+                CoverImages.recordHeifFailure(IllegalStateException("broken-$it"))
+            }
+            org.junit.Assert.assertFalse("consecutive failures at threshold should disable HEIF", CoverImages.heifSupported.get())
+        } finally {
+            CoverImages.heifSupported.set(prevSupported)
+            CoverImages.consecutiveHeifFailures.set(prevFailures)
         }
     }
 }

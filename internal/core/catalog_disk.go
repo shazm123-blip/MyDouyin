@@ -198,12 +198,12 @@ func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope
 	}
 	raw = decodeManifest(raw)
 	var page diskPage
-	if json.Unmarshal(raw, &page) != nil {
+	if decodeCatalog(raw, &page) != nil {
 		return feedPreview{}, errIncompleteSnapshot
 	}
 	if page.Version == 0 {
 		var old feedPreview
-		if json.Unmarshal(raw, &old) == nil && old.Scope == scope {
+		if decodeCatalog(raw, &old) == nil && old.Scope == scope {
 			normalizeDramaRanks(m, &old)
 			return old, nil
 		}
@@ -224,7 +224,7 @@ func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope
 	var lost [maxCatalogPacks]bool
 	for i, id := range page.Batches {
 		b, err := s.disk.Get(ctx, id, nil)
-		if err != nil || catalogKey("cards-v1", string(m), scope, string(b)) != id || json.Unmarshal(b, &batches[i]) != nil {
+		if err != nil || catalogKey("cards-v1", string(m), scope, string(b)) != id || decodeCatalog(b, &batches[i]) != nil {
 			if !allowPartial || ctx.Err() != nil {
 				return feedPreview{}, errIncompleteSnapshot
 			}
@@ -360,13 +360,22 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		prior := old
 		old.Saved, old.Validated = h.Saved, h.Validated
 		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
+			promoteIfForeground := func() {
+				if !assetcache.IsSpeculative(ctx) {
+					// Promote a previously speculative manifest out of the 15% unused pool
+					// without performing a redundant payload read or inflating hit stats.
+					s.disk.Promote(key)
+				}
+			}
 			if verifyTTL > 0 && h.Validated.After(prior.Validated) && h.Validated.After(prior.Saved) {
 				// A resumed window carries its original Saved timestamp.
 				// Renew only the manifest once its freshness has elapsed.
 				if prior.warmAt(h.Validated, verifyTTL) {
+					promoteIfForeground()
 					return true
 				}
 			} else if verifyTTL <= 0 || prior.warmAt(h.Saved, verifyTTL) {
+				promoteIfForeground()
 				return true
 			} else {
 				// Reuse immutable card packs and only refresh the manifest.
@@ -434,6 +443,19 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 					available[addr.key] = ok
 				}
 				found = ok
+			}
+			if found && addr.key != "" {
+				if _, already := batches[addr.key]; !already {
+					// Reserve one slot for newly packed cards so page.Batches
+					// can never exceed maxCatalogPacks and become unreadable.
+					limit := maxCatalogPacks
+					if _, hasNew := batches[""]; !hasNew {
+						limit--
+					}
+					if len(page.Batches) >= limit {
+						found = false
+					}
+				}
 			}
 			if !found {
 				addr = address{"", len(additions)}

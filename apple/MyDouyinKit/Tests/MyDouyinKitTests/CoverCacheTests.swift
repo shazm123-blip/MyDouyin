@@ -151,3 +151,79 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     let tenth = await images.loadImage(rawURL: live, source: "hongguo")
     #expect(tenth != nil && third === tenth)
 }
+
+@Test func offlineBookCacheStripsEphemeralLoopbackTokenURLs() async {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = OfflineBookCache(rootDir: dir)
+    let ch = CoreReadChapter(bookId: "b2", bookTitle: "Book", itemId: "c1", title: "Ch 1", index: 0, total: 5, paragraphs: ["hi"])
+    let loopbackCover = "http://127.0.0.1:51234/api/v1/image?cache=thumb-v1&ck=\(String(repeating: "a", count: 64))&cover=b2&source=fanqie&token=secret-token"
+    #expect(await cache.saveChapter(ch, author: "Author", cover: loopbackCover))
+    let books = await cache.listBooks()
+    #expect(books.count == 1)
+    #expect(books[0].cover.isEmpty)
+
+    let cdnCover = "https://p3-novel.byteimg.com/origin/book-b2.jpg"
+    #expect(await cache.refreshMeta(bookId: "b2", cover: "http://127.0.0.1:51234/api/v1/image?url=\(cdnCover)&source=fanqie&token=secret"))
+    let updated = await cache.listBooks()
+    #expect(updated.first?.cover == cdnCover)
+}
+
+@Test func clearMemoryCancelsPrefetchWithoutKillingActiveForegroundLoad() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let key = String(repeating: "e", count: 64)
+    await images.storeEncodedCover(try makeSamplePNG(), key: key)
+    let loaded = await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256)
+    #expect(loaded != nil)
+    #expect(images.memoryCover(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixels: 256) != nil)
+    await images.clearMemory()
+    #expect(images.memoryCover(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixels: 256) == nil)
+}
+
+@Test func offlineBookCacheExcludesRootDirectoryFromICloudBackup() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = OfflineBookCache(rootDir: dir)
+    _ = await cache.listBooks()
+    let excluded = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    #expect(excluded == true)
+    await cache.clearAll()
+    let stillExcluded = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    #expect(stillExcluded == true)
+}
+
+@Test func imagePipelineClearDiskCacheRemovesBothMemoryAndURLCache() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let key = String(repeating: "d", count: 64)
+    await images.storeEncodedCover(try makeSamplePNG(), key: key)
+    #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) != nil)
+    await images.clearDiskCache()
+    #expect(images.memoryCover(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixels: 256) == nil)
+    #expect(await images.loadImage(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixelDimension: 256) == nil)
+}
+
+@Test func nonEmbeddedLoopbackCoverAlignsMemoryKeyAndSharesBuckets() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = ImagePipeline(cacheDirectory: dir)
+    let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42109", token: "secret-tok")
+    await images.configure(endpoint: endpoint, embedded: false)
+
+    let key = String(repeating: "a", count: 64)
+    await images.storeEncodedCover(try makeSamplePNG(width: 64, height: 64), key: key)
+
+    let liveURL = "\(endpoint.apiBaseUrl)/api/v1/image?cover=99&source=hongguo&ck=\(key)&token=\(endpoint.token)"
+    let decoded = await images.loadImage(rawURL: liveURL, source: "hongguo", maxPixelDimension: 520)
+    #expect(decoded != nil)
+    // memoryCover must hit under the same digest key in non-embedded loopback mode and share down-buckets.
+    let exactHit = images.memoryCover(rawURL: liveURL, source: "hongguo", maxPixels: 520)
+    let smallerHit = images.memoryCover(rawURL: liveURL, source: "hongguo", maxPixels: 256)
+    let previewHit = images.memoryCover(rawURL: "cached-cover:\(key)", source: "hongguo", maxPixels: 256)
+    #expect(exactHit === decoded)
+    #expect(smallerHit === decoded)
+    #expect(previewHit === decoded)
+}

@@ -1931,6 +1931,10 @@ func (b *biliMode) Interact(ctx context.Context, in Interaction) (PlayActions, e
 	if err != nil {
 		return PlayActions{}, err
 	}
+	b.details.clear()
+	if in.Action == "collect" {
+		b.collections.clear()
+	}
 	out := PlayActions{
 		CanLike: true, CanCollect: true, CanFollow: mid > 0,
 		LikeCount: d.Stat.Like, CoinCount: d.Stat.Coin, FavoriteCount: d.Stat.Favorite, ShareCount: d.Stat.Share,
@@ -2072,16 +2076,25 @@ func (b *biliMode) QRPoll(ctx context.Context, id string) (QRPoll, error) {
 	case bili.QRExpired:
 		return QRPoll{Status: QRExpired, Message: adaptFirst(r.Message, "二维码已过期")}, nil
 	case bili.QRSuccess:
-		b.details.clear()
-		b.collections.clear()
+		b.resetAccountState()
 		return QRPoll{Status: QRConfirmed, Account: r.Account.Name}, nil
 	}
 	return QRPoll{Status: QRWaiting, Message: r.Message}, nil
 }
 
-func (b *biliMode) Logout(ctx context.Context) error {
+func (b *biliMode) resetAccountState() {
 	b.details.clear()
+	b.seasons.clear()
 	b.collections.clear()
+	b.shots.clear()
+	b.mu.Lock()
+	clear(b.refs)
+	clear(b.lastReport)
+	b.mu.Unlock()
+}
+
+func (b *biliMode) Logout(ctx context.Context) error {
+	b.resetAccountState()
 	return b.service().Logout(ctx)
 }
 
@@ -2114,8 +2127,7 @@ func (b *biliMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error
 	b.mu.Lock()
 	b.svc = svc
 	b.mu.Unlock()
-	b.details.clear()
-	b.collections.clear()
+	b.resetAccountState()
 	return b.Auth(ctx), nil
 }
 

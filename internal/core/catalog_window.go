@@ -43,9 +43,10 @@ func (s *catalogCache) advanceWindow(ctx context.Context, m Mode, key, cursor st
 		return
 	}
 	w := list[idx]
-	list[idx].next = catalogKey(key, p.NextCursor)
+	nextCursorDigest := catalogKey(key, p.NextCursor)
 	rows := previewCards(m, p.Items, catalogWindowLimit)
 	if len(rows) == 0 {
+		list[idx].next = nextCursorDigest
 		return
 	}
 	// Extending a list does not count as a visit to every older pack.
@@ -55,6 +56,7 @@ func (s *catalogCache) advanceWindow(ctx context.Context, m Mode, key, cursor st
 	parent := old
 	age := s.now().Sub(old.Saved)
 	if err != nil || age < 0 || age >= 24*time.Hour || ctx.Err() != nil {
+		list[idx].next = ""
 		return
 	}
 	seen := make(map[string]bool, len(old.Items))
@@ -70,6 +72,7 @@ func (s *catalogCache) advanceWindow(ctx context.Context, m Mode, key, cursor st
 	}
 	complete := !p.HasMore && p.NextCursor == "" && len(rows) == len(p.Items)
 	if len(old.Items) == size && (!complete || old.Complete) {
+		list[idx].next = nextCursorDigest
 		return
 	}
 	if w.queue {
@@ -77,10 +80,18 @@ func (s *catalogCache) advanceWindow(ctx context.Context, m Mode, key, cursor st
 	} else {
 		old.Extended = true
 	}
-	old.Items = old.Items[max(0, len(old.Items)-catalogWindowLimit):]
+	if len(old.Items) > catalogWindowLimit {
+		// Preserve the head (including TOP 1..N) instead of slicing it away.
+		old.Items = old.Items[:catalogWindowLimit]
+		complete = false
+	}
 	normalizeDramaRanks(m, &old)
 	if complete {
 		old.Complete = true
 	}
-	s.publishCompared(ctx, m, key, old, 0, &parent, verified)
+	if s.publishCompared(ctx, m, key, old, 0, &parent, verified) {
+		list[idx].next = nextCursorDigest
+	} else {
+		list[idx].next = ""
+	}
 }

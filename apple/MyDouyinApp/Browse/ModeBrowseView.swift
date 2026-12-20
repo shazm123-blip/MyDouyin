@@ -353,8 +353,9 @@ public struct ModeBrowseView: View {
             if mode == .fanqie, channelID == "category", page.items.isEmpty {
                 store.prepareBookDirectory(page, gender: "-1", visible: visible)
             } else if page.shelves.count > 1 {
-                let rows = page.shelves.filter { visible.contains($0.id) }.flatMap { $0.items.prefix(6) }
-                store.prepareVisibleCards(rows, visible: Set(rows.map(\.stableKey)), mode: mode)
+                let allRows = page.shelves.flatMap { $0.items.prefix(6) }
+                let visibleKeys = Set(page.shelves.filter { visible.contains($0.id) }.flatMap { $0.items.prefix(6).map(\.stableKey) })
+                store.prepareVisibleCards(allRows, visible: visibleKeys, mode: mode, pageKey: fKey)
             } else {
                 let fill = store.prepareVisibleCards(page.items.isEmpty ? page.shelves.first?.items ?? [] : page.items,
                                                      visible: visible, mode: mode, pageKey: fKey)

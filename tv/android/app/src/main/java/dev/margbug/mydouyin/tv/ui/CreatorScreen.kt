@@ -64,7 +64,11 @@ fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
 @Composable
 private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean, isTv: Boolean) {
     val key = vm.feedKey(ui.source, ui.channel)
-    val state = vm.feeds[key] ?: FeedState(Load.Loading)
+    val present = vm.feeds[key]
+    LaunchedEffect(key, present == null) {
+        if (present == null) vm.ensureFeed(ui.source, ui.channel)
+    }
+    val state = present ?: FeedState(Load.Loading)
     val page = state.load.valueOrNull
     val hero = page?.hero
     val liveCard = page?.shelves?.firstOrNull { it.id == "live" }?.items?.firstOrNull()

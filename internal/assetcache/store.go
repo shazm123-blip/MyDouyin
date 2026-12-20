@@ -31,6 +31,13 @@ type preloadKey struct{}
 func Speculative(ctx context.Context) context.Context {
 	return context.WithValue(ctx, preloadKey{}, true)
 }
+
+// Foreground clears any inherited Speculative marker when an interactive caller
+// adopts an in-flight background request.
+func Foreground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, preloadKey{}, false)
+}
+
 func IsSpeculative(ctx context.Context) bool { return ctx.Value(preloadKey{}) == true }
 
 type Stats struct {
@@ -51,6 +58,7 @@ type entryNode struct {
 	unused    bool
 	hot       bool
 	flat      bool
+	busy      bool
 	reading   *diskRead
 
 	lruPrev, lruNext     *entryNode
@@ -209,6 +217,7 @@ type Store struct {
 	usedLRU           lruList
 	hotLRU            lruList
 	hotBytes          int64
+	reserved          int64
 	savedList         savedList
 	deletedBeforeInit map[[32]byte]struct{}
 	indexed           bool
@@ -346,26 +355,31 @@ func (s *Store) ensureIndexed() bool {
 		if _, removed := deleted[rec.digest]; removed {
 			continue
 		}
-		s.nextSeq++
-		n := &entryNode{
-			digest:    rec.digest,
-			size:      rec.size,
-			saved:     rec.saved,
-			used:      rec.used,
-			touchSent: rec.used,
-			seq:       s.nextSeq,
-			unused:    rec.unused,
-			hot:       rec.hot,
-			flat:      rec.flat,
-		}
+		var n *entryNode
 		if prev, has := priorIndex[rec.digest]; has {
-			n.size = prev.size
-			if prev.used > n.used {
-				n.used = prev.used
+			// Preserve the existing node pointer, seq, and any active diskRead
+			// so concurrent readers and eviction checks stay consistent.
+			n = prev
+			if rec.used > n.used {
+				n.used = rec.used
 			}
-			n.unused = prev.unused
-			n.hot = prev.hot || n.hot
-			n.flat = prev.flat
+			if rec.used > n.touchSent {
+				n.touchSent = rec.used
+			}
+			n.hot = n.hot || rec.hot
+		} else {
+			s.nextSeq++
+			n = &entryNode{
+				digest:    rec.digest,
+				size:      rec.size,
+				saved:     rec.saved,
+				used:      rec.used,
+				touchSent: rec.used,
+				seq:       s.nextSeq,
+				unused:    rec.unused,
+				hot:       rec.hot,
+				flat:      rec.flat,
+			}
 		}
 		index[rec.digest] = n
 		total += n.size
@@ -511,12 +525,15 @@ func (s *Store) pruneExpired() {
 	var victims []evictTarget
 	if s.indexed && !s.closed && s.savedList.tail != nil {
 		now := s.now().UnixNano()
-		for len(victims) < 16 {
-			n := s.savedList.tail
-			if n == nil || now-n.saved < int64(s.policy.Retain) {
+		for n := s.savedList.tail; n != nil && len(victims) < 16; {
+			if now-n.saved < int64(s.policy.Retain) {
 				break
 			}
-			victims = append(victims, s.detachLocked(n))
+			prev := n.savedPrev
+			if !n.busy && n.reading == nil {
+				victims = append(victims, s.detachLocked(n))
+			}
+			n = prev
 		}
 	}
 	s.mu.Unlock()
@@ -529,12 +546,12 @@ func (s *Store) trimUnusedLocked() []evictTarget {
 		return nil
 	}
 	var victims []evictTarget
-	for s.stats.Unused > limit {
-		v := s.unusedLRU.tail
-		if v == nil {
-			break
+	for v := s.unusedLRU.tail; v != nil && s.stats.Unused > limit; {
+		prev := v.lruPrev
+		if !v.busy && v.reading == nil {
+			victims = append(victims, s.detachLocked(v))
 		}
-		victims = append(victims, s.detachLocked(v))
+		v = prev
 	}
 	return victims
 }
@@ -543,7 +560,7 @@ func (s *Store) trimUnusedLocked() []evictTarget {
 // The old file and all temporary bytes must fit simultaneously.
 // Expired first, then unused predictions, ordinary entries and finally hot entries.
 func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
-	if s.stats.Used+extra <= s.policy.Limit*9/10 {
+	if s.stats.Used+s.reserved+extra <= s.policy.Limit*9/10 {
 		return nil
 	}
 	target := s.policy.Limit * 3 / 4
@@ -557,21 +574,21 @@ func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
 	for _, d := range keep {
 		protected[d] = true
 	}
-	for v := s.savedList.tail; v != nil && s.stats.Used+extra > target; {
+	for v := s.savedList.tail; v != nil && s.stats.Used+s.reserved+extra > target; {
 		if nowNano-v.saved < retainNano {
 			break
 		}
 		prev := v.savedPrev
-		if !protected[v.digest] && v.reading == nil {
+		if !protected[v.digest] && !v.busy && v.reading == nil {
 			victims = append(victims, s.detachLocked(v))
 		}
 		v = prev
 	}
 	s.balanceHotLocked(nowNano)
 	for _, list := range []*lruList{&s.unusedLRU, &s.usedLRU, &s.hotLRU} {
-		for v := list.tail; v != nil && s.stats.Used+extra > target; {
+		for v := list.tail; v != nil && s.stats.Used+s.reserved+extra > target; {
 			prev := v.lruPrev
-			if !protected[v.digest] && v.reading == nil {
+			if !protected[v.digest] && !v.busy && v.reading == nil {
 				victims = append(victims, s.detachLocked(v))
 			}
 			v = prev
@@ -656,13 +673,16 @@ func (s *Store) promote(key string, digest [32]byte) {
 	s.bucketMu[b].Lock()
 	s.mu.Lock()
 	n := s.index[digest]
-	if n == nil || !n.unused || s.closed {
+	if n == nil || !n.unused || n.busy || s.closed {
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
 		return
 	}
+	n.busy = true
 	oldPath := s.nodePath(n)
 	newPath := s.pathFor(key, digest, false, targetFlat)
+	s.mu.Unlock()
+
 	renameErr := atomicfile.Rename(oldPath, newPath)
 	if renameErr != nil && os.IsNotExist(renameErr) && !targetFlat {
 		// Handle OS low-storage eviction of an empty bucket subdirectory.
@@ -671,7 +691,10 @@ func (s *Store) promote(key string, digest [32]byte) {
 			renameErr = atomicfile.Rename(oldPath, newPath)
 		}
 	}
-	if renameErr == nil {
+
+	s.mu.Lock()
+	n.busy = false
+	if renameErr == nil && !s.closed && s.index[digest] == n && n.unused {
 		s.unusedLRU.remove(n)
 		n.unused = false
 		n.flat = targetFlat
@@ -688,6 +711,23 @@ func (s *Store) promote(key string, digest [32]byte) {
 	}
 	s.mu.Unlock()
 	s.bucketMu[b].Unlock()
+}
+
+// Promote moves key from the speculative unused pool to the foreground used
+// pool if it is currently indexed as unused, without reading its payload or
+// counting an extra hit.
+func (s *Store) Promote(key string) {
+	digest, ok := parseKey(key)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	n := s.index[digest]
+	need := !s.closed && n != nil && n.unused && !n.busy
+	s.mu.Unlock()
+	if need {
+		s.promote(key, digest)
+	}
 }
 
 type probeCandidate struct {
@@ -916,29 +956,34 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 	var needPromote bool
 	if !s.closed {
 		if cur := s.index[digest]; cur == nil {
-			s.nextSeq++
-			n := &entryNode{
-				digest:    digest,
-				size:      charge(fi.Size()),
-				saved:     savedNano,
-				used:      savedNano,
-				touchSent: savedNano,
-				seq:       s.nextSeq,
-				unused:    found.unused,
-				flat:      found.flat,
+			// If ensureIndexed finished concurrently and evicted this key,
+			// do not resurrect it into s.index or block deleteVictims.
+			if !s.indexed {
+				s.nextSeq++
+				n := &entryNode{
+					digest:    digest,
+					size:      charge(fi.Size()),
+					saved:     savedNano,
+					used:      savedNano,
+					touchSent: savedNano,
+					seq:       s.nextSeq,
+					unused:    found.unused,
+					flat:      found.flat,
+				}
+				s.insertNodeLocked(n)
+				if !speculative && preload == nil {
+					s.touchNodeLocked(n, nowNano)
+				}
+				needPromote = consumeWarm && !speculative && n.unused
+				s.warmLocked(preload, digest, payload)
 			}
-			s.insertNodeLocked(n)
-			if !speculative && preload == nil {
-				s.touchNodeLocked(n, nowNano)
-			}
-			needPromote = consumeWarm && !speculative && n.unused
 		} else {
 			if !speculative && preload == nil {
 				s.touchNodeLocked(cur, nowNano)
 			}
 			needPromote = consumeWarm && !speculative && cur.unused
+			s.warmLocked(preload, digest, payload)
 		}
-		s.warmLocked(preload, digest, payload)
 	}
 	s.mu.Unlock()
 	s.bucketMu[b].RUnlock()
@@ -1096,16 +1141,24 @@ func (s *Store) writeObject(
 	var priorSize int64
 	if prior != nil {
 		priorSize = prior.size
+		if priorSize+size > s.policy.Limit {
+			// Atomic replacement requires both the old and new files to fit
+			// simultaneously; fail before evicting unrelated entries.
+			s.mu.Unlock()
+			s.bucketMu[b].Unlock()
+			_ = os.Remove(tmp)
+			return false, false
+		}
 	}
 	unused := speculative && (prior == nil || prior.unused)
-	if speculative && (s.stats.Used+size > s.policy.Limit*9/10 || (unused && s.stats.Unused+size-priorSize > s.policy.Limit*15/100)) {
+	if speculative && (s.stats.Used+s.reserved+size > s.policy.Limit*9/10 || (unused && s.stats.Unused+size-priorSize > s.policy.Limit*15/100)) {
 		s.stats.Skipped++
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
 		_ = os.Remove(tmp)
 		return false, false
 	}
-	if !speculative && s.stats.Used+size > s.policy.Limit*9/10 {
+	if !speculative && s.stats.Used+s.reserved+size > s.policy.Limit*9/10 {
 		victims = s.trimLocked(append(deps, digest), size)
 	}
 	if hasDeps {
@@ -1121,7 +1174,7 @@ func (s *Store) writeObject(
 			}
 		}
 	}
-	if ctx.Err() != nil || s.stats.Used+size > s.policy.Limit {
+	if ctx.Err() != nil || s.stats.Used+s.reserved+size > s.policy.Limit {
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
 		_ = os.Remove(tmp)
@@ -1132,7 +1185,22 @@ func (s *Store) writeObject(
 	}
 
 	dst := s.pathFor(key, digest, unused, targetFlat)
-	if err := atomicfile.Rename(tmp, dst); err != nil {
+	// Reserve quota and pin prior while performing Rename off global s.mu
+	// (bucketMu[b].Lock() already serializes all mutations to this bucket).
+	s.reserved += size
+	if prior != nil {
+		prior.busy = true
+	}
+	s.mu.Unlock()
+
+	renameErr := atomicfile.Rename(tmp, dst)
+
+	s.mu.Lock()
+	s.reserved -= size
+	if prior != nil {
+		prior.busy = false
+	}
+	if renameErr != nil {
 		s.stats.WriteErrors++
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
@@ -1141,6 +1209,15 @@ func (s *Store) writeObject(
 			s.deleteVictims(victims)
 		}
 		return false, false
+	}
+	if s.closed {
+		s.mu.Unlock()
+		_ = os.Remove(dst)
+		s.bucketMu[b].Unlock()
+		if len(victims) > 0 {
+			s.deleteVictims(victims)
+		}
+		return false, expectedFlight != nil
 	}
 
 	nowNano := s.now().UnixNano()
@@ -1212,14 +1289,21 @@ var ErrMiss = errors.New("asset cache miss")
 type Fetch func(context.Context) ([]byte, bool, error)
 
 func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error) {
+	data, _, err := s.GetHit(ctx, key, fetch)
+	return data, err
+}
+
+// GetHit behaves like Get and additionally reports whether data came from a
+// local cache hit (true) versus an upstream fetch (false).
+func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bool, error) {
 	digest, ok := parseKey(key)
 	if !ok {
-		return nil, ErrMiss
+		return nil, false, ErrMiss
 	}
 	s.mu.Lock()
 	if s.closed || ctx.Err() != nil {
 		s.mu.Unlock()
-		return nil, context.Canceled
+		return nil, false, context.Canceled
 	}
 	epoch := s.clearEpoch
 	s.mu.Unlock()
@@ -1230,7 +1314,7 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	s.mu.Lock()
 	if s.closed || ctx.Err() != nil || epoch != s.clearEpoch {
 		s.mu.Unlock()
-		return nil, context.Canceled
+		return nil, false, context.Canceled
 	}
 	if data != nil {
 		s.stats.Hits++
@@ -1243,9 +1327,9 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	if fetch == nil || (data != nil && !stale) {
 		s.mu.Unlock()
 		if data == nil {
-			return nil, ErrMiss
+			return nil, false, ErrMiss
 		}
-		return data, nil
+		return data, true, nil
 	}
 	f := s.pending[digest]
 	if f == nil {
@@ -1265,11 +1349,11 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 	f.waiters++
 	s.mu.Unlock()
 	if data != nil {
-		return data, nil
+		return data, true, nil
 	}
 	select {
 	case <-f.done:
-		return f.data, f.err
+		return f.data, false, f.err
 	case <-ctx.Done():
 		s.mu.Lock()
 		f.waiters--
@@ -1278,7 +1362,7 @@ func (s *Store) Get(ctx context.Context, key string, fetch Fetch) ([]byte, error
 			f.cancel()
 		}
 		s.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 }
 

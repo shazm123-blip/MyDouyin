@@ -1747,6 +1747,7 @@ func (p *pluginMode) QRPoll(ctx context.Context, sessionID string) (QRPoll, erro
 	}
 	switch strings.ToLower(strings.TrimSpace(r.Status)) {
 	case QRConfirmed:
+		p.Trim()
 		return QRPoll{Status: QRConfirmed, Account: r.Account, Message: r.Message}, nil
 	case QRScanned:
 		return QRPoll{Status: QRScanned, Message: adaptFirst(r.Message, "已扫码，请在手机上确认")}, nil

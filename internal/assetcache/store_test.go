@@ -537,3 +537,105 @@ func TestHotSurvivesScanAndRestart(t *testing.T) {
 		t.Fatal("quota change did not demote hot entries")
 	}
 }
+
+func TestStoreReplaceOversizedPreservesOtherEntries(t *testing.T) {
+	p := Policy{Limit: 4 * 4096, MaxEntry: 3 * 4096, Fresh: time.Hour, Retain: 2 * time.Hour}
+	s := New(t.TempDir(), p)
+	defer s.Close()
+
+	// Seed key(2) (1 block = 4 KiB) and key(1) (2 blocks = 8 KiB).
+	// Total used = 12 KiB <= 90% of 16 KiB (14.4 KiB), so both stay resident.
+	twoBlocks := make([]byte, 5000)
+	threeBlocks := make([]byte, 9000)
+	if !s.Put(key(2), []byte("keep")) || !s.Put(key(1), twoBlocks) {
+		t.Fatal("seed")
+	}
+	// Replacing key(1) with a 3-block payload requires 2 + 3 = 5 blocks > Limit (4 blocks).
+	// It must fail fast without evicting unrelated key(2).
+	if s.Put(key(1), threeBlocks) {
+		t.Fatal("expected oversized replacement to fail")
+	}
+	get(t, s, 2, nil, "keep")
+}
+
+func TestStoreColdReadDoesNotResurrectEvictedEntry(t *testing.T) {
+	dir := t.TempDir()
+	p := Policy{Limit: 3 * 4096, MaxEntry: 4096, Fresh: time.Hour, Retain: 2 * time.Hour}
+	s := New(dir, p)
+	for i := range 3 {
+		if !s.Put(key(i), []byte("val")) {
+			t.Fatal(i)
+		}
+	}
+	s.Close()
+
+	// Reopen with smaller limit (1 block) so ensureIndexed will evict 2 keys.
+	small := p
+	small.Limit = 4096
+	r := New(dir, small)
+	defer r.Close()
+
+	// Exercise concurrent cold reads racing with ensureIndexed / Put.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			for i := range 3 {
+				_, _ = r.Get(t.Context(), key(i), nil)
+			}
+		}
+	}()
+	_ = r.Stats()
+	<-done
+
+	if st := r.Stats(); st.Used > small.Limit {
+		t.Fatalf("cold-read race resurrected evicted entry past limit: used=%d limit=%d", st.Used, small.Limit)
+	}
+}
+
+func TestStoreGetHitReportsHitVsFetch(t *testing.T) {
+	s := New(t.TempDir(), policy())
+	defer s.Close()
+
+	data, hit, err := s.GetHit(t.Context(), key(10), func(context.Context) ([]byte, bool, error) {
+		return []byte("fresh"), true, nil
+	})
+	if err != nil || hit || string(data) != "fresh" {
+		t.Fatalf("first GetHit = (%q, %v, %v), want (fresh, false, nil)", data, hit, err)
+	}
+
+	data, hit, err = s.GetHit(t.Context(), key(10), func(context.Context) ([]byte, bool, error) {
+		t.Fatal("should not fetch on warm hit")
+		return nil, false, nil
+	})
+	if err != nil || !hit || string(data) != "fresh" {
+		t.Fatalf("second GetHit = (%q, %v, %v), want (fresh, true, nil)", data, hit, err)
+	}
+}
+
+func TestStoreConcurrentPromoteAndWriteRespectQuota(t *testing.T) {
+	p := Policy{Limit: 12 * 4096, MaxEntry: 4096, Fresh: time.Hour, Retain: 2 * time.Hour}
+	s := New(t.TempDir(), p)
+	defer s.Close()
+
+	// Seed speculative items and concurrently promote + write new items across buckets.
+	for i := range 20 {
+		s.PutContext(Speculative(t.Context()), key(i), []byte("spec"))
+	}
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 25 {
+				k := key(id*25 + i)
+				_, _ = s.Get(t.Context(), key(i%20), nil)
+				s.Put(k, []byte("fg-payload"))
+			}
+		}(g)
+	}
+	wg.Wait()
+	if st := s.Stats(); st.Used > p.Limit {
+		t.Fatalf("concurrent off-lock Rename exceeded quota: used=%d limit=%d", st.Used, p.Limit)
+	}
+}

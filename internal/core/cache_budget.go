@@ -1,10 +1,15 @@
 package core
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"time"
+
+	"douyin/internal/atomicfile"
 )
 
 func defaultCacheMiB(os string) int {
@@ -34,12 +39,69 @@ func cacheShares(os string, size int) (covers, pages int64) {
 	return available - pages, pages
 }
 
+type persistedCacheSplit struct {
+	CacheMiB int   `json:"cacheMiB"`
+	Covers   int64 `json:"covers"`
+	Pages    int64 `json:"pages"`
+}
+
+func cacheSplitPath(cacheDir string) string {
+	if cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(cacheDir, "cache-split.json")
+}
+
+// loadCacheShares restores the last persisted adaptive split for (os, size)
+// when adaptive mode is enabled, avoiding mass eviction on restart.
+func loadCacheShares(cacheDir, goos string, size int, adaptive bool) (covers, pages int64) {
+	defCovers, defPages := cacheShares(goos, size)
+	if !adaptive || cacheDir == "" {
+		return defCovers, defPages
+	}
+	if !validCacheMiB(size) {
+		size = defaultCacheMiB(goos)
+	}
+	raw, err := os.ReadFile(cacheSplitPath(cacheDir))
+	if err != nil {
+		return defCovers, defPages
+	}
+	var saved persistedCacheSplit
+	if json.Unmarshal(raw, &saved) != nil || saved.CacheMiB != size {
+		return defCovers, defPages
+	}
+	total := defCovers + defPages
+	floor := (total/5 + 4095) &^ 4095
+	if saved.Covers+saved.Pages != total || saved.Covers < floor || saved.Pages < floor {
+		return defCovers, defPages
+	}
+	return saved.Covers, saved.Pages
+}
+
+func saveCacheShares(cacheDir string, size int, covers, pages int64) {
+	path := cacheSplitPath(cacheDir)
+	if path == "" {
+		return
+	}
+	if !validCacheMiB(size) {
+		size = defaultCacheMiB(runtime.GOOS)
+	}
+	data, err := json.Marshal(persistedCacheSplit{CacheMiB: size, Covers: covers, Pages: pages})
+	if err == nil {
+		_ = atomicfile.Write(path, data, 0o600)
+	}
+}
+
 func (e *env) resizeCache() {
 	e.cacheMu.Lock()
-	defer e.cacheMu.Unlock()
 	e.learning = cacheLearning{}
 	covers, pages := cacheShares(runtime.GOOS, e.settings.Get().CacheMiB)
 	e.allocateLocked(covers, pages)
+	path := cacheSplitPath(e.cacheDir)
+	e.cacheMu.Unlock()
+	if path != "" {
+		_ = os.Remove(path)
+	}
 }
 
 func (e *env) allocateLocked(covers, pages int64) {
@@ -132,14 +194,26 @@ func (e *env) cacheAccess(page bool, elapsed time.Duration, reused bool) {
 }
 
 func (e *env) rebalance() {
-	e.cacheMu.Lock()
-	defer e.cacheMu.Unlock()
-	if !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
+	if e.thumbnails == nil || e.catalog == nil || e.catalog.disk == nil {
 		return
 	}
+	// Read store stats outside e.cacheMu so cold index loads never block settings updates.
 	art, page := e.thumbnails.Stats(), e.catalog.disk.Stats()
+	e.cacheMu.Lock()
+	if !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
+		e.cacheMu.Unlock()
+		return
+	}
 	covers, pages := e.learning.split(art.Limit, page.Limit, art.Used, page.Used)
-	if pages != page.Limit {
+	changed := pages != page.Limit
+	var sizeMiB int
+	if changed {
 		e.allocateLocked(covers, pages)
+		sizeMiB = e.settings.Get().CacheMiB
+	}
+	cacheDir := e.cacheDir
+	e.cacheMu.Unlock()
+	if changed {
+		saveCacheShares(cacheDir, sizeMiB, covers, pages)
 	}
 }

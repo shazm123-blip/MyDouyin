@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -50,6 +51,14 @@ func newFanqieMode(e *env) (adapter, error) {
 		dir = filepath.Join(e.profileDir, "fanqie")
 	}
 	cfg := fq.DefaultConfig(dir)
+	if e.cacheDir != "" {
+		cfg.CacheDir = filepath.Join(e.cacheDir, "fanqie")
+		// Clean up legacy evictable caches previously stored inside profileDir.
+		if dir != "" && filepath.Clean(dir) != filepath.Clean(cfg.CacheDir) {
+			_ = os.RemoveAll(filepath.Join(dir, "cache"))
+			_ = os.Remove(filepath.Join(dir, "fanqie-scores.json"))
+		}
+	}
 	if dir != "" {
 		cfg.Secrets = fq.NewFileSecretStore(filepath.Join(dir, "fanqie-session.json"))
 	}
@@ -58,6 +67,21 @@ func newFanqieMode(e *env) (adapter, error) {
 		return nil, err
 	}
 	return &fanqieMode{e: e, svc: svc, books: newAdaptCache[fq.BookDetail](16), dirs: newAdaptCache[fq.Directory](8)}, nil
+}
+
+func (f *fanqieMode) clearDiskCache() error {
+	f.Trim()
+	if f.svc == nil {
+		return nil
+	}
+	return f.svc.ClearCache()
+}
+
+func (f *fanqieMode) diskCacheBytes() int64 {
+	if f.svc == nil {
+		return 0
+	}
+	return f.svc.CacheStats().Bytes
 }
 
 func (f *fanqieMode) Info(ctx context.Context) ModeInfo {

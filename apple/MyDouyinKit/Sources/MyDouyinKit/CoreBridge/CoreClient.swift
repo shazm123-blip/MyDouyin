@@ -135,6 +135,11 @@ public final class CoreClient: Sendable {
         return try? url(["image"], query: query).absoluteString
     }
 
+    public func publicCoverURL(source: String, mediaID: String) -> String? {
+        guard !source.isEmpty, !mediaID.isEmpty else { return nil }
+        return try? url(["image"], query: ["source": source, "cover": mediaID, "token": endpoint.token]).absoluteString
+    }
+
     // Read-only. Display binding allows a missing poster to be repaired
     // individually, without fetching another page of IDs.
     public func catalogWindow(mode: AppleMode, channel: String, filter: [String: String]) async throws -> CoreFeedPage {
@@ -382,11 +387,30 @@ public final class CoreClient: Sendable {
         public let usedBytes: Int64
         public let pageBytes: Int64
         public let thumbnailBytes: Int64
+        public let bookCacheBytes: Int64
         public let unusedPrefetchBytes: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case usedBytes, pageBytes, thumbnailBytes, bookCacheBytes, unusedPrefetchBytes
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            usedBytes = try c.decodeIfPresent(Int64.self, forKey: .usedBytes) ?? 0
+            pageBytes = try c.decodeIfPresent(Int64.self, forKey: .pageBytes) ?? 0
+            thumbnailBytes = try c.decodeIfPresent(Int64.self, forKey: .thumbnailBytes) ?? 0
+            bookCacheBytes = try c.decodeIfPresent(Int64.self, forKey: .bookCacheBytes) ?? 0
+            unusedPrefetchBytes = try c.decodeIfPresent(Int64.self, forKey: .unusedPrefetchBytes) ?? 0
+        }
     }
 
     public func cacheUsage() async throws -> CacheUsage {
         try await get(["cache", "usage"])
+    }
+
+    public func clearCache(scope: String = "all") async throws -> CacheUsage {
+        let target = try url(["cache"], query: ["scope": scope])
+        return try decode(try await execute(request(target, method: "DELETE")))
     }
 
     public func cacheUsageBytes() async throws -> Int64 {

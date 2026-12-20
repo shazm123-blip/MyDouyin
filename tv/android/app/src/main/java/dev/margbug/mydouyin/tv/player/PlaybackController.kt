@@ -63,6 +63,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Call
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -1042,12 +1045,23 @@ class PlaybackController(
     /** Pre-warms the first 1 MiB of an upcoming progressive VOD stream into [MediaDiskCache]. */
     fun prefetchMedia(session: PlaySession) {
         cancelMediaPrefetch()
-        if (!prefetchReady || session.isLive || session.streamKind != StreamType.PROGRESSIVE) return
+        if (!prefetchReady || session.isLive || !session.hasReusableDiskCacheKey(audio = false)) return
         if (!session.streamUrl.startsWith("http://") && !session.streamUrl.startsWith("https://")) return
         val core = client() ?: return
-        val upstream = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(session.headers)
+        val activeCall = AtomicReference<Call?>(null)
+        val cancelled = AtomicBoolean(false)
+        val callFactory = Call.Factory { req ->
+            core.mediaHttp.newCall(req).also { call ->
+                activeCall.set(call)
+                if (cancelled.get()) call.cancel()
+            }
+        }
+        val upstream = OkHttpDataSource.Factory(callFactory).setDefaultRequestProperties(session.headers)
         mediaPrefetchJob = scope.launch(Dispatchers.IO) {
-            MediaDiskCache.prefetchProgressiveHead(context, upstream, session)
+            MediaDiskCache.prefetchProgressiveHead(context, upstream, session) {
+                cancelled.set(true)
+                activeCall.getAndSet(null)?.cancel()
+            }
         }
     }
 

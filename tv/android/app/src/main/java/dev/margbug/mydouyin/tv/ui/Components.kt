@@ -264,11 +264,10 @@ internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Un
 // Only reuse the Core's opaque public thumbnail identity. Keep the JPEG retry
 // separate from the original bytes even after a process/port change.
 internal data class CoverIdentity(val digest: String, val format: String, val mode: String?) {
-    fun stableKey(day: Long) = "cover:$day:$format:$digest"
+    fun stableKey() = "cover:$format:$digest"
 
     // Core thumbnails have one disk owner. Only share their decoded pixels.
-    fun requestKey(nowMs: Long) = if (mode == null) stableKey(nowMs / 86_400_000L)
-        else "thumb:" + stableKey(nowMs / 3_600_000L)
+    fun requestKey() = if (mode == null) stableKey() else "thumb:" + stableKey()
 }
 
 private fun String.isCoverDigest() = length == 64 && all { it in '0'..'9' || it in 'a'..'f' }
@@ -296,8 +295,7 @@ internal fun coverIdentity(url: String): CoverIdentity? {
     return CoverIdentity(key, format, mode)
 }
 
-internal fun stableCoverKey(url: String, day: Long = System.currentTimeMillis() / 86_400_000L): String? =
-    coverIdentity(url)?.stableKey(day)
+internal fun stableCoverKey(url: String): String? = coverIdentity(url)?.stableKey()
 
 internal fun coreThumbnailMode(url: String): String? = coverIdentity(url)?.mode
 
@@ -329,7 +327,7 @@ internal fun coverRequest(
 ): Any {
     val identity = coverIdentity(activeUrl)
     val mode = identity?.mode
-    val key = identity?.requestKey(System.currentTimeMillis())
+    val key = identity?.requestKey()
     val preview = activeUrl.startsWith("cached-cover:")
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
     val drama = mode != null && activeUrl.toHttpUrlOrNull()?.queryParameter("source") == Mode.HONGGUO.id
@@ -486,6 +484,11 @@ fun cardWidth(aspect: Aspect): Dp = when (aspect) {
     else -> 116.dp
 }
 
+internal fun cardCoverDecodeBounds(aspect: Aspect): Pair<Int, Int> = when (aspect) {
+    Aspect.LANDSCAPE -> 640 to 360
+    else -> 480 to 640
+}
+
 /**
  * A poster/thumbnail card. [restoreFocus] asks it to take focus once it is composed again,
  * which is how focus survives the browse layer leaving composition under a player.
@@ -532,7 +535,12 @@ fun MediaCardView(
             focusScale = 1.02f,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Cover(coverUrl, Modifier.width(if (isTv) 78.dp else 66.dp).aspectRatio(aspect.ratio))
+                Cover(
+                    coverUrl,
+                    Modifier.width(if (isTv) 78.dp else 66.dp).aspectRatio(aspect.ratio),
+                    maxDecodeWidthPx = 320,
+                    maxDecodeHeightPx = 320,
+                )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val color = if (focused) TvColors.focusText else TvColors.text
                     Text(card.title, style = MaterialTheme.typography.titleSmall, color = color,
@@ -559,9 +567,15 @@ fun MediaCardView(
             BoxWithConstraints {
                 val sideBySide = maxWidth >= ListRowSideBySideWidth
                 val sideCoverWidth = (maxWidth * 0.4f).coerceAtMost(360.dp)
+                val (decodeW, decodeH) = cardCoverDecodeBounds(aspect)
                 val cover: @Composable (Modifier) -> Unit = { m ->
                     Box(m.aspectRatio(aspect.ratio).clip(RoundedCornerShape(10.dp))) {
-                        Cover(coverUrl, Modifier.fillMaxSize())
+                        Cover(
+                            coverUrl,
+                            Modifier.fillMaxSize(),
+                            maxDecodeWidthPx = decodeW,
+                            maxDecodeHeightPx = decodeH,
+                        )
                         CardCoverOverlays(card)
                     }
                 }
@@ -604,10 +618,16 @@ fun MediaCardView(
             modifier = Modifier.fillMaxWidth().aspectRatio(aspect.ratio).focusRequester(requester),
             onFocus = onFocus,
         ) {
+            val (decodeW, decodeH) = cardCoverDecodeBounds(aspect)
             if (card.isDynamicPostCard && coverUrl.isBlank()) {
                 DynamicTextCardSurface(card, Modifier.fillMaxSize())
             } else {
-                Cover(coverUrl, Modifier.fillMaxSize())
+                Cover(
+                    coverUrl,
+                    Modifier.fillMaxSize(),
+                    maxDecodeWidthPx = decodeW,
+                    maxDecodeHeightPx = decodeH,
+                )
             }
             CardCoverOverlays(card)
             if (focused) {

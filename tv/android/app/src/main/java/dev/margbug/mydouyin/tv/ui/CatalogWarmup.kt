@@ -70,8 +70,14 @@ internal suspend fun prepareCover(context: Context, loader: ImageLoader, client:
         if (!client.isCoreUrl(url) || url.encodedPath != "/api/v1/image") return false
         if (localOnly) {
             if (url.queryParameter("cache") != "thumb-v1" || url.queryParameter("ck").isNullOrEmpty()) return false
-            raw = url.newBuilder().removeAllQueryParameters("url").removeAllQueryParameters("cover")
-                .setQueryParameter("preview", "1").build().toString()
+            // Keep `source` and `cover` so Go's publicPoster can validate its ID-scoped
+            // key for Hongguo/Fanqie/Ximalaya, while stripping `url` and `repair` so
+            // localOnly warmup never triggers an upstream network fetch.
+            raw = url.newBuilder()
+                .removeAllQueryParameters("url")
+                .removeAllQueryParameters("repair")
+                .setQueryParameter("preview", "1")
+                .build().toString()
         } else if (interactive && url.queryParameter("cache") != "thumb-v1") {
             raw = url.newBuilder().setQueryParameter("prefetch", "1").build().toString()
         }

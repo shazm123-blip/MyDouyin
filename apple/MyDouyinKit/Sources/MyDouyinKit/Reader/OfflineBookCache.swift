@@ -36,6 +36,14 @@ public actor OfflineBookCache {
             self.rootDir = support.appending(path: "MyDouyinApple/OfflineBooks", directoryHint: .isDirectory)
         }
         try? FileManager.default.createDirectory(at: self.rootDir, withIntermediateDirectories: true)
+        Self.excludeFromBackup(self.rootDir)
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
+        var dir = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
     }
 
     public func chapter(bookId: String, itemId: String) -> CoreReadChapter? {
@@ -73,11 +81,12 @@ public actor OfflineBookCache {
             let delta = encodedCount - (sizes[safeItem] ?? 0)
             sizes[safeItem] = encodedCount
             chapterSizesByBook[chapter.bookId] = sizes
+            let safeCover = Self.persistableCover(cover)
             let summary = CachedBookSummary(
                 bookId: chapter.bookId,
                 bookTitle: chapter.bookTitle.isEmpty ? prev.bookTitle : chapter.bookTitle,
                 author: author.isEmpty ? prev.author : author,
-                cover: cover.isEmpty ? prev.cover : ImagePipeline.unwrapProxyURL(cover),
+                cover: safeCover.isEmpty ? Self.persistableCover(prev.cover) : safeCover,
                 cachedChapterCount: sizes.count,
                 totalChapters: max(chapter.total, prev.totalChapters),
                 sizeBytes: max(0, prev.sizeBytes + delta),
@@ -91,7 +100,16 @@ public actor OfflineBookCache {
     @discardableResult
     public func refreshMeta(bookId: String, title: String = "", author: String = "", cover: String = "", totalChapters: Int = 0) -> Bool {
         guard !bookId.isEmpty else { return false }
-        return updateMeta(bookId: bookId, title: title, author: author, cover: ImagePipeline.unwrapProxyURL(cover), totalChapters: totalChapters)
+        return updateMeta(bookId: bookId, title: title, author: author, cover: Self.persistableCover(cover), totalChapters: totalChapters)
+    }
+
+    static func persistableCover(_ raw: String) -> String {
+        let unwrapped = ImagePipeline.unwrapProxyURL(raw)
+        guard !unwrapped.isEmpty, !unwrapped.hasPrefix("cached-cover:") else { return "" }
+        if let parsed = URL(string: unwrapped), NetworkPrivacy.isCoreAddress(parsed) {
+            return ""
+        }
+        return unwrapped
     }
 
     public func cachedItemIDs(bookId: String) -> Set<String> {
@@ -117,7 +135,21 @@ public actor OfflineBookCache {
                    let current = try? CoreJSON.decoder().decode(CachedBookSummary.self, from: repaired) {
                     results.append(current)
                 } else {
-                    results.append(summary)
+                    let safeCover = Self.persistableCover(summary.cover)
+                    if safeCover != summary.cover {
+                        results.append(CachedBookSummary(
+                            bookId: summary.bookId,
+                            bookTitle: summary.bookTitle,
+                            author: summary.author,
+                            cover: safeCover,
+                            cachedChapterCount: summary.cachedChapterCount,
+                            totalChapters: summary.totalChapters,
+                            sizeBytes: summary.sizeBytes,
+                            updatedAt: summary.updatedAt
+                        ))
+                    } else {
+                        results.append(summary)
+                    }
                 }
             } else if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                 // A batch can be interrupted after writing a chapter but before writing the index.
@@ -151,6 +183,7 @@ public actor OfflineBookCache {
         summaryByBook.removeAll()
         try? FileManager.default.removeItem(at: rootDir)
         try? FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        Self.excludeFromBackup(rootDir)
     }
 
     private func bookDirectory(bookId: String) -> URL {
@@ -180,11 +213,13 @@ public actor OfflineBookCache {
             bytes += size
         }
         chapterSizesByBook[bookId] = sizes
+        let safeCover = Self.persistableCover(cover)
+        let prevCover = Self.persistableCover(existing?.cover ?? "")
         let summary = CachedBookSummary(
             bookId: bookId,
             bookTitle: title.isEmpty ? (existing?.bookTitle ?? bookId) : title,
             author: author.isEmpty ? (existing?.author ?? "") : author,
-            cover: cover.isEmpty ? (existing?.cover ?? "") : cover,
+            cover: safeCover.isEmpty ? prevCover : safeCover,
             cachedChapterCount: sizes.count,
             totalChapters: max(totalChapters, existing?.totalChapters ?? 0),
             sizeBytes: bytes,

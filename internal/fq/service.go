@@ -134,7 +134,11 @@ func NewService(cfg Config) (*Service, error) {
 			return nil, err
 		}
 	}
-	cache, err := NewDiskCache(cfg.Dir, limitBytes, cfg.DirectoryTTL, now)
+	cacheDir := strings.TrimSpace(cfg.CacheDir)
+	if cacheDir == "" {
+		cacheDir = cfg.Dir
+	}
+	cache, err := NewDiskCache(cacheDir, limitBytes, cfg.DirectoryTTL, now)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +212,7 @@ func NewService(cfg Config) (*Service, error) {
 		commentOrigin:  commentOrigin,
 		store:          store,
 		cache:          cache,
-		scoreCache:     newBookScoreCache(cfg.Dir, now),
+		scoreCache:     newBookScoreCache(cacheDir, now),
 		appScoreEnrich: appScoreEnrich,
 		auth:           auth,
 		smsAuth:        smsAuth,
@@ -1564,6 +1568,12 @@ func (s *Service) CacheStats() CacheStats {
 }
 
 func (s *Service) ClearCache() error {
+	s.audioToneMu.Lock()
+	clear(s.audioToneCache)
+	s.audioToneMu.Unlock()
+	if s.scoreCache != nil {
+		_ = s.scoreCache.Clear()
+	}
 	return s.cache.Clear()
 }
 

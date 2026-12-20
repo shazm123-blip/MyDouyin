@@ -180,6 +180,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	repairedPair := ""
 	if q.Get("cache") == thumbnailStore && q.Get("preview") == "1" {
 		w.Header().Set("Cache-Control", "no-store")
 		if c.thumbnailPreview(w, r, q.Get("ck")) {
@@ -195,6 +196,12 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		if len(id) > 128 || r.Context().Err() != nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
+		}
+		repairedPair = "repair:" + string(m) + "\x00" + id
+		if c.env.posterURLs != nil {
+			if repairedKey, ok := c.env.posterURLs.get(repairedPair); ok && repairedKey != "" && c.thumbnailPreview(w, r, repairedKey) {
+				return
+			}
 		}
 		a, _ := c.mode(m)
 		refresh, ok := a.(coverRefresher)
@@ -221,15 +228,18 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		start := time.Now()
-		data, err := c.env.thumbnails.Get(r.Context(), key, func(work context.Context) ([]byte, bool, error) {
+		data, hit, err := c.env.thumbnails.GetHit(r.Context(), key, func(work context.Context) ([]byte, bool, error) {
 			return c.fetchThumbnail(work, m, id, raw)
 		})
 		if err != nil {
 			writeError(w, asError(err))
 			return
 		}
+		if repairedPair != "" && c.env.posterURLs != nil && c.env.thumbnails.Contains(key) {
+			c.env.posterURLs.put(repairedPair, key)
+		}
 		if !assetcache.IsSpeculative(r.Context()) {
-			c.env.cacheAccess(false, time.Since(start), false)
+			c.env.cacheAccess(false, time.Since(start), hit)
 		}
 		data, ct := maybeTranscodeHEIC(r, "", data)
 		writeImage(w, ct, data)

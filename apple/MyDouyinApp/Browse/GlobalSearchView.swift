@@ -22,6 +22,7 @@ public struct GlobalSearchView: View {
     @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
     @State private var pageTasks: [String: Task<Void, Never>] = [:]
+    @State private var pageDemand: Set<String> = []
     @State private var failedPages: Set<String> = []
 
     public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
@@ -176,7 +177,13 @@ public struct GlobalSearchView: View {
             }
             if let mode, !section.nextCursor.isEmpty {
                 if pageTasks[section.id] != nil {
-                    ProgressView().controlSize(.small)
+                    ProgressView()
+                        .controlSize(.small)
+                        .onAppear {
+                            // User scrolled to the boundary while a prefetch is in flight;
+                            // promote it to commit directly into sections upon completion.
+                            pageDemand.insert(section.id)
+                        }
                 } else if failedPages.contains(section.id) {
                     Button("加载失败，重试") { loadMore(section, mode: mode) }
                 } else {
@@ -275,6 +282,7 @@ public struct GlobalSearchView: View {
         searchTask?.cancel()
         for task in pageTasks.values { task.cancel() }
         pageTasks.removeAll()
+        pageDemand.removeAll()
         failedPages.removeAll()
     }
 
@@ -288,17 +296,28 @@ public struct GlobalSearchView: View {
 
     private func loadMore(_ section: CoreSearchSection, mode: AppleMode, prefetch: Bool = false) {
         let id = section.id
-        guard let client = store.client, pageTasks[id] == nil, !section.nextCursor.isEmpty,
+        guard let client = store.client, !section.nextCursor.isEmpty,
               sections.first(where: { $0.id == id })?.nextCursor == section.nextCursor else { return }
+        if pageTasks[id] != nil {
+            if !prefetch { pageDemand.insert(id) }
+            return
+        }
         if mode == .youtube, !prefetch, let staged = bufferedResults, let index = sections.firstIndex(where: { $0.id == id }) {
             sections[index] = staged
             bufferedResults = nil
+            pageDemand.remove(id)
             return
         }
         let term = submittedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         failedPages.remove(id)
+        if !prefetch { pageDemand.remove(id) }
         pageTasks[id] = Task {
-            defer { if !Task.isCancelled { pageTasks[id] = nil } }
+            defer {
+                if !Task.isCancelled {
+                    pageTasks[id] = nil
+                    pageDemand.remove(id)
+                }
+            }
             await store.runCatalogRequest(prefetch: prefetch) {
                 do {
                     let response = try await client.search(query: term, mode: mode, cursor: section.nextCursor, prefetch: prefetch)
@@ -313,12 +332,14 @@ public struct GlobalSearchView: View {
                     if mode == .youtube && merged.items.count > 300 {
                         merged.items.removeFirst(merged.items.count - 300)
                     }
-                    if prefetch && selectedMode == nil {
-                        // Keep the positions of the other search providers stable.
+                    let demanded = pageDemand.remove(id) != nil
+                    if prefetch && !demanded && selectedMode == nil {
+                        // Keep the positions of the other search providers stable until the user reaches the boundary.
                         bufferedResults = merged
                         prepareResults()
                     } else {
                         sections[index] = merged
+                        if bufferedResults?.id == id { bufferedResults = nil }
                     }
                 } catch {
                     if !Task.isCancelled { failedPages.insert(id) }

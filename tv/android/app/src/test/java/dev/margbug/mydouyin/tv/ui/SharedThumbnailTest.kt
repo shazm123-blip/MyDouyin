@@ -1,18 +1,34 @@
 package dev.margbug.mydouyin.tv.ui
 
+import coil3.request.ImageRequest
+import dev.margbug.mydouyin.tv.core.Aspect
+import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.CoreEndpoint
+import dev.margbug.mydouyin.tv.core.MediaCard
+import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.image.CoverImages
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class SharedThumbnailTest {
     @Test fun onlyLocalVideoThumbnailsUseCoreStorage() {
         val key = "d".repeat(64)
         val live = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&ck=$key&token=new"
         val preview = "$live&preview=1"
         val identity = requireNotNull(coverIdentity(live))
-        assertEquals("thumb:cover:1:auto:$key", identity.requestKey(3_600_000L))
-        assertEquals(identity.requestKey(0), coverIdentity(preview)?.requestKey(0))
-        assertNotEquals(identity.requestKey(0), coverIdentity("$live&format=jpeg")?.requestKey(0))
-        assertNotEquals(identity.requestKey(0), coverIdentity("cached-cover:$key")?.requestKey(0))
+        assertEquals("thumb:cover:auto:$key", identity.requestKey())
+        assertEquals(identity.requestKey(), coverIdentity(preview)?.requestKey())
+        assertNotEquals(identity.requestKey(), coverIdentity("$live&format=jpeg")?.requestKey())
+        assertNotEquals(identity.requestKey(), coverIdentity("cached-cover:$key")?.requestKey())
         assertEquals("live", coreThumbnailMode(live))
         assertEquals("preview", coreThumbnailMode(preview))
         assertNull(coreThumbnailMode(live.replace("127.0.0.1", "cdn.test")))
@@ -28,5 +44,47 @@ class SharedThumbnailTest {
         assertEquals("m", coverMemoryBucket(640, 360, speculative = false))
         assertEquals("l", coverMemoryBucket(1280, 720, speculative = false))
         assertEquals("orig", coverMemoryBucket(0, 0, speculative = false))
+    }
+
+    @Test fun mediaCardDecodeBoundsMatchWarmupMemoryKeyAcrossAllModes() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val digest = "a".repeat(64)
+        for (aspect in Aspect.entries) {
+            val (w, h) = cardCoverDecodeBounds(aspect)
+            assertEquals("m", coverMemoryBucket(w, h, speculative = false))
+            for (source in listOf(Mode.BILI, Mode.YOUTUBE, Mode.HONGGUO, Mode.FANQIE, Mode.XIMALAYA)) {
+                val url = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&source=${source.id}&cover=123&ck=$digest&token=t"
+                val warm = coverRequest(ctx, url, 0, 0, speculative = true) as ImageRequest
+                val live = coverRequest(ctx, url, w, h, speculative = false) as ImageRequest
+                assertEquals("warmup and live card memoryCacheKey must match for ${source.id}/$aspect", warm.memoryCacheKey, live.memoryCacheKey)
+            }
+        }
+    }
+
+    @Test fun prepareCoverLocalOnlyKeepsPublicPosterCoverParamAndDropsRepair() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        MockWebServer().use { server ->
+            server.start()
+            val base = server.url("/").toString().trimEnd('/')
+            val client = CoreClient(CoreEndpoint(apiBaseUrl = base, token = "tok"))
+            val loader = CoverImages.loader(ctx, client)
+            try {
+                val digest = "c".repeat(64)
+                val coverUrl = "$base/api/v1/image?cache=thumb-v1&source=hongguo&cover=98765&ck=$digest&url=https%3A%2F%2Fcdn.test%2Fa.jpg&repair=1&token=tok"
+                val card = MediaCard(id = "98765", source = Mode.HONGGUO, title = "Drama", cover = coverUrl)
+                server.enqueue(MockResponse().setResponseCode(404))
+                prepareCover(ctx, loader, client, card, localOnly = true)
+                val req = server.takeRequest()
+                val reqUrl = requireNotNull(req.requestUrl)
+                assertEquals("1", reqUrl.queryParameter("preview"))
+                assertEquals("hongguo", reqUrl.queryParameter("source"))
+                assertEquals("98765", reqUrl.queryParameter("cover"))
+                assertEquals(digest, reqUrl.queryParameter("ck"))
+                assertNull(reqUrl.queryParameter("url"))
+                assertNull(reqUrl.queryParameter("repair"))
+            } finally {
+                loader.shutdown()
+            }
+        }
     }
 }

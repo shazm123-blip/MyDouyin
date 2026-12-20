@@ -48,6 +48,13 @@ func (h *hongguoMode) markPlayed(ctx context.Context, scope, id string) {
 	raw, err := json.Marshal(list[max(0, len(list)-128):])
 	if err == nil && s.disk.PutContext(ctx, catalogKey("hg-played", scope), raw) {
 		s.hgLastPlayed = list[len(list)-1]
+		// Invalidate the in-memory recommend/discover cache immediately so the
+		// just-played drama is filtered out on the very next revisit.
+		feedKey := feedIdentity(ModeHongguo, FeedQuery{Channel: hgChDiscover}, scope)
+		memKey := catalogKey(feedKey, h.e.getAPIBase())
+		s.mu.Lock()
+		s.forgetLocked(memKey)
+		s.mu.Unlock()
 	}
 }
 

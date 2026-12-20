@@ -151,6 +151,15 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	window := !personal && m != ModeTVBox
 	endpoint := e.getAPIBase()
 	memKey := catalogKey(key, endpoint)
+	if personal {
+		// Prefix signed-in YouTube personal/author feeds so invalidatePersonal
+		// and invalidateDetails can evict them on subscribe/like/history edits.
+		prefix := "personal:" + string(m) + ":"
+		if strings.HasPrefix(q.Channel, "author:") {
+			prefix = "browse:" + string(m) + ":"
+		}
+		memKey = prefix + memKey
+	}
 	valid := func() bool { return scope == previewScope(a, q.Channel) && endpoint == e.getAPIBase() }
 	// Warmups may arrive through the startup planner, a category prediction
 	// or a visible window. A new cursor is never a reason to reload a fresh
@@ -173,11 +182,12 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 						p.Items = s.pendingDramas(ctx, scope, p.Items)
 					}
 					fresh := p.warmAt(s.now(), pageTTL(m, q))
-					page := FeedPage{WarmFresh: (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
+					hasRows := !queue || len(p.Items) > 0
+					page := FeedPage{WarmFresh: hasRows && (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
 					if queue && page.WarmFresh && !assetcache.IsSpeculative(ctx) {
 						page.NeedsCursor = !p.Complete && len(page.Items) > 0
 					}
-					if display && fresh && !p.Partial && !personal && m != ModeTVBox && canDisplaySnapshot(m, p) {
+					if display && hasRows && fresh && !p.Partial && !personal && m != ModeTVBox && canDisplaySnapshot(m, p) {
 						page.Hero = p.Hero
 						page.WarmFresh = true
 						page.NeedsCursor = !p.Complete && len(page.Items) > 0
@@ -284,7 +294,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 							p.Items = s.pendingDramas(ctx, scope, p.Items)
 						}
 						p.Items = e.resumeRecommendations(m, old.Items, p.Items, (queue || dramaCategory) && policy == "refresh")
-						if (queue || dramaCategory) && len(p.Items) > catalogWindowLimit {
+						if (queue || dramaCategory || resume) && len(p.Items) > catalogWindowLimit {
 							p.Items = p.Items[:catalogWindowLimit]
 						}
 						restored = old.Saved
@@ -320,7 +330,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		}
 		return true
 	}
-	publish := func(p FeedPage, encoded []byte) {
+	publish := func(pubCtx context.Context, p FeedPage, encoded []byte) {
 		if q.Cursor != "" || diskDirHit || emptySelection {
 			return
 		}
@@ -381,7 +391,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			return
 		}
 		if queue {
-			rows := s.pendingDramas(ctx, scope, snapshot.Items)
+			rows := s.pendingDramas(pubCtx, scope, snapshot.Items)
 			if !restored.IsZero() {
 				// Reacquiring a live cursor must not shrink a restored grid.
 				snapshot.Validated = now
@@ -392,14 +402,14 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		if (restored.IsZero() && !queue && m != ModeTVBox) || !snapshot.Validated.IsZero() {
 			verifyTTL = pageTTL(m, q)
 		}
-		if s.publishSnapshot(ctx, m, key, snapshot, verifyTTL) {
+		if s.publishSnapshot(pubCtx, m, key, snapshot, verifyTTL) {
 			if window {
 				s.beginWindow(m, key, scope, p.NextCursor, queue)
 			}
-			if !personal && !assetcache.IsSpeculative(ctx) {
+			if !personal && !assetcache.IsSpeculative(pubCtx) {
 				pointer := catalogKey("last-page", string(m))
-				if old, err := s.disk.Get(ctx, pointer, nil); err != nil || string(old) != key || !s.disk.Fresh(pointer) {
-					s.disk.PutContext(ctx, pointer, []byte(key))
+				if old, err := s.disk.Get(pubCtx, pointer, nil); err != nil || string(old) != key || !s.disk.Fresh(pointer) {
+					s.disk.PutContext(pubCtx, pointer, []byte(key))
 				}
 			}
 			if m == ModeTVBox {
@@ -407,7 +417,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			}
 		}
 	}
-	page, err := catalogLoadMode(ctx, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
+	page, err := catalogLoadModeCtx(ctx, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
 	if err == nil && q.Cursor == "" {
 		page.PositionKey = key
 	} else if window && category && err == nil && q.Cursor != "" && valid() {

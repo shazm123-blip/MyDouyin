@@ -29,6 +29,7 @@ public struct NativeSettingsView: View {
     @State private var qrLoginMode: AppleMode?
     @State private var smsLoginMode: AppleMode?
     @State private var cookieImportMode: AppleMode?
+    @State private var showClearCacheConfirm = false
     @State private var showClearBooksConfirm = false
 
     public init() {}
@@ -407,6 +408,9 @@ public struct NativeSettingsView: View {
                 if let usage = cacheDetails {
                     LabeledContent("页面与目录", value: cacheSize(usage.pageBytes))
                     LabeledContent("图片", value: cacheSize(usage.thumbnailBytes + nativeImageBytes))
+                    if usage.bookCacheBytes > 0 {
+                        LabeledContent("书城与阅读临时缓存", value: cacheSize(usage.bookCacheBytes))
+                    }
                     LabeledContent("其中未使用的预热缓存", value: cacheSize(usage.unusedPrefetchBytes))
                 }
                 LabeledContent("预加载状态（刷新时）", value: preloadStatus)
@@ -424,6 +428,32 @@ public struct NativeSettingsView: View {
                     store.showToast("已释放内存缓存")
                     await refreshCacheUsage()
                 }
+            }
+            Button("清理全部通用磁盘缓存", role: .destructive) {
+                showClearCacheConfirm = true
+            }
+            .confirmationDialog(
+                "清理全部通用磁盘缓存？",
+                isPresented: $showClearCacheConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("清理全部缓存", role: .destructive) {
+                    Task {
+                        do {
+                            let usage = try await store.clearAllCaches(scope: "all")
+                            let imageBytes = await ImagePipeline.shared.diskUsageBytes
+                            cacheDetails = usage
+                            nativeImageBytes = imageBytes
+                            cacheUsageText = cacheSize(usage.usedBytes + imageBytes)
+                            store.showToast("已清理全部通用缓存")
+                        } catch {
+                            store.showToast("清理缓存失败：\(error.localizedDescription)")
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清空页面快照、封面和阅读临时缓存，不影响登录账号、观看进度、离线书籍与主动下载。")
             }
             LabeledContent("番茄离线书籍占用", value: MediaFormatting.byteCount(
                 store.offlineBooks.reduce(0) { $0 + $1.sizeBytes }

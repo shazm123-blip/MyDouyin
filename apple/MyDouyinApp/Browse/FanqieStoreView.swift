@@ -442,7 +442,7 @@ struct FanqieStoreView: View {
         }
         let cacheable = current.search.isEmpty && (current.channel == "category" || current.channel == "charts")
         let same = loadedVisit?.request == current && loadedVisit?.account == target.account && loadedVisit?.revision == target.revision
-        if cacheable && same && !more && !acquireCursor && localFailure == nil,
+        if cacheable && same && !more && !refresh && !acquireCursor && localFailure == nil,
            let date = localLoadedAt, (0..<AppleMode.fanqie.catalogLifetime(current.channel, filter: current.filter)).contains(Date().timeIntervalSince(date)) {
             loadedVisit = target
             return
@@ -485,7 +485,7 @@ struct FanqieStoreView: View {
                 result.nextCursor = matches.nextCursor
                 result.hasMore = !matches.nextCursor.isEmpty
             } else if !more && cacheable {
-                if !acquireCursor,
+                if !refresh && !acquireCursor,
                    let preview = try? await client.recommendations(mode: .fanqie, channel: current.channel,
                                                                   filter: current.filter, previewOnly: true) {
                     guard ticket == id, currentVisit == target, store.client === client, !Task.isCancelled else { return }

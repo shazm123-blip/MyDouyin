@@ -59,8 +59,31 @@ func normalizeArtwork(m Mode, id, raw string) string {
 	if strings.HasPrefix(raw, "//") {
 		raw = "https:" + raw
 	}
+	raw = upgradePublicCoverScheme(raw)
 	if raw == "" && m == ModeYouTube {
 		raw = ytFallback(id, "")
+	}
+	return raw
+}
+
+func upgradePublicCoverScheme(raw string) string {
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "HTTP://") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.User != nil || u.Port() != "" {
+		return raw
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.HasSuffix(host, ".hdslb.com") ||
+		strings.HasSuffix(host, ".biliimg.com") ||
+		strings.HasSuffix(host, ".ytimg.com") ||
+		strings.HasSuffix(host, ".byteimg.com") ||
+		strings.HasSuffix(host, ".fqnovelpic.com") ||
+		strings.HasSuffix(host, ".xmcdn.com") {
+		u.Scheme = "https"
+		u.Host = host
+		return u.String()
 	}
 	return raw
 }
@@ -73,6 +96,7 @@ func coverCacheKey(m Mode, id, raw string) string {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
+	u.Host = host
 	switch m {
 	case ModeFanqie, ModeHongguo:
 		if !strings.HasSuffix(host, ".byteimg.com") && !strings.HasSuffix(host, ".fqnovelpic.com") {

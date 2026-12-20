@@ -63,12 +63,35 @@ func TestDiskCacheVersionAcrossPlaySessions(t *testing.T) {
 	if base.DiskCacheKey == "" || base.AudioDiskCacheKey == "" || base.AudioDiskCacheKey == base.DiskCacheKey {
 		t.Fatal("video and audio keys must be separate")
 	}
-	for _, req := range []PlayRequest{{Quality: "1080"}, {AudioQuality: "high"}, {AudioTrack: "en"}, {RouteID: "alt"}, {EpisodeIndex: 1}} {
+	for _, req := range []PlayRequest{{RouteID: "alt"}, {EpisodeIndex: 1}} {
 		s := base
 		s.setDiskCacheKeys("profile", "guest", req)
 		if s.DiskCacheKey == base.DiskCacheKey || s.AudioDiskCacheKey == base.AudioDiskCacheKey {
 			t.Errorf("shared key for %+v", req)
 		}
+	}
+	// Split video and audio tracks decouple quality/track changes so switching
+	// video quality keeps the cached audio track and vice versa.
+	{
+		s := base
+		s.setDiskCacheKeys("profile", "guest", PlayRequest{Quality: "1080"})
+		if s.DiskCacheKey == base.DiskCacheKey || s.AudioDiskCacheKey != base.AudioDiskCacheKey {
+			t.Errorf("video quality change should only vary video key")
+		}
+	}
+	for _, req := range []PlayRequest{{AudioQuality: "high"}, {AudioTrack: "en"}} {
+		s := base
+		s.setDiskCacheKeys("profile", "guest", req)
+		if s.DiskCacheKey != base.DiskCacheKey || s.AudioDiskCacheKey == base.AudioDiskCacheKey {
+			t.Errorf("split audio change %+v should only vary audio key", req)
+		}
+	}
+	muxed := PlaySession{Source: ModeBili, ID: fakeBV, StreamURL: b.StreamURL, StreamType: "progressive"}
+	muxed.setDiskCacheKeys("profile", "guest", PlayRequest{})
+	muxedAlt := muxed
+	muxedAlt.setDiskCacheKeys("profile", "guest", PlayRequest{AudioTrack: "en"})
+	if muxedAlt.DiskCacheKey == muxed.DiskCacheKey {
+		t.Errorf("muxed stream should still vary video key on audio track change")
 	}
 	for _, kind := range []string{"hls", "dash", ""} {
 		s := base

@@ -131,4 +131,27 @@ class CatalogWindowTest {
             assertEquals(80, window.update(0, 40, 200, 3000)!!.ahead)
         }
     }
+
+    @Test fun deferredRefreshAfterInteractionIsNotReusedAsStale() {
+        val stale = FeedPage(positionKey = "home", items = listOf(MediaCard(Mode.BILI, "old")), hasMore = true, nextCursor = "c1")
+        val fresh = FeedPage(positionKey = "home", items = listOf(MediaCard(Mode.BILI, "new")), hasMore = true, nextCursor = "c2")
+        val now = 1_000_000L
+        val state = FeedState(load = Load.Ready(stale), head = stale, interacted = true, refreshing = true, loadedAt = now)
+        val afterDeferred = state.refreshed(fresh).copy(loadedAt = now)
+        // Because user interacted, visible load stayed on stale while head updated to fresh.
+        assertEquals("old", afterDeferred.load.valueOrNull?.items?.first()?.id)
+        assertEquals("new", afterDeferred.head?.items?.first()?.id)
+        assertFalse(afterDeferred.reusable(Mode.BILI, "home", emptyMap(), now + 1000L))
+    }
+
+    @Test fun pageWindowStableSlotPreventsDuplicateRankBadgesPastCardLimit() {
+        var window = (1..CARD_LIMIT).map { MediaCard(Mode.HONGGUO, it.toString(), badge = "TOP $it") }.cardWindow()
+        val page1Offset = window.stableSlot(window.lastIndex) + 1
+        assertEquals(CARD_LIMIT, page1Offset)
+        val extra1 = (1..10).map { MediaCard(Mode.HONGGUO, "${CARD_LIMIT + it}", badge = "TOP ${page1Offset + it}") }
+        window = window.appendFresh(extra1, CARD_LIMIT)
+        assertEquals(CARD_LIMIT, window.size)
+        val page2Offset = window.stableSlot(window.lastIndex) + 1
+        assertEquals(CARD_LIMIT + 10, page2Offset)
+    }
 }

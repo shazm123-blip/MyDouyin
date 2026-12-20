@@ -92,12 +92,8 @@ func (m *dyMode) useLogin(l dy.SavedLogin) error {
 	m.mu.Lock()
 	m.account, m.selfSecUID, m.selfAvatar, m.qr = l.Name, l.SecUID, l.Avatar, dyQRSession{}
 	m.mu.Unlock()
-	m.dm.mu.Lock()
-	m.dm.chats, m.dm.at = nil, time.Time{}
-	m.dm.mu.Unlock()
 	m.resetAuxVerify()
-	m.c.ResetReplyPage()
-	m.Trim()
+	m.resetAccountState()
 	return nil
 }
 

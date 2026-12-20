@@ -1283,9 +1283,11 @@ private fun CacheUsageRow(vm: AppViewModel) {
     val loader = vm.imageLoader
     val client = vm.client
     val saved = vm.confirmedSettings
+    val version = vm.cacheUsageVersion
     var usage by remember { mutableStateOf("计算中…") }
+    var videoUsage by remember { mutableStateOf("0 B") }
     // The limit shown by the picker is optimistic. Read after the core finishes eviction.
-    LaunchedEffect(loader, client, saved.cacheMiB, saved.adaptiveCache) {
+    LaunchedEffect(loader, client, saved.cacheMiB, saved.adaptiveCache, version) {
         usage = try {
             if (client == null || loader == null) {
                 "暂不可用"
@@ -1301,13 +1303,26 @@ private fun CacheUsageRow(vm: AppViewModel) {
         } catch (_: Exception) {
             "暂不可用"
         }
+        videoUsage = cacheUsageText(
+            withContext(Dispatchers.IO) { dev.margbug.mydouyin.tv.player.MediaDiskCache.cachedBytes() },
+            0L,
+        )
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("通用缓存占用", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
-        Text(usage, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("通用缓存占用", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+            Text(usage, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("点播视频缓存占用", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+            Text(videoUsage, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+        }
     }
 }
 
@@ -1356,9 +1371,26 @@ private fun LazyListScope.generalSettingsItems(
     }
     item { CacheUsageRow(vm) }
     item {
-        SettingRow("自动分配封面与页面缓存（关闭重置）", onOff(s.adaptiveCache)) {
+        SettingRow(
+            label = "自动分配封面与页面缓存（关闭重置）",
+            value = onOff(s.adaptiveCache),
+        ) {
             set { it.copy(adaptiveCache = !it.adaptiveCache) }
         }
+    }
+    item {
+        SettingRow(
+            label = "清理通用缓存",
+            value = if (vm.clearingCache) "清理中…" else "清空页面与封面（保留账号与历史）",
+            onClick = vm::clearGeneralCache,
+        )
+    }
+    item {
+        SettingRow(
+            label = "清理点播视频缓存",
+            value = if (vm.clearingCache) "清理中…" else "清空本地视频分片缓存",
+            onClick = vm::clearVideoCache,
+        )
     }
     item { SettingsHeader("索尼影院与音画（HDMI eARC）") }
     item {

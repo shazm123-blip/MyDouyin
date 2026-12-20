@@ -1022,6 +1022,23 @@ public final class AppStore {
         accountEpoch = UUID()
     }
 
+    @discardableResult
+    public func clearAllCaches(scope: String = "all") async throws -> CoreClient.CacheUsage {
+        guard let client else { throw CoreClientError.invalidResponse }
+        stopLaunchWarmup()
+        let usage = try await client.clearCache(scope: scope)
+        if scope == "all" || scope == "covers" {
+            await catalogImages.clearDiskCache()
+        }
+        if scope == "all" || scope == "pages" {
+            clearFeedCache()
+            preparedModes.removeAll()
+            launchFallbacks.removeAll()
+            browseErrors.removeAll()
+        }
+        return usage
+    }
+
     public func cachedHead(feed: String, filters: [String: String]) -> CoreFeedPage? {
         heads.last { $0.0 == HeadKey(feed: feed, filter: filters) }?.1
     }
@@ -1078,7 +1095,7 @@ public final class AppStore {
         let key = feedKey(mode: mode, channel: channel)
         let previousFilters = activeFiltersByFeed[key] ?? [:]
         let catalog = channel != "live" && mode.supportsPreview(channel)
-        let reuse = catalog || (!forceRefresh && mode.usesAccountSnapshot(channel))
+        let reuse = !forceRefresh && (catalog || mode.usesAccountSnapshot(channel))
         catalogInteraction()
         launchRequests[key] = nil
         if !keepFilters {
@@ -1192,7 +1209,7 @@ public final class AppStore {
         catalogInteraction()
         launchRequests[key] = nil
         feedRequests[key]?.speculative = false
-        if !forceRefresh || (mode.supportsPreview(channel) && channel != "live" && browseErrors[key] == nil) {
+        if !forceRefresh {
             if hasFeedRequest(key) { return }
             if feedByModeChannel[key] != nil {
                 guard mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel), let loaded = feedLoadedAt[key],
@@ -1287,8 +1304,8 @@ public final class AppStore {
         let recommendations = current == nil && (mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel))
         let dramaHome = mode == .hongguo && (channel == "recommend" || channel == "discover") && filters.isEmpty
         let catalog = channel != "live" && mode.supportsPreview(channel)
-        let needsPreview = recommendations && feedByModeChannel[key] == nil && !acquireCursor &&
-            (checkDisk || feedPreviews[key] == nil || ((!refresh || catalog) && !prefetch && !mode.usesAccountSnapshot(channel)
+        let needsPreview = !refresh && recommendations && feedByModeChannel[key] == nil && !acquireCursor &&
+            (checkDisk || feedPreviews[key] == nil || (!prefetch && !mode.usesAccountSnapshot(channel)
                 && feedPreviews[key]?.warmFresh == true))
         let id = UUID()
         touchFeedLRU(key)
@@ -1333,7 +1350,7 @@ public final class AppStore {
                 self?.feedPreviews[key] = preview
                 if !preview.filters.isEmpty { self?.filterGroupsByFeed[key] = preview.filters }
                 self?.touchFeedLRU(key)
-                if (!refresh || catalog), preview.warmFresh, let self {
+                if !refresh, preview.warmFresh, let self {
                     // Missing artwork and short lists never trigger a live
                     // first-page fetch in a background warmup.
                     if self.launchRequests[key] == id { return }
@@ -1528,7 +1545,13 @@ public final class AppStore {
             if merged.items.count > count || !merged.hasMore { break }
         }
         if merged.items.count > maxItemsPerFeed {
-            merged.items.removeFirst(merged.items.count - maxItemsPerFeed)
+            if mode == .hongguo && channel == "rank" {
+                merged.items = Array(merged.items.prefix(maxItemsPerFeed))
+                merged.hasMore = false
+                merged.nextCursor = ""
+            } else {
+                merged.items.removeFirst(merged.items.count - maxItemsPerFeed)
+            }
         }
         return (merged, nil)
     }
@@ -2284,10 +2307,17 @@ public final class AppStore {
                 lastSyncNotice = "已加密上传 \(res.logins) 份登录与同步数据"
             } else {
                 let res = try await client.restoreWebDAV()
+                stopLaunchWarmup()
                 clearFeedCache()
+                channelsByMode.removeAll()
+                preparedModes.removeAll()
+                launchFallbacks.removeAll()
+                browseErrors.removeAll()
+                await catalogImages.clearMemory()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
                 await refreshAuthAndSettings()
                 await refreshHistory()
+                scheduleLaunchWarmup()
             }
             showToast(lastSyncNotice)
         } catch {
@@ -2298,10 +2328,17 @@ public final class AppStore {
     private func silentWebDAVRestoreIfConfigured() async {
         guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
         if let res = try? await client.restoreWebDAV() {
+            stopLaunchWarmup()
             clearFeedCache()
+            channelsByMode.removeAll()
+            preparedModes.removeAll()
+            launchFallbacks.removeAll()
+            browseErrors.removeAll()
+            await catalogImages.clearMemory()
             lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
             await refreshAuthAndSettings()
             await refreshHistory()
+            scheduleLaunchWarmup()
         }
     }
 
@@ -2472,15 +2509,24 @@ public final class AppStore {
         case CoreEvent.authUpdated:
             stopLaunchWarmup()
             if let raw = event.payload["mode"]?.stringValue, let mode = AppleMode(rawValue: raw) {
-                for key in Set(feedLRUOrder).union(feedRequests.keys) where key.hasPrefix(raw + "::") {
+                for key in Set(feedLRUOrder).union(feedRequests.keys) where key.hasPrefix(raw + "::") || (mode == .fanqie && key == "hongguo::track") {
                     evictFeed(key)
                 }
-                heads.removeAll { $0.0.feed.hasPrefix(raw + "::") || (mode == .fanqie && $0.0.feed.hasPrefix("bookstore:")) }
+                heads.removeAll { $0.0.feed.hasPrefix(raw + "::") || (mode == .fanqie && ($0.0.feed.hasPrefix("bookstore:") || $0.0.feed == "hongguo::track")) }
+                channelsByMode[mode] = nil
+                preparedModes.remove(mode)
+                launchFallbacks[mode] = nil
+                browseErrors.removeValue(forKey: feedKey(mode: mode, channel: ""))
                 if mode == .youtube { subscriptionID = "" }
                 recommendationRevision[mode] = UUID()
             } else {
                 clearFeedCache()
+                channelsByMode.removeAll()
+                preparedModes.removeAll()
+                launchFallbacks.removeAll()
+                browseErrors.removeAll()
             }
+            await catalogImages.clearMemory()
             accountRevision = UUID()
             await refreshAuthAndSettings()
             scheduleLaunchWarmup()

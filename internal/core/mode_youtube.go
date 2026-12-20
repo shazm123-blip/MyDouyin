@@ -1313,6 +1313,9 @@ func (m *ytMode) QRPoll(ctx context.Context, sid string) (QRPoll, error) {
 	case yt.DeviceAuthSuccess:
 		m.mu.Lock()
 		delete(m.devCodes, sid)
+		clear(m.windows)
+		clear(m.comments)
+		clear(m.replies)
 		m.mu.Unlock()
 		return QRPoll{Status: QRConfirmed, Account: r.Account.Name, Message: r.Message}, nil
 	case yt.DeviceAuthSlowDown:
@@ -1328,6 +1331,8 @@ func (m *ytMode) QRPoll(ctx context.Context, sid string) (QRPoll, error) {
 func (m *ytMode) clearWindowCursors() {
 	m.mu.Lock()
 	clear(m.windows)
+	clear(m.comments)
+	clear(m.replies)
 	m.mu.Unlock()
 }
 

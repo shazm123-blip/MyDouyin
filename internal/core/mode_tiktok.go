@@ -468,6 +468,7 @@ func (m *ttMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	m.mu.Lock()
 	m.account = acc
 	m.mu.Unlock()
+	m.Trim()
 	return AuthState{SignedIn: true, Account: acc, CanImport: true}, nil
 }
 
@@ -475,6 +476,7 @@ func (m *ttMode) Logout(context.Context) error {
 	m.mu.Lock()
 	m.account = ""
 	m.mu.Unlock()
+	m.Trim()
 	return m.c.Logout()
 }
 

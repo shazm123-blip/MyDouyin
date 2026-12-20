@@ -67,8 +67,11 @@ public struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.offlineBooks) { book in
+                        let coverURL = book.cover.isEmpty
+                            ? (store.client?.publicCoverURL(source: AppleMode.fanqie.rawValue, mediaID: book.bookId) ?? "")
+                            : book.cover
                         HStack(spacing: 12) {
-                            AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, maxPixels: 180)
+                            AsyncCoverImage(url: coverURL, source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 180)
                                 .frame(width: 40, height: 56)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
@@ -150,7 +153,7 @@ public struct DownloadsView: View {
 
             if item.phase == .completed {
                 Button("播放") {
-                    let card = CoreMediaCard(source: item.source, id: item.id, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                    let card = CoreMediaCard(source: item.source, id: item.mediaId.isEmpty ? item.id : item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
                     Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                 }
                 .buttonStyle(.borderedProminent)

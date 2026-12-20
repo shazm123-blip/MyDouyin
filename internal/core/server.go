@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/privacy"
 )
@@ -136,6 +139,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/auth/{mode}/accounts/{id}/switch", c.switchAccount)
 	mode("DELETE /api/v1/auth/{mode}/accounts/{id}", c.removeAccount)
 	h("GET /api/v1/cache/usage", c.cacheUsage)
+	mode("DELETE /api/v1/cache", c.clearCache)
 	h("GET /api/v1/settings", c.getSettings)
 	mode("PUT /api/v1/settings", c.putSettings)
 	h("POST /api/v1/native/proxy", c.nativeProxy)
@@ -946,7 +950,7 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	}
 	it := hub.Item{
 		Source: hubSource(p.Source), ID: p.ID, Episode: p.EpisodeIndex + 1, Ref: p.Ref,
-		Title: p.Card.Title, Author: p.Card.Author, UID: p.Card.AuthorID, Cover: rawCover(p.Card.Cover),
+		Title: p.Card.Title, Author: p.Card.Author, UID: p.Card.AuthorID, Cover: c.env.rawCover(p.Card.Cover),
 		Live: p.Card.IsLive, Duration: time.Duration(p.DurationSec) * time.Second,
 		Progress: time.Duration(p.PositionSec) * time.Second, WatchedAt: time.Now(),
 	}
@@ -996,6 +1000,26 @@ func rawCover(u string) string {
 		return u
 	}
 	return pu.Query().Get("url")
+}
+
+// rawCover recovers the upstream URL for ID-bound public posters that omit ?url=.
+func (e *env) rawCover(u string) string {
+	if raw := rawCover(u); raw != "" {
+		return raw
+	}
+	if !strings.Contains(u, "/api/v1/image?") || e == nil || e.posterURLs == nil {
+		return ""
+	}
+	pu, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	if ck := pu.Query().Get("ck"); ck != "" {
+		if raw, ok := e.posterURLs.get(ck); ok {
+			return raw
+		}
+	}
+	return ""
 }
 
 func (c *Core) interact(r *http.Request) (any, error) {
@@ -1436,19 +1460,31 @@ func (c *Core) removeAccount(r *http.Request) (any, error) {
 	return c.changeAccount(r, accountSwitcher.RemoveAccount)
 }
 
+func activeSavedAccountID(accounts []SavedAccount) string {
+	for _, a := range accounts {
+		if a.Active {
+			return a.ID
+		}
+	}
+	return ""
+}
+
 func (c *Core) changeAccount(r *http.Request, change func(accountSwitcher, context.Context, string) error) (any, error) {
 	m, a, as, err := c.accountMode(r)
 	if err != nil {
 		return nil, err
 	}
-	before := a.Auth(r.Context())
+	beforeAuth := a.Auth(r.Context())
+	beforeID := activeSavedAccountID(as.Accounts(r.Context()))
 	if err := change(as, r.Context(), r.PathValue("id")); err != nil {
 		return nil, err
 	}
-	if a.Auth(r.Context()) != before { // removing a saved account that is not in use changes nothing
+	afterAccounts := as.Accounts(r.Context())
+	afterID := activeSavedAccountID(afterAccounts)
+	if afterID != beforeID || a.Auth(r.Context()) != beforeAuth { // removing a saved account that is not in use changes nothing
 		c.emitAuth(r.Context(), m, a)
 	}
-	return accountsResponse{Accounts: as.Accounts(r.Context())}, nil
+	return accountsResponse{Accounts: afterAccounts}, nil
 }
 
 func dyPicksFilter(tabs []dy.Tab) FilterGroup {
@@ -1463,16 +1499,146 @@ func dyPicksFilter(tabs []dy.Tab) FilterGroup {
 	return FilterGroup{Key: "tab", Label: "分类", Options: opts}
 }
 
+func dirBytes(root string) int64 {
+	if root == "" {
+		return 0
+	}
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+func (c *Core) bookCacheBytes() int64 {
+	if c.env == nil {
+		return 0
+	}
+	if l := c.lazyModeOf(ModeFanqie); l != nil {
+		if f, ok := l.loaded().(*fanqieMode); ok {
+			return f.diskCacheBytes()
+		}
+	}
+	if c.env.cacheDir != "" {
+		return dirBytes(filepath.Join(c.env.cacheDir, "fanqie", "cache"))
+	}
+	return 0
+}
+
+func (c *Core) cacheUsageSnapshot() map[string]int64 {
+	var images, pages assetcache.Stats
+	if c.env != nil && c.env.thumbnails != nil {
+		images = c.env.thumbnails.Stats()
+	}
+	if c.env != nil && c.env.catalog != nil && c.env.catalog.disk != nil {
+		pages = c.env.catalog.disk.Stats()
+	}
+	books := c.bookCacheBytes()
+	return map[string]int64{
+		"usedBytes":           images.Used + pages.Used + books,
+		"pageBytes":           pages.Used,
+		"thumbnailBytes":      images.Used,
+		"bookCacheBytes":      books,
+		"unusedPrefetchBytes": images.Unused + pages.Unused,
+	}
+}
+
 // Report only disk space charged to the shared budget. Each client adds
 // its actual native image usage, which may be below the reserved capacity.
 func (c *Core) cacheUsage(*http.Request) (any, error) {
-	images, pages := c.env.thumbnails.Stats(), c.env.catalog.disk.Stats()
-	return map[string]int64{
-		"usedBytes":           images.Used + pages.Used,
-		"pageBytes":           pages.Used,
-		"thumbnailBytes":      images.Used,
-		"unusedPrefetchBytes": images.Unused + pages.Unused,
-	}, nil
+	return c.cacheUsageSnapshot(), nil
+}
+
+// clearCache handles DELETE /api/v1/cache?scope=all|covers|pages|books.
+// It removes rebuildable disk and in-memory caches without touching accounts,
+// history, settings, bookmarks, or user-initiated downloads.
+func (c *Core) clearCache(r *http.Request) (any, error) {
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	if scope == "" {
+		scope = "all"
+	}
+	switch scope {
+	case "all", "covers", "pages", "books":
+	default:
+		return nil, errBadRequest("未知清理范围：" + scope)
+	}
+	if err := c.clearCacheLocked(scope); err != nil {
+		return nil, err
+	}
+	return c.cacheUsageSnapshot(), nil
+}
+
+func (c *Core) clearCacheLocked(scope string) error {
+	if c.env == nil {
+		return nil
+	}
+	var firstErr error
+	record := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if scope == "all" || scope == "covers" {
+		if c.env.thumbnails != nil {
+			if err := c.env.thumbnails.Clear(); err != nil && err != assetcache.ErrMiss {
+				record(err)
+			}
+		}
+		if c.env.posterURLs != nil {
+			c.env.posterURLs.clear()
+		}
+	}
+	if scope == "all" || scope == "pages" {
+		if c.env.catalog != nil {
+			c.env.catalog.reset()
+			if c.env.catalog.disk != nil {
+				if err := c.env.catalog.disk.Clear(); err != nil && err != assetcache.ErrMiss {
+					record(err)
+				}
+			}
+		}
+		if c.env.filteredPreviews != nil {
+			c.env.filteredPreviews.clear()
+		}
+		if c.env.cacheDir != "" {
+			_ = os.RemoveAll(filepath.Join(c.env.cacheDir, "recommendations"))
+		}
+		for _, l := range c.snapshotLazyModes() {
+			if a := l.loaded(); a != nil {
+				a.Trim()
+			}
+		}
+	}
+	if scope == "all" || scope == "books" {
+		clearedViaMode := false
+		if l := c.lazyModeOf(ModeFanqie); l != nil {
+			if f, ok := l.loaded().(*fanqieMode); ok {
+				record(f.clearDiskCache())
+				clearedViaMode = true
+			}
+		}
+		if !clearedViaMode && c.env.cacheDir != "" {
+			_ = os.RemoveAll(filepath.Join(c.env.cacheDir, "fanqie"))
+		}
+		if c.env.profileDir != "" {
+			_ = os.RemoveAll(filepath.Join(c.env.profileDir, "fanqie", "cache"))
+			_ = os.Remove(filepath.Join(c.env.profileDir, "fanqie", "fanqie-scores.json"))
+		}
+	}
+	if scope == "all" {
+		if c.env.cacheDir != "" {
+			_ = os.RemoveAll(filepath.Join(c.env.cacheDir, "yt-js"))
+		}
+		media.TrimCaches()
+		c.env.resizeCache()
+	}
+	return firstErr
 }
 
 // The category catalog includes hidden tabs so the client can show them again.

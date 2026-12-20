@@ -93,10 +93,13 @@ var (
 // Config configures Service. Call DefaultConfig(dir) to start with defaults
 // (100 MiB cache, 1.5 QPS / burst 2, 24h directory TTL).
 type Config struct {
-	// Dir holds fanqie-shelf.json, fanqie-sources.json, fanqie-ohg-device.json,
-	// and cache/. When empty, persistence runs in memory only and disk cache is
-	// disabled.
+	// Dir holds fanqie-shelf.json, fanqie-sources.json, fanqie-ohg-device.json.
+	// When empty, persistence runs in memory only.
 	Dir string
+
+	// CacheDir holds evictable disk caches (cache/ and fanqie-scores.json).
+	// When empty, falls back to Dir so existing standalone callers keep working.
+	CacheDir string
 
 	// CacheLimitMB sets the bounded LRU disk cache size in MiB.
 	// Use DefaultConfig(dir) for the 100 MiB default; 0 disables disk cache.

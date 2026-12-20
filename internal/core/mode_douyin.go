@@ -1818,6 +1818,7 @@ func (m *dyMode) confirmWebCookies(ctx context.Context, id string) (QRPoll, bool
 	}
 	m.qr, m.account, m.selfSecUID, m.selfAvatar = dyQRSession{}, "", "", ""
 	m.resetAuxVerify()
+	m.resetAccountState()
 	return QRPoll{Status: QRConfirmed, Message: "抖音登录成功"}, true
 }
 
@@ -1880,6 +1881,7 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 		_ = m.keepCurrentLogin() // a login made here is an account to switch back to (#787)
 	}
 	m.resetAuxVerify()
+	m.resetAccountState()
 	return AuthState{SignedIn: true, Account: self.Name, CanImport: true}, nil
 }
 
@@ -1900,6 +1902,7 @@ func (m *dyMode) Logout(context.Context) error {
 	m.account, m.selfSecUID, m.selfAvatar, m.qr = "", "", "", dyQRSession{}
 	m.mu.Unlock()
 	m.resetAuxVerify()
+	m.resetAccountState()
 	return m.c.Logout()
 }
 
@@ -1912,6 +1915,39 @@ func (m *dyMode) Recent(context.Context) ([]hub.Item, error) {
 		return nil, err
 	}
 	return shortHubItems(ModeDouyin, vs), nil
+}
+
+// resetAccountState drops all account-scoped caches (including DM inbox,
+// read watermarks, and cached video interaction states) on auth transitions.
+func (m *dyMode) resetAccountState() {
+	m.dm.mu.Lock()
+	m.dm.chats, m.dm.at, m.dm.baseline = nil, time.Time{}, time.Time{}
+	clear(m.dm.read)
+	m.dm.mu.Unlock()
+	if m.c != nil {
+		m.c.ResetReplyPage()
+	}
+	if m.pages != nil {
+		m.pages.clear()
+	}
+	if m.mixPages != nil {
+		m.mixPages.clear()
+	}
+	if m.mixes != nil {
+		m.mixes.clear()
+	}
+	if m.userPages != nil {
+		m.userPages.clear()
+	}
+	if m.notes != nil {
+		m.notes.clear()
+	}
+	if m.videos != nil {
+		m.videos.clear()
+	}
+	if m.users != nil {
+		m.users.clear()
+	}
 }
 
 func (m *dyMode) Trim() {

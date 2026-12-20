@@ -115,7 +115,7 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 		}
 	}
 	start := time.Now()
-	data, err := c.env.thumbnails.Get(r.Context(), key, fetch)
+	data, hit, err := c.env.thumbnails.GetHit(r.Context(), key, fetch)
 	if err != nil {
 		if err == assetcache.ErrMiss {
 			w.WriteHeader(http.StatusNotFound)
@@ -129,7 +129,7 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 		return
 	}
 	if !assetcache.IsSpeculative(r.Context()) {
-		c.env.cacheAccess(false, time.Since(start), fetch == nil)
+		c.env.cacheAccess(false, time.Since(start), hit)
 	}
 	data, ct := maybeTranscodeHEIC(r, hgImageType(data), data)
 	writeImage(w, ct, data)
@@ -150,15 +150,36 @@ func validPublicPoster(data []byte) bool {
 		if len(data) < 8 {
 			return false
 		}
-		n := int64(binary.BigEndian.Uint32(data))
-		if n < 8 || n > int64(len(data)) {
-			return false
+		size32 := binary.BigEndian.Uint32(data)
+		boxType := string(data[4:8])
+		header := int64(8)
+		var n int64
+		switch size32 {
+		case 0:
+			// ISO BMFF size 0 means the box extends to the end of the file.
+			n = int64(len(data))
+		case 1:
+			// ISO BMFF 64-bit extended box size.
+			if len(data) < 16 {
+				return false
+			}
+			u64 := binary.BigEndian.Uint64(data[8:16])
+			if u64 < 16 || u64 > uint64(len(data)) {
+				return false
+			}
+			n = int64(u64)
+			header = 16
+		default:
+			n = int64(size32)
+			if n < 8 || n > int64(len(data)) {
+				return false
+			}
 		}
-		switch string(data[4:8]) {
+		switch boxType {
 		case "meta":
-			meta = n > 12
+			meta = n > header+4
 		case "mdat":
-			media = n > 8
+			media = n > header
 		}
 		data = data[n:]
 	}

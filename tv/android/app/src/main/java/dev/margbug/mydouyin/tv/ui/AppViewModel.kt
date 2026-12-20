@@ -194,6 +194,7 @@ data class FeedState(
     fun reusable(mode: Mode, channel: String, filters: Map<String, String>, now: Long): Boolean {
         val page = load.valueOrNull ?: return false
         if (filter != filters || head == null || refreshing || loadedAt <= 0 || page.warmFresh) return false
+        if (interacted && page !== head) return false
         if (!supportsFeedPreview(mode, channel) && !(mode == Mode.YOUTUBE &&
                 (channel == "subs" || channel == "library" || channel.startsWith("author:")))) return false
         return now - loadedAt in 0L until catalogLifetimeMs(mode, channel, filters) &&
@@ -223,14 +224,17 @@ data class FeedState(
         refreshing = false,
     )
 
-    fun refreshed(page: FeedPage) = copy(
-        load = if (interacted && load is Load.Ready &&
+    fun refreshed(page: FeedPage): FeedState {
+        val keepOld = interacted && load is Load.Ready &&
             !(load.value.nextCursor.isEmpty() && page.hasMore && page.positionKey.isNotEmpty() && load.value.positionKey == page.positionKey)
-        ) load else Load.Ready(page),
-        pausedForDuplicates = false,
-        head = page, defaultHead = if (filter.isEmpty()) page else defaultHead,
-        refreshing = false, pendingFilters = emptyList(),
-    )
+        return copy(
+            load = if (keepOld) load else Load.Ready(page),
+            interacted = if (keepOld) interacted else false,
+            pausedForDuplicates = false,
+            head = page, defaultHead = if (filter.isEmpty()) page else defaultHead,
+            refreshing = false, pendingFilters = emptyList(),
+        )
+    }
 }
 
 data class CommentsState(
@@ -1807,10 +1811,54 @@ class AppViewModel internal constructor(
     }
     private var catalogQuietUntil by mutableStateOf(0L)
 
+    var cacheUsageVersion by mutableStateOf(0)
+    var clearingCache by mutableStateOf(false)
+
     fun toggleLaunchCatalogs() {
         launchCatalogs = !launchCatalogs
         modePreferences.edit().putBoolean("launchCatalogs", launchCatalogs).apply()
         restartCatalogs()
+    }
+
+    fun clearGeneralCache() {
+        val c = client ?: return
+        if (clearingCache) return
+        clearingCache = true
+        catalogJob?.cancel()
+        warmingDrama = null
+        posterJob?.cancel()
+        pendingPosters.clear()
+        coverJob?.cancel()
+        viewModelScope.launch {
+            val result = runCatching {
+                c.clearCache("all")
+                withContext(Dispatchers.IO) {
+                    imageLoader?.memoryCache?.clear()
+                    imageLoader?.diskCache?.clear()
+                }
+            }
+            clearingCache = false
+            cacheUsageVersion++
+            if (result.isSuccess) {
+                invalidateAllModes()
+                showToast("已清理全部通用缓存")
+            } else {
+                showToast("清理缓存失败：${result.exceptionOrNull()?.let { errorOf(it).message } ?: "请稍后重试"}", ToastLevel.ERROR)
+            }
+        }
+    }
+
+    fun clearVideoCache() {
+        if (clearingCache) return
+        clearingCache = true
+        playback.cancelMediaPrefetch()
+        clearPrefetched()
+        viewModelScope.launch {
+            MediaDiskCache.clear()
+            clearingCache = false
+            cacheUsageVersion++
+            showToast("已清理点播视频缓存")
+        }
     }
 
     private fun restartCatalogs() {
@@ -2202,7 +2250,7 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val prior = feeds[key]
         val catalog = reusableCatalog(m, channel)
-        if ((!explicit || catalog) && !acquireCursor && prior != null && prior.filter == filter) {
+        if (!explicit && !acquireCursor && prior != null && prior.filter == filter) {
             if (prior.refreshing || prior.load is Load.Loading || (catalog && prior.loadingMore)) return
             if (prior.reusable(m, channel, filter, System.currentTimeMillis())) {
                 touchFeedLru(key, reused = true)
@@ -2216,14 +2264,14 @@ class AppViewModel internal constructor(
         touchFeedLru(key)
         viewModelScope.launch {
             var owner = pending
-            if (!acquireCursor && (pending.head == null || pending.head.warmFresh || (catalog && pending.head.positionKey.isNotEmpty())) && (supportsFeedPreview(m, channel) || (!prefetch && m == Mode.YOUTUBE &&
+            if (!explicit && !acquireCursor && (pending.head == null || pending.head.warmFresh || (catalog && pending.head.positionKey.isNotEmpty())) && (supportsFeedPreview(m, channel) || (!prefetch && m == Mode.YOUTUBE &&
                     (channel == "library" || channel == "subs" || channel.startsWith("author:"))))) {
                 val preview = runCatching { c.feedPreview(m, channel, filter, prefetch) }.getOrNull()
                 ensureActive()
                 if (feeds[key] !== owner) return@launch
                 if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty() ||
                         (m == Mode.FANQIE && preview.filters.isNotEmpty()))) {
-                    if ((!explicit || catalog) && !prefetch && preview.warmFresh && preview.positionKey.isNotEmpty()) {
+                    if (!prefetch && preview.warmFresh && preview.positionKey.isNotEmpty()) {
                         feeds[key] = pending.refreshed(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview).copy(loadedAt = System.currentTimeMillis())
                         return@launch
                     }
@@ -2394,7 +2442,8 @@ class AppViewModel internal constructor(
                 return@launch
             }
             val window = if (base === pageNow) known else base.items.cardWindow()
-            if (m == Mode.HONGGUO && channel == "rank") additions = additions.rankedAfter(base.items.size)
+            val rankOffset = if (base.items.isEmpty()) 0 else base.items.stableSlot(base.items.lastIndex) + 1
+            if (m == Mode.HONGGUO && channel == "rank") additions = additions.rankedAfter(rankOffset)
             val merged = base.copy(
                 items = window.appendFresh(additions, CARD_LIMIT, pageAnchors(key)),
                 nextCursor = fetched.nextCursor,
@@ -2411,11 +2460,31 @@ class AppViewModel internal constructor(
 
     private fun invalidateMode(m: Mode) {
         knownChannels.remove(m)
+        if (m == mode) channelsJob?.cancel()
         if (m == Mode.YOUTUBE) subscriptionId = ""
+        clearPrefetched()
+        imageLoader?.memoryCache?.clear()
         restartCatalogs()
-        feeds.keys.filter { it.startsWith("${m.id}/") }.forEach(feeds::remove)
+        val prefix = "${m.id}/"
+        feeds.keys.filter { it.startsWith(prefix) }.forEach(feeds::remove)
+        feedAccessOrder.removeAll { it.startsWith(prefix) }
+        reusedFeeds.removeAll { it.startsWith(prefix) }
+        if (detail?.card?.source == m) {
+            detail?.card?.let { fetchDetail(it) }
+            relatedWorks = null
+            relatedWorksForId = null
+        }
+        if (creator?.source == m) {
+            creator?.let { ensureFeed(it.source, it.channel) }
+        }
+        if (search.submission != null && page != Page.SEARCH) {
+            search = search.copy(submission = null)
+        }
         if (m == Mode.FANQIE) {
-            feeds.remove(feedKey(Mode.HONGGUO, "track"))
+            val trackKey = feedKey(Mode.HONGGUO, "track")
+            feeds.remove(trackKey)
+            feedAccessOrder.remove(trackKey)
+            reusedFeeds.remove(trackKey)
             if (mode == Mode.HONGGUO && page == Page.FEED && channelId == "track") {
                 ensureFeed(Mode.HONGGUO, "track")
             }
@@ -2425,11 +2494,18 @@ class AppViewModel internal constructor(
 
     private fun invalidateAllModes() {
         knownChannels.clear()
+        channelsJob?.cancel()
         subscriptionId = ""
+        clearPrefetched()
+        imageLoader?.memoryCache?.clear()
         restartCatalogs()
         feeds.clear()
         feedAccessOrder.clear()
         reusedFeeds.clear()
+        detail?.card?.let { fetchDetail(it) }
+        creator?.let { ensureFeed(it.source, it.channel) }
+        relatedWorks = null
+        relatedWorksForId = null
         if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
     }
 
@@ -5507,6 +5583,7 @@ class AppViewModel internal constructor(
         }
         if (plan.evictInactiveModes || plan.evictInactiveChannels) {
             val activeKey = channelId?.let { feedKey(mode, it) }
+            val creatorKey = creator?.let { feedKey(it.source, it.channel) }
             val evict = feedKeysToEvict(
                 keys = feeds.keys,
                 activeMode = mode,
@@ -5514,7 +5591,7 @@ class AppViewModel internal constructor(
                 playingFeedKey = playbackQueue?.feedKey,
                 evictInactiveChannels = plan.evictInactiveChannels,
             )
-            evict.filterNot { it == subscriptionFeedKey }.forEach { k ->
+            evict.filterNot { it == subscriptionFeedKey || it == creatorKey }.forEach { k ->
                 feeds.remove(k)
                 feedAccessOrder.remove(k)
                 reusedFeeds.remove(k)
@@ -5531,6 +5608,7 @@ class AppViewModel internal constructor(
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
         playback.close()
+        MediaDiskCache.release()
         imageLoader?.shutdown()
         imageLoader = null
         eventsJob?.cancel()

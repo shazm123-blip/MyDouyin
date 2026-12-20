@@ -466,7 +466,7 @@ struct FeedFilterTests {
         await f.store.enterFeed(mode: mode, channel: channel)?.value
         #expect(calls == ["display", "prefer"])
         await f.store.enterFeed(mode: mode, channel: channel, forceRefresh: true)?.value
-        #expect(calls == ["display", "prefer"])
+        #expect(calls == ["display", "prefer", "refresh"])
     }
 
     @Test func dramaRefreshReusesDiskThenKeepsAllPagesAndCursor() async throws {
@@ -504,7 +504,7 @@ struct FeedFilterTests {
         #expect(repair.host == "127.0.0.1" && ImagePipeline.coverKey(repair) == missing)
         #expect(URLComponents(url: repair, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "cover", value: "123")) == true)
         #expect(!store.prepareVisibleCards(items, visible: [items[0].stableKey], mode: .hongguo, pageKey: key))
-        await store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true, forceRefresh: true)?.value
+        await store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true)?.value
         #expect(calls == ["disk","disk"])
         calls.removeLast()
         await store.continueDramaPreview(channel: "recommend")?.value
@@ -514,14 +514,16 @@ struct FeedFilterTests {
         #expect(store.feedByModeChannel[key]?.items.map(\.id) == ["saved","new","page2"])
         #expect(store.feedByModeChannel[key]?.nextCursor == "later")
         #expect(calls.count == 3)
-        let visit = store.feedVisits[key]
-        for _ in 0..<3 {
-            await store.enterFeed(mode: .hongguo, channel: "discover", keepFilters: true, forceRefresh: true)?.value
-            #expect(store.feedByModeChannel[key]?.items.map(\.id) == ["saved","new","page2"])
-            #expect(store.feedByModeChannel[key]?.nextCursor == "later")
-            #expect(store.feedVisits[key] == visit)
-        }
+        // Repeated non-forced visits reuse the live window without hitting network.
+        await store.enterFeed(mode: .hongguo, channel: "discover", keepFilters: true)?.value
+        #expect(store.feedByModeChannel[key]?.items.map(\.id) == ["saved","new","page2"])
+        #expect(store.feedByModeChannel[key]?.nextCursor == "later")
         #expect(calls == ["disk", "prefer/", "prefer/next"])
+        let visit = store.feedVisits[key]
+        // Explicit forceRefresh penetrates the cache while keeping the scroll view identity stable.
+        await store.enterFeed(mode: .hongguo, channel: "discover", keepFilters: true, forceRefresh: true)?.value
+        #expect(store.feedVisits[key] == visit)
+        #expect(calls == ["disk", "prefer/", "prefer/next", "refresh/"])
     }
 
     @Test func dramaLoadMoreRecoversLocalTailBeforeSpendingCursor() async throws {
@@ -563,7 +565,7 @@ struct FeedFilterTests {
         let f = try Fixture()
         let store = f.store
         let key = store.feedKey(mode: .hongguo, channel: "recommend")
-        var now = Date()
+        let now = Date()
         store.feedNow = { now }
         var held: FeedProtocol?
         var loads = 0
@@ -584,11 +586,12 @@ struct FeedFilterTests {
         await store.enterFeed(mode: .hongguo, channel: "recommend")?.value
         for _ in 0..<4 { await store.loadMoreFeed(mode: .hongguo, channel: "recommend") }
         let expected = (0..<45).map(String.init)
-        await refresh()?.value
+        // Non-forced re-entry within TTL reuses the 45-item window without hitting network.
+        await store.enterFeed(mode: .hongguo, channel: "recommend", keepFilters: true)?.value
         #expect(loads == 5)
         #expect(store.feedByModeChannel[key]?.items.map(\.id) == expected)
         #expect(store.feedByModeChannel[key]?.nextCursor == "45")
-        now.addTimeInterval(901)
+        // Explicit refresh always hits network even before TTL expiry, keeping rows during failure/renewal.
         for fail in [true,false] {
             held = nil
             let task = try #require(refresh())
@@ -756,8 +759,8 @@ struct FeedFilterTests {
         await f.store.ensureFeedLoaded(mode: mode, channel: "discover")
         #expect(f.store.feedByModeChannel[key]?.items.first?.id == "3")
         await f.store.ensureFeedLoaded(mode: mode, channel: "discover", forceRefresh: true)
-        #expect(policies == ["prefer", "prefer", "prefer"])
-        #expect(f.store.feedByModeChannel[key]?.items.first?.id == "3")
+        #expect(policies == ["prefer", "prefer", "prefer", "refresh"])
+        #expect(f.store.feedByModeChannel[key]?.items.first?.id == "4")
     }
 
     @Test func widerGridRecalculatesWithoutAScroll() {
@@ -1060,7 +1063,7 @@ struct FeedFilterTests {
         await f.store.selectChannel(mode: .fanqie, channelID: "discover")
         #expect(f.requests.count == 2)
         await f.store.ensureFeedLoaded(mode: .fanqie, channel: "discover", forceRefresh: true)
-        #expect(f.requests.count == 2)
+        #expect(f.requests.count == 3)
         #expect(f.previews == ["discover"])
     }
 
@@ -1150,7 +1153,7 @@ struct FeedFilterTests {
         try await f.waitForRequest()
         await f.store.setFeedFilter(mode: .bili, channel: "other", key: "sort", value: "A")
         #expect(f.store.loadingFeedKeys.contains(f.key))
-        await f.store.ensureFeedLoaded(mode: .bili, channel: "home", forceRefresh: true)
+        await f.store.ensureFeedLoaded(mode: .bili, channel: "home")
         f.held?.finish()
         await more.value
         #expect(f.store.feedByModeChannel[f.key]?.items.map(\.id) == ["sort=B/", "sort=B/next"])
