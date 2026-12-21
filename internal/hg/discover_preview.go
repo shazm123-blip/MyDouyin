@@ -1,6 +1,7 @@
 package hg
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -75,7 +76,7 @@ func captureDiscoverPreview(ctx context.Context, endpoint string, raw []byte) {
 	collect = func(cells []cell) {
 		for _, c := range cells {
 			for _, v := range c.Videos {
-				id, title := v.ID.String(), firstNonEmptyString(v.Detail.Title, v.Title)
+				id, title := v.ID.String(), cmp.Or(v.Detail.Title, v.Title)
 				if id == "" || id == "0" || title == "" || seen[id] {
 					continue
 				}

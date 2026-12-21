@@ -1,330 +1,9 @@
 import AVFoundation
-import AVKit
 import MyDouyinKit
 import SwiftUI
-import WebKit
-#if canImport(AppKit)
-import AppKit
-#endif
 #if canImport(UIKit)
-import MediaPlayer
 import UIKit
 #endif
-
-/// Coordinates iOS/iPadOS Picture-in-Picture bound directly to `AVPlayerLayer` (zero AVPlayerViewController overhead).
-@Observable
-@MainActor
-public final class PiPControllerCoordinator: NSObject {
-    public private(set) var isSupported: Bool = false
-    public private(set) var isActive: Bool = false
-    public var onRestoreUI: (() -> Void)?
-
-    #if os(iOS)
-    private var pipController: AVPictureInPictureController?
-
-    public func attach(to playerLayer: AVPlayerLayer) {
-        guard AVPictureInPictureController.isPictureInPictureSupported() else {
-            isSupported = false
-            return
-        }
-        if pipController?.playerLayer === playerLayer {
-            isSupported = true
-            return
-        }
-        let ctrl = AVPictureInPictureController(playerLayer: playerLayer)
-        ctrl?.delegate = self
-        ctrl?.canStartPictureInPictureAutomaticallyFromInline = true
-        self.pipController = ctrl
-        self.isSupported = ctrl != nil
-    }
-
-    public func togglePiP() {
-        guard let pipController else { return }
-        if pipController.isPictureInPictureActive {
-            pipController.stopPictureInPicture()
-        } else {
-            pipController.startPictureInPicture()
-        }
-    }
-
-    public func detach() {
-        pipController?.delegate = nil
-        pipController = nil
-        isActive = false
-    }
-    #else
-    public func togglePiP() {}
-    public func detach() {}
-    #endif
-}
-
-#if os(iOS)
-extension PiPControllerCoordinator: AVPictureInPictureControllerDelegate {
-    nonisolated public func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        Task { @MainActor [weak self] in self?.isActive = true }
-    }
-
-    nonisolated public func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        Task { @MainActor [weak self] in self?.isActive = false }
-    }
-
-    nonisolated public func pictureInPictureController(
-        _ pictureInPictureController: AVPictureInPictureController,
-        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
-    ) {
-        MainActor.assumeIsolated {
-            self.onRestoreUI?()
-        }
-        completionHandler(true)
-    }
-}
-#endif
-
-/// Pure hardware-accelerated `AVPlayerLayer` surface with optional iOS PiP attachment.
-public struct NativeVideoSurface: View {
-    public let player: AVPlayer
-    public var videoGravity: AVLayerVideoGravity = .resizeAspect
-    public var pipCoordinator: PiPControllerCoordinator? = nil
-
-    public init(
-        player: AVPlayer,
-        videoGravity: AVLayerVideoGravity = .resizeAspect,
-        pipCoordinator: PiPControllerCoordinator? = nil
-    ) {
-        self.player = player
-        self.videoGravity = videoGravity
-        self.pipCoordinator = pipCoordinator
-    }
-
-    public var body: some View {
-        #if os(macOS)
-        MacAVPlayerLayerView(player: player, videoGravity: videoGravity)
-        #else
-        IOSAVPlayerLayerView(player: player, videoGravity: videoGravity, pipCoordinator: pipCoordinator)
-        #endif
-    }
-}
-
-#if os(macOS)
-private struct MacAVPlayerLayerView: NSViewRepresentable {
-    let player: AVPlayer
-    let videoGravity: AVLayerVideoGravity
-
-    final class PlayerHostView: NSView {
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
-            wantsLayer = true
-            layer = AVPlayerLayer()
-        }
-        required init?(coder: NSCoder) { fatalError() }
-        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    }
-
-    func makeNSView(context: Context) -> PlayerHostView {
-        let view = PlayerHostView()
-        view.playerLayer.player = player
-        view.playerLayer.videoGravity = videoGravity
-        view.playerLayer.backgroundColor = NSColor.black.cgColor
-        return view
-    }
-
-    func updateNSView(_ nsView: PlayerHostView, context: Context) {
-        if nsView.playerLayer.player !== player {
-            nsView.playerLayer.player = player
-        }
-        nsView.playerLayer.videoGravity = videoGravity
-    }
-}
-#else
-private struct IOSAVPlayerLayerView: UIViewRepresentable {
-    let player: AVPlayer
-    let videoGravity: AVLayerVideoGravity
-    let pipCoordinator: PiPControllerCoordinator?
-
-    final class PlayerHostView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    }
-
-    func makeUIView(context: Context) -> PlayerHostView {
-        let view = PlayerHostView()
-        view.backgroundColor = .black
-        view.playerLayer.player = player
-        view.playerLayer.videoGravity = videoGravity
-        pipCoordinator?.attach(to: view.playerLayer)
-        return view
-    }
-
-    func updateUIView(_ uiView: PlayerHostView, context: Context) {
-        if uiView.playerLayer.player !== player {
-            uiView.playerLayer.player = player
-        }
-        uiView.playerLayer.videoGravity = videoGravity
-        pipCoordinator?.attach(to: uiView.playerLayer)
-    }
-}
-#endif
-
-/// Native AirPlay 2 route picker wrapping `AVRoutePickerView`.
-public struct AirPlayRouteButton: View {
-    public init() {}
-
-    public var body: some View {
-        #if os(macOS)
-        MacAirPlayPicker()
-            .frame(width: 24, height: 24)
-        #else
-        IOSAirPlayPicker()
-            .frame(width: 44, height: 44)
-        #endif
-    }
-}
-
-#if os(macOS)
-private struct MacAirPlayPicker: NSViewRepresentable {
-    func makeNSView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.isRoutePickerButtonBordered = false
-        return view
-    }
-    func updateNSView(_ nsView: AVRoutePickerView, context: Context) {}
-}
-#else
-private struct IOSAirPlayPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = .label
-        view.activeTintColor = .systemBlue
-        return view
-    }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
-}
-#endif
-
-/// Single-layer zero-allocation SwiftUI Canvas danmaku renderer (OFF by default).
-public struct DanmakuCanvasOverlay: View {
-    public let engine: DanmakuEngine
-    public let currentTimeSec: Double
-    public let preferences: DanmakuPreferences
-
-    public init(engine: DanmakuEngine, currentTimeSec: Double, preferences: DanmakuPreferences) {
-        self.engine = engine
-        self.currentTimeSec = currentTimeSec
-        self.preferences = preferences
-    }
-
-    public var body: some View {
-        if preferences.enabled {
-            Canvas(opaque: false, rendersAsynchronously: true) { context, size in
-                let laneHeight = max(24, preferences.fontSize + 8)
-                let areaHeight = size.height * max(0.2, min(0.85, preferences.areaFraction))
-                let maxLanes = max(1, Int(areaHeight / laneHeight))
-                let frames = engine.activeFrames(at: currentTimeSec, prefs: preferences, maxLanes: maxLanes)
-
-                for frame in frames {
-                    let y = CGFloat(frame.lane) * laneHeight + 16
-                    let x = frame.isPinned ? size.width * 0.5 : CGFloat(frame.normalizedX) * size.width
-                    let text = Text(frame.text)
-                        .font(.system(size: preferences.fontSize, weight: .semibold))
-                        .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
-                    context.draw(text, at: CGPoint(x: x, y: y), anchor: frame.isPinned ? .center : .leading)
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-/// Scoped danmaku host that only observes `videoEngine.currentTimeSec` when danmaku is enabled,
-/// preventing 4 Hz parent-view re-evaluation during normal playback when danmaku is off.
-struct LiveDanmakuLayer: View {
-    let videoEngine: VideoPlaybackEngine
-    let preferences: DanmakuPreferences
-
-    var body: some View {
-        if preferences.enabled {
-            DanmakuCanvasOverlay(
-                engine: videoEngine.danmakuEngine,
-                currentTimeSec: videoEngine.currentTimeSec,
-                preferences: preferences
-            )
-        }
-    }
-}
-
-/// Scoped timeline scrubber that isolates 4 Hz `currentTimeSec` reads from the root `VideoPlayerView`.
-struct VideoTimelineRow: View {
-    let engine: VideoPlaybackEngine
-    let chapters: [CoreChapter]
-    @Binding var isScrubbing: Bool
-    @Binding var scrubTimeSec: Double
-    let onSeekCommitted: () -> Void
-    var short = false
-
-    private var elapsed: String {
-        MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec))
-    }
-
-    private var total: String { MediaFormatting.duration(Int(engine.durationSec)) }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                Text(elapsed).foregroundStyle(Color.theaterInkPrimary).fixedSize()
-                scrubber.frame(minWidth: 120)
-                Text(total).foregroundStyle(Color.theaterInkSecondary).fixedSize()
-            }
-            VStack(spacing: 0) {
-                Text("\(elapsed) / \(total)")
-                    .foregroundStyle(Color.theaterInkPrimary)
-                    .lineLimit(short ? 1 : 2)
-                    .minimumScaleFactor(0.65)
-                    .multilineTextAlignment(.center)
-                scrubber
-            }
-        }
-        .font(.caption.weight(.medium).monospacedDigit())
-    }
-
-    private var scrubber: some View {
-        ZStack {
-            Slider(
-                value: Binding(
-                    get: { isScrubbing ? scrubTimeSec : engine.currentTimeSec },
-                    set: { scrubTimeSec = $0 }
-                ),
-                in: 0...max(engine.durationSec, 1),
-                onEditingChanged: { editing in
-                    isScrubbing = editing
-                    if editing {
-                        scrubTimeSec = engine.currentTimeSec
-                    } else {
-                        engine.seek(to: scrubTimeSec)
-                        onSeekCommitted()
-                    }
-                }
-            )
-            .tint(.white)
-            .accessibilityLabel("播放进度")
-            .accessibilityValue("\(elapsed)，共 \(total)")
-
-            if !chapters.isEmpty && engine.durationSec > 0 {
-                GeometryReader { geo in
-                    ForEach(chapters) { chapter in
-                        let ratio = min(1, max(0, Double(chapter.startSec) / engine.durationSec))
-                        Rectangle()
-                            .fill(Color.white.opacity(0.85))
-                            .frame(width: 2, height: 8)
-                            .position(x: geo.size.width * ratio, y: geo.size.height / 2)
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-        }
-        .frame(height: PlatformMetrics.minTouchTarget)
-        .disabled(engine.session?.isLive == true || engine.durationSec <= 0)
-    }
-}
 
 /// Unified adaptive full-screen video player for Bilibili, YouTube, and Hongguo across iPhone, iPad, and macOS.
 /// - Identical touch & keyboard ergonomics across all platforms:
@@ -342,28 +21,30 @@ public struct VideoPlayerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .title) private var skipIconSize: CGFloat = 32
     #if os(macOS)
     @Environment(MacVideoScreen.self) private var screen
+    #else
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
 
     public let session: CorePlaySession
     public let onClose: () -> Void
 
     @State private var pipCoordinator = PiPControllerCoordinator()
-    @State private var showHUD = true
+    @State private var hudController = PlayerHUDAutoHideController()
     @State private var isFilledAspect = false
     @State private var showControlsSheet = false
     @State private var showCatalogSheet = false
     @State private var showLandscapeSidePane = false
-    @State private var catalogTab: CatalogTab = .episodes
+    @State private var catalogTab: PlayerCatalogTab = .episodes
     @State private var episodeGroupIndex: Int = 0
     @State private var detail: CoreDetail?
     @State private var showRecommends = false
     @State private var isScrubbing = false
     @State private var scrubTimeSec: Double = 0
-    @State private var isHoveringHUD = false
-    @State private var hudHideTask: Task<Void, Never>?
     @State private var volumeOSDTask: Task<Void, Never>?
     @State private var lastKnownWideCanvas = false
 
@@ -374,19 +55,15 @@ public struct VideoPlayerView: View {
     @State private var gesturePreviewTime: Double = 0
     @State private var gestureStartBrightness: Double = 0.5
     @State private var gestureBrightnessValue: Double = 0.5
+    #if os(iOS)
+    @State private var originalScreenBrightness: Double?
+    #endif
     @State private var gestureStartVolume: Double = 0.7
     @State private var gestureVolumeValue: Double = 0.7
     @State private var isSpeedBoostActive = false
     @State private var speedBoostRate: Double = 2.0
     @State private var hapticSelectionTrigger = 0
     @State private var hapticImpactTrigger = 0
-
-    private enum CatalogTab: String, CaseIterable, Identifiable {
-        case episodes = "选集"
-        case seasons = "选季与原著"
-        case danmaku = "弹幕"
-        var id: String { rawValue }
-    }
 
     private let episodeGroupSize = VideoPlaybackEngine.defaultEpisodeGroupSize
 
@@ -443,8 +120,8 @@ public struct VideoPlayerView: View {
         hasMultipleEpisodes || hasSeasonsOrInfo
     }
 
-    private var availableCatalogTabs: [CatalogTab] {
-        var tabs: [CatalogTab] = []
+    private var availableCatalogTabs: [PlayerCatalogTab] {
+        var tabs: [PlayerCatalogTab] = []
         if hasMultipleEpisodes { tabs.append(.episodes) }
         if hasSeasonsOrInfo { tabs.append(.seasons) }
         tabs.append(.danmaku)
@@ -456,7 +133,8 @@ public struct VideoPlayerView: View {
             if engine.usingYouTubePlayer {
                 GeometryReader { geo in
                     #if os(iOS)
-                    let isPhoneLandscape = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width > geo.size.height
+                    let isCompactFullscreen = verticalSizeClass == .compact || horizontalSizeClass == .compact
+                    let isPhoneLandscape = verticalSizeClass == .compact || (horizontalSizeClass == .compact && geo.size.width > geo.size.height)
                     #else
                     let isPhoneLandscape = false
                     #endif
@@ -469,7 +147,7 @@ public struct VideoPlayerView: View {
                             #endif
                             Spacer()
                             #if os(iOS)
-                            if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+                            if isCompactFullscreen && !isPortraitVideo {
                                 Button(isPhoneLandscape ? "退出全屏" : "横屏全屏") {
                                     AppOrientationController.setLandscapeFullscreen(
                                         !isPhoneLandscape,
@@ -497,7 +175,9 @@ public struct VideoPlayerView: View {
                     #endif
                 }
                 .background(Color.black)
-                .sheet(isPresented: $showControlsSheet) { playerOptionsSheet }
+                .sheet(isPresented: $showControlsSheet) {
+                    PlayerOptionsSheet(session: session, engine: engine) { showControlsSheet = false }
+                }
                 #if os(macOS)
                 .onExitCommand(perform: onClose)
                 #endif
@@ -507,15 +187,6 @@ public struct VideoPlayerView: View {
         }
         #if os(iOS)
         .preferredColorScheme(.dark)
-        .onAppear {
-            AppOrientationController.updateForVideo(isPortraitVideo: isPortraitVideo)
-        }
-        .onChange(of: isPortraitVideo) { _, portrait in
-            AppOrientationController.updateForVideo(isPortraitVideo: portrait)
-        }
-        .onChange(of: session.sessionId) { _, _ in
-            AppOrientationController.updateForVideo(isPortraitVideo: isPortraitVideo)
-        }
         .onDisappear {
             AppOrientationController.resetToDefault()
         }
@@ -531,7 +202,7 @@ public struct VideoPlayerView: View {
             let isPhoneLandscape = false
             #else
             let expanded = false
-            let isPhoneLandscape = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width > geo.size.height
+            let isPhoneLandscape = verticalSizeClass == .compact || (horizontalSizeClass == .compact && geo.size.width > geo.size.height)
             #endif
             let isWideCanvas = !expanded && VideoPlaybackEngine.isWideSplitCanvas(width: Double(geo.size.width), height: Double(geo.size.height))
             let autoSplitForPortrait = isWideCanvas && isPortraitVideo && hasCatalogPanel && !isCenteredPureBlackPreference
@@ -546,7 +217,8 @@ public struct VideoPlayerView: View {
                         if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
                             WebMVideoSurface(
                                 engine: engine, videoURL: url, sessionID: session.sessionId,
-                                fill: isFilledAspect, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec
+                                fill: isFilledAspect, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec,
+                                isBackgrounded: scenePhase == .background
                             )
                                 .id(session.sessionId)
                                 .allowsHitTesting(false)
@@ -581,10 +253,7 @@ public struct VideoPlayerView: View {
                         engine.togglePlayPause()
                         revealHUDTemporarily()
                         #else
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                            if !voiceOver { showHUD.toggle() }
-                        }
-                        if showHUD { scheduleHUDAutoHide() }
+                        hudController.toggle(voiceOver: voiceOver, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
                         #endif
                     }
                     #if os(iOS)
@@ -617,7 +286,7 @@ public struct VideoPlayerView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .padding(.bottom, showHUD ? 116 : 34)
+                            .padding(.bottom, hudController.showHUD ? 116 : 34)
                         }
                         .padding(.horizontal, 32)
                         .allowsHitTesting(false)
@@ -672,9 +341,10 @@ public struct VideoPlayerView: View {
                         ProgressView()
                             .controlSize(.large)
                             .tint(.white)
+                            .accessibilityLabel("正在缓冲")
                     }
 
-                    if showHUD || engine.errorMessage != nil {
+                    if hudController.showHUD || engine.errorMessage != nil {
                         hudOverlay(
                             paneWidth: videoPaneWidth,
                             paneHeight: geo.size.height,
@@ -709,14 +379,14 @@ public struct VideoPlayerView: View {
                 }
             }
             #if os(iOS)
-            .statusBarHidden(!showHUD || isPhoneLandscape)
-            .persistentSystemOverlays(showHUD ? .automatic : .hidden)
+            .statusBarHidden(!hudController.showHUD || isPhoneLandscape)
+            .persistentSystemOverlays(hudController.showHUD ? .automatic : .hidden)
             #endif
         }
         .background(Color.theaterCanvas)
-        .toastHost(store.toastMessage, bottomInset: 16)
+        .storeToastHost(bottomInset: 16)
         .onChange(of: voiceOver) { _, enabled in
-            if enabled { showHUD = true }
+            if enabled { hudController.showHUD = true }
             scheduleHUDAutoHide()
         }
         .onChange(of: engine.subtitleErrorMessage, initial: true) { _, message in
@@ -727,36 +397,39 @@ public struct VideoPlayerView: View {
         }
         .onChange(of: engine.isPlaying) { _, playing in
             if playing {
-                if showHUD { scheduleHUDAutoHide() }
+                if hudController.showHUD { scheduleHUDAutoHide() }
             } else if VideoPlaybackEngine.shouldRevealHUDOnPause(isAutoAdvancing: store.isAutoAdvancingVideo) {
-                showHUD = true
+                hudController.showHUD = true
             }
         }
         .onChange(of: isScrubbing) { _, scrubbing in
             if scrubbing {
-                hudHideTask?.cancel()
-            } else if showHUD {
+                hudController.cancel()
+            } else if hudController.showHUD {
                 scheduleHUDAutoHide()
             }
         }
         .onChange(of: showControlsSheet) { _, shown in
             if shown {
-                hudHideTask?.cancel()
-            } else if showHUD {
+                hudController.cancel()
+            } else if hudController.showHUD {
                 scheduleHUDAutoHide()
             }
         }
         .onChange(of: showCatalogSheet) { _, shown in
             if shown {
-                hudHideTask?.cancel()
-            } else if showHUD {
+                hudController.cancel()
+            } else if hudController.showHUD {
                 scheduleHUDAutoHide()
             }
+        }
+        .onChange(of: hudController.showHUD) { _, visible in
+            engine.setHUDVisible(visible)
         }
         .sensoryFeedback(.selection, trigger: hapticSelectionTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: hapticImpactTrigger)
         .sheet(isPresented: $showControlsSheet) {
-            playerOptionsSheet
+            PlayerOptionsSheet(session: session, engine: engine) { showControlsSheet = false }
         }
         .sheet(isPresented: $showCatalogSheet) {
             NavigationStack {
@@ -778,6 +451,7 @@ public struct VideoPlayerView: View {
         }
         .onAppear {
             syncCatalogDefaults()
+            engine.setHUDVisible(hudController.showHUD)
             #if os(macOS)
             wireMacScreenHandlers()
             #endif
@@ -792,7 +466,7 @@ public struct VideoPlayerView: View {
                 sessionID: newSessionID,
                 lastAutoAdvancedSessionID: store.lastAutoAdvancedSessionID
             ) {
-                if showHUD { scheduleHUDAutoHide() }
+                if hudController.showHUD { scheduleHUDAutoHide() }
             } else {
                 revealHUDTemporarily()
             }
@@ -805,12 +479,18 @@ public struct VideoPlayerView: View {
             toggleSidePane(isWideCanvas: lastKnownWideCanvas)
         }
         .onDisappear {
-            hudHideTask?.cancel()
+            hudController.reset()
             volumeOSDTask?.cancel()
+            engine.setHUDVisible(true)
             if !pipCoordinator.isActive {
                 pipCoordinator.detach()
             }
-            #if os(macOS)
+            #if os(iOS)
+            if let savedBrightness = originalScreenBrightness {
+                Self.setScreenBrightness(savedBrightness)
+                originalScreenBrightness = nil
+            }
+            #elseif os(macOS)
             screen.clearHandlers()
             if screen.isFloating {
                 screen.setFloating(false)
@@ -825,8 +505,12 @@ public struct VideoPlayerView: View {
         .task(id: "\(session.source):\(session.id)") {
             detail = nil
             showRecommends = false
-            if let client = store.client, (isHongguo || hasMultipleEpisodes) {
-                detail = try? await client.detail(card: session.asCard)
+            guard isHongguo || hasMultipleEpisodes else { return }
+            if let cached = store.cachedDetail(source: session.source, id: session.id) {
+                detail = cached
+            } else if let client = store.client, let fetched = try? await client.detail(card: session.asCard) {
+                store.cacheDetail(fetched, for: session.asCard)
+                detail = fetched
             }
         }
         // MacVideoScreen owns bare keys on macOS and yields to editing and
@@ -871,6 +555,24 @@ public struct VideoPlayerView: View {
             return .handled
         }
         #endif
+    }
+
+    private func catalogPanel(isModalSheet: Bool) -> some View {
+        PlayerCatalogPanel(
+            session: session,
+            detail: detail,
+            accentMode: accentMode,
+            isHongguo: isHongguo,
+            isModalSheet: isModalSheet,
+            episodeGroupSize: episodeGroupSize,
+            availableTabs: availableCatalogTabs,
+            sameWorkSeasons: sameWorkSeasons,
+            recommendedWorks: recommendedWorks,
+            catalogTab: $catalogTab,
+            episodeGroupIndex: $episodeGroupIndex,
+            showRecommends: $showRecommends,
+            onDismissModal: { showCatalogSheet = false }
+        )
     }
 
     private func syncCatalogDefaults() {
@@ -926,11 +628,14 @@ public struct VideoPlayerView: View {
                     } else if value.startLocation.x < size.width * 0.5 {
                         activeGesture = .brightness
                         let currentB = Self.currentScreenBrightness()
+                        if originalScreenBrightness == nil {
+                            originalScreenBrightness = currentB
+                        }
                         gestureStartBrightness = currentB
                         gestureBrightnessValue = currentB
                     } else {
                         activeGesture = .volume
-                        let currentV = Double(engine.player.volume)
+                        let currentV = Double(engine.volume)
                         gestureStartVolume = currentV
                         gestureVolumeValue = currentV
                     }
@@ -951,7 +656,7 @@ public struct VideoPlayerView: View {
                     let delta = -Double(dy) / max(Double(size.height) * 0.55, 180.0)
                     let next = max(0.0, min(1.0, gestureStartVolume + delta))
                     gestureVolumeValue = next
-                    engine.player.volume = Float(next)
+                    engine.setVolume(Float(next))
                 case .none:
                     break
                 }
@@ -962,7 +667,7 @@ public struct VideoPlayerView: View {
                     hapticSelectionTrigger += 1
                 }
                 activeGesture = .none
-                if showHUD { scheduleHUDAutoHide() }
+                if hudController.showHUD { scheduleHUDAutoHide() }
             }
     }
 
@@ -1130,18 +835,6 @@ public struct VideoPlayerView: View {
         .buttonStyle(.plain)
     }
 
-    private var speedPicker: some View {
-        Picker("播放倍速", selection: Binding(
-            get: { engine.playbackRate },
-            set: { rate in
-                engine.setRate(rate)
-                scheduleHUDAutoHide()
-            }
-        )) {
-            PlaybackSpeed.options(PlaybackSpeed.video)
-        }
-    }
-
     private func toggleAspect() {
         isFilledAspect.toggle()
         hapticSelectionTrigger += 1
@@ -1169,14 +862,18 @@ public struct VideoPlayerView: View {
                     Button("下一集", systemImage: "forward.end.fill") { stepEpisode(1) }
                         .disabled(!hasNextEpisode)
                 }
-                Menu("播放倍速", systemImage: "speedometer") { speedPicker }
+                Menu("播放倍速", systemImage: "speedometer") {
+                    PlayerSpeedPicker(engine: engine) { scheduleHUDAutoHide() }
+                }
             }
             if !session.qualities.isEmpty {
-                Menu("画质", systemImage: "display") { qualityChoices }
+                Menu("画质", systemImage: "display") {
+                    PlayerQualityChoices(session: session)
+                }
             }
             Button(isFilledAspect ? "适应窗口" : "填充画面", systemImage: "aspectratio", action: toggleAspect)
             #if os(iOS)
-            if !showShortcuts && UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+            if !showShortcuts && (verticalSizeClass == .compact || horizontalSizeClass == .compact) && !isPortraitVideo {
                 Button(isPhoneLandscape ? "退出全屏" : "横屏全屏", systemImage: "arrow.up.left.and.arrow.down.right") {
                     toggleFullscreen(isPhoneLandscape)
                 }
@@ -1330,20 +1027,7 @@ public struct VideoPlayerView: View {
                         .accessibilityLabel(pipCoordinator.isActive ? "退出画中画" : "开启画中画")
                     }
                     #elseif os(macOS)
-                    Button {
-                        screen.toggleFloating()
-                    } label: {
-                        Image(systemName: screen.isFloating ? "pin.fill" : "pin")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : Color.theaterInkPrimary)
-                            .frame(width: 34, height: 34)
-                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Circle())
-                    .accessibilityLabel(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗")
-                    .help("悬浮置顶小窗 (⌥⌘F)")
-                    .disabled(screen.expanded)
+                    MacFloatingPinButton()
                     #endif
 
                     Button {
@@ -1371,12 +1055,7 @@ public struct VideoPlayerView: View {
             )
             #if os(macOS)
             .onHover { hovering in
-                isHoveringHUD = hovering
-                if hovering {
-                    hudHideTask?.cancel()
-                } else {
-                    scheduleHUDAutoHide()
-                }
+                hudController.setHovering(hovering, zone: .top, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
             }
             #endif
 
@@ -1404,7 +1083,6 @@ public struct VideoPlayerView: View {
                     playbackActions(isPhoneLandscape: isPhoneLandscape, compact: compact)
                 }
             }
-
             .padding(.horizontal, compact ? 12 : 22)
             .padding(.bottom, short ? 4 : 8)
             .padding(.top, short ? 4 : 12)
@@ -1413,12 +1091,7 @@ public struct VideoPlayerView: View {
             )
             #if os(macOS)
             .onHover { hovering in
-                isHoveringHUD = hovering
-                if hovering {
-                    hudHideTask?.cancel()
-                } else {
-                    scheduleHUDAutoHide()
-                }
+                hudController.setHovering(hovering, zone: .bottom, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
             }
             #endif
         }
@@ -1454,7 +1127,7 @@ public struct VideoPlayerView: View {
 
             if !compact && !session.qualities.isEmpty {
                 Menu {
-                    qualityChoices
+                    PlayerQualityChoices(session: session)
                 } label: {
                     Text(session.qualities.first(where: \.active)?.label ?? "画质")
                         .font(.caption.weight(.semibold))
@@ -1463,7 +1136,7 @@ public struct VideoPlayerView: View {
                         .padding(.horizontal, 12)
                         .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minPillHeight)
                         .contentShape(Capsule())
-                        .background(.white.opacity(0.14), in: Capsule())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
                 }
                 .accessibilityLabel("切换画质")
             }
@@ -1483,23 +1156,18 @@ public struct VideoPlayerView: View {
                         .padding(.horizontal, 10)
                         .frame(minHeight: PlatformMetrics.minPillHeight)
                         .contentShape(Capsule())
-                        .background(store.preferences.danmaku.enabled ? Color.white.opacity(0.14) : Color.black.opacity(0.55), in: Capsule())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                store.preferences.danmaku.enabled ? Color.badgeTechBlue.opacity(0.7) : Color.clear,
+                                lineWidth: 1
+                            )
+                        )
                 }
                 .buttonStyle(.plain)
             }
-            Menu {
-                speedPicker
-            } label: {
-                Text(PlaybackSpeed.label(engine.playbackRate))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                    .contentShape(Capsule())
-                    .background(.white.opacity(0.14), in: Capsule())
-            }
-            .accessibilityLabel("播放倍速")
-            .accessibilityValue(PlaybackSpeed.label(engine.playbackRate, spoken: true))
+
+            PlayerSpeedMenu(engine: engine) { scheduleHUDAutoHide() }
 
             if !compact {
                 Button {
@@ -1509,7 +1177,7 @@ public struct VideoPlayerView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.14), in: Circle())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isFilledAspect ? "适应窗口" : "填充画面")
@@ -1518,7 +1186,7 @@ public struct VideoPlayerView: View {
             #if os(macOS)
             MacVideoScreenButton()
             #elseif os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+            if (verticalSizeClass == .compact || horizontalSizeClass == .compact) && !isPortraitVideo {
                 Button {
                     toggleFullscreen(isPhoneLandscape)
                 } label: {
@@ -1528,7 +1196,7 @@ public struct VideoPlayerView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.14), in: Circle())
+                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPhoneLandscape ? "退出全屏" : "横屏全屏")
@@ -1537,475 +1205,21 @@ public struct VideoPlayerView: View {
         }
     }
 
-    // MARK: - Unified Catalog Panel (Grouped Episodes / Seasons & Novel / Danmaku)
+    // MARK: - HUD Auto-Hide & macOS Wiring
 
-    private func catalogPanel(isModalSheet: Bool) -> some View {
-        let tabs = availableCatalogTabs
-        return VStack(alignment: .leading, spacing: 14) {
-            if tabs.count > 1 {
-                Picker("面板切换", selection: $catalogTab) {
-                    ForEach(tabs) { tab in
-                        let title: String = {
-                            switch tab {
-                            case .episodes:
-                                return "选集 (\(session.episodes.count))"
-                            case .seasons:
-                                let count = sameWorkSeasons.count
-                                if isHongguo {
-                                    return count > 0 ? "选季与原著 (\(count))" : "选季与原著"
-                                }
-                                return count > 0 ? "相关作品 (\(count))" : "简介"
-                            case .danmaku:
-                                return "弹幕"
-                            }
-                        }()
-                        Text(title).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, isModalSheet ? 8 : 16)
-            }
-
-            ScrollView {
-                switch catalogTab {
-                case .episodes:
-                    groupedEpisodesSection(isModalSheet: isModalSheet)
-                case .seasons:
-                    seasonsAndNovelSection(isModalSheet: isModalSheet)
-                case .danmaku:
-                    danmakuQuickSection
-                }
-            }
-            .padding(.bottom, 16)
-        }
-    }
-
-    @ViewBuilder
-    private func groupedEpisodesSection(isModalSheet: Bool) -> some View {
-        let episodes = session.episodes
-        let total = episodes.count
-        let needsGrouping = total > episodeGroupSize
-        let groupCount = max(1, (total + episodeGroupSize - 1) / episodeGroupSize)
-        let safeGroup = min(max(0, episodeGroupIndex), groupCount - 1)
-        let range = needsGrouping
-            ? VideoPlaybackEngine.episodeGroupSlice(totalCount: total, groupIndex: safeGroup, groupSize: episodeGroupSize)
-            : 0..<total
-        let slice = Array(episodes[range])
-        let numericTiles = isHongguo || slice.allSatisfy { $0.title.isEmpty || $0.title.count <= 6 }
-
-        VStack(alignment: .leading, spacing: 12) {
-            if needsGrouping {
-                EpisodeGroupBar(
-                    totalCount: total,
-                    groupSize: episodeGroupSize,
-                    selectedGroup: $episodeGroupIndex,
-                    accentColor: Color(hex: accentMode.darkAccentHex),
-                    onAccentColor: accentMode.onAccentColor(for: .dark),
-                    inactiveBackground: Color.white.opacity(0.09),
-                    inactiveForeground: Color.theaterInkPrimary,
-                    horizontalPadding: 16
-                )
-            }
-
-            if numericTiles {
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(slice) { ep in
-                        let current = ep.index == session.currentEpisodeIndex
-                        Button {
-                            if isModalSheet { showCatalogSheet = false }
-                            Task {
-                                await store.playVideo(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id)
-                            }
-                        } label: {
-                            Text("\(ep.index + 1)")
-                                .font(.subheadline.weight(current ? .bold : .medium).monospacedDigit())
-                                .foregroundStyle(current ? accentMode.onAccentColor(for: .dark) : Color.theaterInkPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(
-                                    current ? Color(hex: accentMode.darkAccentHex) : Color.white.opacity(0.08),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("第 \(ep.index + 1) 集")
-                    }
-                }
-                .padding(.horizontal, 16)
-            } else {
-                LazyVStack(spacing: 8) {
-                    ForEach(slice) { ep in
-                        let current = ep.index == session.currentEpisodeIndex
-                        Button {
-                            if isModalSheet { showCatalogSheet = false }
-                            Task {
-                                await store.playVideo(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id)
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
-                                    .font(.subheadline.weight(current ? .semibold : .regular))
-                                    .foregroundStyle(current ? accentMode.onAccentColor(for: .dark) : Color.theaterInkPrimary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Spacer()
-                                if current {
-                                    Image(systemName: "waveform")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(accentMode.onAccentColor(for: .dark))
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .frame(minHeight: 44)
-                            .background(
-                                current ? Color(hex: accentMode.darkAccentHex) : Color.white.opacity(0.08),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    private func seasonsAndNovelSection(isModalSheet: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let desc = detail?.description, !desc.isEmpty {
-                Text(desc)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.theaterInkSecondary)
-            }
-
-            if let bookID = (detail?.card ?? session.asCard).fanqieOriginalBookID {
-                Button {
-                    if isModalSheet { showCatalogSheet = false }
-                    store.openFanqieOriginalNovel(bookId: bookID, title: session.title)
-                } label: {
-                    HStack {
-                        Image(systemName: "book.closed.fill")
-                        Text("直跳原生番茄阅读器看原著")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                    }
-                    .padding(12)
-                    .frame(minHeight: 44)
-                    .background(Color.orange.opacity(0.2), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.orange)
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !sameWorkSeasons.isEmpty {
-                Text(isHongguo ? "同部剧 / 换季 (\(sameWorkSeasons.count))" : "相关推荐 (\(sameWorkSeasons.count))")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-
-                ForEach(sameWorkSeasons, id: \.stableKey) { item in
-                    let unreleased = item.isReservationOnly
-                    Button {
-                        if unreleased {
-                            store.showToast("这部短剧还未上线")
-                            return
-                        }
-                        if isModalSheet { showCatalogSheet = false }
-                        Task { await store.openCardForPlayback(item) }
-                    } label: {
-                        HStack(spacing: 10) {
-                            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.id, maxPixels: 180)
-                                .frame(width: 48, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            VStack(alignment: .leading, spacing: 4) {
-                                if !item.badge.isEmpty {
-                                    Text(item.badge)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(unreleased ? Color.theaterInkSecondary : accentMode.onAccentColor(for: .dark))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            unreleased ? Color.white.opacity(0.14) : Color(hex: accentMode.darkAccentHex),
-                                            in: Capsule()
-                                        )
-                                }
-                                Text(item.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(unreleased ? Color.theaterInkSecondary : .white)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                let meta = item.totalEpisodes > 0 ? "共 \(item.totalEpisodes) 集" : item.subtitle
-                                if !meta.isEmpty {
-                                    Text(meta)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.theaterInkSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                        }
-                        .padding(8)
-                        .background(.white.opacity(unreleased ? 0.03 : 0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .opacity(unreleased ? 0.72 : 1.0)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } else if isHongguo && detail != nil {
-                Text("当前剧集暂无其他季或同原著版本")
-                    .font(.caption)
-                    .foregroundStyle(Color.theaterInkSecondary)
-            }
-
-            if !recommendedWorks.isEmpty {
-                DisclosureGroup("查看同类猜你喜欢 (\(recommendedWorks.count))", isExpanded: $showRecommends) {
-                    VStack(spacing: 8) {
-                        ForEach(recommendedWorks.prefix(12), id: \.stableKey) { item in
-                            Button {
-                                if isModalSheet { showCatalogSheet = false }
-                                Task { await store.openCardForPlayback(item) }
-                            } label: {
-                                HStack {
-                                    Text(item.title)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.theaterInkPrimary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                                .padding(10)
-                                .frame(minHeight: PlatformMetrics.minTouchTarget)
-                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-                .foregroundStyle(Color.theaterInkSecondary)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private var danmakuQuickSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Toggle("开启弹幕", isOn: Binding(
-                get: { store.preferences.danmaku.enabled },
-                set: { store.preferences.danmaku.enabled = $0 }
-            ))
-            .foregroundStyle(.white)
-
-            Toggle("屏蔽顶部 / 底部弹幕", isOn: Binding(
-                get: { store.preferences.danmaku.blockTopBottom },
-                set: { store.preferences.danmaku.blockTopBottom = $0 }
-            ))
-            .foregroundStyle(.white)
-
-            Toggle("屏蔽彩色弹幕", isOn: Binding(
-                get: { store.preferences.danmaku.blockColored },
-                set: { store.preferences.danmaku.blockColored = $0 }
-            ))
-            .foregroundStyle(.white)
-        }
-        .padding(.horizontal, 16)
-    }
-
-    // MARK: - Options Sheet
-
-    private var qualityChoices: some View {
-        ForEach(session.qualities) { q in
-            Button {
-                showControlsSheet = false
-                guard !q.active else { return }
-                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
-                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
-                let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
-                Task {
-                    await store.playVideo(
-                        card: session.asCard,
-                        episodeIndex: session.currentEpisodeIndex,
-                        episodeId: activeEp?.id ?? "",
-                        routeId: activeRoute,
-                        quality: q.id,
-                        audioTrack: activeAudio,
-                        replacingSessionID: session.sessionId
-                    )
-                }
-            } label: {
-                HStack {
-                    Text(q.label)
-                    Spacer()
-                    if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                }
-            }
-        }
-    }
-
-    private var subtitleChoices: some View {
-        Section("字幕轨道") {
-            Button {
-                guard engine.session?.sessionId == session.sessionId else { return }
-                engine.disableSubtitles()
-            } label: {
-                HStack {
-                    Text("关闭字幕")
-                    Spacer()
-                    if engine.selectedSubtitleID.isEmpty { Image(systemName: "checkmark") }
-                }
-            }
-            .accessibilityAddTraits(engine.selectedSubtitleID.isEmpty ? .isSelected : [])
-            ForEach(session.subtitles) { sub in
-                Button {
-                    guard engine.session?.sessionId == session.sessionId, let client = store.client else { return }
-                    engine.requestSubtitle(sub, client: client)
-                } label: {
-                    HStack {
-                        Text(sub.label)
-                        Spacer()
-                        if engine.pendingSubtitleID == sub.id {
-                            ProgressView().controlSize(.small).accessibilityLabel("正在加载字幕")
-                        }
-                        if engine.selectedSubtitleID == sub.id {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
-                .accessibilityAddTraits(engine.selectedSubtitleID == sub.id ? .isSelected : [])
-            }
-            if let message = engine.subtitleErrorMessage {
-                Label(message, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var playerOptionsSheet: some View {
-        NavigationStack {
-            Form {
-                HStack {
-                    Text("隔空播放")
-                    Spacer()
-                    AirPlayRouteButton().accessibilityLabel("隔空播放")
-                }
-                if !session.qualities.isEmpty {
-                    Section("画质") {
-                        qualityChoices
-                    }
-                }
-
-                if session.audioTracks.count > 1 {
-                    Section("多语言音轨") {
-                        ForEach(session.audioTracks) { track in
-                            Button {
-                                showControlsSheet = false
-                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
-                                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
-                                let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
-                                Task {
-                                    await store.playVideo(
-                                        card: session.asCard,
-                                        episodeIndex: session.currentEpisodeIndex,
-                                        episodeId: activeEp?.id ?? "",
-                                        routeId: activeRoute,
-                                        quality: activeQuality,
-                                        audioTrack: track.id,
-                                        replacingSessionID: session.sessionId
-                                    )
-                                }
-                            } label: {
-                                HStack {
-                                    Text(track.label)
-                                    Spacer()
-                                    if track.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if !session.subtitles.isEmpty {
-                    subtitleChoices
-                }
-
-                Section("弹幕设置") {
-                    Toggle("显示弹幕", isOn: Binding(
-                        get: { store.preferences.danmaku.enabled },
-                        set: { store.preferences.danmaku.enabled = $0 }
-                    ))
-                    Picker("同屏区域", selection: Binding(
-                        get: { store.preferences.danmaku.areaFraction },
-                        set: { store.preferences.danmaku.areaFraction = $0 }
-                    )) {
-                        Text("上方 30%").tag(0.30)
-                        Text("上方 35%").tag(0.35)
-                        Text("上半屏 50%").tag(0.50)
-                    }
-                    Toggle("屏蔽顶部/底部弹幕", isOn: Binding(
-                        get: { store.preferences.danmaku.blockTopBottom },
-                        set: { store.preferences.danmaku.blockTopBottom = $0 }
-                    ))
-                    Toggle("屏蔽彩色弹幕", isOn: Binding(
-                        get: { store.preferences.danmaku.blockColored },
-                        set: { store.preferences.danmaku.blockColored = $0 }
-                    ))
-                }
-
-                Section("定时关闭") {
-                    Picker("睡眠定时", selection: Binding(
-                        get: { engine.sleepTimerSelection },
-                        set: { engine.setSleepTimer(minutes: $0) }
-                    )) {
-                        Text("关闭").tag(0)
-                        Text("15 分钟").tag(15)
-                        Text("30 分钟").tag(30)
-                        Text("60 分钟").tag(60)
-                        Text("播完本集停").tag(-1)
-                    }
-                    if let remaining = engine.sleepTimerRemainingSec, remaining > 0 {
-                        LabeledContent("剩余时间", value: MediaFormatting.duration(remaining))
-                    }
-                }
-            }
-            .navigationTitle("播放与音画设置")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showControlsSheet = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 420)
-        #endif
-    }
-
-    private func revealHUDTemporarily() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD = true }
-        scheduleHUDAutoHide()
-    }
-
-    private var canAutoHideHUD: Bool {
+    private func canAutoHideHUD() -> Bool {
         VideoPlaybackEngine.canAutoHideHUD(
             playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
-            hovering: isHoveringHUD, hasError: engine.errorMessage != nil
+            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil
         ) && !showControlsSheet && !showCatalogSheet
     }
 
+    private func revealHUDTemporarily() {
+        hudController.reveal(reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
+    }
+
     private func scheduleHUDAutoHide() {
-        hudHideTask?.cancel()
-        guard canAutoHideHUD else { return }
-        hudHideTask = Task {
-            try? await Task.sleep(for: .seconds(3.0))
-            guard !Task.isCancelled, canAutoHideHUD else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
-        }
+        hudController.schedule(reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
     }
 
     #if os(macOS)
@@ -2023,304 +1237,25 @@ public struct VideoPlayerView: View {
     }
 
     private func wireMacScreenHandlers() {
-        screen.onPlayPause = {
-            engine.togglePlayPause()
-            revealHUDTemporarily()
-        }
-        screen.onSeek = { direction in
-            if !session.isLive {
-                engine.skip(by: Double(direction) * Double(store.preferences.seekStepSeconds))
-                revealHUDTemporarily()
-            }
-        }
-        screen.onVolumeDelta = { delta in
-            engine.adjustVolume(by: delta)
-            showVolumeOSD()
-            revealHUDTemporarily()
-        }
-        screen.onToggleMute = {
-            engine.toggleMute()
-            showVolumeOSD()
-            revealHUDTemporarily()
-        }
-        screen.onEscape = {
-            if showControlsSheet {
-                showControlsSheet = false
-            } else if showCatalogSheet {
-                showCatalogSheet = false
-            } else if showLandscapeSidePane {
-                showLandscapeSidePane = false
-            } else {
-                onClose()
-            }
-        }
-        screen.onPointerActivity = {
-            revealHUDTemporarily()
-        }
-    }
-    #endif
-}
-
-// Only local media is loaded. AVPlayer supplies the audio clock, transport,
-// rate and seeking. Hold audio until the corresponding VP9 frame is ready.
-#if os(iOS)
-typealias PlatformWebMView = UIViewRepresentable
-#else
-typealias PlatformWebMView = NSViewRepresentable
-#endif
-struct WebMVideoSurface: PlatformWebMView {
-    let engine: VideoPlaybackEngine
-    let videoURL: URL
-    let sessionID: String
-    let fill: Bool
-    let pausedPosition: Double?
-
-    @MainActor final class Coordinator {
-        var clock: Task<Void, Never>?
-        private var fill = false
-        private var pausedPosition: Double?
-        private let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-        func update(_ parent: WebMVideoSurface) {
-            guard fill != parent.fill || pausedPosition != parent.pausedPosition else { return }
-            fill = parent.fill
-            pausedPosition = parent.pausedPosition
-            changes.continuation.yield(())
-        }
-
-        func make(_ parent: WebMVideoSurface) -> WKWebView {
-            let config = WKWebViewConfiguration()
-            config.websiteDataStore = .nonPersistent()
-            config.mediaTypesRequiringUserActionForPlayback = []
-            #if os(iOS)
-            config.allowsInlineMediaPlayback = true
-            #endif
-            let view = WKWebView(frame: .zero, configuration: config)
-            #if os(iOS)
-            view.isOpaque = false
-            view.scrollView.isScrollEnabled = false
-            #endif
-            update(parent)
-            let url = parent.videoURL
-            let engine = parent.engine
-            let id = parent.sessionID
-            guard url.host == "127.0.0.1" || url.host == "localhost" || url.host == "::1",
-                  let encoded = try? JSONEncoder().encode(url.absoluteString) else {
-                engine.webVideoState(sessionID: id, ready: false, failed: true)
-                return view
-            }
-            #if os(iOS)
-            let loader = WebMSource.script
-            #else
-            let loader = """
-                function attachWebM(video,url) {
-                  video.src=url;
-                  video.play().catch(e=>{if(e.name!='AbortError')failed=true});
-                  return t=>t;
-                }
-                """
-            #endif
-            view.loadHTMLString("""
-                <meta name="viewport" content="width=device-width,initial-scale=1">
-                <style>body{margin:0;background:black}video{width:100%;height:100%;object-fit:contain}</style>
-                <video muted playsinline preload="auto"></video>
-                <script>
-                const v=document.querySelector('video');
-                v.muted=true;
-                \(loader)
-                const feed=attachWebM(v, \(String(decoding: encoded, as: UTF8.self)));
-                let failed=false;
-                window.syncFrame=(t,rate,fill,paused)=>{
-                  t=feed(t);
-                  if(v.error || failed) return -1;
-                  v.style.objectFit=fill?'cover':'contain';
-                  if(paused) v.pause();
-                  if(t===null || v.readyState<1 || v.seeking) return 0;
-                  let delta=t-v.currentTime;
-                  if(Math.abs(delta)>0.45){v.currentTime=t;return 0;}
-                  if(paused) return 1;
-                  if(v.readyState<2){if(v.paused && !v.ended) v.play().catch(()=>{});return 0;}
-                  if(rate<=0){v.pause();return 1;}
-                  v.playbackRate=Math.max(.25,rate+Math.max(-.08,Math.min(.08,delta*.6)));
-                  if(v.paused && !v.ended) v.play().catch(e=>{if(e.name!='AbortError')failed=true});
-                  return 1;
-                };
-                </script>
-                """, baseURL: url.deletingLastPathComponent())
-            let events = changes.stream
-            clock = Task { @MainActor [weak view, weak self] in
-                var changes = events.makeAsyncIterator()
-                var waiting = 0
-                while !Task.isCancelled, let view, let self, engine.session?.sessionId == id {
-                    let paused = !engine.isPlaying
-                    let t = paused ? engine.currentTimeSec : engine.player.currentTime().seconds
-                    let rate = engine.player.timeControlStatus == .playing ? engine.player.rate : 0
-                    let result = try? await view.evaluateJavaScript(
-                        "window.syncFrame?.(\(t.isFinite ? t : 0),\(rate),\(self.fill),\(paused))") as? Int
-                    guard !Task.isCancelled else { break }
-                    waiting = result == 1 ? 0 : waiting + 1
-                    let failed = result == -1 || (!paused && waiting > 160)
-                    engine.webVideoState(sessionID: id, ready: result == 1, failed: failed)
-                    if failed { break }
-                    // A stable paused frame needs no timer. Buffer a wake-up if
-                    // playback, seek or crop changed while JavaScript was running.
-                    if paused && (result == 1 || waiting >= 16) {
-                        guard await changes.next() != nil else { break }
-                        waiting = 0
-                    } else {
-                        try? await Task.sleep(for: .milliseconds(350))
-                    }
+        MacPlaybackControlWiring.attach(
+            screen: screen,
+            engine: engine,
+            isLive: session.isLive,
+            seekStepSeconds: { store.preferences.seekStepSeconds },
+            onRevealHUD: { revealHUDTemporarily() },
+            onVolumeFeedback: { showVolumeOSD() },
+            onEscape: {
+                if showControlsSheet {
+                    showControlsSheet = false
+                } else if showCatalogSheet {
+                    showCatalogSheet = false
+                } else if showLandscapeSidePane {
+                    showLandscapeSidePane = false
+                } else {
+                    onClose()
                 }
             }
-            return view
-        }
-
-        func stop(_ view: WKWebView) {
-            clock?.cancel()
-            changes.continuation.finish()
-            view.stopLoading()
-            view.loadHTMLString("", baseURL: nil)
-        }
+        )
     }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    #if os(iOS)
-    func makeUIView(context: Context) -> WKWebView { context.coordinator.make(self) }
-    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.update(self) }
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
-    #else
-    func makeNSView(context: Context) -> WKWebView { context.coordinator.make(self) }
-    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.update(self) }
-    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop(view) }
     #endif
-}
-
-private struct YouTubePlayerSurface: PlatformWebMView {
-    private static let origin = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "dev.margbug.mydouyin.mac")/")
-    let engine: VideoPlaybackEngine
-    let session: CorePlaySession
-
-    @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        weak var engine: VideoPlaybackEngine?
-        var clock: Task<Void, Never>?
-        let sessionID: String
-
-        init(_ parent: YouTubePlayerSurface) {
-            engine = parent.engine
-            sessionID = parent.session.sessionId
-        }
-
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let values = message.body as? [NSNumber],
-                  values.count == 3 else { return }
-            // WebKit throttles JavaScript timers in occluded windows. Read the
-            // official clock from the host only while the video is playing.
-            if values[0].intValue != 1 {
-                clock?.cancel()
-                clock = nil
-            } else if clock == nil {
-                clock = Task { @MainActor [weak view = message.webView, weak self] in
-                    while !Task.isCancelled {
-                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                        guard let view, let self, self.engine?.session?.sessionId == self.sessionID,
-                              self.engine?.usingYouTubePlayer == true else { return }
-                        _ = try? await view.evaluateJavaScript("report()")
-                    }
-                }
-            }
-            engine?.youtubePlayerUpdate(sessionID: sessionID, state: values[0].intValue,
-                                        seconds: values[1].doubleValue, duration: values[2].doubleValue)
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            if action.targetFrame?.isMainFrame == false || action.request.url?.scheme == "about" {
-                decisionHandler(.allow)
-            } else if action.navigationType == .other && action.request.url == YouTubePlayerSurface.origin {
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-            }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    private func makeView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        #if os(iOS)
-        config.allowsInlineMediaPlayback = true
-        #endif
-        config.websiteDataStore = .nonPersistent()
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.userContentController.add(context.coordinator, name: "progress")
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        engine.youtubeCommand = { [weak view] command in
-            view?.evaluateJavaScript("window.player?.\(command)")
-        }
-        view.loadHTMLString(Self.page(id: session.id, start: Int(engine.currentTimeSec),
-                                     rate: engine.playbackRate), baseURL: Self.origin)
-        return view
-    }
-
-    static func page(id: String, start: Int, rate: Double) -> String {
-        guard id.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil else { return "" }
-        return """
-        <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>html,body,#player{width:100%;height:100%;margin:0;border:0;background:black;color:white}</style>
-        <div id="player">正在加载 YouTube…</div>
-        <script>
-        var player, timeout;
-        function watchBuffer() {
-          clearTimeout(timeout);
-          timeout=setTimeout(failed,30000);
-        }
-        function report() {
-          if (!player) return;
-          const state=player.getPlayerState();
-          if (state===3 && !timeout) watchBuffer();
-          if ([0,1,2,5].includes(state)) { clearTimeout(timeout); timeout=null; }
-          window.webkit.messageHandlers.progress.postMessage(
-            [player.getPlayerState(),player.getCurrentTime(),player.getDuration()]);
-        }
-        function failed() {
-          clearTimeout(timeout);
-          if (player?.destroy) player.destroy();
-          player=null;
-          document.body.textContent='无法嵌入此视频，请在 YouTube 打开或切回原生画质。';
-        }
-        watchBuffer();
-        function onYouTubeIframeAPIReady() {
-          if (!document.getElementById('player')) return;
-          player=new YT.Player('player',{videoId:'\(id)',width:'100%',height:'100%',
-            playerVars:{start:\(start),playsinline:1,origin:location.origin},
-            events:{
-              onReady:()=>{watchBuffer();player.setPlaybackRate(\(rate));player.playVideo()},
-              onAutoplayBlocked:()=>{clearTimeout(timeout);timeout=null},
-              onStateChange:report,
-              onError:failed
-            }});
-        }
-        </script>
-        <script src="https://www.youtube.com/iframe_api" onerror="failed()"></script>
-        """
-    }
-
-    #if os(iOS)
-    func makeUIView(context: Context) -> WKWebView { makeView(context: context) }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { stop(view, coordinator) }
-    #else
-    func makeNSView(context: Context) -> WKWebView { makeView(context: context) }
-    func updateNSView(_ view: WKWebView, context: Context) {}
-    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { stop(view, coordinator) }
-    #endif
-
-    private static func stop(_ view: WKWebView, _ coordinator: Coordinator) {
-        coordinator.clock?.cancel()
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "progress")
-        view.stopLoading()
-        view.loadHTMLString("", baseURL: nil)
-    }
 }

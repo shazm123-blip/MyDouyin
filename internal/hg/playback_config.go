@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"douyin/internal/hg/hgsign"
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -633,7 +634,7 @@ func (s *playbackConfigStore) fetchAndVerify(ctx context.Context) (PlaybackConfi
 	if resp.StatusCode != http.StatusOK {
 		return PlaybackConfig{}, nil, fmt.Errorf("hg: playback config HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, playbackConfigMaxBytes+1))
+	raw, err := httpbody.Read(resp, playbackConfigMaxBytes)
 	if err != nil {
 		return PlaybackConfig{}, nil, err
 	}

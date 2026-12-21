@@ -4,6 +4,17 @@ import SwiftUI
 public struct GlobalSearchView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var horizontalPadding: CGFloat {
+        #if os(iOS)
+        return horizontalSizeClass == .compact ? 16 : 24
+        #else
+        return 24
+        #endif
+    }
 
     public let onOpenDetail: (CoreMediaCard) -> Void
 
@@ -38,18 +49,10 @@ public struct GlobalSearchView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if isSearching && !sections.contains(where: { !$0.items.isEmpty }) {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("正在搜索「\(query)」…")
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 60)
+                        AsyncLoadStateView(.loading("正在搜索「\(query)」…"))
                     } else if let searchError {
-                        ContentUnavailableView {
-                            Label("搜索失败", systemImage: "exclamationmark.circle")
-                        } description: { Text(searchError) } actions: {
-                            Button("重试") { triggerSearch() }
+                        AsyncLoadStateView(.error(title: "搜索失败", message: searchError, retryTitle: "重试")) {
+                            triggerSearch()
                         }
                     } else if !sections.isEmpty {
                         let nonEmpty = sections.filter { !$0.items.isEmpty }
@@ -60,25 +63,23 @@ public struct GlobalSearchView: View {
                             if isSearching { ProgressView("正在搜索其他平台…") }
                         } else {
                             let errors = sections.compactMap { $0.error.isEmpty ? nil : "\($0.label.isEmpty ? $0.source : $0.label)：\($0.error)" }
-                            ContentUnavailableView(
-                                "未找到「\(query)」相关结果",
+                            AsyncLoadStateView(.empty(
+                                title: "未找到「\(query)」相关结果",
                                 systemImage: "magnifyingglass",
-                                description: Text(errors.isEmpty ? "可以尝试切换平台或更换关键词" : errors.joined(separator: "\n"))
-                            )
-                            .padding(.top, 60)
+                                description: errors.isEmpty ? "可以尝试切换平台或更换关键词" : errors.joined(separator: "\n")
+                            ))
                         }
                     } else if hasSearched && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        ContentUnavailableView(
-                            "未找到「\(query)」相关结果",
+                        AsyncLoadStateView(.empty(
+                            title: "未找到「\(query)」相关结果",
                             systemImage: "magnifyingglass",
-                            description: Text("可以尝试切换平台或更换关键词")
-                        )
-                        .padding(.top, 60)
+                            description: "可以尝试切换平台或更换关键词"
+                        ))
                     } else {
                         suggestionsView
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 20)
             }
             .id(searchVisit)
@@ -151,7 +152,7 @@ public struct GlobalSearchView: View {
                     }
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 10)
         }
     }
@@ -163,7 +164,8 @@ public struct GlobalSearchView: View {
                 .foregroundStyle(active ? activeInk : .primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .frame(minHeight: PlatformMetrics.minPillHeight)
+                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minPillHeight)
+                .contentShape(Capsule())
                 .background(active ? accent : Color.appSurfaceControl, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -184,29 +186,32 @@ public struct GlobalSearchView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            LazyVGrid(columns: MediaCardView.gridColumns(for: mode), spacing: 20) {
-                ForEach(section.items, id: \.stableKey) { card in
-                    MediaCardView(
-                        card: card,
-                        onSelect: { onOpenDetail(card) },
-                        onPlayDirect: { Task { await store.openCardForPlayback(card) } }
-                    )
-                    .trackYouTube(card.stableKey, in: visibleVideos, enabled: mode == .youtube) {
-                        prepareResults()
-                    }
+            PagedMediaGrid(
+                items: section.items,
+                columns: MediaCardView.gridColumns(for: mode)
+            ) { card in
+                MediaCardView(
+                    card: card,
+                    onSelect: { onOpenDetail(card) },
+                    onPlayDirect: { Task { await store.openCardForPlayback(card) } }
+                )
+                .trackYouTube(card.stableKey, in: visibleVideos, enabled: mode == .youtube) {
+                    prepareResults()
                 }
             }
             if let mode, !section.nextCursor.isEmpty {
-                if pageTasks[section.id] != nil {
-                    ProgressView()
-                        .controlSize(.small)
-                        .onAppear {
+                if pageTasks[section.id] != nil || failedPages.contains(section.id) {
+                    PaginationFooterView(
+                        isLoading: pageTasks[section.id] != nil,
+                        errorMessage: failedPages.contains(section.id) ? "" : nil,
+                        retryTitle: "加载失败，重试",
+                        onRetry: { loadMore(section, mode: mode) },
+                        onLoadingAppear: {
                             // User scrolled to the boundary while a prefetch is in flight;
                             // promote it to commit directly into sections upon completion.
                             pageDemand.insert(section.id)
                         }
-                } else if failedPages.contains(section.id) {
-                    Button("加载失败，重试") { loadMore(section, mode: mode) }
+                    )
                 } else {
                     PageBoundary { loadMore(section, mode: mode) }
                         .frame(height: 32)
@@ -295,12 +300,11 @@ public struct GlobalSearchView: View {
             #else
             let searchPrompt = "输入剧名、UP 主、小说名或有声书关键词，轻点搜索即可查找"
             #endif
-            ContentUnavailableView(
-                "聚合搜索 5 大平台",
+            AsyncLoadStateView(.empty(
+                title: "聚合搜索 5 大平台",
                 systemImage: "magnifyingglass",
-                description: Text(searchPrompt)
-            )
-            .padding(.top, 60)
+                description: searchPrompt
+            ))
         }
     }
 

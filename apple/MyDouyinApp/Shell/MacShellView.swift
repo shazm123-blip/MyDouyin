@@ -113,6 +113,10 @@ public struct MacShellView: View {
             .onChange(of: selection) { _, selected in
                 if case .mode(let mode) = selected { store.prepareRecommendations(entering: mode) }
             }
+            .onChange(of: store.requestedDestinationNonce) { _, _ in
+                guard let dest = store.requestedDestination, !hasFullWindowOverlay else { return }
+                navigate(dest)
+            }
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {
@@ -136,7 +140,7 @@ public struct MacShellView: View {
 
             VStack {
                 Spacer()
-                ToastOverlay(message: store.toastMessage)
+                StoreToastHost()
             }
             .zIndex(20)
         }
@@ -269,22 +273,16 @@ public struct MacAuxiliaryPlayerWindow: View {
 private struct AuxiliaryVideoSurface: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(MacVideoScreen.self) private var screen
     @Environment(AppStore.self) private var store
     let session: CorePlaySession
     let engine: VideoPlaybackEngine
     let onClose: () -> Void
 
-    @State private var showHUD = true
+    @State private var hudController = PlayerHUDAutoHideController()
     @State private var isScrubbing = false
     @State private var scrubTimeSec: Double = 0
-    @State private var isHoveringTopHUD = false
-    @State private var isHoveringBottomHUD = false
-    @State private var hudHideTask: Task<Void, Never>?
-
-    private var isHoveringHUD: Bool {
-        isHoveringTopHUD || isHoveringBottomHUD
-    }
 
     var body: some View {
         ZStack {
@@ -293,7 +291,8 @@ private struct AuxiliaryVideoSurface: View {
                 if session.streamType == "webm-vp9", let url = store.client?.tokenizedURL(session.streamUrl) {
                     WebMVideoSurface(
                         engine: engine, videoURL: url, sessionID: session.sessionId,
-                        fill: false, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec
+                        fill: false, pausedPosition: engine.isPlaying ? nil : engine.currentTimeSec,
+                        isBackgrounded: scenePhase == .background
                     )
                     .allowsHitTesting(false)
                 } else {
@@ -307,7 +306,7 @@ private struct AuxiliaryVideoSurface: View {
                 revealHUD()
             }
 
-            if showHUD || !engine.isPlaying {
+            if hudController.showHUD || !engine.isPlaying {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         Button {
@@ -332,27 +331,14 @@ private struct AuxiliaryVideoSurface: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Spacer()
-                        Button {
-                            screen.toggleFloating()
-                        } label: {
-                            Image(systemName: screen.isFloating ? "pin.fill" : "pin")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : .white)
-                                .frame(width: 32, height: 32)
-                                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(screen.expanded)
-                        .accessibilityLabel(screen.isFloating ? "取消悬浮置顶" : "悬浮置顶小窗")
-                        .help("悬浮置顶小窗 (⌥⌘F)")
+                        MacFloatingPinButton(diameter: 32, font: .caption.weight(.semibold))
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, max(12, screen.topSafeInset + 8))
                     .padding(.bottom, 10)
                     .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom))
                     .onHover { hovering in
-                        isHoveringTopHUD = hovering
-                        updateHUDHoverTimer()
+                        hudController.setHovering(hovering, zone: .top, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
                     }
 
                     Spacer()
@@ -374,7 +360,7 @@ private struct AuxiliaryVideoSurface: View {
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .frame(width: 34, height: 34)
-                                    .background(.white.opacity(0.14), in: Circle())
+                                    .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(engine.isPlaying ? "暂停播放" : "继续播放")
@@ -383,26 +369,7 @@ private struct AuxiliaryVideoSurface: View {
 
                             Spacer()
 
-                            Menu {
-                                Picker("播放倍速", selection: Binding(
-                                    get: { engine.playbackRate },
-                                    set: { rate in
-                                        engine.setRate(rate)
-                                        scheduleHUDAutoHide()
-                                    }
-                                )) {
-                                    PlaybackSpeed.options(PlaybackSpeed.video)
-                                }
-                            } label: {
-                                Text(PlaybackSpeed.label(engine.playbackRate))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 32)
-                                    .background(.white.opacity(0.14), in: Capsule())
-                            }
-                            .accessibilityLabel("播放倍速")
-                            .accessibilityValue(PlaybackSpeed.label(engine.playbackRate, spoken: true))
+                            PlayerSpeedMenu(engine: engine, compactPill: true) { scheduleHUDAutoHide() }
                             MacVideoScreenButton()
                         }
                     }
@@ -411,8 +378,7 @@ private struct AuxiliaryVideoSurface: View {
                     .padding(.top, 10)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                     .onHover { hovering in
-                        isHoveringBottomHUD = hovering
-                        updateHUDHoverTimer()
+                        hudController.setHovering(hovering, zone: .bottom, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
                     }
                 }
                 .transition(.opacity)
@@ -420,73 +386,53 @@ private struct AuxiliaryVideoSurface: View {
         }
         .ignoresSafeArea()
         .onChange(of: voiceOver) { _, enabled in
-            if enabled { showHUD = true }
+            if enabled { hudController.showHUD = true }
             scheduleHUDAutoHide()
         }
+        .onChange(of: hudController.showHUD) { _, visible in
+            engine.setHUDVisible(visible)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            engine.setBackgroundMode(phase == .background)
+        }
         .onAppear {
+            engine.setHUDVisible(hudController.showHUD)
+            engine.setBackgroundMode(scenePhase == .background)
             wireMacControls()
             scheduleHUDAutoHide()
         }
         .onDisappear {
-            hudHideTask?.cancel()
-            isHoveringTopHUD = false
-            isHoveringBottomHUD = false
+            hudController.reset()
+            engine.setHUDVisible(true)
+            engine.setBackgroundMode(false)
             screen.clearHandlers()
         }
     }
 
     private func wireMacControls() {
-        let step = Double(store.preferences.seekStepSeconds)
-        screen.onPlayPause = {
-            engine.togglePlayPause()
-            revealHUD()
-        }
-        screen.onSeek = { direction in
-            if !session.isLive {
-                engine.skip(by: Double(direction) * step)
-                revealHUD()
-            }
-        }
-        screen.onVolumeDelta = { delta in
-            engine.adjustVolume(by: delta)
-            revealHUD()
-        }
-        screen.onToggleMute = {
-            engine.toggleMute()
-            revealHUD()
-        }
-        screen.onEscape = { onClose() }
-        screen.onPointerActivity = { revealHUD() }
-    }
-
-    private func revealHUD() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showHUD = true }
-        scheduleHUDAutoHide()
-    }
-
-    private func updateHUDHoverTimer() {
-        if isHoveringHUD {
-            hudHideTask?.cancel()
-        } else {
-            scheduleHUDAutoHide()
-        }
-    }
-
-    private var canAutoHideHUD: Bool {
-        VideoPlaybackEngine.canAutoHideHUD(
-            playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
-            hovering: isHoveringHUD, hasError: engine.errorMessage != nil
+        MacPlaybackControlWiring.attach(
+            screen: screen,
+            engine: engine,
+            isLive: session.isLive,
+            seekStepSeconds: { store.preferences.seekStepSeconds },
+            onRevealHUD: { revealHUD() },
+            onEscape: { onClose() }
         )
     }
 
+    private func canAutoHideHUD() -> Bool {
+        VideoPlaybackEngine.canAutoHideHUD(
+            playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
+            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil
+        )
+    }
+
+    private func revealHUD() {
+        hudController.reveal(reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
+    }
+
     private func scheduleHUDAutoHide() {
-        hudHideTask?.cancel()
-        guard canAutoHideHUD else { return }
-        hudHideTask = Task {
-            try? await Task.sleep(for: .seconds(3.0))
-            guard !Task.isCancelled, canAutoHideHUD else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }
-        }
+        hudController.schedule(reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
     }
 }
 
@@ -504,7 +450,7 @@ struct MacVolumeControl: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
             }
             .buttonStyle(.plain)
             .help(engine.isMuted ? "取消静音（M）" : "静音（M）")
@@ -930,7 +876,8 @@ struct MacVideoScreenButton: View {
         Button { screen.toggle() } label: {
             Image(systemName: screen.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 .font(.body.weight(.semibold)).foregroundStyle(.white)
-                .frame(width: 36, height: 36).background(.white.opacity(0.14), in: Circle())
+                .frame(width: 36, height: 36)
+                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
         }
         .buttonStyle(.plain)
         .contentShape(Circle())

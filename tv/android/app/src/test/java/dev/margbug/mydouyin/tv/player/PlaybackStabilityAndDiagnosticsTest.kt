@@ -124,16 +124,16 @@ class PlaybackStabilityAndDiagnosticsTest {
                 plays += req.id
                 requestedQualities += req.quality
                 if (req.id == "B") releaseB.await(5, TimeUnit.SECONDS)
-                // Douyin plays its unnamed 智能 pick unless a definition is asked for.
-                val douyinLadder = req.source == Mode.DOUYIN && req.id.startsWith("dy-")
-                val active = req.quality.ifEmpty { if (douyinLadder) "智能" else "80" }
+                // Unnamed 智能 pick unless a definition is asked for.
+                val smartLadder = req.source == Mode.HONGGUO && req.id.startsWith("dy-")
+                val active = req.quality.ifEmpty { if (smartLadder) "智能" else "80" }
                 val qualities = when {
                     req.source == Mode.BILI || req.source == Mode.YOUTUBE ->
                         listOf("80" to "高清 1080P", "64" to "高清 720P", "32" to "清晰 480P").map { (id, label) -> QualityOption(id, label, id == active) }
-                    douyinLadder -> listOf("智能", "1080P", "720P", "540P").map { QualityOption(it, it, it == active) }
+                    smartLadder -> listOf("智能", "1080P", "720P", "540P").map { QualityOption(it, it, it == active) }
                     else -> emptyList()
                 }
-                val sid = if (req.source == Mode.BILI || req.source == Mode.YOUTUBE || douyinLadder) "sid-${req.id}-$active" else "sid-${req.id}"
+                val sid = if (req.source == Mode.BILI || req.source == Mode.YOUTUBE || smartLadder) "sid-${req.id}-$active" else "sid-${req.id}"
                 val session = PlaySession(sid, req.source, req.id, streamUrl = server.url("/video").toString(), qualities = qualities)
                 return MockResponse().setBody(CoreJson.encodeToString(session))
             }
@@ -170,7 +170,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     private fun openAndStartPrefetch(cards: List<MediaCard>) {
-        vm.openCard(cards.first(), cards)
+        vm.openShortFeedCard(cards.first(), cards, null)
         waitFor { vm.playback.session?.id == "A" }
         assertEquals(listOf("A"), plays.toList())
         vm.playback.onFirstFrameRendered()
@@ -179,7 +179,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun downDuringPrefetchUsesOnePlayAndKeepsTheSessionOpen() {
-        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        val cards = listOf("A", "B").map { MediaCard(Mode.HONGGUO, it) }
         openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         releaseB.countDown()
@@ -189,7 +189,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun skippingPrefetchWhileWaitingClosesOnlyTheSkippedSession() {
-        val cards = listOf("A", "B", "C").map { MediaCard(Mode.DOUYIN, it) }
+        val cards = listOf("A", "B", "C").map { MediaCard(Mode.HONGGUO, it) }
         openAndStartPrefetch(cards)
         repeat(2) { vm.onKey(KeyInput(RemoteKey.DOWN)) }
         waitFor { vm.playback.session?.id == "C" }
@@ -201,7 +201,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun leavingFeedReleasesUnclaimedPrefetchWhenItArrives() {
-        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        val cards = listOf("A", "B").map { MediaCard(Mode.HONGGUO, it) }
         openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.BACK))
         releaseB.countDown()
@@ -210,18 +210,18 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun switchingWhenPlayResponseArrivesClosesTheSkippedSession() {
-        vm.play(PlayRequest(Mode.DOUYIN, "B"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "B"), live = false)
         releaseB.countDown()
         // Hold the main thread until B's response arrives, then switch before its continuation runs.
         assertTrue(receivedB.await(5, TimeUnit.SECONDS))
-        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "C"), live = false)
         waitFor { vm.playback.session?.id == "C" }
         waitFor { "sid-B" in closed }
         assertEquals(listOf("sid-B"), closed.toList())
     }
 
     @Test fun homeAfterResponseClosesLateSessionAndRestartsOnlyOnce() {
-        vm.play(PlayRequest(Mode.DOUYIN, "B"), live = false, startAtSec = 31)
+        vm.play(PlayRequest(Mode.HONGGUO, "B"), live = false, startAtSec = 31)
         releaseB.countDown()
         assertTrue(receivedB.await(5, TimeUnit.SECONDS))
         vm.onAppBackgrounded()
@@ -237,7 +237,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun homeDuringClaimedPrefetchClosesLateSessionAndRestoresTarget() {
-        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        val cards = listOf("A", "B").map { MediaCard(Mode.HONGGUO, it) }
         openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         vm.onAppBackgrounded()
@@ -250,7 +250,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun pausedVodStaysPausedAfterHomeButNewMediaStartsNormally() {
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false, startAtSec = 31)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false, startAtSec = 31)
         waitFor { vm.playback.player != null }
         vm.playback.playWhenReady(false)
         vm.onAppBackgrounded()
@@ -259,13 +259,13 @@ class PlaybackStabilityAndDiagnosticsTest {
         waitFor { vm.playback.player != null }
         assertFalse(checkNotNull(vm.playback.player).playWhenReady)
         assertEquals(31_000L, vm.playback.positionMs())
-        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "C"), live = false)
         waitFor { vm.playback.session?.id == "C" }
         assertTrue(checkNotNull(vm.playback.player).playWhenReady)
     }
 
     @Test fun playingPictureInPictureKeepsPlayerAndSession() {
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
         waitFor { vm.playback.player != null }
         val player = checkNotNull(vm.playback.player)
         vm.onPictureInPictureChanged(true)
@@ -278,7 +278,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun leavingPictureInPictureAfterStopReleasesSession() {
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
         waitFor { vm.playback.player != null }
         vm.onPictureInPictureChanged(true)
         vm.onAppBackgrounded()
@@ -288,7 +288,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun sleepExpiryBlocksLifecycleRestartUntilExplicitContinue() {
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
         waitFor { vm.playback.player != null }
         vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
         assertTrue(vm.sleepTimer.onMediaEnded())
@@ -302,7 +302,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun sleepExpiryWithPlayerMenuResumesOnlyOnContinue() {
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
         waitFor { vm.playback.player != null }
         vm.intent(UiIntent.OpenModal(ModalKind.CONTEXT_MENU))
         vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
@@ -318,7 +318,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun sleepDuringDeferredFirstPlayWaitsForContinue() {
         vm.onAppBackgrounded()
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false, startAtSec = 31)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false, startAtSec = 31)
         vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
         assertTrue(vm.sleepTimer.onMediaEnded())
         vm.onStart()
@@ -330,11 +330,11 @@ class PlaybackStabilityAndDiagnosticsTest {
     }
 
     @Test fun latePrefetchCannotReplaceNewTargetAfterRapidRestart() {
-        val cards = listOf("A", "B").map { MediaCard(Mode.DOUYIN, it) }
+        val cards = listOf("A", "B").map { MediaCard(Mode.HONGGUO, it) }
         openAndStartPrefetch(cards)
         vm.onKey(KeyInput(RemoteKey.DOWN))
         vm.onAppBackgrounded()
-        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "C"), live = false)
         vm.onStart()
         waitFor { vm.playback.session?.id == "C" }
         releaseB.countDown()
@@ -346,10 +346,10 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     @Test fun closingDeferredPlaybackPreventsReopen() {
         vm.onAppBackgrounded()
-        vm.play(PlayRequest(Mode.DOUYIN, "A"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
         vm.onKey(KeyInput(RemoteKey.BACK))
         vm.onStart()
-        vm.play(PlayRequest(Mode.DOUYIN, "C"), live = false)
+        vm.play(PlayRequest(Mode.HONGGUO, "C"), live = false)
         waitFor { vm.playback.session?.id == "C" }
         assertEquals(listOf("C"), plays.toList())
     }
@@ -396,10 +396,10 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     private fun openRoom(id: String) {
         val session = PlaySession(
-            "live-$id", Mode.LIVE, id, isLive = true, streamUrl = server.url("/video").toString(),
+            "live-$id", Mode.BILI, id, isLive = true, streamUrl = server.url("/video").toString(),
             danmaku = DanmakuInfo(supported = true, mode = DanmakuMode.LIVE, wsEndpoint = "/ws/$id"),
         )
-        vm.playback.open(session, PlayRequest(Mode.LIVE, id))
+        vm.playback.open(session, PlayRequest(Mode.BILI, id))
     }
 
     @Test fun peerCloseCompletesHandshakeAndAllowsOneFreshSubscription() {
@@ -483,7 +483,7 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     private fun openVod() {
         val session = PlaySession(
-            "private-session", Mode.DOUYIN, "item-42", streamUrl = server.url("/video").toString(),
+            "private-session", Mode.HONGGUO, "item-42", streamUrl = server.url("/video").toString(),
             streamType = "mp4", qualities = listOf(QualityOption("hd", "1080P", active = true)),
             episodes = listOf(Episode(0), Episode(1)),
         )
@@ -507,7 +507,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         val episodes = listOf(Episode(0), Episode(1))
         val ids = (0..100).map { "switch-$it" }
         val first = PlaySession(
-            ids.first(), Mode.DOUYIN, "series-0", streamUrl = server.url("/clip/0.mp4").toString(),
+            ids.first(), Mode.HONGGUO, "series-0", streamUrl = server.url("/clip/0.mp4").toString(),
             streamType = "mp4", episodes = episodes,
         )
         pb.open(first, PlayRequest(first.source, first.id))
@@ -590,8 +590,8 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertTrue("quality_fallback ERROR_CODE_DECODER_INIT_FAILED" in report)
         vm.play(PlayRequest(Mode.BILI, "BV2"), live = false)
         waitFor { pb.session?.id == "BV2" }
-        vm.play(PlayRequest(Mode.DOUYIN, "dy"), live = false)
-        waitFor { pb.session?.id == "dy" }
+        vm.play(PlayRequest(Mode.HONGGUO, "hg"), live = false)
+        waitFor { pb.session?.id == "hg" }
         assertEquals(listOf("", "64", "64", ""), requestedQualities.toList())
     }
 
@@ -610,9 +610,9 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertEquals("720P", lowerResolutionQuality(q("智能", "1080P", "720P", active = "1080P"), playingLines = 2160)?.id)
     }
 
-    @Test fun douyinFeedBeyondEveryDecoderStepsDownAtOnceAndLaterCardsKeepTheQuality() {
-        val cards = listOf("dy-1", "dy-2").map { MediaCard(Mode.DOUYIN, it) }
-        vm.openCard(cards.first(), cards)
+    @Test fun shortFeedBeyondEveryDecoderStepsDownAtOnceAndLaterCardsKeepTheQuality() {
+        val cards = listOf("dy-1", "dy-2").map { MediaCard(Mode.HONGGUO, it) }
+        vm.openShortFeedCard(cards.first(), cards, null)
         waitFor { vm.playback.session?.sessionId == "sid-dy-1-智能" }
         val pb = vm.playback
         val player = checkNotNull(pb.player)
@@ -751,7 +751,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         repeat(11) { diagnostics.record("error-$it") }
         vm.playback.close()
         val text = diagnostics.report(RuntimeEnvironment.getApplication())
-        listOf(BuildConfig.VERSION_NAME, Build.MODEL, "SDK=${Build.VERSION.SDK_INT}", "mode=douyin", "1080P", "mp4",
+        listOf(BuildConfig.VERSION_NAME, Build.MODEL, "SDK=${Build.VERSION.SDK_INT}", "mode=hongguo", "1080P", "mp4",
             "video-codec", "audio-codec", "1920×1080", "pixelWidthHeightRatio=1.25", "累计掉帧  7", " ms", "error-10",
         ).forEach { assertTrue(it, it in text) }
         assertEquals(10, text.lines().count { "error-" in it })
@@ -766,21 +766,6 @@ class PlaybackStabilityAndDiagnosticsTest {
         val id = list.fetchSemanticsNode().id
         compose.onNode(SemanticsMatcher("通用设置列表") { it.id == id }).performScrollToNode(hasText("诊断信息"))
         compose.onNodeWithText("诊断信息").performClick()
-    }
-
-    @Config(qualifiers = "w360dp-h720dp-port-xhdpi")
-    @Test fun touchSettingsDiagnostics() {
-        openVod()
-        vm.playback.close()
-        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
-        compose.runOnIdle { vm.showPage(Page.SETTINGS) }
-        openDiagnosticsRow()
-        compose.onNodeWithText("item-42", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("1080P", substring = true).assertExists()
-        compose.onNodeWithText("复制诊断信息").performClick()
-        assertEquals("已复制诊断信息", ShadowToast.getTextOfLatestToast())
-        compose.onNodeWithText("一键反馈").assertExists()
-        compose.onNodeWithText("关闭").performClick()
     }
 
     @Test fun tvDiagnosticsUploadsSnapshotAndShowsLanQrExport() {

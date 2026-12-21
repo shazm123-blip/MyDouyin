@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.content.ComponentCallbacks2
 import android.content.SharedPreferences
-import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -37,8 +36,6 @@ import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
 import dev.margbug.mydouyin.tv.core.Detail
-import dev.margbug.mydouyin.tv.core.DmConversation
-import dev.margbug.mydouyin.tv.core.DmThread
 import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
 import dev.margbug.mydouyin.tv.core.DiskEntry
 import dev.margbug.mydouyin.tv.core.Episode
@@ -60,8 +57,6 @@ import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.PostBody
 import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.QualityOption
-import dev.margbug.mydouyin.tv.core.ReadChapter
-import dev.margbug.mydouyin.tv.core.ReadProgress
 import dev.margbug.mydouyin.tv.core.SavedAccount
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
@@ -79,7 +74,6 @@ import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
 import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
 import dev.margbug.mydouyin.tv.core.hongguoSubscribeItemId
-import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
@@ -165,7 +159,6 @@ internal fun supportsFeedPreview(mode: Mode, channel: String): Boolean = when (m
     Mode.BILI -> channel in listOf("home", "hot", "pgc")
     Mode.YOUTUBE -> channel in listOf("home", "music", "news", "courses", "sports", "live")
     Mode.HONGGUO -> channel in listOf("recommend", "discover", "live_action", "comic", "rank")
-    Mode.FANQIE -> channel in listOf("discover", "hot", "publication", "category", "charts", "rank")
     Mode.TVBOX -> channel == "discover"
     Mode.RENREN -> channel in listOf("home", "filter", "rank") || channel.startsWith("cat:")
     Mode.DONGPIAN -> channel in listOf("home", "movie", "series", "anime", "variety", "calendar")
@@ -245,19 +238,6 @@ data class CommentsState(
     val loadMoreError: String? = null,
 )
 
-/** 抖音私信 (#703): the inbox, and the conversation open over it. */
-data class DmUi(
-    val inbox: Load<List<DmConversation>> = Load.Loading,
-    val refreshing: Boolean = false,
-    val thread: DmThreadUi? = null,
-)
-
-data class DmThreadUi(
-    val conversation: DmConversation,
-    val load: Load<DmThread> = Load.Loading,
-    val refreshing: Boolean = false,
-)
-
 /** The one video download running (#742): the session it came from, and how far, 0..1 or -1 while the size is unknown. */
 data class VideoDownload(val sessionId: String, val title: String, val progress: Float = -1f)
 
@@ -289,7 +269,6 @@ internal fun commentTargetId(session: PlaySession): String {
     if (epId.isEmpty()) return session.id
     return when (session.source) {
         Mode.HONGGUO -> if (session.id.isEmpty()) session.id else "${session.id}:$epId"
-        Mode.DOUYIN -> epId
         Mode.BILI -> if (epId.startsWith("ep") || epId.startsWith("BV", ignoreCase = true)) epId else session.id
         else -> session.id
     }
@@ -342,61 +321,13 @@ data class CreatorUi(
     val channel: String get() = if (source == Mode.YOUTUBE) "creator:author:$authorId" else "author:$authorId"
 }
 
-/** Reading position anchor within a chapter: paragraph index + character offset in normalized paragraph text. */
-data class ReaderAnchor(val paragraphIndex: Int = 0, val charOffset: Int = 0)
-
-/** The book open in the reader; [top] is the paragraph to resume at once [chapter] shows ([READER_AT_END]: its last page). */
-data class ReaderUi(
-    val book: MediaCard,
-    val chapter: Load<ReadChapter>,
-    val top: Int = 0,
-    val topCharOffset: Int = 0,
-    val gen: Int = 0,
-)
-
-/** In-reader chapter TOC state, preserving manual scroll offset and sort order within the same book session. */
-data class ReaderTocUi(
-    val bookId: String,
-    val load: Load<List<Episode>> = Load.Loading,
-    val reversed: Boolean = false,
-    val firstVisibleIndex: Int = 0,
-    val firstVisibleOffset: Int = 0,
-    val hasManualScroll: Boolean = false,
-)
-
-const val READER_AT_END = -1
-const val READER_FONT_MIN = 20
-const val READER_FONT_MAX = 44
-const val READER_FONT_DEFAULT = 28
-const val READER_TOUCH_FONT_MIN = 14
-const val READER_TOUCH_FONT_MAX = 36
-const val READER_TOUCH_FONT_DEFAULT = 18
-
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
 internal const val YOUTUBE_WATCH_LATER = "VLWL"
 internal const val PREF_THEME_MODE = "themeMode"
-internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
-
-enum class TouchScreenOrientation(val id: String, val label: String) {
-    AUTO("auto", "自动"),
-    PORTRAIT("portrait", "默认竖屏"),
-    LANDSCAPE("landscape", "默认横屏");
-
-    fun baseActivityOrientation(): Int = when (this) {
-        AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    }
-
-    companion object {
-        fun fromId(id: String?): TouchScreenOrientation = entries.firstOrNull { it.id == id } ?: AUTO
-        fun next(cur: TouchScreenOrientation): TouchScreenOrientation = entries[(cur.ordinal + 1) % entries.size]
-    }
-}
 
 enum class TvPlayerClockMode(val id: String, val label: String) {
     OFF("off", "不显示"),
@@ -409,20 +340,12 @@ enum class TvPlayerClockMode(val id: String, val label: String) {
     }
 }
 
-internal fun loadTouchOrientation(prefs: SharedPreferences): TouchScreenOrientation =
-    TouchScreenOrientation.fromId(prefs.getString(PREF_TOUCH_ORIENTATION, null))
-
 internal fun loadTvPlayerClockMode(prefs: SharedPreferences): TvPlayerClockMode =
     TvPlayerClockMode.fromId(prefs.getString(PREF_TV_PLAYER_CLOCK, null))
 
-internal fun loadThemeMode(prefs: SharedPreferences): AppThemeMode =
-    AppThemeMode.fromId(prefs.getString(PREF_THEME_MODE, null))
-
-/** Phones default to SYSTEM (跟随系统) while TV boxes keep DARK default for dark-room viewing. */
-internal fun loadThemeMode(prefs: SharedPreferences, isTv: Boolean): AppThemeMode {
+internal fun loadThemeMode(prefs: SharedPreferences): AppThemeMode {
     val saved = prefs.getString(PREF_THEME_MODE, null)
-    return if (saved != null) AppThemeMode.fromId(saved)
-    else if (isTv) AppThemeMode.DARK else AppThemeMode.SYSTEM
+    return if (saved != null) AppThemeMode.fromId(saved) else AppThemeMode.DARK
 }
 
 internal fun saveThemeMode(prefs: SharedPreferences, mode: AppThemeMode): AppThemeMode {
@@ -430,184 +353,7 @@ internal fun saveThemeMode(prefs: SharedPreferences, mode: AppThemeMode): AppThe
     return mode
 }
 
-internal const val READER_PREF_PAPER_THEME = "paperTheme"
-
-internal fun loadReaderPaperTheme(prefs: SharedPreferences): dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme? =
-    dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme.fromId(prefs.getString(READER_PREF_PAPER_THEME, null))
-
-internal fun saveReaderPaperTheme(
-    prefs: SharedPreferences,
-    theme: dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme,
-): dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme {
-    prefs.edit().putString(READER_PREF_PAPER_THEME, theme.id).apply()
-    return theme
-}
-
-internal const val READER_PREF_FONT_SP = "fontSp"
-internal const val READER_PREF_WIDTH_PRESET = "widthPreset"
-internal const val READER_PREF_MODE = "readerMode"
-internal const val READER_PREF_LINE_HEIGHT = "lineHeight"
-internal const val READER_PREF_PAGE_TRANSITION = "pageTransition"
-internal const val READER_PREF_ANTI_MISTOUCH = "antiMistouch"
-internal const val READER_PREF_AUTO_SCROLL = "autoScrollSpeed"
-internal const val READER_PREF_ANCHOR_PREFIX = "anchor_"
-
-enum class ReaderMode(val id: String, val label: String) {
-    PAGED("paged", "分页"),
-    SCROLL("scroll", "滚动");
-
-    companion object {
-        val DEFAULT = PAGED
-        fun fromId(id: String?): ReaderMode = entries.firstOrNull { it.id == id } ?: DEFAULT
-    }
-}
-
-enum class ReaderPageTransition(val id: String, val label: String) {
-    NONE("none", "无"),
-    SLIDE("slide", "平移");
-
-    companion object {
-        val DEFAULT = SLIDE
-        fun fromId(id: String?): ReaderPageTransition = entries.firstOrNull { it.id == id } ?: DEFAULT
-    }
-}
-
-enum class ReaderLineHeight(val id: String, val label: String, val multiplier: Float) {
-    COMPACT("1.4", "1.4×", 1.4f),
-    COMFY("1.6", "1.6×", 1.6f),
-    STANDARD("1.8", "1.8×", 1.8f),
-    LOOSE("2.0", "2.0×", 2.0f);
-
-    companion object {
-        val DEFAULT = STANDARD
-        fun fromId(id: String?): ReaderLineHeight = entries.firstOrNull { it.id == id } ?: DEFAULT
-    }
-}
-
-enum class ReaderAutoScrollSpeed(val id: String, val label: String, val dpPerSec: Float) {
-    OFF("off", "关闭", 0f),
-    SLOW("slow", "慢", 32f),
-    MEDIUM("medium", "中", 58f),
-    FAST("fast", "快", 96f);
-
-    companion object {
-        val DEFAULT = OFF
-        fun fromId(id: String?): ReaderAutoScrollSpeed = entries.firstOrNull { it.id == id } ?: DEFAULT
-    }
-}
-
-data class ReaderFontBounds(val minSp: Int, val maxSp: Int, val defaultSp: Int) {
-    fun load(savedSp: Int?): Int = (savedSp ?: defaultSp).coerceIn(minSp, maxSp)
-    fun step(currentSp: Int, delta: Int): Int = (currentSp + delta).coerceIn(minSp, maxSp)
-}
-
-fun readerFontBounds(isTv: Boolean): ReaderFontBounds =
-    if (isTv) ReaderFontBounds(READER_FONT_MIN, READER_FONT_MAX, READER_FONT_DEFAULT)
-    else ReaderFontBounds(READER_TOUCH_FONT_MIN, READER_TOUCH_FONT_MAX, READER_TOUCH_FONT_DEFAULT)
-
-/** Single-side horizontal margin presets for the reader on phones/tablets and 10-foot TVs. */
-enum class ReaderWidth(
-    val id: String,
-    val label: String,
-    private val touchListPaddingDp: Int,
-    private val tvListPaddingDp: Int,
-) {
-    WIDE("wide", "宽", touchListPaddingDp = 0, tvListPaddingDp = 8),
-    MEDIUM("medium", "适中", touchListPaddingDp = 8, tvListPaddingDp = 72),
-    NARROW("narrow", "窄", touchListPaddingDp = 28, tvListPaddingDp = 144);
-
-    fun outerHorizontalPaddingDp(isTv: Boolean): Int = if (isTv) 48 else 16
-
-    fun listHorizontalPaddingDp(isTv: Boolean): Int = if (isTv) tvListPaddingDp else touchListPaddingDp
-
-    fun totalHorizontalPaddingDp(isTv: Boolean): Int = outerHorizontalPaddingDp(isTv) + listHorizontalPaddingDp(isTv)
-
-    companion object {
-        val DEFAULT = MEDIUM
-
-        fun fromId(id: String?): ReaderWidth = entries.firstOrNull { it.id == id } ?: DEFAULT
-    }
-}
-
 internal fun isTvDevice(context: Context): Boolean = detectIsTvDevice(context)
-
-internal fun loadReaderFontSp(prefs: SharedPreferences, isTv: Boolean): Int {
-    val bounds = readerFontBounds(isTv)
-    val saved = if (prefs.contains(READER_PREF_FONT_SP)) prefs.getInt(READER_PREF_FONT_SP, bounds.defaultSp) else null
-    return bounds.load(saved)
-}
-
-internal fun saveReaderFontSp(prefs: SharedPreferences, currentSp: Int, delta: Int, isTv: Boolean): Int {
-    val next = readerFontBounds(isTv).step(currentSp, delta)
-    prefs.edit().putInt(READER_PREF_FONT_SP, next).apply()
-    return next
-}
-
-internal fun loadReaderWidth(prefs: SharedPreferences): ReaderWidth =
-    ReaderWidth.fromId(prefs.getString(READER_PREF_WIDTH_PRESET, null))
-
-internal fun saveReaderWidth(prefs: SharedPreferences, width: ReaderWidth): ReaderWidth {
-    prefs.edit().putString(READER_PREF_WIDTH_PRESET, width.id).apply()
-    return width
-}
-
-internal fun loadReaderMode(prefs: SharedPreferences): ReaderMode =
-    ReaderMode.fromId(prefs.getString(READER_PREF_MODE, null))
-
-internal fun saveReaderMode(prefs: SharedPreferences, mode: ReaderMode): ReaderMode {
-    prefs.edit().putString(READER_PREF_MODE, mode.id).apply()
-    return mode
-}
-
-internal fun loadReaderLineHeight(prefs: SharedPreferences): ReaderLineHeight =
-    ReaderLineHeight.fromId(prefs.getString(READER_PREF_LINE_HEIGHT, null))
-
-internal fun saveReaderLineHeight(prefs: SharedPreferences, lineHeight: ReaderLineHeight): ReaderLineHeight {
-    prefs.edit().putString(READER_PREF_LINE_HEIGHT, lineHeight.id).apply()
-    return lineHeight
-}
-
-internal fun loadReaderPageTransition(prefs: SharedPreferences): ReaderPageTransition =
-    ReaderPageTransition.fromId(prefs.getString(READER_PREF_PAGE_TRANSITION, null))
-
-internal fun saveReaderPageTransition(prefs: SharedPreferences, transition: ReaderPageTransition): ReaderPageTransition {
-    prefs.edit().putString(READER_PREF_PAGE_TRANSITION, transition.id).apply()
-    return transition
-}
-
-internal fun loadReaderAntiMistouch(prefs: SharedPreferences): Boolean =
-    prefs.getBoolean(READER_PREF_ANTI_MISTOUCH, true)
-
-internal fun saveReaderAntiMistouch(prefs: SharedPreferences, enabled: Boolean): Boolean {
-    prefs.edit().putBoolean(READER_PREF_ANTI_MISTOUCH, enabled).apply()
-    return enabled
-}
-
-internal fun loadReaderAutoScrollSpeed(prefs: SharedPreferences): ReaderAutoScrollSpeed =
-    ReaderAutoScrollSpeed.fromId(prefs.getString(READER_PREF_AUTO_SCROLL, null))
-
-internal fun saveReaderAutoScrollSpeed(prefs: SharedPreferences, speed: ReaderAutoScrollSpeed): ReaderAutoScrollSpeed {
-    prefs.edit().putString(READER_PREF_AUTO_SCROLL, speed.id).apply()
-    return speed
-}
-
-internal fun saveReaderAnchor(prefs: SharedPreferences, bookId: String, itemId: String, anchor: ReaderAnchor) {
-    if (bookId.isEmpty() || itemId.isEmpty()) return
-    prefs.edit()
-        .putString("$READER_PREF_ANCHOR_PREFIX$bookId", "$itemId|${anchor.paragraphIndex.coerceAtLeast(0)}|${anchor.charOffset.coerceAtLeast(0)}")
-        .apply()
-}
-
-internal fun loadReaderCharOffset(prefs: SharedPreferences, bookId: String, itemId: String, paragraphIndex: Int): Int {
-    if (bookId.isEmpty() || itemId.isEmpty()) return 0
-    val raw = prefs.getString("$READER_PREF_ANCHOR_PREFIX$bookId", null) ?: return 0
-    val parts = raw.split('|')
-    if (parts.size != 3) return 0
-    val savedItemId = parts[0]
-    val savedParagraph = parts[1].toIntOrNull() ?: return 0
-    val savedChar = parts[2].toIntOrNull() ?: return 0
-    return if (savedItemId == itemId && savedParagraph == paragraphIndex) savedChar.coerceAtLeast(0) else 0
-}
 
 internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
 
@@ -656,6 +402,34 @@ internal suspend fun receivePrefetch(
 
 internal fun prefetchKey(r: PlayRequest): String =
     "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}"
+
+internal const val LONG_SERIES_PREFETCH_WINDOW_MS = 60_000L
+
+internal val LONG_SERIES_PREFETCH_MODES = setOf(
+    Mode.BILI,
+    Mode.TVBOX,
+    Mode.RENREN,
+    Mode.DONGPIAN,
+)
+
+internal fun shouldPrefetchNext(
+    remote: RemoteState,
+    session: PlaySession?,
+    remainingMs: Long,
+    autoplayNext: Boolean = true,
+): Boolean = when (remote) {
+    is RemoteState.ShortFeed -> true
+    is RemoteState.LongPlayer -> {
+        if (session == null || session.isLive) false
+        else if (session.source == Mode.HONGGUO) true
+        else autoplayNext &&
+            session.episodes.size > 1 &&
+            session.source in LONG_SERIES_PREFETCH_MODES &&
+            session.nextEpisode() != null &&
+            remainingMs in 1L..LONG_SERIES_PREFETCH_WINDOW_MS
+    }
+    else -> false
+}
 
 internal fun nextPrefetchRequest(
     session: PlaySession?,
@@ -903,19 +677,9 @@ internal fun toggleModeVisibility(
     )
 }
 
-/**
- * [hidden] with tab [id] shown again, or hidden; null when [id] is the last of [all] still shown,
- * which stays (#753).
- */
-internal fun toggleHiddenChannel(hidden: List<String>, all: List<String>, id: String): List<String>? = when {
-    id in hidden -> hidden - id
-    all.count { it !in hidden && it != id } == 0 -> null
-    else -> hidden + id
-}
-
-/** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
+/** Builds a D-pad channel switcher list, grouping live rooms by their subscription group when >1 group exists. */
 internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
-    val lives = list.filter { it.isLive || it.source == Mode.LIVE }
+    val lives = list.filter { it.isLive }
         .let { if (it.any { c -> c.source == card.source && c.id == card.id }) it else listOf(card) + it }
         .distinctBy { "${it.source.id}:${it.id}" }
     val groupNames = lives.map { it.extra["group"]?.jsonPrimitive?.contentOrNull.orEmpty() }
@@ -1006,7 +770,6 @@ class AppViewModel internal constructor(
     private var lastBackAt = 0L
 
     // --- browsing ---
-    private val isTv: Boolean = isTvDevice(app)
     private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
     // Legacy settings used TVBOX for both fresh installs and explicit TVBOX selections.
     private var startOnHub by mutableStateOf(modePreferences.all[PREF_START_ON_HUB] as? Boolean)
@@ -1040,7 +803,7 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_YOUTUBE_LIST, youtubeList).apply()
     }
 
-    var themeMode by mutableStateOf(loadThemeMode(modePreferences, isTv))
+    var themeMode by mutableStateOf(loadThemeMode(modePreferences))
         private set
 
     fun chooseThemeMode(mode: AppThemeMode) {
@@ -1050,16 +813,6 @@ class AppViewModel internal constructor(
     fun cycleThemeMode() {
         chooseThemeMode(AppThemeMode.next(themeMode))
     }
-
-    var touchOrientation by mutableStateOf(loadTouchOrientation(modePreferences))
-        private set
-
-    fun chooseTouchOrientation(orientation: TouchScreenOrientation) {
-        modePreferences.edit().putString(PREF_TOUCH_ORIENTATION, orientation.id).apply()
-        touchOrientation = orientation
-    }
-
-    fun cycleTouchOrientation() = chooseTouchOrientation(TouchScreenOrientation.next(touchOrientation))
 
     var tvPlayerClockMode by mutableStateOf(loadTvPlayerClockMode(modePreferences))
         private set
@@ -1167,7 +920,7 @@ class AppViewModel internal constructor(
         val startAt = launch.positionSec.takeIf { it > 0 }
         playOrigin = card
         playbackQueue = PlaybackQueue(listOf(card), 0, null)
-        if (launch.source == Mode.HONGGUO || launch.source == Mode.DOUYIN || launch.source == Mode.TIKTOK) {
+        if (launch.source == Mode.HONGGUO) {
             intent(UiIntent.PlayShort)
             resolve(req, startAtSec = startAt)
         } else {
@@ -1180,17 +933,19 @@ class AppViewModel internal constructor(
         silentWebDavPush()
     }
 
-    private fun silentWebDavPull() {
+    internal fun silentWebDavPull() {
         val c = client ?: return
         viewModelScope.launch {
             val view = runCatching { c.webdav() }.getOrNull() ?: return@launch
             webdav = view
             if (view.url.isBlank() || !view.passwordSet || !view.passphraseSet) return@launch
-            runCatching { c.webdavRestore() }.onSuccess {
-                refreshHistory()
-                refreshAuth()
-                loadModes()
-                invalidateAllModes()
+            runCatching { c.webdavRestore() }.onSuccess { result ->
+                if (!result.unchanged) {
+                    refreshHistory()
+                    refreshAuth()
+                    loadModes()
+                    invalidateAllModes()
+                }
                 webDavDirty = false
             }
         }
@@ -1268,8 +1023,6 @@ class AppViewModel internal constructor(
         resolveJob?.cancel()
     }
 
-    private val douyinRecommendations = listOf("recommend", "picks").associateBy { feedKey(Mode.DOUYIN, it) }
-    private val pendingDislikes = mutableSetOf<String>()
     private val prefetched = LinkedHashMap<String, PlaySession>()
     private class Prefetch(val key: String, val task: Deferred<PlaySession>)
     private var prefetchInFlight: Prefetch? = null
@@ -1352,40 +1105,49 @@ class AppViewModel internal constructor(
 
     init {
         viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
-        val app = getApplication<Application>()
-        // Starting again would only crash again: show why, and start on 重试.
-        val dataDir = CoreRuntime.dataDir(app)
-        val device = CoreRuntime.deviceLine(app)
-        val crash = CoreRuntime.previousCrash(dataDir, device, nativeLines = null)
-        if (crash == null) {
-            startCore()
-        } else {
-            core = CoreUi.Crashed(crash)
-            viewModelScope.launch {
-                val native = NativeCrash.readCrashBuffer()
-                if (core is CoreUi.Crashed) CoreRuntime.previousCrash(dataDir, device, native)?.let { core = CoreUi.Crashed(it) }
-            }
-        }
+        startCore(checkPreviousCrash = true)
     }
 
-    fun startCore() {
+    fun startCore() = startCore(checkPreviousCrash = false)
+
+    private fun startCore(checkPreviousCrash: Boolean) {
         core = CoreUi.Starting
         viewModelScope.launch {
             val app = getApplication<Application>()
+            launch(Dispatchers.IO) { FeedPositionStore.preload(app) }
+            if (checkPreviousCrash) {
+                // Starting again would only crash again: show why, and start on 重试.
+                val (dataDir, device, crash) = withContext(Dispatchers.IO) {
+                    val dir = CoreRuntime.dataDir(app)
+                    val dev = CoreRuntime.deviceLine(app)
+                    Triple(dir, dev, CoreRuntime.previousCrash(dir, dev, nativeLines = null))
+                }
+                if (crash != null) {
+                    core = CoreUi.Crashed(crash)
+                    val native = NativeCrash.readCrashBuffer()
+                    if (core is CoreUi.Crashed) {
+                        CoreRuntime.readPreviousCrash(dataDir, device, native)?.let {
+                            if (core is CoreUi.Crashed) core = CoreUi.Crashed(it)
+                        }
+                    }
+                    return@launch
+                }
+            }
             when (val r = CoreRuntime.start(app, NativeReverseBridge.currentProxy(app))) {
                 is CoreStart.LibraryMissing -> core = CoreUi.Missing(r.reason)
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
-                    launch { MediaDiskCache.initialize(app) }
                     val c = CoreClient(r.endpoint)
                     client = c
                     imageLoader?.shutdown()
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
                     bridge?.stop()
-                    bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
-                    eventsJob?.cancel()
-                    eventsJob = launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
+                    bridge = NativeReverseBridge(app, c, viewModelScope).also {
+                        if (!activityStopped) it.start()
+                    }
+                    stopEvents()
+                    if (!activityStopped) startEvents(c)
                     refreshHistory()
                     initializeBrowsing(c)
                     restartCatalogs()
@@ -1433,7 +1195,7 @@ class AppViewModel internal constructor(
 
     fun coverUrl(card: MediaCard): String {
         val c = client ?: return card.cover
-        return if (card.cover.isBlank()) "" else c.imageUrl(card.cover, card.source)
+        return c.displayCoverUrl(card)
     }
 
     fun imageUrl(raw: String, source: Mode = mode): String {
@@ -1596,7 +1358,6 @@ class AppViewModel internal constructor(
                 lastBackAt = now
             }
             Effect.ClosePlayer -> {
-                audioPlayerMinimized = false
                 clearAutoAdvance()
                 cancelResolve()
                 relatedWorksJob?.cancel()
@@ -1633,8 +1394,6 @@ class AppViewModel internal constructor(
             is Effect.FeedStep -> shortStep(effect.delta)
             is Effect.VideoStep -> videoStep(effect.delta)
             is Effect.ChannelStep -> liveStep(effect.delta)
-            is Effect.PageStep -> turnPage(effect.delta)
-            Effect.CloseReader -> closeReader()
         }
     }
 
@@ -1675,7 +1434,7 @@ class AppViewModel internal constructor(
             }
             is CoreEvent.RemoteOpen -> {
                 leaveOverlays()
-                openCard(MediaCard(source = event.source, id = event.id, isLive = event.source == Mode.LIVE, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
+                openCard(MediaCard(source = event.source, id = event.id, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
             }
             is CoreEvent.SourceAdded -> {
                 showToast("手机已添加片源：${event.name.ifEmpty { event.kind }}")
@@ -1687,16 +1446,16 @@ class AppViewModel internal constructor(
             is CoreEvent.RemoteKeyPressed -> _injectKeys.tryEmit(event.key)
             is CoreEvent.Handoff -> {
                 leaveOverlays()
-                val label = if (event.card.source == Mode.LIVE) "正在播放直播：${event.card.title}" else "已从电脑接力：${event.card.title}"
+                val label = if (event.card.isLive) "正在播放直播：${event.card.title}" else "已从电脑接力：${event.card.title}"
                 showToast(label)
-                if (event.card.isLive || event.card.source == Mode.LIVE) {
+                if (event.card.isLive) {
                     val candidates = feeds.values.flatMap { it.load.valueOrNull?.items.orEmpty() }.filter { it.source == event.card.source }
                     liveList = liveListFor(event.card, candidates)
                 }
                 // `episode` here is the 0-based index (internal/companion Handoff); the card's is 1-based.
                 val req = PlayRequest(event.card.source, event.card.id, episodeIndex = event.episode, extra = event.card.extra)
                 playOrigin = event.card
-                play(req, live = event.card.isLive || event.card.source == Mode.LIVE, startAtSec = event.positionSec)
+                play(req, live = event.card.isLive, startAtSec = event.positionSec)
             }
             is CoreEvent.CompanionChanged -> {
                 companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
@@ -1738,7 +1497,6 @@ class AppViewModel internal constructor(
         sleepTimer.dismissExpired()
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
-            is RemoteState.Reader -> intent(UiIntent.CloseReader)
             else -> Unit
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
@@ -2235,10 +1993,10 @@ class AppViewModel internal constructor(
     fun ensureFeed(m: Mode, channel: String, prefetch: Boolean = false) {
         val key = feedKey(m, channel)
         val st = feeds[key]
-        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
+        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track")) {
             loadFeed(m, channel, st?.filter ?: emptyMap(), prefetch, explicit = false)
         } else if (st.load is Load.Ready && !st.refreshing && supportsFeedPreview(m, channel) &&
-            (st.loadedAt > 0 || m == Mode.HONGGUO || m == Mode.FANQIE) &&
+            (st.loadedAt > 0 || m == Mode.HONGGUO) &&
             (System.currentTimeMillis() - st.loadedAt) !in 0L until catalogLifetimeMs(m, channel, st.filter)
         ) {
             refreshFeed(m, channel)
@@ -2334,8 +2092,7 @@ class AppViewModel internal constructor(
                 val preview = runCatching { c.feedPreview(m, channel, filter, prefetch) }.getOrNull()
                 ensureActive()
                 if (feeds[key] !== owner) return@launch
-                if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty() ||
-                        (m == Mode.FANQIE && preview.filters.isNotEmpty()))) {
+                if (preview != null && (preview.items.isNotEmpty() || preview.shelves.isNotEmpty())) {
                     if (!prefetch && preview.warmFresh && preview.positionKey.isNotEmpty()) {
                         feeds[key] = pending.refreshed(if (catalog) preview.withCatalogTail(pending.load.valueOrNull) else preview).copy(loadedAt = effectiveLoadedAt(preview))
                         return@launch
@@ -2544,15 +2301,6 @@ class AppViewModel internal constructor(
         }
         if (search.submission != null && page != Page.SEARCH) {
             search = search.copy(submission = null)
-        }
-        if (m == Mode.FANQIE) {
-            val trackKey = feedKey(Mode.HONGGUO, "track")
-            feeds.remove(trackKey)
-            feedAccessOrder.remove(trackKey)
-            reusedFeeds.remove(trackKey)
-            if (mode == Mode.HONGGUO && page == Page.FEED && channelId == "track") {
-                ensureFeed(Mode.HONGGUO, "track")
-            }
         }
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
     }
@@ -2778,7 +2526,6 @@ class AppViewModel internal constructor(
         restoreFocusKey = lastFocusKey
         when {
             card.isUserCard -> openCreator(card)
-            card.source == Mode.FANQIE -> openReader(card)
             openActionFor(card) == OpenAction.DETAIL -> {
                 playOrigin = card
                 play(requestFor(card), live = card.isLive)
@@ -2900,9 +2647,6 @@ class AppViewModel internal constructor(
                             feeds[key] = st.copy(load = Load.Ready(page.copy(hero = hero.copy(extra = nextExtra))))
                         }
                     }
-                    if (ui.source == Mode.DOUYIN) {
-                        feeds.remove(feedKey(Mode.DOUYIN, "mine"))
-                    }
                     showToast(actionToast(ui.source, InteractAction.FOLLOW, a))
                 }
                 .onFailure { e ->
@@ -2951,7 +2695,6 @@ class AppViewModel internal constructor(
         val route = det.routes.firstOrNull { it.id == routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
-        if (card.source == Mode.FANQIE) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
         val start = when {
@@ -2976,7 +2719,6 @@ class AppViewModel internal constructor(
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
-                    if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) invalidateMode(card.source)
                     if (card.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
                         feeds.remove(feedKey(Mode.YOUTUBE, "library"))
                         showToast(actionToast(card.source, action, a))
@@ -2986,39 +2728,9 @@ class AppViewModel internal constructor(
         }
     }
 
-    /** Phone audio player minimize: returns to browse while keeping background audio alive. */
-    var audioPlayerMinimized by mutableStateOf(false)
-        private set
-
-    val hasMinimizedAudio: Boolean
-        get() = audioPlayerMinimized && playback.session?.source == Mode.XIMALAYA
-
-    fun minimizeAudioPlayer() {
-        if (playback.session?.source != Mode.XIMALAYA) {
-            onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
-            return
-        }
-        audioPlayerMinimized = true
-        remote = RemoteState.BrowseContent
-    }
-
-    fun reopenAudioPlayer() {
-        val s = playback.session ?: return
-        if (s.source != Mode.XIMALAYA) return
-        audioPlayerMinimized = false
-        if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live = false))
-    }
-
-    fun stopBackgroundAudio() {
-        audioPlayerMinimized = false
-        cancelResolve()
-        playback.close()
-    }
-
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null, autoAdvance: Boolean = false) {
         youtubeRecoveryAttempted = false
-        audioPlayerMinimized = false
         if (!autoAdvance) clearAutoAdvance()
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
         resolve(if (live) request else request.withDecodableQuality(), startAtSec, autoAdvance = autoAdvance)
@@ -3518,7 +3230,11 @@ class AppViewModel internal constructor(
             }
             return
         }
-        if (remote !is RemoteState.ShortFeed && !(remote is RemoteState.LongPlayer && playback.session?.source == Mode.HONGGUO)) return
+        val s = playback.session
+        val durMs = playback.durationMs()
+        val outroMs = if (s != null && settings.skipIntroOutro && s.skipOutroSec > 0) s.skipOutroSec * 1000L else 0L
+        val remainingMs = if (durMs > 0L) (durMs - outroMs - playback.positionMs()).coerceAtLeast(0L) else -1L
+        if (!shouldPrefetchNext(remote, s, remainingMs, settings.autoplayNext)) return
         val req = nextPrefetchRequest() ?: return
         val key = prefetchKey(req)
         if (key == attemptedPrefetch || key in prefetched || prefetchInFlight?.key == key) return
@@ -3798,95 +3514,6 @@ class AppViewModel internal constructor(
         resolve(queuedRequestFor(card))
     }
 
-    fun refreshDouyinRecommend(showConfirmation: Boolean = true) {
-        val c = client ?: return
-        if (remote !is RemoteState.ShortFeed || playback.switching) return
-        val channel = douyinRecommendations[playbackQueue?.feedKey]
-            ?: if (playback.session?.source == Mode.DOUYIN) "recommend" else return
-        val key = feedKey(Mode.DOUYIN, channel)
-        val filter = feeds[key]?.filter.orEmpty()
-        clearPrefetched()
-        cancelResolve()
-        resolveJob = viewModelScope.launch {
-            val page = runCatching { c.feed(Mode.DOUYIN, channel, filter = filter) }.getOrElse {
-                ensureActive()
-                showError(it)
-                return@launch
-            }
-            ensureActive()
-            if (remote !is RemoteState.ShortFeed) return@launch
-            val visible = if (pendingDislikes.isEmpty()) page else page.copy(items = page.items.filterNot { it.id in pendingDislikes })
-            val cards = visible.items.filter { openActionFor(it) == OpenAction.SHORT_FEED }
-            val first = cards.firstOrNull() ?: return@launch showToast("暂无新推荐")
-            // Keep the current player and queue until both the page and its first stream are ready.
-            resolve(queuedRequestFor(first)) {
-                feeds[key] = FeedState(Load.Ready(visible), filter)
-                playbackQueue = PlaybackQueue(cards, 0, key)
-                playOrigin = first
-                playback.prepareSwitch(first)
-                if (showConfirmation) showToast("已刷新推荐")
-            }
-        }
-    }
-
-    fun dislikeDouyinVideo(target: MediaCard? = null) {
-        val c = client ?: return
-        val session = playback.session
-        val card = target ?: run {
-            if (remote !is RemoteState.ShortFeed || session?.isDouyinShortVideo != true || playback.switching) return
-            playbackQueue?.current?.takeIf { it.id == session.id }
-                ?: MediaCard(session.source, session.id, authorId = authorIdOf(session))
-        }
-        if (card.source != Mode.DOUYIN || openActionFor(card) != OpenAction.SHORT_FEED || !pendingDislikes.add(card.id)) return
-        if (remote is RemoteState.ShortFeed && session?.id == card.id && !playback.switching) cancelResolve()
-        val removed = mutableMapOf<String, Pair<FeedState, FeedState>>()
-        for (key in douyinRecommendations.keys) {
-            val state = feeds[key] ?: continue
-            val page = state.load.valueOrNull ?: continue
-            val items = page.items.filterNot { it.id == card.id }
-            if (items.size == page.items.size) continue
-            val updated = state.editPages { snapshot ->
-                snapshot.copy(items = snapshot.items.filterNot { it.id == card.id })
-            }
-            removed[key] = state to updated
-            feeds[key] = updated
-        }
-        viewModelScope.launch {
-            val request = InteractRequest(Mode.DOUYIN, card.id, InteractAction.DISLIKE, true, card.authorId)
-            val result = runCatching { c.interact(request) }
-            pendingDislikes.remove(card.id)
-            val actions = result.getOrElse { error ->
-                removed.forEach { (key, states) ->
-                    val (original, updated) = states
-                    if (feeds[key] === updated) feeds[key] = original.copy(refreshing = false)
-                }
-                showError(error)
-                return@launch
-            }
-            showToast(actionToast(card.source, request.action, actions))
-            if (remote !is RemoteState.ShortFeed || playback.session?.source != Mode.DOUYIN) return@launch
-            val queue = playbackQueue
-            val remaining = queue?.cards.orEmpty().filterNot { it.id == card.id }
-            if (queue != null && queue.current.id != card.id) {
-                // The viewer swiped to another video while the local write was pending.
-                if (queue.feedKey in douyinRecommendations && remaining.size != queue.cards.size) {
-                    playbackQueue = queue.copy(cards = remaining, index = remaining.indexOf(queue.current))
-                }
-                return@launch
-            }
-            if (playback.session?.id != card.id || playback.switching) return@launch
-            if (queue == null || remaining.isEmpty()) {
-                refreshDouyinRecommend(showConfirmation = false)
-                playbackQueue = null
-                return@launch
-            }
-            val next = queue.copy(cards = remaining, index = queue.index.coerceAtMost(remaining.lastIndex))
-            playbackQueue = next
-            playQueuedCard()
-            loadMoreNearEnd(next)
-        }
-    }
-
     fun interact(action: InteractAction) {
         val s = playback.session ?: return
         val c = client ?: return
@@ -3908,16 +3535,6 @@ class AppViewModel internal constructor(
                             detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
                         }
                     }
-                    if (s.source == Mode.LIVE && action == InteractAction.FOLLOW) {
-                        invalidateMode(Mode.LIVE)
-                        if (mode == Mode.LIVE) loadChannels(Mode.LIVE)
-                    }
-                    if (s.source == Mode.XIMALAYA && action == InteractAction.COLLECT) {
-                        invalidateMode(Mode.XIMALAYA)
-                    }
-                    if (s.source == Mode.DOUYIN && (action == InteractAction.FOLLOW || action == InteractAction.LIKE || action == InteractAction.COLLECT)) {
-                        feeds.remove(feedKey(Mode.DOUYIN, "mine"))
-                    }
                     if (s.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
                         feeds.remove(feedKey(Mode.YOUTUBE, "library"))
                     }
@@ -3936,9 +3553,7 @@ class AppViewModel internal constructor(
 
     private fun actionToast(source: Mode, action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
-        InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
-            if (a.collected) "已订阅" else "已取消订阅"
-        } else if (source == Mode.YOUTUBE) {
+        InteractAction.COLLECT -> if (source == Mode.YOUTUBE) {
             if (a.collected) "已加入稍后观看" else "已从稍后观看移除"
         } else {
             if (a.collected) "已收藏" else "已取消收藏"
@@ -4498,25 +4113,10 @@ class AppViewModel internal constructor(
     var update by mutableStateOf<UpdateUi>(UpdateUi.Idle)
         private set
     private var updateJob: Job? = null
-    private var updateCheckedAtMs: Long = 0L
 
     fun checkUpdate() {
         update = UpdateUi.Idle
         showToast("当前为独立原生构建，不跟随上游自动更新")
-    }
-
-    /** Upstream GitHub auto-updates are disabled so native TV builds cannot be overwritten. */
-    fun downloadUpdate() {
-        update = UpdateUi.Idle
-        showToast("当前为独立原生构建，已关闭上游更新下载")
-    }
-
-    fun cancelUpdate() {
-        val c = client ?: return
-        val u = update.release ?: return
-        updateJob?.cancel()
-        update = UpdateUi.Found(u)
-        viewModelScope.launch { runCatching { c.cancelUpdateDownload() } }
     }
 
     /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
@@ -4552,21 +4152,6 @@ class AppViewModel internal constructor(
         if (notice != null) showToast(notice)
     }
 
-    fun allowInstalls() {
-        val ready = update as? UpdateUi.Ready
-        if (ApkInstall.openPermissionSettings(getApplication())) {
-            if (ready != null) update = ready.copy(permissionAttempted = true)
-            return
-        }
-        if (ready != null) {
-            update = ready.copy(permissionAttempted = true)
-            showToast("打不开系统权限页，正在尝试直接调用安装器…")
-            installUpdate(force = true)
-        } else {
-            showToast("请在系统设置 → 安全里允许 MyMedia 安装未知应用")
-        }
-    }
-
     /** Back from background or system install-permission page (#505 D-3). */
     fun onResumed() {
         (update as? UpdateUi.Ready)?.let { r ->
@@ -4579,19 +4164,6 @@ class AppViewModel internal constructor(
     }
 
     // ---------------------------------------------------------------- settings & accounts
-
-    fun saveProxyUrl(raw: String) {
-        val trimmed = raw.trim()
-        val c = client ?: return
-        updateSettings { it.copy(proxyUrl = trimmed) }
-        viewModelScope.launch {
-            runCatching { c.reportProxy(trimmed) }
-                .onSuccess {
-                    showToast(if (trimmed.isEmpty()) "已清除代理，恢复跟随系统" else "代理已保存：$trimmed")
-                }
-                .onFailure(::showError)
-        }
-    }
 
     fun updateSettings(transform: (TvSettings) -> TvSettings) = saveSettings(transform) {}
 
@@ -4641,107 +4213,6 @@ class AppViewModel internal constructor(
             invalidateMode(Mode.TVBOX)
             refreshSources()
         }
-        if (prev.hiddenDouyinChannels != saved.hiddenDouyinChannels) {
-            knownChannels.remove(Mode.DOUYIN)
-            saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
-            // Reloading moves off a tab just hidden, to the first one shown.
-            if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
-        }
-    }
-
-    /** 抖音私信, null while closed (#703). */
-    var dm by mutableStateOf<DmUi?>(null)
-        private set
-    private var dmInboxJob: Job? = null
-    private var dmThreadJob: Job? = null
-
-    fun openDms() {
-        dm = DmUi()
-        loadDmInbox(refresh = false)
-    }
-
-    fun refreshDms() = loadDmInbox(refresh = true)
-
-    fun closeDms() {
-        dmInboxJob?.cancel()
-        dmThreadJob?.cancel()
-        dm = null
-    }
-
-    /** Reads the inbox; a failed refresh keeps the list on screen and says why. */
-    private fun loadDmInbox(refresh: Boolean) {
-        val c = client ?: return
-        dm = dm?.copy(refreshing = refresh) ?: return
-        dmInboxJob?.cancel()
-        dmInboxJob = viewModelScope.launch {
-            val r = runCatching { c.dmInbox(refresh) }
-            val cur = dm ?: return@launch
-            val shown = cur.inbox as? Load.Ready
-            dm = cur.copy(
-                inbox = r.fold({ Load.Ready(it.conversations) }, { shown ?: Load.Failed(errorOf(it)) }),
-                refreshing = false,
-            )
-            if (shown != null) r.exceptionOrNull()?.let(::showError)
-        }
-    }
-
-    fun openDmThread(conversation: DmConversation) {
-        val cur = dm ?: return
-        val inbox = (cur.inbox as? Load.Ready)?.let { ready ->
-            Load.Ready(ready.value.map { if (it.id == conversation.id) it.copy(unread = 0) else it })
-        } ?: cur.inbox
-        dm = cur.copy(inbox = inbox, thread = DmThreadUi(conversation))
-        loadDmThread(refresh = false)
-    }
-
-    fun refreshDmThread() = loadDmThread(refresh = true)
-
-    /** Back to the inbox, which reads what the conversation left (core keeps the last read for a while). */
-    fun closeDmThread() {
-        dmThreadJob?.cancel()
-        dm = dm?.copy(thread = null) ?: return
-        loadDmInbox(refresh = false)
-    }
-
-    private fun loadDmThread(refresh: Boolean) {
-        val c = client ?: return
-        val t = dm?.thread ?: return
-        dm = dm?.copy(thread = t.copy(refreshing = refresh))
-        dmThreadJob?.cancel()
-        dmThreadJob = viewModelScope.launch {
-            val r = runCatching { c.dmThread(t.conversation.id, refresh) }
-            val cur = dm ?: return@launch
-            val th = cur.thread?.takeIf { it.conversation.id == t.conversation.id } ?: return@launch
-            val shown = th.load as? Load.Ready
-            dm = cur.copy(
-                thread = th.copy(
-                    load = r.fold({ Load.Ready(it) }, { shown ?: Load.Failed(errorOf(it)) }),
-                    refreshing = false,
-                ),
-            )
-            if (shown != null) r.exceptionOrNull()?.let(::showError)
-        }
-    }
-
-    /** 抖音's tabs, hidden ones too, for 设置 to show or hide (#753). */
-    var douyinChannelCatalog by mutableStateOf<List<ChannelTab>>(emptyList())
-        private set
-
-    fun loadDouyinChannelCatalog() {
-        val c = client ?: return
-        if (douyinChannelCatalog.isNotEmpty()) return
-        viewModelScope.launch {
-            runCatching { c.allChannels(Mode.DOUYIN) }.onSuccess { douyinChannelCatalog = it }
-        }
-    }
-
-    fun toggleDouyinChannel(id: String) {
-        val next = toggleHiddenChannel(settings.hiddenDouyinChannels, douyinChannelCatalog.map { it.id }, id)
-        if (next == null) {
-            showToast("至少保留一个抖音栏目", ToastLevel.WARN)
-            return
-        }
-        updateSettings { it.copy(hiddenDouyinChannels = next) }
     }
 
     fun toggleModeVisibility(target: Mode) {
@@ -4765,8 +4236,6 @@ class AppViewModel internal constructor(
     }
 
     fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
-
-    fun accountName(m: Mode = mode): String = auth.modes[m.id]?.account.orEmpty()
 
     fun startLogin(m: Mode = mode, preferWeb: Boolean = false, searchQuery: String? = null) {
         val c = client ?: return
@@ -5202,234 +4671,6 @@ class AppViewModel internal constructor(
         }
     }
 
-    // ---------------------------------------------------------------- MyFanqie reader
-
-    var reader by mutableStateOf<ReaderUi?>(null)
-        private set
-    var readerToc by mutableStateOf<ReaderTocUi?>(null)
-        private set
-    private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
-    var readerPaperTheme by mutableStateOf(loadReaderPaperTheme(readerPrefs))
-        private set
-
-    fun selectReaderPaperTheme(theme: dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme) {
-        readerPaperTheme = saveReaderPaperTheme(readerPrefs, theme)
-    }
-    var readerFontSp by mutableIntStateOf(loadReaderFontSp(readerPrefs, isTv))
-        private set
-    var readerWidth by mutableStateOf(loadReaderWidth(readerPrefs))
-        private set
-    var readerMode by mutableStateOf(loadReaderMode(readerPrefs))
-        private set
-    var readerLineHeight by mutableStateOf(loadReaderLineHeight(readerPrefs))
-        private set
-    var readerPageTransition by mutableStateOf(loadReaderPageTransition(readerPrefs))
-        private set
-    var readerAntiMistouch by mutableStateOf(loadReaderAntiMistouch(readerPrefs))
-        private set
-    var readerAutoScrollSpeed by mutableStateOf(loadReaderAutoScrollSpeed(readerPrefs))
-        private set
-    private val _readerPages = MutableSharedFlow<Int>(extraBufferCapacity = 8)
-    /** Page turns for the reader to step; at a chapter's end it calls [turnChapter]. */
-    val readerPages: SharedFlow<Int> = _readerPages
-    /** Live reading anchor `(paragraphIndex, charOffset)` preserved across typography/mode changes. */
-    var readerAnchor by mutableStateOf(ReaderAnchor())
-        private set
-    private var readerSaveJob: Job? = null
-    private var readerNext: ReadChapter? = null
-
-    /** Opens [book] at [itemId], or where it was left when empty. */
-    fun openReader(book: MediaCard, itemId: String = "") {
-        if (readerToc?.bookId != book.id) readerToc = null
-        intent(UiIntent.OpenReader)
-        loadChapter(book, itemId, atEnd = false)
-    }
-
-    private fun loadChapter(book: MediaCard, itemId: String, atEnd: Boolean) {
-        val c = client ?: return
-        val gen = (reader?.gen ?: 0) + 1
-        val ready = readerNext?.takeIf { itemId.isNotEmpty() && it.itemId == itemId }
-        readerNext = null
-        if (ready != null) return showChapter(book, ready, atEnd, gen)
-        reader = ReaderUi(book, Load.Loading, gen = gen)
-        viewModelScope.launch {
-            val r = runCatching { c.readChapter(book.id, itemId) }
-            if (reader?.gen != gen) return@launch
-            r.fold({ showChapter(book, it, atEnd, gen) }, { reader = ReaderUi(book, Load.Failed(errorOf(it)), gen = gen) })
-        }
-    }
-
-    private fun showChapter(book: MediaCard, ch: ReadChapter, atEnd: Boolean, gen: Int) {
-        val startParagraph = if (atEnd) ch.paragraphs.lastIndex.coerceAtLeast(0) else ch.paragraph
-        val startChar = if (atEnd) 0 else loadReaderCharOffset(readerPrefs, book.id, ch.itemId, startParagraph)
-        readerAnchor = ReaderAnchor(startParagraph, startChar)
-        reader = ReaderUi(
-            book = book,
-            chapter = Load.Ready(ch),
-            top = if (atEnd) READER_AT_END else startParagraph,
-            topCharOffset = startChar,
-            gen = gen,
-        )
-        saveReading()
-        if (ch.nextId.isEmpty()) return
-        val c = client ?: return
-        viewModelScope.launch {
-            val next = runCatching { c.readChapter(book.id, ch.nextId) }.getOrNull()
-            if (reader?.gen == gen) readerNext = next
-        }
-    }
-
-    /** A page turn from the remote or a tap; a chapter that failed to load loads again. */
-    fun turnPage(delta: Int) {
-        val r = reader ?: return
-        when (r.chapter) {
-            is Load.Ready -> _readerPages.tryEmit(delta)
-            is Load.Failed -> loadChapter(r.book, "", atEnd = false)
-            Load.Loading -> Unit
-        }
-    }
-
-    /** Past either end of a chapter: the next one from its top, the previous from its last page. */
-    fun turnChapter(delta: Int, atEnd: Boolean = delta < 0) {
-        val r = reader ?: return
-        val ch = r.chapter.valueOrNull ?: return
-        val id = if (delta > 0) ch.nextId else ch.prevId
-        if (id.isEmpty()) return showToast(if (delta > 0) "已经是最后一章了" else "已经是第一章了")
-        loadChapter(r.book, id, atEnd)
-    }
-
-    /** Opens the in-reader vertical TOC drawer without closing the reader (#481). */
-    fun openReaderToc() {
-        val book = reader?.book ?: return
-        intent(UiIntent.OpenReaderToc)
-        val existing = readerToc
-        if (existing != null && existing.bookId == book.id && existing.load is Load.Ready) return
-        val cachedEpisodes = detail?.takeIf { it.card.id == book.id }
-            ?.load?.valueOrNull
-            ?.routes?.firstOrNull()?.episodes
-        if (!cachedEpisodes.isNullOrEmpty()) {
-            readerToc = ReaderTocUi(bookId = book.id, load = Load.Ready(cachedEpisodes))
-            return
-        }
-        fetchReaderToc(book)
-    }
-
-    fun reloadReaderToc() {
-        val book = reader?.book ?: return
-        fetchReaderToc(book)
-    }
-
-    private fun fetchReaderToc(book: MediaCard) {
-        val c = client ?: return
-        val prev = readerToc?.takeIf { it.bookId == book.id }
-        readerToc = (prev ?: ReaderTocUi(bookId = book.id)).copy(load = Load.Loading)
-        viewModelScope.launch {
-            val r = runCatching { c.detail(book.copy(source = Mode.FANQIE)) }
-            if (reader?.book?.id != book.id) return@launch
-            val cur = readerToc?.takeIf { it.bookId == book.id } ?: ReaderTocUi(bookId = book.id)
-            readerToc = r.fold(
-                { det -> cur.copy(load = Load.Ready(det.routes.firstOrNull()?.episodes.orEmpty())) },
-                { cur.copy(load = Load.Failed(errorOf(it))) },
-            )
-        }
-    }
-
-    fun toggleReaderTocOrder() {
-        val cur = readerToc ?: return
-        readerToc = cur.copy(reversed = !cur.reversed, hasManualScroll = false, firstVisibleIndex = 0, firstVisibleOffset = 0)
-    }
-
-    fun onReaderTocScrolled(firstVisibleIndex: Int, firstVisibleOffset: Int) {
-        val cur = readerToc ?: return
-        if (cur.hasManualScroll && cur.firstVisibleIndex == firstVisibleIndex && cur.firstVisibleOffset == firstVisibleOffset) return
-        readerToc = cur.copy(
-            firstVisibleIndex = firstVisibleIndex.coerceAtLeast(0),
-            firstVisibleOffset = firstVisibleOffset.coerceAtLeast(0),
-            hasManualScroll = true,
-        )
-    }
-
-    fun resetReaderTocScroll() {
-        val cur = readerToc ?: return
-        readerToc = cur.copy(hasManualScroll = false)
-    }
-
-    fun openReaderChapter(itemId: String) {
-        val r = reader ?: return
-        intent(UiIntent.CloseReaderToc)
-        if (itemId.isEmpty() || itemId == r.chapter.valueOrNull?.itemId) return
-        loadChapter(r.book, itemId, atEnd = false)
-    }
-
-    /** 目录 in the reader's panel: opens the in-reader vertical TOC drawer. */
-    fun readerContents() = openReaderToc()
-
-    /** The reader settled on [paragraph] + [charOffset]; saved once it rests 1.5 s. */
-    fun onReaderAt(paragraph: Int, charOffset: Int = 0) {
-        val next = ReaderAnchor(paragraph.coerceAtLeast(0), charOffset.coerceAtLeast(0))
-        if (next == readerAnchor) return
-        readerAnchor = next
-        readerSaveJob?.cancel()
-        readerSaveJob = viewModelScope.launch {
-            delay(1_500)
-            saveReading()
-        }
-    }
-
-    private fun saveReading(): Job? {
-        readerSaveJob?.cancel()
-        val ch = reader?.chapter?.valueOrNull ?: return null
-        val anchor = readerAnchor
-        saveReaderAnchor(readerPrefs, ch.bookId, ch.itemId, anchor)
-        val c = client ?: return null
-        val p = ReadProgress(ch.bookId, ch.itemId, anchor.paragraphIndex)
-        return viewModelScope.launch { runCatching { c.saveReadProgress(p) } }
-    }
-
-    fun setReaderFont(delta: Int) {
-        readerFontSp = saveReaderFontSp(readerPrefs, readerFontSp, delta, isTv)
-    }
-
-    fun selectReaderWidth(width: ReaderWidth) {
-        readerWidth = saveReaderWidth(readerPrefs, width)
-    }
-
-    fun selectReaderMode(mode: ReaderMode) {
-        readerMode = saveReaderMode(readerPrefs, mode)
-    }
-
-    fun selectReaderLineHeight(lineHeight: ReaderLineHeight) {
-        readerLineHeight = saveReaderLineHeight(readerPrefs, lineHeight)
-    }
-
-    fun selectReaderPageTransition(transition: ReaderPageTransition) {
-        readerPageTransition = saveReaderPageTransition(readerPrefs, transition)
-    }
-
-    fun selectReaderAntiMistouch(enabled: Boolean) {
-        readerAntiMistouch = saveReaderAntiMistouch(readerPrefs, enabled)
-    }
-
-    fun selectReaderAutoScrollSpeed(speed: ReaderAutoScrollSpeed) {
-        readerAutoScrollSpeed = saveReaderAutoScrollSpeed(readerPrefs, speed)
-    }
-
-    /** Leaving the reader: once the place is saved, the detail page and the shelves show it. */
-    private fun closeReader() {
-        val book = reader?.book
-        val saved = saveReading()
-        reader = null
-        readerToc = null
-        readerNext = null
-        viewModelScope.launch {
-            saved?.join()
-            invalidateMode(Mode.FANQIE)
-            refreshHistory()
-            val d = detail
-            if (book != null && d != null && d.card.id == book.id) fetchDetail(d.card)
-        }
-    }
-
     // ---------------------------------------------------------------- MyTV sources, disks, live
 
     private var sourcesJob: Job? = null
@@ -5585,8 +4826,23 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- lifecycle
 
+    private fun startEvents(c: CoreClient) {
+        if (eventsJob?.isActive == true) return
+        eventsJob = viewModelScope.launch {
+            c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent)
+        }
+    }
+
+    private fun stopEvents() {
+        eventsJob?.cancel()
+        eventsJob = null
+    }
+
     fun onStart() {
         activityStopped = false
+        sleepTimer.setBackgrounded(false)
+        client?.let(::startEvents)
+        bridge?.resume()
         restartCatalogs()
         val wasStopped = playbackStopped
         playbackStopped = false
@@ -5612,15 +4868,17 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
+        sleepTimer.setBackgrounded(true)
         cancelCatalogWarmup()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
         if (playbackStopped) {
             // Cancel the worker only. A fresh resolve owns the target after onStart.
             resolveJob?.cancel()
             clearPrefetched()
+            stopEvents()
+            bridge?.pause()
         }
         playback.suspend()
-        if (playbackStopped) bridge?.releaseSpiderNow()
     }
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
@@ -5720,7 +4978,7 @@ internal fun modeSearchButtonLabel(info: ModeInfo): String = "搜索${info.label
 
 /** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
 internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
-    if (mode == Mode.TVBOX || mode == Mode.LIVE || mode == Mode.TIKTOK || mode == Mode.FANQIE || mode == Mode.DONGPIAN) {
+    if (mode == Mode.TVBOX || mode == Mode.DONGPIAN) {
         return false
     }
     if (info?.isPlugin == true || mode !in Mode.entries) {
@@ -5731,9 +4989,7 @@ internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
 
 /** Modes supporting native mobile SMS verification login (/auth/{mode}/sms/send + verify). */
 internal fun modeSupportsSmsLogin(mode: Mode, auth: AuthModeStatus? = null): Boolean =
-    auth?.canSms == true || mode == Mode.FANQIE || mode == Mode.HONGGUO
-
-private const val UPDATE_STALE_MS = 2 * 60 * 1000L
+    auth?.canSms == true || mode == Mode.HONGGUO
 
 internal enum class ImageTrimAction { NONE, HALF, CLEAR }
 

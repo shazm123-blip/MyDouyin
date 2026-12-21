@@ -23,7 +23,7 @@ func newTestSMSAccount(t *testing.T) (*AccountService, *accountFixture, *time.Ti
 	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	s.smsPassport = s.passport
-	s.sms = newSMSAuthState()
+	s.sms = s.newSMSClient()
 	s.now = func() time.Time {
 		clockMu.Lock()
 		defer clockMu.Unlock()

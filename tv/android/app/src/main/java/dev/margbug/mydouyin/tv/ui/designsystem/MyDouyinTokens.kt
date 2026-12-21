@@ -53,8 +53,8 @@ val PorcelainLightTokens = MyDouyinColorTokens(
     textTertiary = Color(0xAD0E1525),    // rgba(14,21,37,0.68) WCAG AA >= 4.5:1 on surfaceElevated
     hairline = Color(0x140E1A33),        // rgba(14,26,51,0.08)
     hairlineStrong = Color(0x290E1A33),  // rgba(14,26,51,0.16)
-    positive = Color(0xFF16A34A),
-    warning = Color(0xFFD97706),
+    positive = Color(0xFF15803D),
+    warning = Color(0xFFB45309),
     danger = Color(0xFFDC2626),
     scoreGold = Color(0xFFD97706),
     scrim = Color(0x700A1429),
@@ -91,57 +91,6 @@ val BlackHoleDarkTokens = MyDouyinColorTokens(
     cardShadow = Color.Transparent,
 )
 
-/** Independent 3-theme reader paper palette (decoupled from global Light/Dark). */
-enum class ReaderPaperTheme(
-    val id: String,
-    val label: String,
-    val isDarkPaper: Boolean,
-    val background: Color,
-    val surface: Color,
-    val ink: Color,
-    val inkDim: Color,
-    val notice: Color,
-) {
-    WARM_PAPER(
-        id = "warm",
-        label = "暖纸",
-        isDarkPaper = false,
-        background = Color(0xFFF7F4EC),
-        surface = Color(0xFFEDE8DC),
-        ink = Color(0xFF22201B),
-        inkDim = Color(0xFF6B6559),
-        notice = Color(0xFFB45309),
-    ),
-    SAGE_EYE(
-        id = "sage",
-        label = "护眼",
-        isDarkPaper = false,
-        background = Color(0xFFE7EFE6),
-        surface = Color(0xFFDAE5D8),
-        ink = Color(0xFF1C271F),
-        inkDim = Color(0xFF556659),
-        notice = Color(0xFF15803D),
-    ),
-    OLED_INK(
-        id = "oled",
-        label = "黑洞",
-        isDarkPaper = true,
-        background = Color(0xFF12110E),
-        surface = Color(0xFF1E1C17),
-        ink = Color(0xFFD9D3C3),
-        inkDim = Color(0xFF8A8577),
-        notice = Color(0xFFE0A050),
-    );
-
-    companion object {
-        fun fromId(id: String?): ReaderPaperTheme? =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
-
-        fun defaultForAppDark(appDark: Boolean): ReaderPaperTheme =
-            if (appDark) OLED_INK else WARM_PAPER
-    }
-}
-
 /** Contrast-safe dual Light/Dark per-mode accents matching ios/MyDouyin/DesignSystem/Theme.swift. */
 @Immutable
 data class ModeAccentPair(
@@ -155,13 +104,6 @@ data class ModeAccentPair(
 }
 
 private val BuiltInModeAccents: Map<String, ModeAccentPair> = mapOf(
-    Mode.DOUYIN.id to ModeAccentPair(light = Color(0xFFE61F47), dark = Color(0xFFFE2C55)),
-    Mode.TIKTOK.id to ModeAccentPair(
-        light = Color(0xFF008A82),
-        dark = Color(0xFF25F4EE),
-        onLightFill = Color.White,
-        onDarkFill = Color(0xFF071414),
-    ),
     Mode.HONGGUO.id to ModeAccentPair(Color(0xFFC93314), Color(0xFFFF6947), onDarkFill = Color(0xFF121214)),
     Mode.BILI.id to ModeAccentPair(Color(0xFFC22758), Color(0xFFFB7299), onDarkFill = Color(0xFF121214)),
     Mode.YOUTUBE.id to ModeAccentPair(Color(0xFFD70015), Color(0xFFFF5A52), onDarkFill = Color(0xFF121214)),
@@ -178,9 +120,6 @@ private val BuiltInModeAccents: Map<String, ModeAccentPair> = mapOf(
         onLightFill = Color.White,
         onDarkFill = Color(0xFF0B0D12),
     ),
-    Mode.LIVE.id to ModeAccentPair(light = Color(0xFF059669), dark = Color(0xFF10B981)),
-    Mode.FANQIE.id to ModeAccentPair(Color(0xFFB35200), Color(0xFFFF9F0A), onDarkFill = Color(0xFF121214)),
-    Mode.XIMALAYA.id to ModeAccentPair(Color(0xFFC63A1F), Color(0xFFFF6347), onDarkFill = Color(0xFF121214)),
 )
 
 /** App-wide MyMedia brand accent harmonized with the cobalt-cyan glass app icon. */

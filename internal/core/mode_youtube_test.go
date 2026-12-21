@@ -219,6 +219,12 @@ func TestYTSolveNWithoutWebView(t *testing.T) {
 	e := &env{}
 	sign := newYTSigner(e, &fakeYT{})
 	jsURL := fakeWatch().PlayerJSURL
+	if testingTVCore {
+		if n, err := sign.solveN(t.Context(), jsURL, "abc"); err == nil || !strings.Contains(err.Error(), "客厅伴侣") || n != "" {
+			t.Fatalf("tvcore standalone solveN = %q, %v; want need_companion error", n, err)
+		}
+		return
+	}
 	if n, err := sign.solveN(t.Context(), jsURL, "abc"); err != nil || n != "cba7" {
 		t.Fatalf("standalone solveN = %q, %v", n, err)
 	}
@@ -259,6 +265,9 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 	}
 	_, _, err = m.sign.prepare(ctx, ws)
 	wantSubstr := "未启用内置 WebView"
+	if testingTVCore {
+		wantSubstr = "客厅伴侣"
+	}
 	if err == nil || !strings.Contains(err.Error(), wantSubstr) {
 		t.Fatalf("unexpected bridge result: %v", err)
 	}

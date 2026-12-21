@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -152,7 +153,7 @@ func (c *Client) AppRecommend(ctx context.Context, idx int, pull bool) ([]Video,
 		if err != nil {
 			return nil, err
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+		body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 		resp.Body.Close()
 		if rerr != nil {
 			return nil, rerr

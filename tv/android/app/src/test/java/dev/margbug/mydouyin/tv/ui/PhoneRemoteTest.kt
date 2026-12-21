@@ -32,39 +32,17 @@ class PhoneRemoteActionsTest {
     private val lan = "http://192.168.1.8:39279/remote?k=a%2Bb%3D"
     private val local = "http://127.0.0.1:39279/remote?k=a%2Bb%3D"
 
-    private fun show(url: String, isTv: Boolean = false) {
+    private fun show(url: String) {
         compose.setContent {
             MyDouyinTvTheme(Color.Cyan) {
-                CompositionLocalProvider(LocalIsTv provides isTv) {
-                    Column { PhoneRemoteContent(url, null) {} }
-                }
+                Column { PhoneRemoteContent(url, null) }
             }
         }
     }
 
-    @Test fun touchOpensAndCopiesTheSameLocalUrl() {
-        show(lan)
-        compose.onNodeWithText("也可以用另一台手机扫码").assertIsDisplayed()
-        compose.onNodeWithText("在本机浏览器打开").assertIsDisplayed().performClick()
-        val intent = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals(local, intent.dataString)
-        compose.onNodeWithText("复制链接").assertIsDisplayed().performClick()
-        val clipboard = compose.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        assertEquals(local, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-    }
-
-    @Test fun loopbackOnlyStillWorksOnTouchWithoutOfferingQr() {
-        show(local)
-        compose.onNodeWithText("在本机浏览器打开").assertIsDisplayed()
-        compose.onNodeWithText("也可以用另一台手机扫码").assertDoesNotExist()
-        assertEquals(local, localPhoneRemoteUrl(local))
-        assertNull(localPhoneRemoteUrl(""))
-    }
-
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
     @Test fun tvOnlyOffersScanning() {
-        show(lan, isTv = true)
+        show(lan)
         compose.onNodeWithText("在本机浏览器打开").assertDoesNotExist()
         compose.onNodeWithText("复制链接").assertDoesNotExist()
         compose.onNodeWithText(lan).assertExists()
@@ -97,7 +75,6 @@ class PhoneRemoteTest {
         val modes = accountSettingsModes()
         assertEquals(listOf(Mode.BILI, Mode.YOUTUBE, Mode.RENREN, Mode.DONGPIAN, Mode.HONGGUO), modes)
         assertFalse(Mode.TVBOX in modes)
-        assertFalse(Mode.FANQIE in modes)
         assertFalse(modeSupportsQrLogin(Mode.DONGPIAN))
         assertTrue(modeSupportsQrLogin(Mode.BILI))
         assertTrue(modeSupportsQrLogin(Mode.YOUTUBE))

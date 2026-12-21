@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -343,8 +344,8 @@ func (c *Client) tmdbItems(results []tmdbItem, shelfTV bool) []DiscoverItem {
 	for _, r := range results {
 		it := DiscoverItem{
 			Source: "tmdb", ID: strconv.FormatInt(r.ID, 10),
-			Title:    firstNonEmpty(r.Title, r.Name),
-			Year:     yearOf(firstNonEmpty(r.ReleaseDate, r.FirstAirDate)),
+			Title:    cmp.Or(strings.TrimSpace(r.Title), strings.TrimSpace(r.Name)),
+			Year:     yearOf(cmp.Or(r.ReleaseDate, r.FirstAirDate)),
 			Overview: strings.TrimSpace(r.Overview),
 			IsTV:     r.MediaType == "tv" || r.MediaType == "" && shelfTV,
 		}

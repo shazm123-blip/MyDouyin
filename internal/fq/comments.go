@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -551,7 +552,7 @@ func parseFQChapterCommentSummary(raw []byte, bookID, itemID string) (*ChapterCo
 	}
 	code, ok := rowInt64(root, "code", "Code")
 	if !ok || code != 0 {
-		msg := firstNonEmpty(commentStringField(root, "message"), commentStringField(root, "msg"))
+		msg := cmp.Or(commentStringField(root, "message"), commentStringField(root, "msg"))
 		return nil, fmt.Errorf("fq: idea list rejected (code=%d %s)", code, msg)
 	}
 	data := mapObj(root, "data")
@@ -609,7 +610,7 @@ func parseFQCommentImages(content map[string]any) []CommentImage {
 		if rm == nil {
 			continue
 		}
-		fullURL := firstNonEmpty(
+		fullURL := cmp.Or(
 			commentStringField(rm, "web_url"),
 			commentStringField(rm, "expand_web_url"),
 			commentStringField(rm, "web_uri"),
@@ -640,7 +641,7 @@ func parseFQCommentListResponse(raw []byte, bookID, groupID, cursor string, grou
 	}
 	code, ok := rowInt64(root, "code", "Code")
 	if !ok || code != 0 {
-		msg := firstNonEmpty(commentStringField(root, "message"), commentStringField(root, "msg"))
+		msg := cmp.Or(commentStringField(root, "message"), commentStringField(root, "msg"))
 		return CommentPage{}, fmt.Errorf("fq: comment api rejected request (code=%d %s)", code, msg)
 	}
 
@@ -714,8 +715,8 @@ func parseFQCommentListResponse(raw []byte, bookID, groupID, cursor string, grou
 		if author == "" {
 			author = "番茄书友"
 		}
-		userID := firstNonEmpty(commentStringField(base, "user_id"), commentStringField(userInfo, "user_id"))
-		avatar := firstNonEmpty(commentStringField(base, "user_avatar"), commentStringField(base, "expand_user_avatar"))
+		userID := cmp.Or(commentStringField(base, "user_id"), commentStringField(userInfo, "user_id"))
+		avatar := cmp.Or(commentStringField(base, "user_avatar"), commentStringField(base, "expand_user_avatar"))
 		if !isValidCommentImageURL(avatar) {
 			avatar = ""
 		}
@@ -824,7 +825,7 @@ func parseFQReplyListResponse(raw []byte, bookID, groupID, cursor string, groupT
 	}
 	code, ok := rowInt64(root, "code", "Code")
 	if !ok || code != 0 {
-		msg := firstNonEmpty(commentStringField(root, "message"), commentStringField(root, "msg"))
+		msg := cmp.Or(commentStringField(root, "message"), commentStringField(root, "msg"))
 		return ReplyPage{}, fmt.Errorf("fq: reply api rejected request (code=%d %s)", code, msg)
 	}
 
@@ -896,8 +897,8 @@ func parseFQReplyListResponse(raw []byte, bookID, groupID, cursor string, groupT
 		if author == "" {
 			author = "番茄书友"
 		}
-		userID := firstNonEmpty(commentStringField(base, "user_id"), commentStringField(userInfo, "user_id"))
-		avatar := firstNonEmpty(commentStringField(base, "user_avatar"), commentStringField(base, "expand_user_avatar"))
+		userID := cmp.Or(commentStringField(base, "user_id"), commentStringField(userInfo, "user_id"))
+		avatar := cmp.Or(commentStringField(base, "user_avatar"), commentStringField(base, "expand_user_avatar"))
 		if !isValidCommentImageURL(avatar) {
 			avatar = ""
 		}

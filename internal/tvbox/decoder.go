@@ -2,6 +2,7 @@ package tvbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -198,7 +199,7 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 		defaultLiveHeaders = map[string]string{"User-Agent": customUA}
 	}
 	if isLivePlaylist(text) {
-		name := firstNonEmpty(pathBase(finalURL), "直播")
+		name := cmp.Or(pathBase(finalURL), "直播")
 		return &LoadedConfig{
 			SourceURL: finalURL,
 			Lives: []LiveSource{{
@@ -296,11 +297,11 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 		t := SiteType(rs.Type.v)
 		if t == SiteSpider && !spiders {
 			cfg.Diag.SkippedType3++
-			if rs.Hide.v != 1 && DexSpider(string(rs.API), firstNonEmpty(string(rs.Jar), string(rc.Spider))) {
+			if rs.Hide.v != 1 && DexSpider(string(rs.API), cmp.Or(strings.TrimSpace(string(rs.Jar)), strings.TrimSpace(string(rc.Spider)))) {
 				cfg.Diag.SkippedDex++
 			}
 			if len(cfg.Diag.SkippedNames) < maxSkipNames {
-				cfg.Diag.SkippedNames = append(cfg.Diag.SkippedNames, firstNonEmpty(string(rs.Name), string(rs.Key)))
+				cfg.Diag.SkippedNames = append(cfg.Diag.SkippedNames, cmp.Or(strings.TrimSpace(string(rs.Name)), strings.TrimSpace(string(rs.Key))))
 			}
 			continue
 		}
@@ -331,7 +332,7 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 			Timeout:     rs.Timeout.v,
 		}
 		if t == SiteSpider {
-			s.Jar = firstNonEmpty(resolveSpiderRef(finalURL, string(rs.Jar)), resolveSpiderRef(finalURL, string(rc.Spider)))
+			s.Jar = cmp.Or(resolveSpiderRef(finalURL, string(rs.Jar)), resolveSpiderRef(finalURL, string(rc.Spider)))
 		}
 		if s.Key == "" {
 			s.Key = s.API
@@ -389,7 +390,7 @@ func parseSiteLines(text string) []rawSite {
 		}
 		seen[api] = true
 		sites = append(sites, rawSite{
-			Name: flexString(firstNonEmpty(name, subscriptionName(api))),
+			Name: flexString(cmp.Or(strings.TrimSpace(name), subscriptionName(api))),
 			API:  flexString(api),
 			Type: flexInt{v: int(inferSiteType(api)), set: true},
 		})
@@ -617,7 +618,7 @@ func parseLives(items []json.RawMessage, base string, allowLocal bool, defaultHe
 		}
 		entryHeaders := mergeHeaders(parseHeaderValue(l.Headers), parseHeaderValue(l.Header))
 		explicit := map[string]string{}
-		if ua := firstNonEmpty(strings.TrimSpace(string(l.UA)), strings.TrimSpace(string(l.UserAgent))); ua != "" {
+		if ua := cmp.Or(strings.TrimSpace(string(l.UA)), strings.TrimSpace(string(l.UserAgent))); ua != "" {
 			explicit["User-Agent"] = ua
 		}
 		if ref := strings.TrimSpace(string(l.Referer)); ref != "" {
@@ -630,19 +631,19 @@ func parseLives(items []json.RawMessage, base string, allowLocal bool, defaultHe
 			entryHeaders = mergeHeaders(entryHeaders, explicit)
 		}
 		headers := mergeHeaders(defaultHeaders, entryHeaders)
-		if u := strings.TrimSpace(firstNonEmpty(string(l.URL), string(l.API))); u != "" {
+		if u := cmp.Or(strings.TrimSpace(string(l.URL)), strings.TrimSpace(string(l.API))); u != "" {
 			resolved := unwrapLocalProxyURL(resolveRef(base, u))
 			if isUNCPath(u) || isUNCPath(resolved) || (!allowLocal && !isHTTP(resolved)) {
 				continue
 			}
 			out = append(out, LiveSource{
-				Name: firstNonEmpty(string(l.Name), string(l.Group), "直播"), URL: resolved,
+				Name: cmp.Or(strings.TrimSpace(string(l.Name)), strings.TrimSpace(string(l.Group)), "直播"), URL: resolved,
 				Type: l.Type.v, EPG: string(l.EPG), Headers: mergeHeaders(headers, nil), Remote: !allowLocal,
 			})
 			continue
 		}
 		// Legacy format: {"group":"redirect","channels":[{"name":"x","urls":["proxy://do=live&type=txt&ext=<base64 url>"]}]}
-		group := firstNonEmpty(string(l.Group), string(l.Name), "直播")
+		group := cmp.Or(strings.TrimSpace(string(l.Group)), strings.TrimSpace(string(l.Name)), "直播")
 		for _, ch := range l.Channels {
 			var direct []string
 			chHeaders := mergeHeaders(headers, nil)
@@ -653,7 +654,7 @@ func parseLives(items []json.RawMessage, base string, allowLocal bool, defaultHe
 					if isUNCPath(target) || isUNCPath(resolved) || (!allowLocal && !isHTTP(resolved)) {
 						continue
 					}
-					out = append(out, LiveSource{Name: firstNonEmpty(string(ch.Name), group), URL: resolved, Headers: mergeHeaders(headers, nil), Remote: !allowLocal})
+					out = append(out, LiveSource{Name: cmp.Or(strings.TrimSpace(string(ch.Name)), group), URL: resolved, Headers: mergeHeaders(headers, nil), Remote: !allowLocal})
 				} else if u != "" {
 					cleanURL, pipeHdrs := splitPipeHeaders(u)
 					if cleanURL != "" && allowLiveChannelURL(cleanURL, allowLocal) {
@@ -1044,13 +1045,4 @@ func pathBase(s string) string {
 		return ""
 	}
 	return b
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
-	}
-	return ""
 }

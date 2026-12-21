@@ -76,12 +76,16 @@ public struct ModeBrowseView: View {
         store.feedKey(mode: mode, channel: effectiveChannelID)
     }
 
+    private var effectiveFeedState: FeedChannelState {
+        store.feedState(for: effectiveFeedKey)
+    }
+
     private var effectiveFeed: CoreFeedPage? {
-        store.feedByModeChannel[effectiveFeedKey] ?? store.feedPreviews[effectiveFeedKey]
+        effectiveFeedState.displayPage
     }
 
     private var effectiveIsLoading: Bool {
-        store.loadingFeedKeys.contains(effectiveFeedKey)
+        effectiveFeedState.isLoading
     }
 
     private var channels: [CoreChannelTab] {
@@ -96,28 +100,42 @@ public struct ModeBrowseView: View {
         store.feedKey(mode: mode, channel: activeChannelID)
     }
 
+    private var currentFeedState: FeedChannelState {
+        store.feedState(for: feedKey)
+    }
+
     private var currentFeed: CoreFeedPage? {
-        store.feedByModeChannel[feedKey] ?? store.feedPreviews[feedKey]
+        currentFeedState.displayPage
     }
 
     private var isLoading: Bool {
-        store.loadingFeedKeys.contains(feedKey)
+        currentFeedState.isLoading
     }
 
-    private func cardGrid(_ items: [CoreMediaCard]) -> some View {
-        LazyVGrid(columns: MediaCardView.gridColumns(for: mode), spacing: 20) {
-            ForEach(items, id: \.stableKey) { card in
-                MediaCardView(
-                    card: card,
-                    onSelect: { store.didBrowse(effectiveFeedKey); onOpenDetail(card) },
-                    onPlayDirect: {
-                        store.didBrowse(effectiveFeedKey)
-                        Task { await store.openCardForPlayback(card) }
-                    },
-                    onOpenNewWindow: onOpenNewWindow.map { handler in { store.didBrowse(effectiveFeedKey); handler(card) } }
-                )
-                .id(card.stableKey)
-            }
+    private func cardGrid(
+        _ items: [CoreMediaCard],
+        isScrollTargetLayout: Bool = false,
+        hasBoundary: Bool = false,
+        boundaryID: AnyHashable? = nil,
+        onReachBoundary: (@MainActor () async -> Void)? = nil
+    ) -> some View {
+        PagedMediaGrid(
+            items: items,
+            columns: MediaCardView.gridColumns(for: mode),
+            isScrollTargetLayout: isScrollTargetLayout,
+            hasBoundary: hasBoundary,
+            boundaryID: boundaryID,
+            onReachBoundary: onReachBoundary
+        ) { card in
+            MediaCardView(
+                card: card,
+                onSelect: { store.didBrowse(effectiveFeedKey); onOpenDetail(card) },
+                onPlayDirect: {
+                    store.didBrowse(effectiveFeedKey)
+                    Task { await store.openCardForPlayback(card) }
+                },
+                onOpenNewWindow: onOpenNewWindow.map { handler in { store.didBrowse(effectiveFeedKey); handler(card) } }
+            )
         }
     }
 
@@ -126,7 +144,7 @@ public struct ModeBrowseView: View {
     }
 
     private func refresh() async {
-        if store.browseErrors[effectiveFeedKey] != nil || store.client == nil { await store.checkConnection() }
+        if effectiveFeedState.browseError != nil || store.client == nil { await store.checkConnection() }
         if channels.isEmpty {
             await store.ensureChannelsLoaded(for: mode)
         } else {
@@ -135,14 +153,23 @@ public struct ModeBrowseView: View {
     }
 
     public var body: some View {
+        let showFilterBar = !isYouTubeSubscriptions && !currentFeedState.filterGroups.isEmpty &&
+            !(mode == .fanqie && activeChannelID == "category" && currentFeedState.filters["category"] == nil)
+        let showCompactYTStrip = isYouTubeSubscriptions && !subscribedYouTubeChannels.isEmpty && isCompactLayout
         VStack(spacing: 0) {
-            if !channels.isEmpty {
-                channelBar
-                Divider()
-            }
-            if !isYouTubeSubscriptions, let filters = store.filterGroupsByFeed[feedKey], !filters.isEmpty,
-               !(mode == .fanqie && activeChannelID == "category" && store.activeFiltersByFeed[feedKey]?["category"] == nil) {
-                filterBar(filters).id(feedKey)
+            if !channels.isEmpty || showFilterBar || showCompactYTStrip {
+                VStack(spacing: 0) {
+                    if !channels.isEmpty {
+                        channelBar
+                    }
+                    if showFilterBar {
+                        filterBar(currentFeedState.filterGroups).id(feedKey)
+                    }
+                    if showCompactYTStrip {
+                        compactYouTubeChannelStrip
+                    }
+                }
+                .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
                 Divider()
             }
 
@@ -215,10 +242,11 @@ public struct ModeBrowseView: View {
         loading: Bool,
         excludeYouTubeChannelShelf: Bool = false
     ) -> some View {
-        let viewID = FeedViewID(key: fKey, visit: store.feedVisits[fKey])
+        let feedState = store.feedState(for: fKey)
+        let viewID = FeedViewID(key: fKey, visit: feedState.visit)
         let dramaHome = mode == .hongguo && (channelID == "recommend" || channelID == "discover")
         let restoredWindow = (dramaHome || page?.needsCursor == true)
-            && store.feedPreviews[fKey]?.warmFresh == true && store.feedByModeChannel[fKey] == nil
+            && feedState.preview?.warmFresh == true && feedState.page == nil
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if let page {
@@ -237,7 +265,7 @@ public struct ModeBrowseView: View {
                                     .id(shelf.id)
                             } else if visibleShelves.count == 1 && page.items.isEmpty {
                                 Text(shelf.title).font(.title3.weight(.semibold))
-                                cardGrid(shelf.items).scrollTargetLayout()
+                                cardGrid(shelf.items, isScrollTargetLayout: true)
                             } else {
                                 // A video can appear in several groups. Restore by shelf, not by video.
                                 VStack(alignment: .leading, spacing: 12) {
@@ -250,46 +278,30 @@ public struct ModeBrowseView: View {
                     }
 
                     if !page.items.isEmpty {
-                        cardGrid(page.items)
-                            .scrollTargetLayout()
-                            .overlay(alignment: .bottom) {
-                                if !loading, store.loadMoreErrors[fKey] == nil, store.browseErrors[fKey] == nil,
-                                   !store.pausedForDuplicates(fKey),
-                                   (page.hasMore && !page.nextCursor.isEmpty) || (restoredWindow && page.needsCursor) {
-                                    PageBoundary {
-                                        store.reachFeedTail(mode: mode, channel: channelID, cursor: page.nextCursor)
-                                    }
-                                    .frame(height: 160)
-                                    .id(page.nextCursor)
-                                }
-                            }
+                        let canTriggerBoundary = !loading && feedState.loadMoreError == nil && feedState.browseError == nil &&
+                            !feedState.pausedForDuplicates &&
+                            ((page.hasMore && !page.nextCursor.isEmpty) || (restoredWindow && page.needsCursor))
+                        cardGrid(
+                            page.items,
+                            isScrollTargetLayout: true,
+                            hasBoundary: canTriggerBoundary,
+                            boundaryID: AnyHashable(page.nextCursor)
+                        ) {
+                            store.reachFeedTail(mode: mode, channel: channelID, cursor: page.nextCursor)
+                        }
 
-                        if !loading, store.pausedForDuplicates(fKey), store.loadMoreErrors[fKey] == nil {
+                        if !loading, feedState.pausedForDuplicates, feedState.loadMoreError == nil {
                             Text("暂时都是看过的内容，继续上滑查找新内容").font(.footnote).foregroundStyle(.secondary)
                         }
-                        if loading || store.loadMoreErrors[fKey] != nil {
-                            HStack(spacing: 12) {
-                                Spacer()
-                                if loading {
-                                    ProgressView()
-                                    Text(store.feedPreviews[fKey] == nil ? "正在加载更多…" : "正在更新内容…")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                } else if let loadErr = store.loadMoreErrors[fKey] {
-                                    Text(loadErr)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                    Button("重试加载") {
-                                        Task { await store.loadMoreFeed(mode: mode, channel: channelID, retry: true) }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .clipShape(Capsule())
-                                }
-                                Spacer()
+                        PaginationFooterView(
+                            isLoading: loading,
+                            loadingMessage: feedState.preview == nil ? "正在加载更多…" : "正在更新内容…",
+                            errorMessage: feedState.loadMoreError,
+                            retryTitle: "重试加载",
+                            onRetry: {
+                                Task { await store.loadMoreFeed(mode: mode, channel: channelID, retry: true) }
                             }
-                            .padding(.vertical, 12)
-                        }
+                        )
                     }
 
                     if mode == .fanqie, channelID == "category", page.items.isEmpty,
@@ -307,40 +319,24 @@ public struct ModeBrowseView: View {
                         }
                         .scrollTargetLayout()
                     } else if visibleShelves.isEmpty && page.items.isEmpty && !loading {
-                        ContentUnavailableView {
-                            Label("暂无内容", systemImage: mode.sfSymbol)
-                        } description: {
-                            #if os(macOS)
-                            Text("刷新以重新获取 \(mode.displayName) 内容")
-                            #else
-                            Text("下拉或轻点刷新重新获取 \(mode.displayName) 内容")
-                            #endif
-                        }
-                        .padding(.top, 60)
+                        #if os(macOS)
+                        let emptyHint = "刷新以重新获取 \(mode.displayName) 内容"
+                        #else
+                        let emptyHint = "下拉或轻点刷新重新获取 \(mode.displayName) 内容"
+                        #endif
+                        AsyncLoadStateView(.empty(title: "暂无内容", systemImage: mode.sfSymbol, description: emptyHint))
                     }
-                } else if let message = store.browseErrors[fKey] {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "exclamationmark.circle")
-                    } description: { Text(message) } actions: {
-                        Button("重新加载") { Task { await refresh() } }
-                            .buttonStyle(.borderedProminent)
+                } else if let message = feedState.browseError {
+                    AsyncLoadStateView(.error(message: message, retryTitle: "重新加载")) {
+                        Task { await refresh() }
                     }
                 } else if loading {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("正在加载 \(mode.displayName)…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 90)
+                    AsyncLoadStateView(.loading("正在加载 \(mode.displayName)…"), topPadding: 90)
                 } else {
-                    ContentUnavailableView(
-                        mode.displayName,
-                        systemImage: mode.sfSymbol,
-                        description: Text("正在准备频道列表…")
+                    AsyncLoadStateView(
+                        .empty(title: mode.displayName, systemImage: mode.sfSymbol, description: "正在准备频道列表…"),
+                        topPadding: 80
                     )
-                    .padding(.top, 80)
                 }
             }
             .scrollTargetLayout(isEnabled: (page?.shelves.count ?? 0) > 1)
@@ -379,11 +375,19 @@ public struct ModeBrowseView: View {
         }
         .id(viewID)
         .safeAreaInset(edge: .top) {
-            if page != nil, let message = store.browseErrors[fKey] {
+            if page != nil, let message = feedState.browseError {
                 HStack {
-                    Text(store.feedPreviews[fKey] == nil ? message : "正在显示上次的内容。\(message)").font(.footnote)
-                    Button("重试") { Task { await refresh() } }
-                }.padding().adaptiveChrome(.regularMaterial)
+                    Text(feedState.preview == nil ? message : "正在显示上次的内容。\(message)").font(.footnote)
+                    Spacer()
+                    Button {
+                        Task { await refresh() }
+                    } label: {
+                        Text("重试")
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                }.padding(.horizontal).padding(.vertical, 8).adaptiveChrome(.regularMaterial)
             }
         }
         .refreshable {
@@ -398,17 +402,13 @@ public struct ModeBrowseView: View {
     private var youtubeSubscriptionsBody: some View {
         let selectedChannel = subscribedYouTubeChannels.first(where: { $0.authorId == selectedYouTubeChannelID })
         if isCompactLayout {
-            VStack(spacing: 0) {
-                compactYouTubeChannelStrip
-                Divider()
-                standardFeedScroll(
-                    page: effectiveFeed,
-                    channelID: effectiveChannelID,
-                    fKey: effectiveFeedKey,
-                    loading: effectiveIsLoading,
-                    excludeYouTubeChannelShelf: true
-                )
-            }
+            standardFeedScroll(
+                page: effectiveFeed,
+                channelID: effectiveChannelID,
+                fKey: effectiveFeedKey,
+                loading: effectiveIsLoading,
+                excludeYouTubeChannelShelf: true
+            )
         } else {
             HStack(spacing: 0) {
                 if showYouTubeChannelSidebar {
@@ -610,7 +610,7 @@ public struct ModeBrowseView: View {
                 if status.isLive {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.semanticError(for: scheme))
                 }
                 if status.hasNew {
                     Circle().fill(Color.accentColor).frame(width: 8, height: 8)
@@ -654,7 +654,6 @@ public struct ModeBrowseView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("查看全部订阅频道")
         }
-        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 
     private func updateVisibleAuthors() {
@@ -709,22 +708,28 @@ public struct ModeBrowseView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                HStack(spacing: 10) {
+                WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 8) {
                     Button {
                         store.didBrowse(effectiveFeedKey)
                         Task { await store.openCardForPlayback(drama) }
                     } label: {
                         Label("立即开刷", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
 
-                    Button("查看详情") {
+                    Button {
                         store.didBrowse(effectiveFeedKey)
                         onOpenDetail(drama)
+                    } label: {
+                        Text("查看详情")
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
             }
             Spacer(minLength: 0)
@@ -757,15 +762,14 @@ public struct ModeBrowseView: View {
                     .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 10)
         }
-        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 
     private func filterBar(_ groups: [CoreFilterGroup]) -> some View {
         let channel = activeChannelID
-        let activeFilters = store.activeFiltersByFeed[feedKey] ?? [:]
+        let activeFilters = currentFeedState.filters
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(groups) { group in
@@ -802,9 +806,8 @@ public struct ModeBrowseView: View {
                     }
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, isCompactLayout ? 16 : 24)
             .padding(.vertical, 8)
         }
-        .adaptiveChrome(.bar, opaque: .appCanvasPrimary, in: Rectangle())
     }
 }

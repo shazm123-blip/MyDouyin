@@ -163,11 +163,10 @@ private fun AppToastOverlay(vm: AppViewModel, modifier: Modifier = Modifier) {
 @Composable
 private fun CoreProblem(title: String, detail: String, retry: () -> Unit, log: Boolean = false) {
     val focus = remember { FocusRequester() }
-    val isTv = LocalIsTv.current
     Column(
         Modifier.fillMaxSize().padding(
-            horizontal = if (isTv) 120.dp else 24.dp,
-            vertical = if (isTv) TvDims.overscanV else 24.dp,
+            horizontal = 120.dp,
+            vertical = TvDims.overscanV,
         ),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -197,7 +196,6 @@ private fun baseOf(state: RemoteState): RemoteState = if (state is RemoteState.M
 
 @Composable
 private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
-    val isTv = LocalIsTv.current
     val remote = vm.remote
     val base = baseOf(remote)
     val sleepExpired = vm.sleepTimer.isExpired
@@ -205,7 +203,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     val railFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
 
-    if (isTv) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
         // On the Cinema Hub landing page, place initial D-pad focus directly on the Hero primary CTA
@@ -368,7 +366,6 @@ private fun ContentPane(vm: AppViewModel) {
 internal val MODE_PICKER_CARD_WIDTH = 148.dp
 internal val MODE_PICKER_CARD_HEIGHT = 124.dp
 internal val MODE_PICKER_SUB_PILL_HEIGHT_TV = 32.dp
-internal val MODE_PICKER_SUB_PILL_HEIGHT_TOUCH = 36.dp
 internal val MODE_PICKER_SUB_PILL_GAP = 6.dp
 internal val MODE_PICKER_H_SPACING = 16.dp
 internal val MODE_PICKER_V_SPACING = 14.dp
@@ -412,24 +409,19 @@ private fun modeStatusText(info: ModeInfo): String = when {
 
 @Composable
 private fun ModePickerOverlay(vm: AppViewModel) {
-    WideModePickerOverlay(vm, isTv = true)
-}
-
-@Composable
-private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
     val groups = ModeGroup.visibleGroups(vm.hiddenModes, vm.modes)
     val requesters = remember(groups) { groups.associateWith { FocusRequester() } }
     val targetGroup = modePickerInitialFocusGroup(groups, vm.mode, vm.modes)
     val targetFocus = targetGroup?.let { requesters[it] }
     val fallbackFocus = groups.firstOrNull()?.let { requesters[it] }
-    val subPillHeight = if (isTv) MODE_PICKER_SUB_PILL_HEIGHT_TV else MODE_PICKER_SUB_PILL_HEIGHT_TOUCH
+    val subPillHeight = MODE_PICKER_SUB_PILL_HEIGHT_TV
     fun pick(m: Mode) {
         vm.chooseMode(m)
         vm.intent(UiIntent.ModeChosen)
     }
     OverlayFrame(TvColors.ground.copy(alpha = if (TvColors.isDark) 0.90f else 0.95f), { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }) {
         BoxWithConstraints(contentAlignment = Alignment.Center) {
-            val padH = if (isTv) 8.dp else 4.dp
+            val padH = 8.dp
             val rows = modePickerGroupRows(groups, maxWidth - padH * 2)
             Column(
                 modifier = Modifier
@@ -472,7 +464,7 @@ private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
             }
         }
     }
-    if (isTv) LaunchedEffect(targetGroup) {
+    LaunchedEffect(targetGroup) {
         if (targetFocus != null) {
             repeat(3) {
                 withFrameNanos { }
@@ -585,7 +577,7 @@ private fun ModeGroupTile(
                             text = modeStatusText(primaryInfo),
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
-                                tileFocused -> TvColors.focusText.copy(alpha = 0.72f)
+                                tileFocused -> TvColors.focusText.copy(alpha = 0.80f)
                                 primaryInfo.signedIn -> TvColors.ok
                                 else -> TvColors.textFaint
                             },
@@ -651,10 +643,8 @@ internal fun OverlayFrame(
     onClose: () -> Unit,
     alignment: Alignment = Alignment.Center,
     dismissOnBackdropClick: Boolean = true,
-    touchPadding: Dp = 16.dp,
     content: @Composable () -> Unit,
 ) {
-    val isTv = LocalIsTv.current
     BackHandler(onBack = onClose)
     Box(
         Modifier
@@ -677,14 +667,12 @@ internal fun OverlayFrame(
     ) {
         val backdrop = Modifier.matchParentSize()
         if (dismissOnBackdropClick) {
-            if (isTv) Box(backdrop.tvPointerClick(onClick = onClose))
-            else Box(backdrop.pointerInput(onClose) { detectTapGestures { onClose() } })
+            Box(backdrop.tvPointerClick(onClick = onClose))
         } else {
             Box(backdrop.pointerInput(Unit) { detectTapGestures {} })
         }
         Box(
-            if (isTv) Modifier.padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)
-            else Modifier.safeDrawingPadding().padding(touchPadding),
+            Modifier.padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV),
             contentAlignment = alignment,
         ) {
             content()
@@ -695,14 +683,13 @@ internal fun OverlayFrame(
 @Composable
 private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     val close = remember { FocusRequester() }
-    val isTv = LocalIsTv.current
     OverlayFrame(TvColors.scrim, onClose) {
         Column(
             Modifier.widthIn(max = 620.dp).fillMaxWidth().background(TvColors.surface, RoundedCornerShape(20.dp))
                 .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .verticalScroll(rememberScrollState())
-                .padding(if (isTv) 28.dp else 20.dp),
+                .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -711,7 +698,7 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
             PillButton("关闭", onClose, Modifier.focusRequester(close))
         }
     }
-    if (isTv) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         repeat(3) {
             withFrameNanos { }
             if (runCatching { close.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
@@ -749,55 +736,10 @@ private fun AccountModal(vm: AppViewModel) {
     }
 }
 
-internal fun localPhoneRemoteUrl(url: String): String? {
-    val uri = Uri.parse(url)
-    if (uri.scheme != "http" || uri.host.isNullOrEmpty() || uri.port !in 1..65535 || uri.path != "/remote") return null
-    return uri.buildUpon().encodedAuthority("127.0.0.1:${uri.port}").build().toString()
-}
-
 @Composable
-private fun PhoneRemoteTouch(url: String, loginLabel: String?, notify: (String) -> Unit) {
-    val local = localPhoneRemoteUrl(url)
-    if (local == null) {
-        Text("助手地址无效，请重新获取地址。", color = TvColors.danger)
-        return
-    }
-    val browser = LocalUriHandler.current
-    val context = LocalContext.current
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillButton("在本机浏览器打开", {
-            runCatching { browser.openUri(local) }.onFailure { notify("无法打开浏览器，请复制链接后在本机浏览器粘贴") }
-        }, selected = true)
-        PillButton("复制链接", {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("扫码助手（仅本机）", local)
-            if (Build.VERSION.SDK_INT >= 33) {
-                clip.description.extras = PersistableBundle().apply {
-                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                }
-            }
-            clipboard.setPrimaryClip(clip)
-            notify("已复制链接，仅限本机使用")
-        })
-    }
-    if (loginLabel != null) {
-        Text("打开后切到「导入登录」，选择「$loginLabel」并粘贴 Cookie。", color = TvColors.textDim)
-    }
-    if (phoneCanReach(url)) {
-        Text("也可以用另一台手机扫码", color = TvColors.text)
-        QrCode(url, 180.dp, contentDescription = "手机扫码助手二维码")
-        Text("扫码打不开时，请用系统浏览器打开，确认两台设备连接同一 Wi-Fi，关闭移动数据、VPN 或代理后重试。",
-            style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
-    } else {
-        Text("本机可以直接打开。要让其他手机扫码，请连上 Wi-Fi 后重新获取地址。", color = TvColors.textDim)
-    }
-}
-
-@Composable
-internal fun PhoneRemoteContent(url: String, loginLabel: String?, notify: (String) -> Unit) {
+internal fun PhoneRemoteContent(url: String, loginLabel: String?) {
     when {
         url.isEmpty() -> Text("内核没有开启局域网助手", color = TvColors.textDim)
-        !LocalIsTv.current -> PhoneRemoteTouch(url, loginLabel, notify)
         !phoneCanReach(url) -> Text(
             "电视还没有局域网地址，手机扫码会连不上。请确认电视已连上 Wi-Fi 或网线，再点「重新获取地址」。",
             style = MaterialTheme.typography.bodyMedium,
@@ -816,7 +758,7 @@ internal fun PhoneRemoteContent(url: String, loginLabel: String?, notify: (Strin
                     }
                 } else {
                     Text("用手机相机扫码（同一 Wi-Fi），无需装 App：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
-                    listOf("输入中文搜索词，电视直接出结果", "粘贴 BV 号、YouTube 链接、抖音分享口令直达播放", "粘贴 TVBox 订阅、网盘、直播源、代理地址", "导入各平台登录").forEach {
+                    listOf("输入中文搜索词，电视直接出结果", "粘贴 BV 号、YouTube 链接直达播放", "粘贴 TVBox 订阅、网盘、直播源、代理地址", "导入各平台登录").forEach {
                         Text("· $it", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                     }
                 }
@@ -833,19 +775,18 @@ internal fun PhoneRemoteContent(url: String, loginLabel: String?, notify: (Strin
 
 @Composable
 private fun PhoneRemoteModal(vm: AppViewModel) {
-    val isTv = LocalIsTv.current
     val loginMode = vm.phoneRemoteLoginMode
     val loginLabel = loginMode?.let { vm.modeInfo(it).label }
     val title = if (loginLabel != null) "登录 $loginLabel" else "手机扫码助手"
     ModalFrame(title, vm::closeModal) {
-        PhoneRemoteContent(vm.remoteWebUrl, loginLabel) { vm.showToast(it) }
+        PhoneRemoteContent(vm.remoteWebUrl, loginLabel)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (loginMode != null) {
                 PillButton("去 WebDAV 同步", {
                     vm.closeModal()
                     vm.settingsCategory = SettingsCategory.PLATFORM_ACCOUNTS
                     vm.showPage(Page.SETTINGS)
-                    if (isTv) vm.intent(UiIntent.EnterContent)
+                    vm.intent(UiIntent.EnterContent)
                 }, selected = true)
             }
             if (vm.remoteWebUrl.isNotEmpty()) PillButton("重新获取地址", vm::refreshRemoteUrl)
@@ -861,18 +802,16 @@ private fun LoginModal(vm: AppViewModel) {
         return
     }
     val login = vm.login ?: return
-    val isTv = LocalIsTv.current
     val readyQr = (login.start as? Load.Ready)?.value
     val code = readyQr?.let { it.qrUrl.ifEmpty { it.verificationUrl } }.orEmpty()
     val supportsSms = modeSupportsSmsLogin(login.mode, vm.auth.modes[login.mode.id])
-    val showFallbacks = !isTv || login.retry || login.start is Load.Failed || (readyQr != null && code.isEmpty())
+    val showFallbacks = login.retry || login.start is Load.Failed || (readyQr != null && code.isEmpty())
     ModalFrame("扫码登录 ${vm.modeInfo(login.mode).label}", vm::closeLogin) {
         when (val s = login.start) {
             Load.Loading -> Text("正在获取二维码…", color = TvColors.textDim)
             is Load.Failed -> Text(s.error.message, color = TvColors.danger)
             is Load.Ready -> {
                 val q = s.value
-                val canOpenDouyin = !isTv && login.mode == Mode.DOUYIN && code.isNotEmpty() && !login.retry
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -891,7 +830,7 @@ private fun LoginModal(vm: AppViewModel) {
                     Column(
                         modifier = Modifier.width(300.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = if (isTv) Alignment.Start else Alignment.CenterHorizontally,
+                        horizontalAlignment = Alignment.Start,
                     ) {
                         if (q.userCode.isNotEmpty()) {
                             Text("设备码", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
@@ -925,7 +864,7 @@ private fun LoginModal(vm: AppViewModel) {
                     PillButton("桌面伴侣同步", {
                         vm.closeLogin()
                         vm.showPage(Page.COMPANION)
-                        if (isTv) vm.intent(UiIntent.EnterContent)
+                        vm.intent(UiIntent.EnterContent)
                     })
                 }
             }
@@ -935,7 +874,6 @@ private fun LoginModal(vm: AppViewModel) {
 
 @Composable
 private fun SmsLoginModal(vm: AppViewModel, sms: SmsLoginUi) {
-    val isTv = LocalIsTv.current
     val accent = LocalAccent.current
     val busy = sms.sending || sms.verifying
     ModalFrame("短信登录 ${vm.modeInfo(sms.mode).label}", vm::closeLogin) {
@@ -998,7 +936,7 @@ private fun SmsLoginModal(vm: AppViewModel, sms: SmsLoginUi) {
                 PillButton("桌面伴侣同步", {
                     vm.closeLogin()
                     vm.showPage(Page.COMPANION)
-                    if (isTv) vm.intent(UiIntent.EnterContent)
+                    vm.intent(UiIntent.EnterContent)
                 })
             }
         }
@@ -1034,13 +972,12 @@ private fun ToastHost(toast: ToastUi?, onDismiss: (ToastUi) -> Unit, modifier: M
             onDismiss(toast)
         }
     }
-    val isTv = LocalIsTv.current
     AnimatedVisibility(
         toast != null,
         modifier.padding(
-            start = if (isTv) TvDims.overscanH else 16.dp,
-            end = if (isTv) TvDims.overscanH else 16.dp,
-            bottom = (if (isTv) 48.dp else 16.dp) + bottomExtra,
+            start = TvDims.overscanH,
+            end = TvDims.overscanH,
+            bottom = 48.dp + bottomExtra,
         ),
         enter = fadeIn(),
         exit = fadeOut(),

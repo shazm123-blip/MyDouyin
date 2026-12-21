@@ -6,7 +6,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
@@ -45,6 +42,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,6 +94,32 @@ fun HubHomePane(vm: AppViewModel) {
     }
     val ground = TvColors.ground
     val isDark = TvColors.isDark
+    val context = LocalContext.current
+    val (heroDecodeW, heroDecodeH) = remember(context) {
+        heroBackdropDecodeBounds(displayWidthPx = context.resources.displayMetrics.widthPixels)
+    }
+    val heroHBrush = remember(ground) {
+        Brush.horizontalGradient(
+            0f to ground,
+            0.34f to ground.copy(alpha = 0.85f),
+            0.66f to ground.copy(alpha = 0.22f),
+            0.90f to Color.Transparent,
+            1f to ground,
+        )
+    }
+    val heroVBrush = remember(ground) {
+        Brush.verticalGradient(
+            0f to ground,
+            0.18f to Color.Transparent,
+            0.58f to ground.copy(alpha = 0.28f),
+            0.86f to ground.copy(alpha = 0.90f),
+            1f to ground,
+        )
+    }
+    val continueCards = remember(historyItems) { historyItems.take(20) }
+    val visiblePlatforms = remember(vm.hiddenModes) {
+        Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }
+    }
 
     LaunchedEffect(historyItems) {
         val current = focusedHero ?: return@LaunchedEffect
@@ -130,45 +154,26 @@ fun HubHomePane(vm: AppViewModel) {
                             contentScale = ContentScale.Crop,
                             alpha = if (isDark) 0.78f else 0.32f,
                             alignment = Alignment.TopCenter,
-                            maxDecodeWidthPx = 1280,
-                            maxDecodeHeightPx = 720,
+                            maxDecodeWidthPx = heroDecodeW,
+                            maxDecodeHeightPx = heroDecodeH,
+                            crossfade = false,
                         )
                         // Left + right feather sealed to 100% opaque ground
-                        Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.horizontalGradient(
-                                    0f to ground,
-                                    0.34f to ground.copy(alpha = 0.85f),
-                                    0.66f to ground.copy(alpha = 0.22f),
-                                    0.90f to Color.Transparent,
-                                    1f to ground,
-                                ),
-                            ),
-                        )
+                        Box(Modifier.fillMaxSize().background(heroHBrush))
                         // Top + bottom vertical feather sealed to 100% opaque ground
-                        Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(
-                                    0f to ground,
-                                    0.18f to Color.Transparent,
-                                    0.58f to ground.copy(alpha = 0.28f),
-                                    0.86f to ground.copy(alpha = 0.90f),
-                                    1f to ground,
-                                ),
-                            ),
-                        )
+                        Box(Modifier.fillMaxSize().background(heroVBrush))
                     }
                 }
             }
         }
 
         val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
-        CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.50f)) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, null).focusRestorer().focusGroup(),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(26.dp),
-            ) {
+        TvPivotColumn(
+            modifier = Modifier.fillMaxSize().trackBrowseInput(vm, null).focusRestorer().focusGroup(),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(26.dp),
+            pivot = 0.50f,
+        ) {
                 item(key = "hero") {
                     val hero = shownHero
                     if (loading || failure != null) {
@@ -212,7 +217,7 @@ fun HubHomePane(vm: AppViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             ) {
-                                items(historyItems.take(20), key = { "${it.source.id}:${it.id}" }) { card ->
+                                items(continueCards, key = { "${it.source.id}:${it.id}" }) { card ->
                                     val focusKey = "hub:${card.source.id}:${card.id}"
                                     MediaCardView(
                                         card = card,
@@ -246,7 +251,7 @@ fun HubHomePane(vm: AppViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         ) {
-                            items(Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes }, key = { it.id }) { m ->
+                            items(visiblePlatforms, key = { it.id }) { m ->
                                 val info = vm.modeInfo(m)
                                 PlatformEntryCard(
                                     onFocused = vm::onNonCardContentFocused,
@@ -257,8 +262,6 @@ fun HubHomePane(vm: AppViewModel) {
                                     subtitle = when (m) {
                                         Mode.BILI, Mode.YOUTUBE -> "长视频"
                                         Mode.HONGGUO -> "竖屏短剧"
-                                        Mode.FANQIE -> "沉浸阅读"
-                                        Mode.XIMALAYA -> "有声听书"
                                         Mode.TVBOX -> "多源点播 · 字幕"
                                         Mode.DONGPIAN -> "影视 · 综艺"
                                         Mode.RENREN -> "海外剧集"
@@ -273,7 +276,6 @@ fun HubHomePane(vm: AppViewModel) {
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -370,8 +372,7 @@ private fun HubHeroSection(
         val meta = buildList {
             if (card.author.isNotBlank()) add(card.author)
             if (card.progressSec > 0 && card.durationSec > 0) {
-                val verb = if (card.source == Mode.XIMALAYA) "已听" else "已看"
-                add("$verb ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
+                add("已看 ${formatTime(card.progressSec.toLong())} / ${formatTime(card.durationSec.toLong())}")
             } else if (card.subtitle.isNotBlank()) {
                 add(card.subtitle)
             }
@@ -440,7 +441,7 @@ private fun HubEmptyOnboarding(vm: AppViewModel, primaryFocus: FocusRequester) {
 }
 
 @Composable
-private fun PlatformEntryCard(
+internal fun PlatformEntryCard(
     mode: Mode,
     info: ModeInfo,
     apiBaseUrl: String?,
@@ -448,6 +449,7 @@ private fun PlatformEntryCard(
     subtitle: String,
     onFocused: () -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
@@ -460,7 +462,7 @@ private fun PlatformEntryCard(
             focused = it
             if (it) onFocused()
         },
-        modifier = Modifier
+        modifier = modifier
             .width(176.dp)
             .height(84.dp)
             .then(if (!focused) Modifier.border(1.dp, TvColors.border, shape) else Modifier),
@@ -498,7 +500,12 @@ private fun PlatformEntryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (info.signedIn) {
-                        Text("已登录", style = MaterialTheme.typography.labelSmall, color = TvColors.ok, maxLines = 1)
+                        Text(
+                            "已登录",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (focused) TvColors.focusText else TvColors.ok,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

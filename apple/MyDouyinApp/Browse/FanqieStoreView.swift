@@ -107,18 +107,19 @@ struct FanqieStoreView: View {
     private var directory: Bool { search.isEmpty && section == .category && category == nil }
     private var usesSharedFeed: Bool { section == .mall && search.isEmpty }
     private var sharedKey: String { store.feedKey(mode: .fanqie, channel: request.channel) }
+    private var sharedFeedState: FeedChannelState { store.feedState(for: sharedKey) }
     private var page: CoreFeedPage {
         if loadedVisit != currentVisit && !(loadedVisit?.request == request && loadedVisit?.account == store.accountEpoch && loadedVisit?.revision == currentVisit.revision) {
-            if usesSharedFeed { return store.cachedHead(feed: sharedKey, filters: [:]) ?? store.feedPreviews[sharedKey] ?? CoreFeedPage() }
+            if usesSharedFeed { return store.cachedHead(feed: sharedKey, filters: [:]) ?? sharedFeedState.preview ?? CoreFeedPage() }
             return cachedPage(request)
         }
         guard usesSharedFeed else { return localPage }
-        return store.feedByModeChannel[sharedKey] ?? store.feedPreviews[sharedKey] ?? CoreFeedPage()
+        return sharedFeedState.displayPage ?? CoreFeedPage()
     }
-    private var loading: Bool { usesSharedFeed ? store.loadingFeedKeys.contains(sharedKey) : localLoading }
+    private var loading: Bool { usesSharedFeed ? sharedFeedState.isLoading : localLoading }
     private var failure: String? {
         guard usesSharedFeed else { return localFailure }
-        return store.browseErrors[sharedKey] ?? store.loadMoreErrors[sharedKey]
+        return sharedFeedState.browseError ?? sharedFeedState.loadMoreError
     }
 
     var body: some View {
@@ -153,22 +154,22 @@ struct FanqieStoreView: View {
                             }.frame(height: 1).id(page.positionKey)
                         }
                     } else if loadedVisit == currentVisit && !loading && failure == nil {
-                        ContentUnavailableView(emptyTitle, systemImage: "books.vertical",
-                                               description: Text(emptyHint))
+                        AsyncLoadStateView(
+                            .empty(title: emptyTitle, systemImage: "books.vertical", description: emptyHint),
+                            topPadding: 0
+                        )
                     }
                     if loadedVisit == currentVisit, let failure {
-                        ContentUnavailableView {
-                            Label("加载失败", systemImage: "exclamationmark.circle")
-                        } description: { Text(failure) } actions: {
-                            Button("重试") { Task {
-                                await load(more: usesSharedFeed ? store.loadMoreErrors[sharedKey] != nil : retryNextPage)
-                            } }
+                        AsyncLoadStateView(.error(message: failure, retryTitle: "重试"), topPadding: 0) {
+                            Task {
+                                await load(more: usesSharedFeed ? sharedFeedState.loadMoreError != nil : retryNextPage)
+                            }
                         }
                     } else if loading || loadedVisit != currentVisit {
                         if page.items.isEmpty && !(directory && !categories.isEmpty) {
-                            ProgressView("正在获取书目…").frame(maxWidth: .infinity).padding(.top, 36)
+                            AsyncLoadStateView(.loading("正在获取书目…"), topPadding: 36)
                         } else {
-                            ProgressView().frame(maxWidth: .infinity).accessibilityLabel("正在更新书目")
+                            PaginationFooterView(isLoading: true, loadingAccessibilityLabel: "正在更新书目")
                         }
                     }
                 }
@@ -351,23 +352,31 @@ struct FanqieStoreView: View {
 
     @ViewBuilder private var books: some View {
         if section == .mall && search.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 150 : 98), spacing: 14)],
-                      alignment: .leading, spacing: 20) {
-                ForEach(page.items, id: \.stableKey) { book in
-                    Button { didBrowse(); open(book) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            cover(book)
-                            Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
-                            Text(book.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .multilineTextAlignment(.leading)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).id(book.stableKey)
+            let canTriggerBoundary = page.hasMore && !page.nextCursor.isEmpty && failure == nil
+            let current = request
+            let cursor = page.nextCursor
+            PagedMediaGrid(
+                items: page.items,
+                columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 150 : 98), spacing: 14)],
+                alignment: .leading,
+                spacing: 20,
+                isScrollTargetLayout: true,
+                hasBoundary: canTriggerBoundary,
+                boundaryID: AnyHashable(page.items.count),
+                onReachBoundary: {
+                    guard current == request, !loading, failure == nil, cursor == page.nextCursor else { return }
+                    await load(more: true)
                 }
-            }
-            .scrollTargetLayout()
-            .overlay(alignment: .bottom) {
-                pageBoundary.frame(height: 160).id(page.items.count)
+            ) { book in
+                Button { didBrowse(); open(book) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        cover(book)
+                        Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
+                        Text(book.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
         } else {
             ForEach(Array(page.items.enumerated()), id: \.element.stableKey) { index, book in

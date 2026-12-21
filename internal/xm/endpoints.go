@@ -2,6 +2,7 @@ package xm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,23 +104,24 @@ func (r rawAlbum) toAlbum() Album {
 			src = mergeRawAlbum(src, *nested)
 		}
 	}
-	id := firstNonEmpty(src.AlbumID.String(), src.ID.String(), src.BusinessID.String())
+	id := cmp.Or(src.AlbumID.String(), src.ID.String(), src.BusinessID.String())
 	if id == "" && src.URL != "" {
 		if m := reAlbumURLID.FindStringSubmatch(src.URL); len(m) == 2 {
 			id = m[1]
 		}
 	}
-	title := stripHighlight(firstNonEmpty(src.AlbumTitle, src.Title, src.Name))
-	author := stripHighlight(firstNonEmpty(src.AlbumUserNick, src.AnchorName, src.Nickname, src.Author))
-	authorUID := firstNonEmpty(src.AnchorID.String(), src.UID.String(), src.AnchorUID.String())
-	cover := NormalizeImageURL(firstNonEmpty(
+	title := stripHighlight(cmp.Or(strings.TrimSpace(src.AlbumTitle), strings.TrimSpace(src.Title), strings.TrimSpace(src.Name)))
+	author := stripHighlight(cmp.Or(strings.TrimSpace(src.AlbumUserNick), strings.TrimSpace(src.AnchorName), strings.TrimSpace(src.Nickname), strings.TrimSpace(src.Author)))
+	authorUID := cmp.Or(src.AnchorID.String(), src.UID.String(), src.AnchorUID.String())
+	cover := NormalizeImageURL(cmp.Or(
 		src.AlbumCoverPath, src.CoverOrigin, src.CoverLarge, src.CoverMiddle,
 		src.CoverPath, src.CoverPathSnake, src.CoverURL, src.Pic, src.CoverSmall, src.Cover,
 	))
-	intro := cleanHTMLText(stripHighlight(firstNonEmpty(
-		src.Intro, src.RichIntro, src.ShortIntro, src.CustomTitle, src.CustomTitleSnake, src.Subtitle,
+	intro := cleanHTMLText(stripHighlight(cmp.Or(
+		strings.TrimSpace(src.Intro), strings.TrimSpace(src.RichIntro), strings.TrimSpace(src.ShortIntro),
+		strings.TrimSpace(src.CustomTitle), strings.TrimSpace(src.CustomTitleSnake), strings.TrimSpace(src.Subtitle),
 	)))
-	cat := firstNonEmpty(src.CategoryTitle, src.CategoryName, src.Category)
+	cat := cmp.Or(strings.TrimSpace(src.CategoryTitle), strings.TrimSpace(src.CategoryName), strings.TrimSpace(src.Category))
 	tracks := int(firstPositive(src.AlbumTrackCount, src.TracksCount, src.TrackCount, src.Tracks))
 	plays := firstPositive(src.AlbumPlayCount, src.PlayCount, src.PlayTimes, src.PlaysCounts, src.Play)
 	score := float64(src.AlbumScore)
@@ -135,7 +137,7 @@ func (r rawAlbum) toAlbum() Album {
 		isRecDesc = bool(*src.IsRecordDesc)
 		hasRecDesc = true
 	}
-	updated := formatFlexDate(firstNonEmpty(src.LastUptrackAt.String(), src.UpdatedAt.String()))
+	updated := formatFlexDate(cmp.Or(src.LastUptrackAt.String(), src.UpdatedAt.String()))
 	return Album{
 		ID:               id,
 		Title:            title,
@@ -387,10 +389,10 @@ type rawTrack struct {
 }
 
 func (r rawTrack) toTrack() Track {
-	id := firstNonEmpty(r.TrackID.String(), r.ID.String())
-	albumID := firstNonEmpty(r.AlbumID.String(), r.AlbumIDSnake.String())
-	title := stripHighlight(firstNonEmpty(r.Title, r.TrackTitle))
-	cover := NormalizeImageURL(firstNonEmpty(
+	id := cmp.Or(r.TrackID.String(), r.ID.String())
+	albumID := cmp.Or(r.AlbumID.String(), r.AlbumIDSnake.String())
+	title := stripHighlight(cmp.Or(strings.TrimSpace(r.Title), strings.TrimSpace(r.TrackTitle)))
+	cover := NormalizeImageURL(cmp.Or(
 		r.CoverLarge, r.CoverMiddle, r.CoverPath, r.CoverPathSnake, r.CoverURL, r.CoverSmall,
 	))
 	isPaid := bool(r.IsPaid) || bool(r.IsPaidSnake)
@@ -409,9 +411,9 @@ func (r rawTrack) toTrack() Track {
 	return Track{
 		ID:           id,
 		AlbumID:      albumID,
-		AlbumTitle:   stripHighlight(firstNonEmpty(r.AlbumTitle, r.AlbumTitleSnk)),
+		AlbumTitle:   stripHighlight(cmp.Or(strings.TrimSpace(r.AlbumTitle), strings.TrimSpace(r.AlbumTitleSnk))),
 		Title:        title,
-		Author:       stripHighlight(firstNonEmpty(r.Nickname, r.Author)),
+		Author:       stripHighlight(cmp.Or(strings.TrimSpace(r.Nickname), strings.TrimSpace(r.Author))),
 		CoverURL:     cover,
 		Intro:        cleanHTMLText(r.Intro),
 		OrderNo:      int(firstPositive(r.OrderNo, r.OrderNum, r.Index)),
@@ -422,8 +424,8 @@ func (r rawTrack) toTrack() Track {
 		IsPaid:       isPaid,
 		IsAuthorized: isAuth,
 		IsFree:       isFree,
-		PlayURL64:    upgradeCDNHTTPS(firstNonEmpty(r.PlayPathHq, r.PlayPathAac64, r.PlayURL64, r.PlayPath64Snk)),
-		PlayURL32:    upgradeCDNHTTPS(firstNonEmpty(r.PlayPathAac24, r.PlayURL32, r.PlayPath32Snk)),
+		PlayURL64:    upgradeCDNHTTPS(cmp.Or(r.PlayPathHq, r.PlayPathAac64, r.PlayURL64, r.PlayPath64Snk)),
+		PlayURL32:    upgradeCDNHTTPS(cmp.Or(r.PlayPathAac24, r.PlayURL32, r.PlayPath32Snk)),
 	}
 }
 
@@ -454,7 +456,7 @@ func (c *Client) HomeChannels(ctx context.Context) ([]HomeChannel, error) {
 	out := make([]HomeChannel, 0, len(payload.SubPages))
 	c.mu.Lock()
 	for _, sp := range payload.SubPages {
-		title := firstNonEmpty(sp.Title, sp.Name)
+		title := cmp.Or(strings.TrimSpace(sp.Title), strings.TrimSpace(sp.Name))
 		pid := int(sp.PageID)
 		cid := int(sp.CategoryID)
 		if pid <= 0 || title == "" {
@@ -604,7 +606,7 @@ func parseHomeModules(raw json.RawMessage) HomeFeed {
 					m.List = firstSlice(sub.List, sub.Items)
 				}
 				if m.Title == "" {
-					m.Title = firstNonEmpty(sub.Title, sub.Name)
+					m.Title = cmp.Or(strings.TrimSpace(sub.Title), strings.TrimSpace(sub.Name))
 				}
 			}
 		}
@@ -612,7 +614,7 @@ func parseHomeModules(raw json.RawMessage) HomeFeed {
 		tabs := firstSlice(m.Tabs, m.TabList)
 		for _, tb := range tabs {
 			tid := int(firstPositive(tb.TabID, tb.ID))
-			title := firstNonEmpty(tb.Title, tb.Name)
+			title := cmp.Or(strings.TrimSpace(tb.Title), strings.TrimSpace(tb.Name))
 			if tid > 0 && title != "" {
 				out.Tabs = append(out.Tabs, HomeTab{TabID: tid, Title: title})
 			}
@@ -633,8 +635,8 @@ func parseHomeModules(raw json.RawMessage) HomeFeed {
 				}
 				items = sanitizeAlbums(items)
 				if len(items) > 0 {
-					sid := firstNonEmpty(rg.ID.String(), fmt.Sprintf("rank-%d-%d", idx, rIdx))
-					stitle := firstNonEmpty(rg.Title, rg.Name, m.Title, "排行榜")
+					sid := cmp.Or(rg.ID.String(), fmt.Sprintf("rank-%d-%d", idx, rIdx))
+					stitle := cmp.Or(strings.TrimSpace(rg.Title), strings.TrimSpace(rg.Name), strings.TrimSpace(m.Title), "排行榜")
 					out.Shelves = append(out.Shelves, Shelf{ID: sid, Title: stitle, Items: items})
 				}
 			}
@@ -653,8 +655,8 @@ func parseHomeModules(raw json.RawMessage) HomeFeed {
 			}
 			items = sanitizeAlbums(items)
 			if len(items) > 0 {
-				sid := firstNonEmpty(m.ModuleID.String(), m.ID.String(), fmt.Sprintf("shelf-%d", idx))
-				stitle := firstNonEmpty(m.Title, m.Name, "精选推荐")
+				sid := cmp.Or(m.ModuleID.String(), m.ID.String(), fmt.Sprintf("shelf-%d", idx))
+				stitle := cmp.Or(strings.TrimSpace(m.Title), strings.TrimSpace(m.Name), "精选推荐")
 				out.Shelves = append(out.Shelves, Shelf{ID: sid, Title: stitle, Items: items})
 			}
 		}
@@ -708,14 +710,14 @@ func (c *Client) Categories(ctx context.Context) ([]Category, error) {
 			return
 		}
 		id := int(firstPositive(rc.ID, rc.CategoryID))
-		title := firstNonEmpty(rc.Title, rc.DisplayName, rc.Name)
+		title := cmp.Or(strings.TrimSpace(rc.Title), strings.TrimSpace(rc.DisplayName), strings.TrimSpace(rc.Name))
 		if id <= 0 || title == "" || seen[id] {
 			return
 		}
 		seen[id] = true
 		out = append(out, Category{
 			ID:    id,
-			Name:  firstNonEmpty(rc.Name, rc.Pinyin, title),
+			Name:  cmp.Or(strings.TrimSpace(rc.Name), strings.TrimSpace(rc.Pinyin), title),
 			Title: title,
 		})
 	}
@@ -845,7 +847,7 @@ func (c *Client) RankBoards(ctx context.Context) ([]RankBoard, error) {
 		if root.RankType == 3 { // Anchor rankings return anchors instead of albums.
 			continue
 		}
-		rTitle := firstNonEmpty(root.Title, root.DisplayName, root.Name, root.TypeTitle)
+		rTitle := cmp.Or(strings.TrimSpace(root.Title), strings.TrimSpace(root.DisplayName), strings.TrimSpace(root.Name), strings.TrimSpace(root.TypeTitle))
 		rType := int(firstPositive(root.TypeID, root.RankClusterType, root.ID))
 		children := firstSlice(root.Clusters, root.Elements, root.SubClusters, root.RankClusterList, root.Boards, root.Categories)
 		if len(children) == 0 {
@@ -859,7 +861,7 @@ func (c *Client) RankBoards(ctx context.Context) ([]RankBoard, error) {
 				cType = rType
 			}
 			cCluster := int(firstPositive(ch.ClusterID, ch.RankClusterID, ch.ID))
-			cTitle := firstNonEmpty(ch.Title, ch.DisplayName, ch.Name, ch.ClusterTitle)
+			cTitle := cmp.Or(strings.TrimSpace(ch.Title), strings.TrimSpace(ch.DisplayName), strings.TrimSpace(ch.Name), strings.TrimSpace(ch.ClusterTitle))
 			addBoard(cType, cCluster, rTitle, cTitle)
 		}
 	}
@@ -948,7 +950,7 @@ func (c *Client) HotWords(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(list))
 	for _, w := range list {
-		kw := firstNonEmpty(w.Word, w.DisplayWord, w.Title)
+		kw := cmp.Or(strings.TrimSpace(w.Word), strings.TrimSpace(w.DisplayWord), strings.TrimSpace(w.Title))
 		if kw != "" && !seen[kw] {
 			seen[kw] = true
 			out = append(out, kw)
@@ -1195,7 +1197,7 @@ func parseRichAlbumDetail(env rawEnvelope) Album {
 			out.Author = strings.TrimSpace(wrapper.AnchorInfo.Nickname)
 		}
 		if out.AuthorUID == "" {
-			out.AuthorUID = firstNonEmpty(wrapper.AnchorInfo.AnchorID.String(), wrapper.AnchorInfo.UID.String())
+			out.AuthorUID = cmp.Or(wrapper.AnchorInfo.AnchorID.String(), wrapper.AnchorInfo.UID.String())
 		}
 	}
 	if wrapper.StatCountInfo != nil {
@@ -1628,11 +1630,11 @@ func (c *Client) resolvePlayPublic(ctx context.Context, trackID string) (PlaySou
 		if payload.IsAuthorized == nil {
 			payload.IsAuthorized = ti.IsAuthorized
 		}
-		payload.PlayPathHq = firstNonEmpty(payload.PlayPathHq, ti.PlayPathHq)
-		payload.PlayPathAac64 = firstNonEmpty(payload.PlayPathAac64, ti.PlayPathAac64)
-		payload.PlayURL64 = firstNonEmpty(payload.PlayURL64, ti.PlayURL64)
-		payload.PlayPathAac24 = firstNonEmpty(payload.PlayPathAac24, ti.PlayPathAac24)
-		payload.PlayURL32 = firstNonEmpty(payload.PlayURL32, ti.PlayURL32)
+		payload.PlayPathHq = cmp.Or(strings.TrimSpace(payload.PlayPathHq), strings.TrimSpace(ti.PlayPathHq))
+		payload.PlayPathAac64 = cmp.Or(strings.TrimSpace(payload.PlayPathAac64), strings.TrimSpace(ti.PlayPathAac64))
+		payload.PlayURL64 = cmp.Or(strings.TrimSpace(payload.PlayURL64), strings.TrimSpace(ti.PlayURL64))
+		payload.PlayPathAac24 = cmp.Or(strings.TrimSpace(payload.PlayPathAac24), strings.TrimSpace(ti.PlayPathAac24))
+		payload.PlayURL32 = cmp.Or(strings.TrimSpace(payload.PlayURL32), strings.TrimSpace(ti.PlayURL32))
 	}
 
 	candidates := []struct {
@@ -1737,7 +1739,7 @@ func (c *Client) TrackComments(ctx context.Context, trackID string, page int) (C
 
 	items := make([]Comment, 0, len(list))
 	for _, rc := range list {
-		cid := firstNonEmpty(rc.ID.String(), rc.CommentID.String())
+		cid := cmp.Or(rc.ID.String(), rc.CommentID.String())
 		text := strings.TrimSpace(rc.Content)
 		if text == "" {
 			continue
@@ -1749,7 +1751,7 @@ func (c *Client) TrackComments(ctx context.Context, trackID string, page int) (C
 		items = append(items, Comment{
 			ID:         cid,
 			User:       strings.TrimSpace(rc.Nickname),
-			AvatarURL:  NormalizeImageURL(firstNonEmpty(rc.SmallHeader, rc.Avatar)),
+			AvatarURL:  NormalizeImageURL(cmp.Or(rc.SmallHeader, rc.Avatar)),
 			Content:    text,
 			Likes:      int64(rc.Likes),
 			CreatedAt:  created,
@@ -1788,6 +1790,6 @@ func (c *Client) TrackManuscript(ctx context.Context, trackID string) (string, e
 	if err := unmarshalDataOrRoot(env, &payload); err != nil {
 		return "", err
 	}
-	raw := firstNonEmpty(payload.TrackInfo.Lyric, payload.TrackInfo.Draft, payload.Lyric, payload.Draft)
+	raw := cmp.Or(strings.TrimSpace(payload.TrackInfo.Lyric), strings.TrimSpace(payload.TrackInfo.Draft), strings.TrimSpace(payload.Lyric), strings.TrimSpace(payload.Draft))
 	return cleanHTMLText(raw), nil
 }

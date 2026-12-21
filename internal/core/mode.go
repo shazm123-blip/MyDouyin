@@ -105,6 +105,12 @@ type emoteProvider interface {
 	Emotes(ctx context.Context) ([]EmotePackage, error)
 }
 
+// aiSearcher is an optional adapter capability for modes supporting
+// POST /api/v1/modes/{mode}/ai_search (such as Dongpian).
+type aiSearcher interface {
+	aiSearch(ctx context.Context, prompt string) (string, []MediaCard, error)
+}
+
 // FeedQuery is GET /modes/{mode}/feed.
 type FeedQuery struct {
 	Channel string

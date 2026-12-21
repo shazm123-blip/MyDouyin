@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -133,7 +134,7 @@ func (c *Client) StartDeviceLogin(ctx context.Context) (DeviceAuthCode, error) {
 		return DeviceAuthCode{}, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := httpbody.Read(resp, 256<<10)
 	if err != nil {
 		return DeviceAuthCode{}, err
 	}
@@ -225,7 +226,7 @@ func (c *Client) PollDeviceLogin(ctx context.Context, deviceCode string) (Device
 		return DeviceAuthPollResult{}, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := httpbody.Read(resp, 256<<10)
 	if err != nil {
 		return DeviceAuthPollResult{}, err
 	}
@@ -347,7 +348,7 @@ func (c *Client) accessTokenForSession(ctx context.Context, forceRefresh bool, t
 		return "", err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := httpbody.Read(resp, 256<<10)
 	if err != nil {
 		return "", err
 	}
@@ -444,7 +445,7 @@ func (c *Client) postTVWithToken(ctx context.Context, path string, body map[stri
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+		data, err := httpbody.Read(resp, maxJSONBytes)
 		return resp.StatusCode, data, err
 	}
 

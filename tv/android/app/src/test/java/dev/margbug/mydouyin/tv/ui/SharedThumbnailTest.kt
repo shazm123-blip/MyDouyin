@@ -52,7 +52,7 @@ class SharedThumbnailTest {
         for (aspect in Aspect.entries) {
             val (w, h) = cardCoverDecodeBounds(aspect)
             assertEquals("m", coverMemoryBucket(w, h, speculative = false))
-            for (source in listOf(Mode.BILI, Mode.YOUTUBE, Mode.HONGGUO, Mode.FANQIE, Mode.XIMALAYA)) {
+            for (source in listOf(Mode.BILI, Mode.YOUTUBE, Mode.HONGGUO, Mode.RENREN, Mode.DONGPIAN)) {
                 val url = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&source=${source.id}&cover=123&ck=$digest&token=t"
                 val warm = coverRequest(ctx, url, 0, 0, speculative = true) as ImageRequest
                 val live = coverRequest(ctx, url, w, h, speculative = false) as ImageRequest
@@ -88,6 +88,40 @@ class SharedThumbnailTest {
         }
     }
 
+    @Test fun visibleCoverCanRepairAfterLocalMissWithTheSameCacheKey() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        MockWebServer().use { server ->
+            server.start()
+            val base = server.url("/").toString().trimEnd('/')
+            val client = CoreClient(CoreEndpoint(apiBaseUrl = base, token = "tok"))
+            val loader = CoverImages.loader(ctx, client)
+            try {
+                val digest = "d".repeat(64)
+                val raw = "$base/api/v1/image?cache=thumb-v1&preview=1&ck=$digest&token=tok"
+                val card = MediaCard(Mode.BILI, "BV1xx411c7mD", cover = raw)
+                server.enqueue(MockResponse().setResponseCode(404))
+                assertFalse(prepareCover(ctx, loader, client, card, localOnly = true))
+                val local = requireNotNull(server.takeRequest().requestUrl)
+                assertNull(local.queryParameter("repair"))
+                assertEquals("1", local.queryParameter("prefetch"))
+
+                val display = client.displayCoverUrl(card)
+                assertEquals(coverIdentity(raw)?.requestKey(), coverIdentity(display)?.requestKey())
+                server.enqueue(MockResponse().setResponseCode(404))
+                loader.execute(coverRequest(ctx, display, 640, 360) as ImageRequest)
+                val request = server.takeRequest()
+                assertEquals("Bearer tok", request.getHeader("Authorization"))
+                val url = requireNotNull(request.requestUrl)
+                assertEquals(card.id, url.queryParameter("cover"))
+                assertEquals("1", url.queryParameter("repair"))
+                assertNull(url.queryParameter("prefetch"))
+                assertEquals(2, server.requestCount)
+            } finally {
+                loader.shutdown()
+            }
+        }
+    }
+
     @Test fun nonCkLoopbackUrlsNeverPersistTokensAndAlignPrefetchMemoryKey() {
         val ctx = RuntimeEnvironment.getApplication()
         val unsignedLive = "http://127.0.0.1:8111/api/v1/image?source=youtube&url=https%3A%2F%2Fyt3.ggpht.com%2Favatar.jpg&token=tok1"
@@ -106,10 +140,10 @@ class SharedThumbnailTest {
         assertNull(signedReq.diskCacheKey)
     }
 
-    @Test fun fanqieWarmupUsesPortraitPosterBounds() = runBlocking {
+    @Test fun hongguoWarmupUsesPortraitPosterBounds() = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         val digest = "e".repeat(64)
-        val url = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&source=fanqie&cover=42&ck=$digest&token=t"
+        val url = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&source=hongguo&cover=42&ck=$digest&token=t"
         val warm = coverRequest(ctx, url, 0, 0, speculative = true) as ImageRequest
         assertEquals(coil3.size.Size(480, 640), warm.sizeResolver.size())
     }

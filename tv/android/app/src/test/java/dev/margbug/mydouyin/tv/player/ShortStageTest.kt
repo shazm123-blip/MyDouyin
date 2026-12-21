@@ -38,14 +38,14 @@ class ShortStageTest {
 
     private fun session(id: String, episode: Int = 0, aspect: Float = 9f / 16f) = PlaySession(
         sessionId = "s-$id-$episode",
-        source = Mode.DOUYIN,
+        source = Mode.HONGGUO,
         id = id,
         streamUrl = "http://127.0.0.1/$id.mp4",
         aspectRatio = aspect,
         currentEpisodeIndex = episode,
     )
 
-    private fun request(id: String, episode: Int = 0) = PlayRequest(Mode.DOUYIN, id, episodeIndex = episode)
+    private fun request(id: String, episode: Int = 0) = PlayRequest(Mode.HONGGUO, id, episodeIndex = episode)
 
     @Test
     fun stageAndPanelsStayPositiveAndUsableAcrossAllTvResolutionsAndAspects() {
@@ -91,10 +91,66 @@ class ShortStageTest {
     }
 
     @Test
+    fun hongguoSplitLayoutGeometryAndEligibility() {
+        // 640x360dp (< 760dp): split mode automatically disables so the 9:16 stage is never overlapped.
+        val smallStage = shortStageLayout(640.dp, 360.dp, 9f / 16f)
+        val smallSplit = hongguoSplitLayout(requested = true, maxWidth = 640.dp, stageLayout = smallStage)
+        assertFalse(smallSplit.enabled)
+        assertEquals(0.dp, smallSplit.panelWidth)
+
+        // Disabled when not requested regardless of screen size.
+        val tvStage = shortStageLayout(960.dp, 540.dp, 9f / 16f)
+        assertFalse(hongguoSplitLayout(requested = false, maxWidth = 960.dp, stageLayout = tvStage).enabled)
+
+        // Standard 1080p TV (960x540dp) with 9:16 keeps full 400dp right panel with generous clearance.
+        val tvSplit = hongguoSplitLayout(requested = true, maxWidth = 960.dp, stageLayout = tvStage)
+        assertTrue(tvSplit.enabled)
+        assertEquals(400.dp, tvSplit.panelWidth)
+        assertTrue(tvSplit.stageStartPadding >= tvStage.edgeH)
+        assertTrue(tvSplit.stageStartPadding + tvStage.stageSize.width + HONGGUO_SPLIT_STAGE_GAP <= 960.dp - tvSplit.panelWidth + 0.1.dp)
+
+        // 760x428dp with 3:4 dynamically shrinks panelWidth below 400dp (>= 260dp) without overlapping the stage.
+        val tightStage = shortStageLayout(760.dp, 428.dp, 3f / 4f)
+        val tightSplit = hongguoSplitLayout(requested = true, maxWidth = 760.dp, stageLayout = tightStage)
+        assertTrue(tightSplit.enabled)
+        assertTrue(tightSplit.panelWidth in HONGGUO_SPLIT_MIN_PANEL_WIDTH..HONGGUO_SPLIT_MAX_PANEL_WIDTH)
+        assertTrue(tightSplit.panelWidth < HONGGUO_SPLIT_MAX_PANEL_WIDTH)
+        assertTrue(
+            "stage must not overlap split panel",
+            tightSplit.stageStartPadding + tightStage.stageSize.width + HONGGUO_SPLIT_STAGE_GAP <= 760.dp - tightSplit.panelWidth + 0.1.dp,
+        )
+
+        // 16:9 video fills full width on 960x540dp -> insufficient non-overlapping space -> split disabled.
+        val landscapeStage = shortStageLayout(960.dp, 540.dp, 16f / 9f)
+        assertFalse(hongguoSplitLayout(requested = true, maxWidth = 960.dp, stageLayout = landscapeStage).enabled)
+
+        // Across common TV sizes & portrait/square aspects, whenever split is enabled, stage and panel never overlap.
+        val screens = listOf(640.dp to 360.dp, 760.dp to 428.dp, 853.dp to 480.dp, 960.dp to 540.dp, 1280.dp to 720.dp)
+        val aspects = listOf(9f / 16f, 3f / 4f, 1f, 16f / 9f)
+        for ((w, h) in screens) {
+            for (aspect in aspects) {
+                val stage = shortStageLayout(w, h, aspect)
+                val split = hongguoSplitLayout(requested = true, maxWidth = w, stageLayout = stage)
+                if (w < HONGGUO_SPLIT_MIN_SCREEN_WIDTH) {
+                    assertFalse("width=$w must disable split", split.enabled)
+                }
+                if (split.enabled) {
+                    assertTrue(split.panelWidth in HONGGUO_SPLIT_MIN_PANEL_WIDTH..HONGGUO_SPLIT_MAX_PANEL_WIDTH)
+                    assertTrue(split.stageStartPadding >= stage.edgeH)
+                    assertTrue(
+                        "no overlap for ${w}x$h aspect=$aspect",
+                        split.stageStartPadding + stage.stageSize.width + HONGGUO_SPLIT_STAGE_GAP <= w - split.panelWidth + 0.1.dp,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun switchFlowKeepsCoverUntilNewSessionRendersFirstFrame() {
         val pb = controller()
-        val card1 = MediaCard(Mode.DOUYIN, "v1", aspect = Aspect.VERTICAL, isVertical = true)
-        val card2 = MediaCard(Mode.DOUYIN, "v2", aspect = Aspect.LANDSCAPE, isVertical = false)
+        val card1 = MediaCard(Mode.HONGGUO, "v1", aspect = Aspect.VERTICAL, isVertical = true)
+        val card2 = MediaCard(Mode.HONGGUO, "v2", aspect = Aspect.LANDSCAPE, isVertical = false)
 
         // Initial switch to v1 before resolve completes.
         pb.prepareSwitch(card1)
@@ -112,7 +168,7 @@ class ShortStageTest {
 
         // v1 resolves without stream dimensions (aspect = 0f): vertical aspect is preserved until frame 1.
         pb.applyOpenedState(
-            PlaySession(sessionId = "s-v1-0", source = Mode.DOUYIN, id = "v1", streamUrl = "http://127.0.0.1/v1.mp4", isVertical = true, aspectRatio = 0f),
+            PlaySession(sessionId = "s-v1-0", source = Mode.HONGGUO, id = "v1", streamUrl = "http://127.0.0.1/v1.mp4", isVertical = true, aspectRatio = 0f),
             request("v1"),
             startAtSec = 0,
             origin = card1,
@@ -194,7 +250,7 @@ class ShortStageTest {
         assertNull(pb.error)
 
         // Failed video switch stops loading spinner and shows error over the cover.
-        pb.prepareSwitch(MediaCard(Mode.DOUYIN, "v2", aspect = Aspect.VERTICAL, isVertical = true))
+        pb.prepareSwitch(MediaCard(Mode.HONGGUO, "v2", aspect = Aspect.VERTICAL, isVertical = true))
         pb.failSwitch("网络错误")
         assertFalse(pb.switching)
         assertEquals("网络错误", pb.error)
@@ -310,56 +366,6 @@ class ShortStageTest {
     }
 
     @Test
-    fun ximalayaAudioStageTracksPlaybackStateAndLeavesVideoModesUntouched() {
-        val origin = MediaCard(
-            source = Mode.XIMALAYA,
-            id = "12580785",
-            title = "三体（全集）",
-            subtitle = "有声书 · 240集",
-            author = "729声工场",
-            cover = "http://127.0.0.1/cover.jpg",
-        )
-        assertNull(audioStageInfo(session("v1"), null, "", isPlaying = true, buffering = false))
-
-        val resolving = requireNotNull(audioStageInfo(null, origin, origin.cover, isPlaying = false, buffering = true))
-        assertEquals("三体（全集）", resolving.albumTitle)
-        assertEquals("主播 · 729声工场", resolving.authorLine)
-        assertEquals("正在解析音频…", resolving.statusText)
-        assertFalse(resolving.active)
-
-        val xmSession = PlaySession(
-            sessionId = "xm-1",
-            source = Mode.XIMALAYA,
-            id = "12580785",
-            title = "三体（全集）",
-            subtitle = "",
-            author = "729声工场",
-            streamUrl = "http://127.0.0.1/9002.m4a",
-            episodes = listOf(
-                Episode(index = 0, id = "9001", title = "第一集 科学边界"),
-                Episode(index = 1, id = "9002", title = "第二集 台球"),
-                Episode(index = 2, id = "9003", title = "第三集 射手与农场主"),
-            ),
-            currentEpisodeIndex = 1,
-        )
-        val playing = requireNotNull(audioStageInfo(xmSession, origin, origin.cover, isPlaying = true, buffering = false))
-        assertEquals("三体（全集）", playing.albumTitle)
-        assertEquals("第二集 台球", playing.episodeTitle)
-        assertEquals("第 2 / 3 集", playing.episodeProgress)
-        assertEquals("正在收听", playing.statusText)
-        assertTrue(playing.active)
-
-        val paused = requireNotNull(audioStageInfo(xmSession.copy(subtitle = "三体（全集）"), origin, "", isPlaying = false, buffering = false))
-        assertEquals("duplicate subtitle matching album title is collapsed", "", paused.episodeTitle)
-        assertEquals("已暂停", paused.statusText)
-        assertFalse(paused.active)
-
-        val buffering = requireNotNull(audioStageInfo(xmSession, origin, "", isPlaying = true, buffering = true))
-        assertEquals("缓冲中…", buffering.statusText)
-        assertFalse(buffering.active)
-    }
-
-    @Test
     fun closingReplacingAndSuspendingSessionsSendDeletePlayRequests() {
         val deleted = CopyOnWriteArrayList<String>()
         var nextDeleteLatch = CountDownLatch(1)
@@ -387,10 +393,10 @@ class ShortStageTest {
             )
 
             // 1. Replacing an active session closes the previous session ID immediately.
-            val live1 = PlaySession(sessionId = "live-1", source = Mode.LIVE, id = "room1", streamUrl = "http://127.0.0.1/1.flv", isLive = true)
-            val live2 = PlaySession(sessionId = "live-2", source = Mode.LIVE, id = "room2", streamUrl = "http://127.0.0.1/2.flv", isLive = true)
-            pb.applyOpenedState(live1, PlayRequest(Mode.LIVE, "room1"))
-            pb.applyOpenedState(live2, PlayRequest(Mode.LIVE, "room2"))
+            val live1 = PlaySession(sessionId = "live-1", source = Mode.BILI, id = "room1", streamUrl = "http://127.0.0.1/1.flv", isLive = true)
+            val live2 = PlaySession(sessionId = "live-2", source = Mode.BILI, id = "room2", streamUrl = "http://127.0.0.1/2.flv", isLive = true)
+            pb.applyOpenedState(live1, PlayRequest(Mode.BILI, "room1"))
+            pb.applyOpenedState(live2, PlayRequest(Mode.BILI, "room2"))
             assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
             assertEquals(listOf("/api/v1/play/live-1"), deleted.toList())
 
@@ -399,7 +405,7 @@ class ShortStageTest {
             pb.suspend()
             assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
             assertEquals(listOf("/api/v1/play/live-1", "/api/v1/play/live-2"), deleted.toList())
-            assertEquals(PlayRequest(Mode.LIVE, "room2") to null, pb.reopenRequestAfterSuspend())
+            assertEquals(PlayRequest(Mode.BILI, "room2") to null, pb.reopenRequestAfterSuspend())
 
             // 3. prepareSwitch tears down the outgoing session once, and close() does not duplicate it.
             nextDeleteLatch = CountDownLatch(1)
@@ -413,8 +419,8 @@ class ShortStageTest {
 
             // 4. close() sends DELETE and tolerates an older core returning 404 without crashing.
             nextDeleteLatch = CountDownLatch(1)
-            val live4 = PlaySession(sessionId = "live-4", source = Mode.LIVE, id = "room4", streamUrl = "http://127.0.0.1/4.flv", isLive = true)
-            pb.applyOpenedState(live4, PlayRequest(Mode.LIVE, "room4"))
+            val live4 = PlaySession(sessionId = "live-4", source = Mode.BILI, id = "room4", streamUrl = "http://127.0.0.1/4.flv", isLive = true)
+            pb.applyOpenedState(live4, PlayRequest(Mode.BILI, "room4"))
             pb.close()
             assertTrue(nextDeleteLatch.await(3, TimeUnit.SECONDS))
             assertEquals(

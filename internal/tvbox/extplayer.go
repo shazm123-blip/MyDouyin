@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -231,7 +232,7 @@ func LaunchExternalPlayer(player ExternalPlayer, streamURL, title string, header
 	}
 	cmd := exec.Command(bin, args...)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("tvbox: launch %s: %w", firstNonEmpty(player.Name, player.ID, bin), err)
+		return fmt.Errorf("tvbox: launch %s: %w", cmp.Or(strings.TrimSpace(player.Name), strings.TrimSpace(player.ID), bin), err)
 	}
 	go cmd.Wait() // reap; the player outlives this call
 	return nil

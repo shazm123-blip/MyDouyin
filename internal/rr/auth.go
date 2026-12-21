@@ -1,6 +1,7 @@
 package rr
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -518,13 +519,13 @@ type rawHistoryItem struct {
 }
 
 func (r rawHistoryItem) toHistoryItem() HistoryItem {
-	dramaID := firstNonEmpty(r.SeasonID.String(), r.DramaID.String(), r.ID.String())
-	epSID := firstNonEmpty(r.EpisodeSID.String(), r.EpisodeID.String())
+	dramaID := cmp.Or(r.SeasonID.String(), r.DramaID.String(), r.ID.String())
+	epSID := cmp.Or(r.EpisodeSID.String(), r.EpisodeID.String())
 	epNo := int(r.Episode)
 	if epNo == 0 {
 		epNo = int(r.EpisodeNo)
 	}
-	cover := NormalizeImageURL(firstNonEmpty(r.VerticalCoverURL, r.CoverURL), false)
+	cover := NormalizeImageURL(cmp.Or(r.VerticalCoverURL, r.CoverURL), false)
 	posMs := int64(r.SeekToPosition)
 	totalRaw := int64(r.TotalLen)
 	var dur time.Duration

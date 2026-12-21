@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,7 +82,7 @@ func walkRawBookScores(v any, dst map[string]string, depth int) {
 	case map[string]any:
 		if rawScore, hasScore := x["score"]; hasScore {
 			if score := NormalizeBookScore(jsonScalarString(rawScore)); score != "" {
-				id := firstNonEmpty(
+				id := cmp.Or(
 					jsonScalarString(x["book_id"]),
 					jsonScalarString(x["bookId"]),
 					jsonScalarString(x["series_id"]),

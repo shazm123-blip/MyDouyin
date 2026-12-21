@@ -1721,12 +1721,3 @@ func compactStrings(items []string) []string {
 	}
 	return out
 }
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}

@@ -852,7 +852,7 @@ func resolveEnabledModes(requested []Mode) ([]Mode, []Mode, error) {
 		if s == "" {
 			continue
 		}
-		if s == string(ModeDongpian) {
+		if s == string(ModeDongpian) && constructors[ModeDongpian] == nil {
 			if !seen[ModeDongpian] {
 				seen[ModeDongpian] = true
 				embedded = append(embedded, ModeDongpian)

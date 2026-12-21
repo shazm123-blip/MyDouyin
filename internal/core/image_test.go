@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"douyin/internal/hg"
-	"douyin/internal/plugin"
 	"github.com/gen2brain/h265/heic"
 )
 
@@ -224,8 +223,8 @@ func TestImageProxySplitRoutingDomesticDirectOverseasProxied(t *testing.T) {
 
 	// Plugin manifest ProxyPolicy "proxy" vs "direct".
 	c.modesMu.Lock()
-	c.pluginModes[Mode("p_proxy")] = plugin.Manifest{ID: "p_proxy", Network: plugin.NetworkPolicy{ProxyPolicy: "proxy"}}
-	c.pluginModes[Mode("p_direct")] = plugin.Manifest{ID: "p_direct", Network: plugin.NetworkPolicy{ProxyPolicy: "direct"}}
+	c.pluginModes[Mode("p_proxy")] = pluginManifestInfo{ID: "p_proxy", Network: pluginManifestNetwork{ProxyPolicy: "proxy"}}
+	c.pluginModes[Mode("p_direct")] = pluginManifestInfo{ID: "p_direct", Network: pluginManifestNetwork{ProxyPolicy: "direct"}}
 	c.modesMu.Unlock()
 	if !c.modeNeedsProxy(Mode("p_proxy")) {
 		t.Fatal("plugin with ProxyPolicy=proxy should need proxy")

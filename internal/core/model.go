@@ -629,3 +629,28 @@ type bridgeReply struct {
 	Result json.RawMessage `json:"result"`
 	Error  string          `json:"error"`
 }
+
+// Market states of GET /api/v1/plugins/market.
+const (
+	MarketNotInstalled    = "not_installed"
+	MarketInstalled       = "installed"
+	MarketUpdateAvailable = "update_available"
+)
+
+// MarketPlugin is one card of GET /api/v1/plugins/market: the market's
+// version and what this core has installed of it.
+type MarketPlugin struct {
+	ID               string   `json:"id"`
+	Label            string   `json:"label"`
+	Description      string   `json:"description"`
+	Author           string   `json:"author,omitempty"`
+	Version          string   `json:"version"`
+	InstalledVersion string   `json:"installedVersion,omitempty"`
+	State            string   `json:"state"`
+	Group            string   `json:"group,omitempty"`
+	AccentColor      string   `json:"accentColor,omitempty"`
+	Capabilities     []string `json:"capabilities"`
+	Tags             []string `json:"tags"`
+	Official         bool     `json:"official,omitempty"`
+	IconURL          string   `json:"iconUrl,omitempty"`
+}

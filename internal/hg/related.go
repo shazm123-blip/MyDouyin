@@ -1,6 +1,7 @@
 package hg
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
@@ -421,7 +422,7 @@ func ResolveRelated(ctx context.Context, svc Service, s Series, opts RelatedOpti
 		seenAdapt[sn.SeriesID] = true
 		snSeries := Series{
 			ID:            sn.SeriesID,
-			Title:         firstNonEmptyString(sn.Title, sn.Label),
+			Title:         cmp.Or(sn.Title, sn.Label),
 			CoverURL:      sn.CoverURL,
 			EpisodeCount:  sn.EpisodeCount,
 			ReleaseStatus: sn.ReleaseStatus,
@@ -759,13 +760,4 @@ func cloneSeriesSlice(in []Series) []Series {
 		out[i] = cloneSeries(s)
 	}
 	return out
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

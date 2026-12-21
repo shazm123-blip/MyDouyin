@@ -209,7 +209,7 @@ class TvNavigationAndModalTest {
     }
 
     @Test
-    fun hiddenPlatformDoesNotTakeFocusOrAppearInTouchDrawer() {
+    fun hiddenPlatformDoesNotTakeFocusInRail() {
         val vm = createReadyVm()
         AppViewModel::class.java.getDeclaredMethod("setSettings", vm.settings.javaClass).apply {
             isAccessible = true
@@ -217,13 +217,8 @@ class TvNavigationAndModalTest {
         }
         val rail = FocusRequester()
         val content = FocusRequester()
-        val tv = androidx.compose.runtime.mutableStateOf(true)
-        var dismissed = false
         composeRule.setContent {
-            CompositionLocalProvider(
-                LocalIsTv provides tv.value,
-                LocalRailDrawerDismiss provides if (tv.value) null else ({ dismissed = true }),
-            ) {
+            CompositionLocalProvider(LocalIsTv provides true) {
                 Rail(vm, rail, content)
             }
         }
@@ -232,12 +227,9 @@ class TvNavigationAndModalTest {
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         pumpFrames()
         composeRule.onNodeWithText(vm.modeInfo(Mode.YOUTUBE).label).assertIsFocused()
-        composeRule.runOnIdle { tv.value = false }
+        composeRule.onNodeWithText(vm.modeInfo(Mode.BILI).label).assertDoesNotExist()
+        composeRule.onNodeWithText("设置").assertIsDisplayed().performClick()
         pumpFrames()
-        composeRule.onNode(hasContentDescription(vm.modeInfo(Mode.BILI).label)).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("设置").assertIsDisplayed().performClick()
-        pumpFrames()
-        assertTrue(dismissed)
         assertEquals(Page.SETTINGS, vm.page)
         composeRule.onNodeWithContentDescription("设置").assertIsSelected()
     }
@@ -473,11 +465,11 @@ class TvNavigationAndModalTest {
     @Test
     fun exitingLivePlayerWithBackAndStoppingActivitySendDeletePlaySession() {
         val vm = createReadyVm()
-        val liveReq = PlayRequest(Mode.LIVE, "douyu:9999")
+        val liveReq = PlayRequest(Mode.BILI, "live:9999")
         val liveSession = PlaySession(
             sessionId = "live-room-468",
-            source = Mode.LIVE,
-            id = "douyu:9999",
+            source = Mode.BILI,
+            id = "live:9999",
             title = "测试直播间",
             streamUrl = server.url("/stream/live.flv").toString(),
             isLive = true,

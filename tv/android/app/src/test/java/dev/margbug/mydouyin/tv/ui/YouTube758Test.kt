@@ -59,7 +59,7 @@ class YouTube758Test {
         assertEquals("TechLab · 94万次观看 · 2天前", cardMeta(ytCards[0]))
         val biliNamedInSubtitle = MediaCard(Mode.BILI, "bv", "标题", subtitle = "UP主 · 3万播放", author = "UP主")
         assertEquals("UP主 · 3万播放", cardMeta(biliNamedInSubtitle))
-        val user = MediaCard(Mode.DOUYIN, "user:1", "某用户", subtitle = "12万粉丝", author = "某用户")
+        val user = MediaCard(Mode.BILI, "user:1", "某用户", subtitle = "12万粉丝", author = "某用户")
         assertEquals("12万粉丝", cardMeta(user))
         assertEquals("TechLab", cardMeta(ytCards[0].copy(subtitle = "")))
         assertEquals("2024 · 美国", cardMeta(MediaCard(Mode.TVBOX, "m", "电影", subtitle = "2024 · 美国")))
@@ -67,10 +67,10 @@ class YouTube758Test {
 
     @Test fun youtubeListIsOneColumnAtEveryWidthAndGridIsNot() {
         for (width in listOf(390.dp, 600.dp, 1200.dp)) {
-            assertEquals(1, feedGridColumns(Mode.YOUTUBE, width, 0.dp, Aspect.LANDSCAPE, false, false, youtubeList = true, 16.dp))
-            assertTrue(feedGridColumns(Mode.YOUTUBE, width, 0.dp, Aspect.LANDSCAPE, false, false, youtubeList = false, 16.dp) >= 2)
+            assertEquals(1, feedGridColumns(Mode.YOUTUBE, width, 0.dp, Aspect.LANDSCAPE, hongguoList = false, youtubeList = true))
+            assertTrue(feedGridColumns(Mode.YOUTUBE, width, 0.dp, Aspect.LANDSCAPE, hongguoList = false, youtubeList = false) >= 2)
         }
-        assertEquals(4, feedGridColumns(Mode.BILI, 1200.dp, 0.dp, Aspect.LANDSCAPE, true, false, youtubeList = true, 16.dp))
+        assertEquals(4, feedGridColumns(Mode.BILI, 1200.dp, 0.dp, Aspect.LANDSCAPE, hongguoList = false, youtubeList = true))
     }
 
     @Test fun speedsGoUpTo3xAndSurviveNormalizing() {

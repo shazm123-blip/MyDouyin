@@ -110,7 +110,7 @@ class TvPortraitDanmakuWidth1017Test {
         val model = createReadyViewModel()
         val portrait = PlaySession(
             sessionId = "portrait-1017",
-            source = Mode.DOUYIN,
+            source = Mode.BILI,
             id = "video-1017",
             streamUrl = "",
             isVertical = true,

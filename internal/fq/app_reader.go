@@ -4,6 +4,7 @@
 package fq
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -168,10 +169,10 @@ func (c *appClient) Chapter(ctx context.Context, bookID, itemID string) (*Chapte
 	_, lockReason := classifyChapterLock(locked, needPay, paidPublication, paidStory)
 
 	return &ChapterContent{
-		BookID:           firstNonEmpty(nd.BookID.String(), bookID),
-		ItemID:           firstNonEmpty(nd.ItemID.String(), itemID),
+		BookID:           cmp.Or(nd.BookID.String(), bookID),
+		ItemID:           cmp.Or(nd.ItemID.String(), itemID),
 		SourceID:         BuiltinSourceID,
-		Title:            firstNonEmpty(strings.TrimSpace(raw.Title), strings.TrimSpace(nd.Title)),
+		Title:            cmp.Or(strings.TrimSpace(raw.Title), strings.TrimSpace(nd.Title)),
 		BookName:         nd.BookName,
 		Author:           nd.Author,
 		Order:            nd.Order.Int(),

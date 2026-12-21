@@ -207,8 +207,6 @@ internal fun ManualCompanionPad(
     onConfirm: (CompanionPeer) -> Unit,
     onCancel: () -> Unit,
 ) {
-    val isTv = LocalIsTv.current
-    val accent = LocalAccent.current
     val prefixes = remember { detectLocalLanPrefixes().ifEmpty { listOf("192.168.") } }
     val firstFocus = remember { FocusRequester() }
 
@@ -240,13 +238,11 @@ internal fun ManualCompanionPad(
                     onCancel()
                     return@onPreviewKeyEvent true
                 }
-                if (isTv) {
-                    val ch = hardwareKeyToManualChar(e.key, e.isShiftPressed)
-                    if (ch != null) {
-                        onError("")
-                        onValueChange(applyManualKey(value, ch))
-                        return@onPreviewKeyEvent true
-                    }
+                val ch = hardwareKeyToManualChar(e.key, e.isShiftPressed)
+                if (ch != null) {
+                    onError("")
+                    onValueChange(applyManualKey(value, ch))
+                    return@onPreviewKeyEvent true
                 }
                 false
             },
@@ -258,50 +254,18 @@ internal fun ManualCompanionPad(
             style = MaterialTheme.typography.bodySmall,
             color = TvColors.textDim,
         )
-        if (isTv) {
-            Text(
-                value.ifEmpty { "例如 ${prefixes.first()}88:54321（遥控器方向键或数字键输入）" },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (value.isEmpty()) TvColors.textFaint else TvColors.text,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(TvColors.ground, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(TvColors.ground, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                BasicTextField(
-                    value = value,
-                    onValueChange = {
-                        onError("")
-                        onValueChange(it.take(MAX_MANUAL_ADDR_LEN))
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).focusRequester(firstFocus),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleMedium.copy(color = TvColors.text),
-                    cursorBrush = SolidColor(accent),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                    decorationBox = { field ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty()) {
-                                Text("例如 ${prefixes.first()}88:54321（也可只填 IP）", color = TvColors.textFaint, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            field()
-                        }
-                    },
-                )
-            }
-        }
+        Text(
+            value.ifEmpty { "例如 ${prefixes.first()}88:54321（遥控器方向键或数字键输入）" },
+            style = MaterialTheme.typography.titleMedium,
+            color = if (value.isEmpty()) TvColors.textFaint else TvColors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvColors.ground, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        )
         if (error.isNotEmpty()) {
             Text(error, color = TvColors.danger, style = MaterialTheme.typography.bodySmall)
         }
@@ -318,7 +282,7 @@ internal fun ManualCompanionPad(
                         onError("")
                         onValueChange(prefix)
                     },
-                    modifier = if (isTv && idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                 )
             }
         }

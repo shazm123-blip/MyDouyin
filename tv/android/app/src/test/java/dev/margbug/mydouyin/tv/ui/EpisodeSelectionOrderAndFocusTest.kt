@@ -101,15 +101,14 @@ class EpisodeSelectionOrderAndFocusTest {
                     "/api/v1/play" -> {
                         val req = CoreJson.decodeFromString(PlayRequest.serializer(), request.body.readUtf8())
                         recordedPlayRequests.add(req)
-                        val single = req.source == Mode.DOUYIN && req.routeId.isEmpty()
                         val session = PlaySession(
                             sessionId = "s-${req.episodeIndex}",
                             source = req.source,
                             id = req.id,
                             title = detailPayload.card?.title.orEmpty(),
                             streamUrl = server.url("/video.mp4").toString(),
-                            routes = if (single) listOf(RouteOption("mix:12", "短剧")) else listOf(RouteOption(id = req.routeId, active = true)),
-                            episodes = if (single) emptyList() else detailPayload.routes.first().episodes,
+                            routes = listOf(RouteOption(id = req.routeId, active = true)),
+                            episodes = detailPayload.routes.first().episodes,
                             currentEpisodeIndex = req.episodeIndex,
                         )
                         MockResponse().setResponseCode(200).setBody(CoreJson.encodeToString(session))
@@ -217,33 +216,13 @@ class EpisodeSelectionOrderAndFocusTest {
     }
 
     @Test
-    fun douyinShortDrawerStartsCollectionFromPlayingVideo() {
-        val vm = createReadyVm()
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
-        composeRule.runOnIdle { vm.openCard(MediaCard(Mode.DOUYIN, "501")) }
-        waitForCondition { vm.playback.session?.id == "501" }
-        composeRule.runOnIdle { vm.openShortDrawer(ShortDrawerTab.COMMENTS) }
-        pumpFrames()
-        composeRule.onNode(hasText("从本集连播 · 短剧") and hasClickAction()).assertIsDisplayed().performClick()
-        waitForCondition { recordedPlayRequests.size >= 2 }
-        assertEquals("501", recordedPlayRequests[1].id)
-        assertEquals("mix:12", recordedPlayRequests[1].routeId)
-    }
-
-    @Test
-    fun douyinCollectionPlaysAllAndAdvancesToTheSecondVideo() {
-        checkCollection(Mode.DOUYIN, "mix:12", resume = false, tv = true)
-    }
-
-    @Test
     fun biliMineOpensCollectionAndPlaysAllOnTv() {
         checkCollection(Mode.BILI, "ugc_season:12", resume = false, tv = true)
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
-    fun biliCollectionOffersResumeAndRestartOnPhone() {
-        checkCollection(Mode.BILI, "ugc_season:12", resume = true, tv = false)
+    fun biliCollectionOffersResumeAndRestartOnTv() {
+        checkCollection(Mode.BILI, "ugc_season:12", resume = true, tv = true)
     }
 
     private fun openBiliCollections(vm: AppViewModel, tv: Boolean) {

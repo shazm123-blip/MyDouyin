@@ -54,19 +54,19 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
-import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.legacyAmlogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Call
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -329,8 +329,6 @@ class PlaybackController(
         ended = false
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
-        // A queued card can repeat the same video ID. Restore orientation before it resolves.
-        if (targetCard != null && session?.isDouyinShortVideo == true) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
@@ -344,7 +342,6 @@ class PlaybackController(
     internal fun canSeamlessEpisodeSwitch(): Boolean {
         val s = session ?: return false
         return s.episodes.size > 1 &&
-            s.source != Mode.XIMALAYA &&
             (renderedFirstFrame || preserveSeriesFrame)
     }
 
@@ -407,7 +404,7 @@ class PlaybackController(
         prepare(p, session)
         loadOverlays(session)
         startProgressLoop()
-        if (!renderedFirstFrame && session.source != Mode.XIMALAYA) startFirstFrameFallback(session.sessionId)
+        if (!renderedFirstFrame) startFirstFrameFallback(session.sessionId)
         refreshAudioAndVideoBadges()
     }
 
@@ -435,7 +432,6 @@ class PlaybackController(
         val keepSeriesFrame = sameItem &&
             previous.episodes.size > 1 &&
             session.episodes.size > 1 &&
-            session.source != Mode.XIMALAYA &&
             !keepRendered &&
             (renderedFirstFrame || preserveSeriesFrame)
         if (!sameItem || session.isLive) {
@@ -530,7 +526,7 @@ class PlaybackController(
         failed: Format? = player?.videoFormat,
         beyondDevice: Boolean = false,
     ): Boolean {
-        if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
+        if (player == null || s.isLive) return false
         // A format past every decoder's declared profile or level fails the same way on a fresh
         // player, as High@5.2 AVC on MTK tablets (#930): step down at once instead.
         if (!beyondDevice && recoveredSessionId != s.sessionId) {
@@ -1050,7 +1046,7 @@ class PlaybackController(
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
-        syncAudioGain(s, settings())
+        refreshAudioAndVideoBadges()
         if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
@@ -1062,6 +1058,11 @@ class PlaybackController(
     private fun mediaSource(s: PlaySession): MediaSource {
         // Streams come from the core's loopback media server: its client skips the system proxy.
         val core = checkNotNull(client()) { "core stopped" }
+        if (!s.isLive && !MediaDiskCache.isInitialized &&
+            (s.hasReusableDiskCacheKey(audio = false) || (s.audioUrl.isNotEmpty() && s.hasReusableDiskCacheKey(audio = true)))
+        ) {
+            scope.launch { MediaDiskCache.initialize(context) }
+        }
         val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
         val dataFactory: DataSource.Factory = if (!s.isLive && (s.streamUrl.startsWith("http://") || s.streamUrl.startsWith("https://"))) {
             MediaDiskCache.wrapForVod(http, s)
@@ -1117,28 +1118,62 @@ class PlaybackController(
         prefetchReady = ready
     }
 
-    /** Pre-warms the first 1 MiB of an upcoming progressive VOD stream into [MediaDiskCache]. */
+    /**
+     * Pre-warms the first 1 MiB of an upcoming progressive VOD stream (and first 256 KiB of its
+     * split audio track when present) into [MediaDiskCache].
+     */
     fun prefetchMedia(session: PlaySession) {
         cancelMediaPrefetch()
-        if (!prefetchReady || session.isLive || !session.hasReusableDiskCacheKey(audio = false)) return
-        if (!session.streamUrl.startsWith("http://") && !session.streamUrl.startsWith("https://")) return
+        val prefetchVideo = session.hasReusableDiskCacheKey(audio = false) &&
+            (session.streamUrl.startsWith("http://") || session.streamUrl.startsWith("https://"))
+        val prefetchAudio = session.audioUrl.isNotEmpty() &&
+            session.hasReusableDiskCacheKey(audio = true) &&
+            (session.audioUrl.startsWith("http://") || session.audioUrl.startsWith("https://"))
+        if (!prefetchReady || session.isLive || (!prefetchVideo && !prefetchAudio)) return
         val core = client() ?: return
-        val activeCall = AtomicReference<Call?>(null)
+        val activeCalls = Collections.synchronizedSet(mutableSetOf<Call>())
         val cancelled = AtomicBoolean(false)
         val callFactory = Call.Factory { req ->
             core.mediaHttp.newCall(req).also { call ->
-                activeCall.set(call)
+                activeCalls.add(call)
                 if (cancelled.get()) call.cancel()
+            }
+        }
+        fun cancelCalls() {
+            cancelled.set(true)
+            val snapshot = synchronized(activeCalls) { activeCalls.toList().also { activeCalls.clear() } }
+            if (snapshot.isNotEmpty()) {
+                val cancelAll = { snapshot.forEach { it.cancel() } }
+                runCatching { core.mediaHttp.dispatcher.executorService.execute(cancelAll) }
+                    .onFailure { cancelAll() }
             }
         }
         val upstream = OkHttpDataSource.Factory(callFactory).setDefaultRequestProperties(session.headers)
         mediaPrefetchJob = scope.launch(Dispatchers.IO) {
-            MediaDiskCache.prefetchProgressiveHead(context, upstream, session) {
-                cancelled.set(true)
-                val call = activeCall.getAndSet(null)
-                if (call != null) {
-                    runCatching { core.mediaHttp.dispatcher.executorService.execute { call.cancel() } }
-                        .onFailure { call.cancel() }
+            coroutineScope {
+                if (prefetchVideo) {
+                    launch {
+                        MediaDiskCache.prefetchProgressiveHead(
+                            context,
+                            upstream,
+                            session,
+                            lengthBytes = MediaDiskCache.PREFETCH_BYTES,
+                            audio = false,
+                            onCancel = ::cancelCalls,
+                        )
+                    }
+                }
+                if (prefetchAudio) {
+                    launch {
+                        MediaDiskCache.prefetchProgressiveHead(
+                            context,
+                            upstream,
+                            session,
+                            lengthBytes = MediaDiskCache.AUDIO_PREFETCH_BYTES,
+                            audio = true,
+                            onCancel = ::cancelCalls,
+                        )
+                    }
                 }
             }
         }
@@ -1242,10 +1277,6 @@ class PlaybackController(
 
     private fun startFirstFrameFallback(sessionId: String) {
         firstFrameJob?.cancel()
-        if (session?.source == Mode.XIMALAYA) {
-            firstFrameJob = null
-            return
-        }
         firstFrameJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive && !renderedFirstFrame && session?.sessionId == sessionId) {
                 if (!isPlaying && !buffering && !playWhenReady) {
@@ -1267,9 +1298,14 @@ class PlaybackController(
             launch {
                 snapshotFlow { settings() }.collect { prefs ->
                     val s = session ?: return@collect
+                    val wasLoudnessActive = loudnessProcessor?.isActive == true
                     refreshAudioAndVideoBadges()
                     syncAudioGain(s, prefs)
                     val p = player ?: return@collect
+                    if (!s.isLive && !switching && (loudnessProcessor?.isActive == true) != wasLoudnessActive) {
+                        rebuildPlayer(s, "loudness_reconfigure")
+                        return@collect
+                    }
                     if (p.playbackParameters.speed != rate) p.setPlaybackSpeed(rate)
                 }
             }
@@ -1291,7 +1327,7 @@ class PlaybackController(
                 diagnostics.sample(p)
                 if (s.isLive) {
                     if (checkLiveStall(p.playbackState, p.playWhenReady)) diagnostics.record("live_stall_recovery")
-                } else if (s.source != Mode.XIMALAYA && error == null) {
+                } else if (error == null) {
                     val frames = if (p.isPlaying && p.audioFormat != null && p.videoFormat != null) {
                         p.videoDecoderCounters?.run {
                             ensureUpdated()

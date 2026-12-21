@@ -74,61 +74,6 @@ class DouyinPicksUiTest {
                         val body = CoreJson.encodeToString(TvSettings.serializer(), serverSettings.get())
                         MockResponse().setResponseCode(200).setBody(body)
                     }
-                    "/api/v1/modes/douyin/channels" -> {
-                        val all = listOf(
-                            ChannelTab("recommend", "推荐", ChannelKind.SHORT_FEED),
-                            ChannelTab("picks", "精选", ChannelKind.GRID),
-                            ChannelTab("follow", "关注", ChannelKind.GRID),
-                        )
-                        val hidden = serverSettings.get().hiddenDouyinChannels
-                        val body = CoreJson.encodeToString(ChannelsResponse.serializer(), ChannelsResponse(all.filter { it.id !in hidden }, all))
-                        MockResponse().setResponseCode(200).setBody(body)
-                    }
-                    "/api/v1/modes/douyin/feed" -> {
-                        val ch = url.queryParameter("channel").orEmpty()
-                        val filter = url.queryParameter("filter").orEmpty()
-                        feedRequests += "$ch|$filter"
-                        val page = if (ch == "picks") {
-                            val itemTitle = if (filter.contains("300213")) "量子力学公开课" else "三十分钟讲透计算机网络"
-                            FeedPage(
-                                items = listOf(
-                                    MediaCard(
-                                        source = Mode.DOUYIN,
-                                        id = if (filter.contains("300213")) "kn-1" else "jx-1",
-                                        title = itemTitle,
-                                        author = "硬核科普",
-                                        aspect = Aspect.LANDSCAPE,
-                                        badge = "30:00",
-                                        isVertical = false,
-                                    ),
-                                ),
-                                filters = listOf(
-                                    FilterGroup(
-                                        key = "tab",
-                                        label = "分类",
-                                        options = listOf(
-                                            FilterOption("", "全部"),
-                                            FilterOption("100000", "公开课"),
-                                            FilterOption("300213", "知识"),
-                                        ),
-                                    ),
-                                ),
-                            )
-                        } else {
-                            FeedPage(
-                                items = listOf(
-                                    MediaCard(
-                                        source = Mode.DOUYIN,
-                                        id = "rec-1",
-                                        title = "推荐短视频",
-                                        aspect = Aspect.VERTICAL,
-                                        isVertical = true,
-                                    ),
-                                ),
-                            )
-                        }
-                        MockResponse().setResponseCode(200).setBody(CoreJson.encodeToString(FeedPage.serializer(), page))
-                    }
                     "/api/v1/auth/status" -> MockResponse().setResponseCode(200).setBody("""{"modes":{}}""")
                     else -> MockResponse().setResponseCode(200).setBody("{}")
                 }
@@ -174,97 +119,10 @@ class DouyinPicksUiTest {
     }
 
     @Test
-    fun douyinPicksLoadsOnDemandFiltersCategoriesAndTogglesOffAndOnFromSettings() {
-        val vm = createReadyVm()
-        composeRule.setContent {
-            CompositionLocalProvider(LocalIsTv provides true) {
-                Box(Modifier.size(960.dp, 540.dp)) {
-                    AppRoot(vm)
-                }
-            }
-        }
-
-        composeRule.runOnIdle { vm.selectMode(Mode.DOUYIN) }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.channels.valueOrNull?.any { it.id == "picks" } == true && feedRequests.any { it.startsWith("recommend|") }
-        }
-        composeRule.waitForIdle()
-        assertEquals("recommend", vm.channelId)
-        assertFalse("picks feed must not be fetched until selected", feedRequests.any { it.startsWith("picks|") })
-
-        composeRule.runOnIdle {
-            val picks = vm.channels.valueOrNull!!.first { it.id == "picks" }
-            vm.selectChannel(picks)
-        }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.feeds["douyin/picks"]?.load is Load.Ready
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("三十分钟讲透计算机网络").assertExists()
-        composeRule.onNodeWithText("知识").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            feedRequests.contains("picks|tab=300213") &&
-                vm.feeds["douyin/picks"]?.load?.valueOrNull?.items?.firstOrNull()?.id == "kn-1"
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("量子力学公开课").assertExists()
-
-        composeRule.runOnIdle { vm.openSettingsCategory(SettingsCategory.PLATFORM_ACCOUNTS) }
-        composeRule.waitForIdle()
-        // Hiding the tab on screen moves to the first one shown (#753).
-        composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.settings.hiddenDouyinChannels == listOf("picks") &&
-                vm.channels.valueOrNull?.none { it.id == "picks" } == true
-        }
-        composeRule.waitForIdle()
-        assertEquals("recommend", vm.channelId)
-        assertFalse(vm.feeds.containsKey("douyin/picks"))
-
-        val requestsBeforeReenable = feedRequests.count { it.startsWith("picks|") }
-        composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.settings.hiddenDouyinChannels.isEmpty() &&
-                vm.channels.valueOrNull?.any { it.id == "picks" } == true
-        }
-        composeRule.waitForIdle()
-        assertEquals("recommend", vm.channelId)
-        assertEquals(requestsBeforeReenable, feedRequests.count { it.startsWith("picks|") })
-
-        // The last tab shown stays.
-        composeRule.onNodeWithText("抖音「推荐」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.settings.hiddenDouyinChannels == listOf("recommend") && vm.channelId == "picks"
-        }
-        composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            vm.settings.hiddenDouyinChannels == listOf("recommend", "picks") && vm.channelId == "follow"
-        }
-        composeRule.onNodeWithText("抖音「关注」栏目").performClick()
-        composeRule.waitForIdle()
-        ShadowLooper.idleMainLooper()
-        assertEquals(listOf("recommend", "picks"), vm.settings.hiddenDouyinChannels)
-
-        // 热搜 hides from the same page.
-        composeRule.onNodeWithText("抖音热搜榜").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            serverSettings.get().hideDouyinHot
-        }
-    }
-
-    @Test
     fun evictionPreservesFocusAndAdvancesPastThreeDuplicatePages() {
         val vm = createReadyVm()
-        val key = vm.feedKey(Mode.DOUYIN, "picks")
-        val items = List(CARD_LIMIT) { MediaCard(Mode.DOUYIN, "v$it") }
+        val key = vm.feedKey(Mode.BILI, "home")
+        val items = List(CARD_LIMIT) { MediaCard(Mode.BILI, "v$it") }
         vm.feeds[key] = FeedState(Load.Ready(FeedPage(items = items, nextCursor = "1", hasMore = true)))
         vm.onCardFocused(items[3], "$key/grid/v3/3", items, key)
         server.dispatcher = object : Dispatcher() {
@@ -274,14 +132,14 @@ class DouyinPicksUiTest {
                 val page = if (cursor.toInt() <= 3) {
                     FeedPage(items = items.take(3), nextCursor = (cursor.toInt() + 1).toString(), hasMore = true)
                 } else {
-                    FeedPage(items = List(20) { MediaCard(Mode.DOUYIN, "extra$it") },
+                    FeedPage(items = List(20) { MediaCard(Mode.BILI, "extra$it") },
                         nextCursor = cursor, hasMore = true)
                 }
                 return MockResponse().setBody(CoreJson.encodeToString(FeedPage.serializer(), page))
             }
         }
         repeat(2) {
-            vm.loadMore(Mode.DOUYIN, "picks")
+            vm.loadMore(Mode.BILI, "home")
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 ShadowLooper.idleMainLooper()
                 vm.feeds[key]?.loadingMore == false

@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/httpbody"
 )
 
 // PlayerInfo fetches AI/CC subtitle tracks, video chapters (view_points), and
@@ -144,7 +145,7 @@ func (c *Client) FetchSubtitle(ctx context.Context, rawURL string) ([]SubtitleCu
 			lastErr = err
 			continue
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+		body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 		resp.Body.Close()
 		if rerr != nil {
 			lastErr = rerr

@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.SharedFlow
  */
 sealed interface UpdateUi {
     data object Idle : UpdateUi
-    data object Checking : UpdateUi
     data class Latest(val version: String) : UpdateUi
     data class Found(val update: TvUpdate) : UpdateUi
     data class Downloading(val update: TvUpdate, val done: Long, val total: Long) : UpdateUi

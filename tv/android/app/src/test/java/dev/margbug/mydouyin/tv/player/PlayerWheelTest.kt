@@ -52,15 +52,15 @@ class PlayerWheelTest {
         if (::vm.isInitialized) vm.playback.close()
     }
 
-    private fun open(source: Mode, tv: Boolean) {
+    private fun open(source: Mode, shortFeed: Boolean = false) {
         val app = compose.activity.application
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         vm = AppViewModel(app)
         val cards = (0..4).map { MediaCard(source, "$it") }
-        vm.openCard(cards[1], cards)
+        if (shortFeed) vm.openShortFeedCard(cards[1], cards, null) else vm.openCard(cards[1], cards)
         vm.playback.applyOpenedState(PlaySession("s", source, "1", streamUrl = "", durationSec = 120), PlayRequest(source, "1"))
         compose.setContent {
-            CompositionLocalProvider(LocalIsTv provides tv) {
+            CompositionLocalProvider(LocalIsTv provides true) {
                 Box(Modifier.pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -103,8 +103,8 @@ class PlayerWheelTest {
 
     private fun assertIndex(expected: Int) = compose.runOnIdle { assertEquals(expected, vm.playbackQueue?.index) }
 
-    private fun directions(source: Mode, tv: Boolean) {
-        open(source, tv)
+    private fun directions(source: Mode, shortFeed: Boolean) {
+        open(source, shortFeed)
         wheel(-1f)
         assertEquals(true, consumed)
         assertIndex(2)
@@ -116,13 +116,11 @@ class PlayerWheelTest {
         assertIndex(1)
     }
 
-    @Test fun touchDouyin() = directions(Mode.DOUYIN, false)
-    @Test fun touchBili() = directions(Mode.BILI, false)
-    @Test fun tvDouyin() = directions(Mode.DOUYIN, true)
-    @Test fun tvBili() = directions(Mode.BILI, true)
+    @Test fun tvShortFeed() = directions(Mode.HONGGUO, shortFeed = true)
+    @Test fun tvBili() = directions(Mode.BILI, shortFeed = false)
 
     @Test fun filtersNoiseAndHorizontalScrollAndLimitsSameDirectionToOneStepPer200ms() {
-        open(Mode.DOUYIN, false)
+        open(Mode.HONGGUO, shortFeed = true)
         val start = SystemClock.uptimeMillis()
         wheel(-0.04f, time = start)
         wheel(-1f, horizontal = 2f, time = start + 1)
@@ -131,7 +129,7 @@ class PlayerWheelTest {
         assertIndex(2)
         compose.runOnIdle {
             val next = vm.playback.session!!.copy(sessionId = "s2", id = "2")
-            vm.playback.applyOpenedState(next, PlayRequest(Mode.DOUYIN, "2"))
+            vm.playback.applyOpenedState(next, PlayRequest(Mode.HONGGUO, "2"))
         }
         wheel(-1f, time = start + 40)
         wheel(-1f, time = start + 201)
@@ -141,7 +139,7 @@ class PlayerWheelTest {
     }
 
     @Test fun episodesTakePriorityOverTheBiliQueue() {
-        open(Mode.BILI, true)
+        open(Mode.BILI, shortFeed = false)
         compose.runOnIdle {
             val session = vm.playback.session!!.copy(episodes = listOf(Episode(0), Episode(1)), currentEpisodeIndex = 0)
             vm.playback.applyOpenedState(session, PlayRequest(Mode.BILI, "1"))
@@ -153,10 +151,10 @@ class PlayerWheelTest {
         assertIndex(1)
     }
 
-    @Test fun tvShortSeekBlocksWheel() = checkSeek(Mode.DOUYIN, true)
+    @Test fun tvShortSeekBlocksWheel() = checkSeek(Mode.HONGGUO, shortFeed = true)
 
-    private fun checkSeek(source: Mode, tv: Boolean) {
-        open(source, tv)
+    private fun checkSeek(source: Mode, shortFeed: Boolean) {
+        open(source, shortFeed)
         val bar = compose.onNodeWithContentDescription("播放进度")
         bar.performMouseInput { moveTo(center); press(); scroll(1f) }
         assertIndex(1)
@@ -171,7 +169,7 @@ class PlayerWheelTest {
     }
 
     @Test fun tvDrawerModalAndSleepOverlayKeepTheWheel() {
-        open(Mode.DOUYIN, true)
+        open(Mode.HONGGUO, shortFeed = true)
         compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.MENU)) }
         assertEquals(ShortPhase.ACTION_DOCK, (vm.remote as RemoteState.ShortFeed).phase)
         assertWheelPassesThrough()

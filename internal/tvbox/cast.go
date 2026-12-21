@@ -3,6 +3,7 @@ package tvbox
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/ipv4"
+
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -248,7 +251,7 @@ func describeCastDevice(ctx context.Context, location string) (CastDevice, error
 	if resp.StatusCode != http.StatusOK {
 		return CastDevice{}, fmt.Errorf("tvbox: device description HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, castDescribeLimit))
+	data, err := httpbody.Read(resp, castDescribeLimit)
 	if err != nil {
 		return CastDevice{}, err
 	}
@@ -268,7 +271,7 @@ func parseCastDescription(location string, data []byte) (CastDevice, error) {
 	if err != nil {
 		return CastDevice{}, err
 	}
-	base, err := url.Parse(firstNonEmpty(root.URLBase, location))
+	base, err := url.Parse(cmp.Or(strings.TrimSpace(root.URLBase), strings.TrimSpace(location)))
 	if err != nil {
 		return CastDevice{}, err
 	}
@@ -281,8 +284,8 @@ func parseCastDescription(location string, data []byte) (CastDevice, error) {
 		return CastDevice{}, fmt.Errorf("tvbox: cast control URL %q does not match device host %q", control.String(), locURL.Hostname())
 	}
 	return CastDevice{
-		ID:          firstNonEmpty(dev.UDN, root.Device.UDN, location),
-		Name:        firstNonEmpty(dev.FriendlyName, root.Device.FriendlyName, control.Hostname()),
+		ID:          cmp.Or(strings.TrimSpace(dev.UDN), strings.TrimSpace(root.Device.UDN), strings.TrimSpace(location)),
+		Name:        cmp.Or(strings.TrimSpace(dev.FriendlyName), strings.TrimSpace(root.Device.FriendlyName), control.Hostname()),
 		Location:    location,
 		ControlURL:  control.String(),
 		ServiceType: strings.TrimSpace(svc.ServiceType),
@@ -368,7 +371,7 @@ func soapCall(ctx context.Context, dev CastDevice, action, args string) error {
 	if dev.ControlURL == "" {
 		return fmt.Errorf("tvbox: cast device %q has no control URL", dev.Name)
 	}
-	service := firstNonEmpty(dev.ServiceType, avTransportService)
+	service := cmp.Or(strings.TrimSpace(dev.ServiceType), avTransportService)
 	body := `<?xml version="1.0" encoding="utf-8"?>` +
 		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">` +
 		`<s:Body><u:` + action + ` xmlns:u="` + xmlText(service) + `">` + args + `</u:` + action + `></s:Body></s:Envelope>`

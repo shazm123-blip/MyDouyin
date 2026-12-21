@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"douyin/internal/hg/hgsign"
+	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
@@ -624,7 +625,7 @@ func (c *Client) doPlaybackRoute(
 	if resp.StatusCode != http.StatusOK {
 		return nil, PlaybackAttempt{Route: route, Path: path, HTTPStatus: resp.StatusCode}, fmt.Errorf("hg: playback HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	raw, err := httpbody.Read(resp, maxResponseBytes)
 	if err != nil {
 		return nil, PlaybackAttempt{}, err
 	}
@@ -827,7 +828,7 @@ func (c *Client) resolveFallbackAPI(ctx context.Context, rawURL, episodeID strin
 	if resp.StatusCode != http.StatusOK {
 		return Playback{}, fmt.Errorf("hg: fallback_api HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	raw, err := httpbody.Read(resp, maxResponseBytes)
 	if err != nil {
 		return Playback{}, err
 	}
@@ -1168,9 +1169,9 @@ func (it videoItem) urls(seed string) (main, backup string) {
 func (it videoItem) stream(seed string) Stream {
 	m := it.Meta
 	s := Stream{
-		Definition: firstNonEmpty(m.Definition, it.Definition),
-		Quality:    firstNonEmpty(m.Quality, it.Quality, it.QualityDesc),
-		Codec:      firstNonEmpty(m.Codec, it.Codec),
+		Definition: cmp.Or(m.Definition, it.Definition),
+		Quality:    cmp.Or(m.Quality, it.Quality, it.QualityDesc),
+		Codec:      cmp.Or(m.Codec, it.Codec),
 		Width:      cmp.Or(m.Width, it.Width),
 		Height:     cmp.Or(m.Height, it.Height),
 		Bitrate:    cmp.Or(m.Bitrate, it.Bitrate),

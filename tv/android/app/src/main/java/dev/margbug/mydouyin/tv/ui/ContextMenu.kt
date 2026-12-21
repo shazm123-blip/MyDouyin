@@ -41,7 +41,6 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
-import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
@@ -87,34 +86,22 @@ internal data class ContextMenuUi(
 )
 
 internal fun cardSupportsDetailMenu(card: MediaCard): Boolean =
-    !card.isDynamicPostCard && !card.isUserCard && !card.isLive && card.source != Mode.LIVE && (
+    !card.isDynamicPostCard && !card.isUserCard && !card.isLive && (
         openActionFor(card) == OpenAction.DETAIL ||
             card.totalEpisodes > 1 ||
             card.source == Mode.HONGGUO ||
             card.source == Mode.BILI ||
             card.source == Mode.TVBOX ||
             card.source == Mode.RENREN ||
-            card.source == Mode.FANQIE ||
-            card.source == Mode.XIMALAYA ||
             card.source == Mode.DONGPIAN
         )
 
 internal fun cardSupportsCreatorMenu(card: MediaCard): Boolean =
     !card.isDynamicPostCard && card.creatorAuthorId.isNotEmpty() && (
         card.isUserCard ||
-            card.source == Mode.DOUYIN ||
             card.source == Mode.BILI ||
             card.source == Mode.YOUTUBE
         )
-
-internal fun AppViewModel.canShowDouyinDislike(feedKey: String?): Boolean =
-    page != Page.HISTORY && feedKey != this.feedKey(Mode.DOUYIN, "mine") && feedKey != this.feedKey(Mode.DOUYIN, "history")
-
-private fun dislikeAction(vm: AppViewModel, card: MediaCard? = null) =
-    ContextMenuAction(id = "dislike", label = "不感兴趣", leading = "✕") {
-        vm.closeModal()
-        vm.dislikeDouyinVideo(card)
-    }
 
 private fun coverAction(vm: AppViewModel, url: String) =
     ContextMenuAction("download_cover", "下载封面", "↓") {
@@ -123,20 +110,6 @@ private fun coverAction(vm: AppViewModel, url: String) =
     }
 
 internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextMenuUi {
-    if (returnTo is RemoteState.ShortFeed && vm.playback.session?.isDouyinShortVideo == true) {
-        return ContextMenuUi(
-            title = vm.playback.session?.title.orEmpty().ifBlank { "抖音 · 快捷菜单" },
-            actions = buildList {
-                add(ContextMenuAction("refresh", "刷新推荐", "↻", primary = true) {
-                    vm.closeModal()
-                    vm.refreshDouyinRecommend()
-                })
-                vm.sessionCoverUrl(vm.playback.session).takeIf { it.isNotBlank() }?.let { add(coverAction(vm, it)) }
-                if (vm.canShowDouyinDislike(vm.playbackQueue?.feedKey)) add(dislikeAction(vm))
-            },
-        )
-    }
-
     val modeInfo = vm.modeInfo()
     val searchable = modeSupportsSearch(vm.mode, modeInfo)
     val siblings = ModeGroup.of(vm.mode, vm.modes).siblingsOf(vm.mode, vm.hiddenModes, vm.modes)
@@ -233,12 +206,11 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                 val route = det.routes.firstOrNull { it.id == detailUi.routeId } ?: det.routes.firstOrNull()
                 val episodes = route?.episodes.orEmpty()
                 val resumeEp = episodes.firstOrNull { it.index == det.resumeEpisodeIndex }
-                val book = card.source == Mode.FANQIE
-                val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() else det.resumePositionSec > 0
+                val canResume = resumeEp != null && det.resumePositionSec > 0
                 add(
                     ContextMenuAction(
                         id = "play",
-                        label = if (book) "立即阅读" else "立即播放",
+                        label = "立即播放",
                         leading = "▶",
                         primary = true,
                     ) {
@@ -248,8 +220,6 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                 )
                 if (det.canCollect) {
                     val label = when {
-                        book -> if (det.collected) "移出书架" else "加入书架"
-                        card.source == Mode.XIMALAYA -> if (det.collected) "取消订阅" else "订阅"
                         card.source == Mode.YOUTUBE -> if (det.collected) "从稍后观看移除" else "稍后观看"
                         else -> if (det.collected) "取消收藏" else "收藏"
                     }
@@ -261,11 +231,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                     )
                 }
                 if (det.canFollow) {
-                    val label = if (card.source == Mode.LIVE) {
-                        if (det.followed) "取消关注" else "关注主播"
-                    } else {
-                        if (det.followed) "取消追剧" else "追剧"
-                    }
+                    val label = if (det.followed) "取消追剧" else "追剧"
                     add(
                         ContextMenuAction(id = "follow", label = label) {
                             vm.closeModal()
@@ -325,7 +291,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                 add(
                     ContextMenuAction(
                         id = "play",
-                        label = if (card.source == Mode.FANQIE) "立即阅读" else "立即播放",
+                        label = "立即播放",
                         leading = "▶",
                         primary = true,
                     ) {
@@ -355,11 +321,6 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                         vm.openCreator(card)
                     },
                 )
-            }
-            if (card.source == Mode.DOUYIN && openActionFor(card) == OpenAction.SHORT_FEED &&
-                vm.canShowDouyinDislike(focusedCard.feedKey)
-            ) {
-                add(dislikeAction(vm, card))
             }
             if (card.isHongguoReservation && returnTo == RemoteState.BrowseContent) {
                 add(
@@ -534,7 +495,6 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
 
 @Composable
 internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
-    val isTv = LocalIsTv.current
     val menu = buildContextMenu(vm, returnTo)
     val firstFocus = remember { FocusRequester() }
     OverlayFrame(TvColors.scrim, vm::closeModal) {
@@ -553,7 +513,7 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
                     }
                 }
                 .verticalScroll(rememberScrollState())
-                .padding(if (isTv) 24.dp else 20.dp)
+                .padding(24.dp)
                 .focusRestorer(firstFocus),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -580,7 +540,7 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
             menu.actions.forEachIndexed { index, action ->
                 val mod = Modifier
                     .fillMaxWidth()
-                    .then(if (isTv && index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                 if (action.destructive) {
                     var destructiveFocused by remember { mutableStateOf(false) }
                     TvSurface(
@@ -621,11 +581,11 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
                 onClick = vm::closeModal,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (isTv && menu.actions.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier),
+                    .then(if (menu.actions.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier),
             )
         }
     }
-    if (isTv) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         repeat(3) {
             withFrameNanos { }
             if (runCatching { firstFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect

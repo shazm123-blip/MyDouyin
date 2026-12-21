@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"math"
 	"net"
 	"net/http"
@@ -330,7 +329,7 @@ func (c *Client) doRawJSON(ctx context.Context, endpoint string, query map[strin
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, err := httpbody.Read(resp, maxJSONBodyBytes)
 	if err != nil {
 		return err
 	}
@@ -479,7 +478,7 @@ func (c *Client) postAPI(ctx context.Context, path string, form url.Values, refe
 		if err != nil {
 			return nil, -1, err
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+		body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 		resp.Body.Close()
 		if rerr != nil {
 			return nil, -1, rerr
@@ -1848,7 +1847,7 @@ func (c *Client) requestDanmakuSegment(ctx context.Context, cid int64, index int
 
 func decodeDanmakuSegment(resp *http.Response) ([]Danmaku, error) {
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSegBodyBytes))
+	body, err := httpbody.Read(resp, maxSegBodyBytes)
 	if err != nil {
 		return nil, err
 	}

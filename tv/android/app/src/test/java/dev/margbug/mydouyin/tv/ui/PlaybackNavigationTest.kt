@@ -15,11 +15,11 @@ class PlaybackNavigationTest {
         val available = listOf(ModeInfo(Mode.TVBOX), ModeInfo(Mode.BILI), ModeInfo(Mode.YOUTUBE, ready = false))
 
         assertEquals(Mode.BILI, startupMode("youtube", Mode.BILI, available))
-        assertEquals(Mode.YOUTUBE, startupMode("youtube", Mode.TIKTOK, available))
+        assertEquals(Mode.YOUTUBE, startupMode("youtube", Mode.HONGGUO, available))
         assertEquals(Mode.BILI, startupMode(null, Mode.BILI, available))
         assertEquals(Mode.BILI, startupMode("unknown", Mode.BILI, available))
         assertEquals(Mode.BILI, startupMode("tiktok", Mode.BILI, available))
-        assertEquals(Mode.BILI, startupMode("unknown", Mode.TIKTOK, available))
+        assertEquals(Mode.BILI, startupMode("unknown", Mode.HONGGUO, available))
     }
 
     @Test
@@ -51,7 +51,7 @@ class PlaybackNavigationTest {
     @Test
     fun liveModeCardsGroupBySubscriptionGroupAndKeepSelectedIndex() {
         fun liveCard(id: String, group: String) = MediaCard(
-            source = Mode.LIVE,
+            source = Mode.TVBOX,
             id = id,
             isLive = true,
             extra = buildJsonObject { if (group.isNotEmpty()) put("group", group) },

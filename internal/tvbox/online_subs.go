@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,7 +85,7 @@ func (c *Client) SearchOnlineSubtitles(ctx context.Context, q OnlineSubQuery) ([
 			}
 		}
 		if err == nil && m != nil {
-			q.TMDBID, q.IMDbID = firstNonEmpty(q.TMDBID, m.TMDBID), firstNonEmpty(q.IMDbID, m.IMDbID)
+			q.TMDBID, q.IMDbID = cmp.Or(q.TMDBID, m.TMDBID), cmp.Or(q.IMDbID, m.IMDbID)
 			if q.Year == "" {
 				q.Year = m.Year
 			}
@@ -126,7 +127,7 @@ type wyzieSub struct {
 }
 
 func (c *Client) searchWyzie(ctx context.Context, q OnlineSubQuery) ([]SubtitleTrack, error) {
-	params := url.Values{"id": {firstNonEmpty(q.TMDBID, q.IMDbID)}, "key": {q.WyzieKey}}
+	params := url.Values{"id": {cmp.Or(q.TMDBID, q.IMDbID)}, "key": {q.WyzieKey}}
 	if q.IsTV && q.Season > 0 && q.Episode > 0 {
 		params.Set("season", strconv.Itoa(q.Season))
 		params.Set("episode", strconv.Itoa(q.Episode))
@@ -152,7 +153,7 @@ func parseWyzie(data []byte) ([]SubtitleTrack, error) {
 		if !isHTTP(s.URL) {
 			continue
 		}
-		name := firstNonEmpty(s.Display, s.Language, "字幕")
+		name := cmp.Or(strings.TrimSpace(s.Display), strings.TrimSpace(s.Language), "字幕")
 		if r := strings.TrimSpace(s.Release); r != "" {
 			name += " · " + r
 		}
@@ -262,7 +263,7 @@ func pickSubf2mSlug(page, title string, q OnlineSubQuery) string {
 func subf2mSeason(s string) int {
 	s = strings.ToLower(s)
 	if m := seasonNumRe.FindStringSubmatch(s); m != nil {
-		return atoiSafe(firstNonEmpty(m[1], m[2]))
+		return atoiSafe(cmp.Or(m[1], m[2]))
 	}
 	for i, w := range seasonWords {
 		if strings.Contains(s, w+" season") {

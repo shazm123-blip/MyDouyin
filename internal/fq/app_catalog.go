@@ -4,6 +4,7 @@
 package fq
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -76,14 +77,14 @@ type appDirectoryBook struct {
 }
 
 func (b *appDirectoryBook) toSummary(fallbackBookID string) BookSummary {
-	bookID := firstNonEmpty(strings.TrimSpace(b.BookID.String()), strings.TrimSpace(fallbackBookID))
+	bookID := cmp.Or(strings.TrimSpace(b.BookID.String()), strings.TrimSpace(fallbackBookID))
 	catV2 := strings.TrimSpace(b.CategoryV2.String())
 	cat := StripHTMLText(b.Category)
 	if cat == "" && catV2 != "" {
 		cat = extractPrimaryCategoryV2(catV2)
 	}
 	if cat == "" {
-		cat = StripHTMLText(firstNonEmpty(b.PureCategoryTags, b.Tags))
+		cat = StripHTMLText(cmp.Or(strings.TrimSpace(b.PureCategoryTags), strings.TrimSpace(b.Tags)))
 	}
 	chapterCount := b.SerialCount.Int()
 	if chapterCount == 0 {
@@ -92,16 +93,16 @@ func (b *appDirectoryBook) toSummary(fallbackBookID string) BookSummary {
 	return BookSummary{
 		BookID:         bookID,
 		SourceID:       BuiltinSourceID,
-		Title:          StripHTMLText(firstNonEmpty(b.BookName, b.OriginalBookName)),
+		Title:          StripHTMLText(cmp.Or(strings.TrimSpace(b.BookName), strings.TrimSpace(b.OriginalBookName))),
 		Author:         StripHTMLText(b.Author),
-		Abstract:       StripHTMLText(firstNonEmpty(b.BookAbstractV2, b.Abstract)),
+		Abstract:       StripHTMLText(cmp.Or(strings.TrimSpace(b.BookAbstractV2), strings.TrimSpace(b.Abstract))),
 		Category:       cat,
 		CreationStatus: strings.TrimSpace(b.CreationStatus.String()),
 		Genre:          strings.TrimSpace(b.Genre.String()),
-		CoverURL:       strings.TrimSpace(firstNonEmpty(b.ThumbURL, b.ExpandThumbURL)),
+		CoverURL:       cmp.Or(strings.TrimSpace(b.ThumbURL), strings.TrimSpace(b.ExpandThumbURL)),
 		Score:          NormalizeBookScore(b.Score.String()),
 		WordCount:      b.WordNumber.Int64(),
-		ReadCount:      firstNonEmpty(strings.TrimSpace(b.ReadCntText), strings.TrimSpace(b.ReadCount.String())),
+		ReadCount:      cmp.Or(strings.TrimSpace(b.ReadCntText), strings.TrimSpace(b.ReadCount.String())),
 		ShelfCount:     strings.TrimSpace(b.AddBookshelfCount.String()),
 		ChapterCount:   chapterCount,
 		PageURL:        strings.TrimSpace(b.URL),
@@ -368,7 +369,7 @@ func (c *appClient) fetchBookMetadata(ctx context.Context, bookIDs []string, cov
 	for id, row := range rows {
 		scores[id] = NormalizeBookScore(row.Score.String())
 		if covers != nil {
-			covers[id] = sanitizeCloudCoverURL(firstNonEmpty(row.ThumbURL, row.ExpandThumbURL))
+			covers[id] = sanitizeCloudCoverURL(cmp.Or(strings.TrimSpace(row.ThumbURL), strings.TrimSpace(row.ExpandThumbURL)))
 		}
 	}
 	return scores, err

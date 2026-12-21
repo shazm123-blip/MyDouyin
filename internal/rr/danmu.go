@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/httpbody"
 )
 
 type rawDanmuItem struct {
@@ -61,7 +62,7 @@ func (c *Client) fetchDanmuRaw(ctx context.Context, endpoint string) (body []byt
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	raw, err := httpbody.Read(resp, maxJSONBodyBytes)
 	if err != nil {
 		return nil, false, err
 	}

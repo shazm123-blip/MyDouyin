@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-
-	"douyin/internal/plugin"
 )
 
 // The phone's web remote: the TV shows remoteWebUrl as a QR code, and the
@@ -134,17 +132,18 @@ func parseOpen(text string) (openTarget, bool) {
 	return parseOpenWithPlugins(text, nil)
 }
 
-func parseOpenWithPlugins(text string, reg *plugin.Registry) (openTarget, bool) {
+func parseOpenWithPlugins(text string, reg *pluginRegistry) (openTarget, bool) {
 	text = strings.TrimSpace(text)
 	if m := reBV.FindStringSubmatch(text); m != nil {
 		return openTarget{Source: ModeBili, ID: m[1]}, true
 	}
 	raw := reURL.FindString(text)
 	if raw == "" {
-		if reg != nil {
-			if pid, itemID, _, _, ok := reg.MatchOpen(text); ok && itemID != "" {
-				return openTarget{Source: Mode(pid), ID: itemID}, true
-			}
+		if target, ok := matchPluginOpenText(text, reg); ok {
+			return target, true
+		}
+		if target, ok := matchDongpianOpen(text); ok {
+			return target, true
 		}
 		if m := reAVID.FindStringSubmatch(text); m != nil {
 			return openTarget{Source: ModeBili, ID: "av" + m[1]}, true
@@ -198,16 +197,14 @@ func parseOpenWithPlugins(text string, reg *plugin.Registry) (openTarget, bool) 
 		}
 	case host == "ximalaya.com" || strings.HasSuffix(host, ".ximalaya.com") || host == "xmly.com" || strings.HasSuffix(host, ".xmly.com"):
 		return parseXimalayaOpen(u, segs, raw), true
-	}
-	if reg != nil {
-		for _, m := range reg.Manifests() {
-			if m.MatchesHost(u.Hostname()) {
-				if itemID, _, _, matched := m.MatchOpen(raw); matched && itemID != "" {
-					return openTarget{Source: Mode(m.ID), ID: itemID, URL: raw}, true
-				}
-				return openTarget{}, false
-			}
+	case host == "dongpian.ai" || strings.HasSuffix(host, ".dongpian.ai"):
+		if target, ok := matchDongpianOpen(raw); ok {
+			return target, true
 		}
+		return openTarget{}, false
+	}
+	if target, hostMatched := matchPluginOpenURL(u.Hostname(), raw, reg); hostMatched {
+		return target, target.ID != ""
 	}
 	// Any other link: a stream or page MyTV may play.
 	return openTarget{Source: ModeTVBox, URL: raw}, true
@@ -264,27 +261,20 @@ func parseXimalayaOpen(u *url.URL, segs []string, raw string) openTarget {
 	}
 }
 
-func parseOpenSearchFallbackWithPlugins(text string, reg *plugin.Registry) (query, mode string) {
+func parseOpenSearchFallbackWithPlugins(text string, reg *pluginRegistry) (query, mode string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", "all"
 	}
-	if reg != nil {
-		if raw := reURL.FindString(trimmed); raw != "" {
-			if u, err := url.Parse(raw); err == nil {
-				for _, m := range reg.Manifests() {
-					if !m.MatchesHost(u.Hostname()) {
-						continue
-					}
-					if _, _, sq, matched := m.MatchOpen(raw); matched && sq != "" {
-						return sq, m.ID
-					}
-					if around := strings.TrimSpace(strings.Replace(trimmed, raw, "", 1)); around != "" {
-						return around, m.ID
-					}
-				}
+	if raw := reURL.FindString(trimmed); raw != "" {
+		if u, err := url.Parse(raw); err == nil {
+			if sq, m, ok := matchPluginOpenSearchFallback(u.Hostname(), raw, trimmed, reg); ok {
+				return sq, m
 			}
 		}
+	}
+	if sq, m := matchDongpianOpenSearchFallback(trimmed); sq != "" {
+		return sq, m
 	}
 	return trimmed, "all"
 }

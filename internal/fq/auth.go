@@ -4,6 +4,7 @@
 package fq
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -441,9 +442,9 @@ func (a *AuthManager) VerifyWebSession(ctx context.Context) (AuthStatus, error) 
 	if err := json.Unmarshal(body, &env); err != nil {
 		return a.Status(), fmt.Errorf("fq: parse user info: %w", err)
 	}
-	uid := firstNonEmpty(env.Data.ID.String(), env.Data.UserID.String(), env.Data.UserIDCam.String(), env.Data.UID.String())
-	nick := firstNonEmpty(env.Data.Nickname, env.Data.NickName, env.Data.Name, env.Data.ScreenName)
-	avatar := firstNonEmpty(env.Data.AvatarURL, env.Data.AvatarCam, env.Data.Avatar)
+	uid := cmp.Or(env.Data.ID.String(), env.Data.UserID.String(), env.Data.UserIDCam.String(), env.Data.UID.String())
+	nick := cmp.Or(strings.TrimSpace(env.Data.Nickname), strings.TrimSpace(env.Data.NickName), strings.TrimSpace(env.Data.Name), strings.TrimSpace(env.Data.ScreenName))
+	avatar := cmp.Or(strings.TrimSpace(env.Data.AvatarURL), strings.TrimSpace(env.Data.AvatarCam), strings.TrimSpace(env.Data.Avatar))
 	notLoggedIn := env.Code.Int() != 0 || (env.Data.IsLogin != nil && !env.Data.IsLogin.Bool()) || (uid == "" && nick == "")
 	if notLoggedIn {
 		return a.markExpiredIfGen(gen), ErrSessionExpired
@@ -507,13 +508,4 @@ func (a *AuthManager) setVerifiedCookies(cookies map[string]string, uid, nick, a
 	a.session = next
 	a.gen++
 	return a.statusLocked(), nil
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }

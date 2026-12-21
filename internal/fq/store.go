@@ -1640,7 +1640,3 @@ func newRandomID() string {
 	}
 	return "bm_" + hex.EncodeToString(b[:])
 }
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	return atomicfile.Write(path, data, perm)
-}

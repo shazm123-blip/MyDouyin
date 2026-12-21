@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -375,7 +376,7 @@ func parseAppAudioToneInfo(bookID string, data json.RawMessage) (*AudioToneInfo,
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("fq: parse audio/toneinfo: %w", err)
 	}
-	resolvedBookID := firstNonEmpty(strings.TrimSpace(bookID), strings.TrimSpace(raw.RelateNovelBookID.String()))
+	resolvedBookID := cmp.Or(strings.TrimSpace(bookID), strings.TrimSpace(raw.RelateNovelBookID.String()))
 	out := &AudioToneInfo{
 		BookID: resolvedBookID,
 	}
@@ -562,7 +563,7 @@ func parseAppAudioPlayInfo(bookID string, requestedItemIDs []string, toneID int6
 			v1SpadeA = strings.TrimSpace(v1.SpadeA)
 			v1Encrypt = v1.Encrypt.Bool()
 		}
-		spadeA := firstNonEmpty(strings.TrimSpace(raw.EncryptionKey), v1SpadeA)
+		spadeA := cmp.Or(strings.TrimSpace(raw.EncryptionKey), v1SpadeA)
 		encrypted := raw.IsEncrypt.Bool() || v1Encrypt || spadeA != ""
 
 		var decryptKey []byte
@@ -583,7 +584,7 @@ func parseAppAudioPlayInfo(bookID string, requestedItemIDs []string, toneID int6
 
 		item := AudioPlayInfo{
 			BookID:        strings.TrimSpace(bookID),
-			ItemID:        firstNonEmpty(strings.TrimSpace(raw.ItemID.String()), fallbackItemID),
+			ItemID:        cmp.Or(strings.TrimSpace(raw.ItemID.String()), fallbackItemID),
 			ToneID:        toneID,
 			MainURL:       mainURL,
 			BackupURL:     backupURL,

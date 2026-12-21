@@ -1,6 +1,7 @@
 package hg
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -278,7 +279,7 @@ func groupedSearchCards(raw json.RawMessage) []searchCard {
 	for _, cell := range group.Cells {
 		for _, v := range cell.Videos {
 			d := v.Detail
-			id := firstNonEmpty(d.ID, parseRawID(d.Num), parseRawID(v.ID))
+			id := cmp.Or(d.ID, parseRawID(d.Num), parseRawID(v.ID))
 			title := strings.TrimSpace(d.Title)
 			if !isValidSeriesID(id) || title == "" {
 				continue

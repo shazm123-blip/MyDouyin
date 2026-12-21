@@ -297,21 +297,16 @@ class RemoteMachineTest {
     fun okOnACardPicksTheRightLayer() {
         fun card(source: Mode, live: Boolean = false, vertical: Boolean = false, episodes: Int = 0, id: String = "x") =
             MediaCard(source = source, id = id, isLive = live, isVertical = vertical, totalEpisodes = episodes)
-        assertEquals(OpenAction.CREATOR, openActionFor(card(Mode.DOUYIN, id = "user:sec-1")))
-        assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.DOUYIN, live = true)))
+        assertEquals(OpenAction.CREATOR, openActionFor(card(Mode.YOUTUBE, id = "user:sec-1")))
         assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.BILI, live = true)))
-        assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.LIVE)))
+        assertEquals(OpenAction.LIVE_PLAYER, openActionFor(card(Mode.TVBOX, live = true)))
         assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.HONGGUO)))
         assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.YOUTUBE, vertical = true)))
-        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.DOUYIN)))
-        assertEquals(OpenAction.SHORT_FEED, openActionFor(card(Mode.TIKTOK)))
         assertEquals(OpenAction.LONG_PLAYER, openActionFor(card(Mode.BILI)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.BILI, episodes = 12)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.TVBOX)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.RENREN)))
-        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.FANQIE)))
-        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.XIMALAYA)))
-        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.XIMALAYA, episodes = 240)))
+        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.DONGPIAN)))
     }
 
     @Test
@@ -330,27 +325,5 @@ class RemoteMachineTest {
             .intent(UiIntent.OpenCreator)
         assertEquals(RemoteState.CreatorSheet, fromPlayer.state)
         assertEquals(listOf(Effect.ClosePlayer), fromPlayer.effects)
-    }
-
-    @Test
-    fun readerTurnsPagesAndOpensItsPanelOnAHeldOk() {
-        val d = Driver(RemoteState.DetailSheet).intent(UiIntent.OpenReader)
-        assertEquals(RemoteState.Reader(RemoteState.DetailSheet), d.state)
-        d.down(RIGHT).down(DOWN).down(CHANNEL_DOWN).down(LEFT).down(UP).tap(OK)
-        assertEquals(listOf(+1, +1, +1, -1, -1, +1).map { Effect.PageStep(it) }, d.effects)
-        d.effects.clear()
-
-        d.down(OK).down(OK, repeat = 1).up(OK)
-        assertTrue("a held OK opens the panel without turning a page", (d.state as RemoteState.Reader).menu)
-        assertEquals(emptyList<Effect>(), d.effects)
-        d.down(DOWN)
-        assertFalse("the panel's buttons take the arrows", d.lastConsumed)
-        d.down(BACK)
-        assertFalse((d.state as RemoteState.Reader).menu)
-        d.down(MENU)
-        assertTrue((d.state as RemoteState.Reader).menu)
-        d.down(MENU).down(BACK)
-        assertEquals(RemoteState.DetailSheet, d.state)
-        assertEquals(listOf(Effect.CloseReader), d.effects)
     }
 }

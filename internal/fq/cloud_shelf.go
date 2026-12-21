@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -279,7 +280,7 @@ func (w *webClient) fetchCloudShelfDetail(ctx context.Context, cachedMeta map[st
 	for _, entry := range env.Data.BookShelfInfo {
 		bt := entry.BookType.Int()
 		if isCloudVideoBookType(bt) {
-			rawID := firstNonEmpty(entry.BookID.String(), entry.SeriesID.String())
+			rawID := cmp.Or(entry.BookID.String(), entry.SeriesID.String())
 			if rawID != "" && rawID != "0" {
 				if id, err := validateCloudBookID(rawID); err == nil {
 					collectedAt := cloudUnixTime(firstPositiveInt64(
@@ -864,20 +865,20 @@ func parseCloudVideoFavoriteRowRaw(row map[string]any) (CloudVideoFavorite, bool
 	if err != nil {
 		return CloudVideoFavorite{}, false
 	}
-	title := firstNonEmpty(
+	title := cmp.Or(
 		StripHTMLText(rowString(row, "series_title")),
 		StripHTMLText(rowString(video, "title")),
 		StripHTMLText(rowString(video, "series_title")),
 		StripHTMLText(rowString(row, "book_name")),
 	)
-	coverURL := firstNonEmpty(
+	coverURL := cmp.Or(
 		sanitizeCloudCoverURL(rowString(row, "series_cover_url")),
 		sanitizeCloudCoverURL(rowString(video, "cover")),
 		sanitizeCloudCoverURL(rowString(video, "cover_url")),
 		sanitizeCloudCoverURL(rowString(video, "thumb_url")),
 		sanitizeCloudCoverURL(rowString(row, "thumb_url")),
 	)
-	abstract := firstNonEmpty(
+	abstract := cmp.Or(
 		StripHTMLText(rowString(row, "series_intro")),
 		StripHTMLText(rowString(video, "video_desc")),
 		StripHTMLText(rowString(row, "abstract")),

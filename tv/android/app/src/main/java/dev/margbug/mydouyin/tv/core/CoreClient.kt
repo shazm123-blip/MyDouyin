@@ -49,10 +49,12 @@ internal val legacyAmlogic: Boolean
 class CoreException(val status: Int, val detail: ErrorDetail) :
     IOException(detail.message.ifEmpty { "HTTP $status" })
 
-internal enum class PosterWarmResult { STORED, REFRESHING, QUOTA, FAILED }
+private val coverDigest = Regex("[0-9a-f]{64}")
+private val biliVideo = Regex("BV1[0-9a-zA-Z]{9}")
+private val biliSeason = Regex("(ss|ep)[1-9][0-9]{0,18}")
+private val youtubeVideo = Regex("[0-9a-zA-Z_-]{11}")
 
-@Serializable
-internal class WebAuthCookie(val name: String, val value: String, val localWeb: Boolean? = null)
+internal enum class PosterWarmResult { STORED, REFRESHING, QUOTA, FAILED }
 
 /**
  * Typed client for the Go core's loopback API (routes verified by internal/core/contract_test.go).
@@ -130,6 +132,52 @@ class CoreClient(
         return v1("image").addQueryParameter("url", url).addQueryParameter("source", source.id).build().toString()
     }
 
+    // Only visible cards use this path. Warmups keep imageUrl's local-only
+    // binding, even when the same row is carried over into a refreshed page.
+    internal fun displayCoverUrl(card: MediaCard): String {
+        if (card.cover.isBlank()) return ""
+        val source = card.source
+        val id = card.id
+        val native = card.cover.startsWith("cached-cover:")
+        val raw = if (native) card.cover else imageUrl(card.cover, source)
+        if (card.isLive || (!native && "preview=1" !in raw)) return raw
+
+        val video = when (source) {
+            Mode.BILI -> biliVideo.matches(id)
+            Mode.YOUTUBE -> youtubeVideo.matches(id)
+            else -> false
+        }
+        val poster = source == Mode.HONGGUO && id.toULongOrNull() != null
+        val target = v1("image").addQueryParameter("source", source.id).addQueryParameter("cover", id)
+        if (native) {
+            val key = raw.removePrefix("cached-cover:")
+            val catalog = when (source) {
+                Mode.BILI -> biliSeason.matches(id)
+                Mode.RENREN -> id.toULongOrNull() != null
+                Mode.DONGPIAN -> id.isNotBlank() && id.length <= 128 && "://" !in id
+                else -> false
+            }
+            if (!coverDigest.matches(key) || !(video || poster || catalog)) return raw
+            // Keep Coil's original disk key and let the provider resolve a miss.
+            return target.addQueryParameter("ck", key).addQueryParameter("repair", "1").build().toString()
+        }
+
+        val url = raw.toHttpUrlOrNullSafe() ?: return raw
+        val key = url.queryParameter("ck") ?: return raw
+        if (!isCoreUrl(url) || url.encodedPath != "/api/v1/image" || !coverDigest.matches(key) ||
+            url.queryParameter("cache") != "thumb-v1" || url.queryParameter("preview") != "1" ||
+            url.queryParameterValues("source").any { it != source.id } ||
+            url.queryParameterValues("cover").any { it != id }) return raw
+        target.addQueryParameter("cache", "thumb-v1").addQueryParameter("ck", key)
+        when {
+            video -> target.addQueryParameter("preview", "1").addQueryParameter("repair", "1")
+            poster && url.queryParameter("source") == source.id && url.queryParameter("cover") == id ->
+                url.queryParameter("legacy")?.takeIf(coverDigest::matches)?.let { target.addQueryParameter("legacy", it) }
+            else -> return raw
+        }
+        return target.build().toString()
+    }
+
     // An explicit warm request commits only missing bytes in the shared
     // store. Never ask Coil to decode or persist the entire directory.
     internal suspend fun warmDramaPoster(card: MediaCard): PosterWarmResult {
@@ -150,7 +198,7 @@ class CoreClient(
             url.queryParameter("source") != card.source.id || url.queryParameter("cover") != card.id ||
             url.queryParameter("cache") != "thumb-v1" || url.queryParameter("url").isNullOrEmpty() ||
             "preview" in url.queryParameterNames || "repair" in url.queryParameterNames ||
-            key.length != 64 || !key.all { it in '0'..'9' || it in 'a'..'f' }) return PosterWarmResult.FAILED
+            !coverDigest.matches(key)) return PosterWarmResult.FAILED
         return warmReceipt(url.newBuilder())
     }
 
@@ -181,23 +229,9 @@ class CoreClient(
 
     /** [abis] is Build.SUPPORTED_ABIS, preferred first; the core picks the APK for them. */
     suspend fun checkUpdate(abis: List<String>): TvUpdate = get(v1("update").addQueryParameter("abis", abis.joinToString(",")))
-    suspend fun startUpdateDownload(asset: String): TvDownload = post(v1("update", "download"), mapOf("asset" to asset))
-    suspend fun updateDownload(): TvDownload = get(v1("update", "download"))
-    suspend fun cancelUpdateDownload(): TvDownload = send("DELETE", v1("update", "download"))
 
     suspend fun modes(): List<ModeInfo> = get<ModesResponse>(v1("modes")).modes
     suspend fun channels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).channels
-
-    /** Every tab [mode] has, hidden ones too (#753). */
-    suspend fun allChannels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).all
-
-    /** 抖音私信 (#703); [refresh] reads the inbox again rather than the last read's. */
-    suspend fun dmInbox(refresh: Boolean): DmInbox =
-        get(v1("douyin", "dms").apply { if (refresh) addQueryParameter("refresh", "1") })
-
-    /** Conversation [id]'s messages; reading them marks it read. */
-    suspend fun dmThread(id: String, refresh: Boolean): DmThread =
-        get(v1("douyin", "dms", id).apply { if (refresh) addQueryParameter("refresh", "1") })
 
     internal suspend fun warmPlan(preferred: String?, light: Boolean, stage: String = "", mode: Mode? = null): List<CatalogJob> =
         get(v1("catalog", "warmup").addQueryParameter("preferred", preferred.orEmpty())
@@ -354,11 +388,6 @@ class CoreClient(
         get<DiskListing>(v1("tvbox", "disk", "list").addQueryParameter("sourceId", sourceId).addQueryParameter("path", path)).entries
     suspend fun liveGroups(): List<LiveGroup> = get<LiveGroups>(v1("tvbox", "live", "groups")).groups
 
-    /** An empty [item] is where the book was left, else its first chapter. */
-    suspend fun readChapter(book: String, item: String = ""): ReadChapter =
-        get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
-    suspend fun saveReadProgress(p: ReadProgress) { post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p) }
-
     // --- Hongguo ---
 
     suspend fun deleteHongguoReservation(itemId: String, seriesId: String, online: Boolean) {
@@ -385,11 +414,6 @@ class CoreClient(
 
     suspend fun smsVerify(mode: Mode, code: String): SmsVerifyResponse =
         post(v1("auth", mode.id, "sms", "verify"), SmsVerifyRequest(code))
-
-    internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
-        val url = v1("auth", mode.id, "import").build()
-        return executeAndDecode("POST", url, AuthModeStatus.serializer(), http) { json(cookies) }
-    }
 
     suspend fun logout(mode: Mode) { post<Map<String, String>, Unit>(v1("auth", mode.id, "logout"), emptyMap()) }
 

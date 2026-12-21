@@ -26,9 +26,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.SettingsPane
-import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
 import dev.margbug.mydouyin.tv.ui.TvPlayerClockMode
-import dev.margbug.mydouyin.tv.ui.loadTouchOrientation
 import dev.margbug.mydouyin.tv.ui.loadTvPlayerClockMode
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -54,21 +52,11 @@ class PlayerClockAndOrientationTest {
 
     @After fun close() = vm.playback.close()
 
-    @Test fun settingsCycleAndPersistIndependentlyForTouchAndTv() {
+    @Test fun tvClockSettingCyclesAndPersists() {
         val prefs = compose.activity.getSharedPreferences("browsing", Context.MODE_PRIVATE)
-        assertEquals(TouchScreenOrientation.AUTO, vm.touchOrientation)
         assertEquals(TvPlayerClockMode.WITH_CONTROLS, vm.tvPlayerClockMode)
-        var tv by mutableStateOf(false)
-        compose.setContent { CompositionLocalProvider(LocalIsTv provides tv) { SettingsPane(vm) } }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { SettingsPane(vm) } }
         val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
-        list.performScrollToNode(hasText("屏幕方向"))
-        compose.onNodeWithText("播放时间显示").assertDoesNotExist()
-        for (pref in listOf(TouchScreenOrientation.PORTRAIT, TouchScreenOrientation.LANDSCAPE, TouchScreenOrientation.AUTO)) {
-            compose.onNodeWithText("屏幕方向").assertIsDisplayed().performClick()
-            compose.onNodeWithText(pref.label).assertIsDisplayed()
-            assertEquals(pref, loadTouchOrientation(prefs))
-        }
-        compose.runOnIdle { tv = true }
         list.performScrollToNode(hasText("播放时间显示"))
         compose.onNodeWithText("屏幕方向").assertDoesNotExist()
         for (mode in listOf(TvPlayerClockMode.ALWAYS, TvPlayerClockMode.OFF, TvPlayerClockMode.WITH_CONTROLS)) {
@@ -78,11 +66,11 @@ class PlayerClockAndOrientationTest {
         }
     }
 
-    private fun play(source: Mode, id: String) {
-        if (source == Mode.DOUYIN) vm.intent(UiIntent.PlayShort) else vm.intent(UiIntent.PlayLong(live = false))
+    private fun play(source: Mode, id: String, shortFeed: Boolean = false) {
+        if (shortFeed) vm.intent(UiIntent.PlayShort) else vm.intent(UiIntent.PlayLong(live = false))
         val session = PlaySession(id, source, id, streamUrl = "", title = "长标题".repeat(50))
         vm.playback.applyOpenedState(session, PlayRequest(source, id))
-        vm.playback.onVideoSize(if (source == Mode.DOUYIN) VideoSize(720, 1280) else VideoSize(1280, 720))
+        vm.playback.onVideoSize(if (shortFeed) VideoSize(720, 1280) else VideoSize(1280, 720))
     }
 
     private fun renderPlayer(tv: Boolean) {
@@ -109,7 +97,7 @@ class PlayerClockAndOrientationTest {
         val title = compose.onNodeWithText("长标题", substring = true).fetchSemanticsNode().boundsInRoot
         assertTrue(title.right < bounds.left)
         assertTrue(bounds.top <= title.bottom)
-        compose.runOnIdle { play(Mode.DOUYIN, "2") }
+        compose.runOnIdle { play(Mode.BILI, "2", shortFeed = true) }
         assertEquals(bounds.topRight, clock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.topRight)
         compose.runOnIdle { vm.chooseTvPlayerClockMode(TvPlayerClockMode.OFF) }
         clock.assertDoesNotExist()

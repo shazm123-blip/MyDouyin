@@ -52,8 +52,8 @@ class CatalogWindowTest {
     }
 
     @Test fun publicCatalogPolicyCoversAllTvProvidersExceptPrivateShelves() {
-        for (mode in listOf(Mode.BILI, Mode.YOUTUBE, Mode.RENREN, Mode.DONGPIAN, Mode.HONGGUO, Mode.FANQIE)) {
-            val ch = if (mode == Mode.HONGGUO || mode == Mode.FANQIE) "discover" else "home"
+        for (mode in listOf(Mode.BILI, Mode.YOUTUBE, Mode.RENREN, Mode.DONGPIAN, Mode.HONGGUO)) {
+            val ch = if (mode == Mode.HONGGUO) "discover" else "home"
             assertTrue(reusableCatalog(mode, ch))
             val full = FeedPage(positionKey = "A", items = (1..45).map { MediaCard(mode, it.toString()) })
             val head = full.copy(items = full.items.take(9), nextCursor = "cursor")
@@ -78,28 +78,15 @@ class CatalogWindowTest {
     }
 
     @Test fun discoveryPagesUseVisibleScreensAndShortRefreshIntervals() {
-        for (mode in listOf(Mode.HONGGUO, Mode.FANQIE)) {
-            assertTrue(usesCatalogWindow(mode, "discover"))
-            assertTrue(FeedPage().missingCatalog(mode, "discover", emptyMap()))
-            assertEquals(900_000L, catalogLifetimeMs(mode, "discover", emptyMap()))
-            val w = CatalogWindow()
-            assertEquals(CatalogWindow.Plan(55, 20, false), w.update(45, 10, 100, 0))
-            assertEquals(CatalogWindow.Plan(90, 20, true), w.update(80, 10, 100, 900))
-            assertEquals(CatalogWindow.Plan(100, 30, true), w.update(90, 10, 120, 1000))
-        }
+        assertTrue(usesCatalogWindow(Mode.HONGGUO, "discover"))
+        assertTrue(FeedPage().missingCatalog(Mode.HONGGUO, "discover", emptyMap()))
+        assertEquals(900_000L, catalogLifetimeMs(Mode.HONGGUO, "discover", emptyMap()))
+        val w = CatalogWindow()
+        assertEquals(CatalogWindow.Plan(55, 20, false), w.update(45, 10, 100, 0))
+        assertEquals(CatalogWindow.Plan(90, 20, true), w.update(80, 10, 100, 900))
+        assertEquals(CatalogWindow.Plan(100, 30, true), w.update(90, 10, 120, 1000))
         assertTrue(usesCatalogWindow(Mode.HONGGUO, "recommend"))
         assertFalse(usesCatalogWindow(Mode.HONGGUO, "track"))
-        assertFalse(usesCatalogWindow(Mode.FANQIE, "recent"))
-        assertFalse(FeedPage().missingCatalog(Mode.FANQIE, "shelf", emptyMap()))
-    }
-
-    @Test fun categoryDirectoriesNeedNoCards() {
-        val page = FeedPage(filters = listOf(FilterGroup("category", "分类", listOf(FilterOption("1", "科幻")))))
-        val filter = mapOf("category" to "1")
-        assertFalse(page.missingCatalog(Mode.FANQIE, "category", emptyMap()))
-        assertTrue(page.missingCatalog(Mode.FANQIE, "category", filter))
-        assertEquals(86_400_000L, catalogLifetimeMs(Mode.FANQIE, "category", emptyMap()))
-        assertEquals(1_800_000L, catalogLifetimeMs(Mode.FANQIE, "category", filter))
     }
 
     @Test fun shortPageAndSlowCursor() {

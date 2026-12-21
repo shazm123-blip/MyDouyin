@@ -24,6 +24,8 @@ import (
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
 
+	"douyin/internal/bytelogin"
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -137,7 +139,7 @@ type AccountService struct {
 	session        *accountSession
 	gen            uint64
 	attempts       map[string]*qrAttempt
-	sms            smsAuthState
+	sms            *bytelogin.SMSClient
 	cooldownUntil  time.Time
 	readbackDelays []time.Duration
 }
@@ -155,9 +157,9 @@ func NewAccountService(c *Client) *AccountService {
 		smsPassport:    defaultSMSPassportBase,
 		now:            time.Now,
 		attempts:       map[string]*qrAttempt{},
-		sms:            newSMSAuthState(),
 		readbackDelays: []time.Duration{0, time.Second, 2 * time.Second},
 	}
+	s.sms = s.newSMSClient()
 	if profilePath != "" {
 		s.sessionPath = filepath.Join(filepath.Dir(profilePath), sessionFileName)
 	}
@@ -323,7 +325,7 @@ func (s *AccountService) Logout() error {
 	s.gen++
 	s.cooldownUntil = time.Time{}
 	clear(s.attempts)
-	s.sms.reset()
+	s.sms.Reset()
 	if s.sessionPath == "" {
 		return nil
 	}
@@ -650,8 +652,8 @@ func (s *AccountService) passportGET(ctx context.Context, attempt *qrAttempt, pa
 		return nil, errors.New("暂时无法连接红果扫码登录服务，请稍后重试")
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPassportBytes+1))
-	if err != nil || resp.StatusCode != http.StatusOK || len(body) > maxPassportBytes {
+	body, err := httpbody.Read(resp, maxPassportBytes)
+	if err != nil || resp.StatusCode != http.StatusOK {
 		return nil, errors.New("暂时无法连接红果扫码登录服务，请稍后重试")
 	}
 	obj, err := decodeJSONObject(body)

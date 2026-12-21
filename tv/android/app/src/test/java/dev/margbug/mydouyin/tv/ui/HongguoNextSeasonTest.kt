@@ -244,7 +244,7 @@ class HongguoNextSeasonTest {
 
         val douyin = PlaySession(
             sessionId = "dy-1",
-            source = Mode.DOUYIN,
+            source = Mode.BILI,
             id = "v1",
             streamUrl = "http://127.0.0.1/dy.mp4",
         )

@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -131,7 +132,7 @@ func (c *Client) PlayRemote(ctx context.Context, lib RemoteLibrary, filePath str
 	if siblings, err := c.listRemote(ctx, lib, path.Dir(filePath)); err == nil {
 		res.Subs = pickSubtitles(path.Base(filePath), siblings, urlFor)
 	}
-	res.NeedExternalHint = firstNonEmpty(
+	res.NeedExternalHint = cmp.Or(
 		SuggestExternalPlayerHint(res.URL, "", runtime.GOOS),
 		SuggestExternalPlayerHint(filePath, "", runtime.GOOS),
 	)

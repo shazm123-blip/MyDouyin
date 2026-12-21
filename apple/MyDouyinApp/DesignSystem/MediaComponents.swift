@@ -1,6 +1,9 @@
 import CoreGraphics
 import MyDouyinKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 extension PlaybackSpeed {
     @MainActor static func options(_ rates: [Double]) -> some View {
@@ -27,6 +30,149 @@ struct PageBoundary: View {
                 guard visible, !Task.isCancelled else { return }
                 await load()
             }
+    }
+}
+
+/// Reusable async loading / error / empty state presentation used across browse, home, store, and search views.
+enum AsyncLoadState: Equatable {
+    case loading(String)
+    case error(title: String = "加载失败", message: String, retryTitle: String = "重试")
+    case empty(title: String, systemImage: String, description: String)
+}
+
+struct AsyncLoadStateView<Actions: View>: View {
+    let state: AsyncLoadState
+    var topPadding: CGFloat = 60
+    var onRetry: (() -> Void)? = nil
+    @ViewBuilder var extraActions: () -> Actions
+
+    var body: some View {
+        switch state {
+        case .loading(let message):
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, topPadding)
+
+        case .error(let title, let message, let retryTitle):
+            ContentUnavailableView {
+                Label(title, systemImage: "exclamationmark.circle")
+            } description: {
+                Text(message)
+            } actions: {
+                if let onRetry {
+                    Button(action: onRetry) {
+                        Text(retryTitle)
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                extraActions()
+            }
+
+        case .empty(let title, let systemImage, let description):
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                Text(description)
+            } actions: {
+                extraActions()
+            }
+            .padding(.top, topPadding)
+        }
+    }
+}
+
+extension AsyncLoadStateView where Actions == EmptyView {
+    init(_ state: AsyncLoadState, topPadding: CGFloat = 60, onRetry: (() -> Void)? = nil) {
+        self.state = state
+        self.topPadding = topPadding
+        self.onRetry = onRetry
+        self.extraActions = { EmptyView() }
+    }
+}
+
+/// Reusable pagination footer combining an in-flight spinner and an error retry control.
+struct PaginationFooterView: View {
+    let isLoading: Bool
+    var loadingMessage: String? = nil
+    var loadingAccessibilityLabel: String? = nil
+    var errorMessage: String? = nil
+    var retryTitle: String = "重试加载"
+    var onRetry: (() -> Void)? = nil
+    var onLoadingAppear: (() -> Void)? = nil
+
+    var body: some View {
+        if isLoading || errorMessage != nil {
+            HStack(spacing: 12) {
+                Spacer()
+                if isLoading {
+                    ProgressView()
+                        .accessibilityLabel(loadingAccessibilityLabel ?? loadingMessage ?? "正在加载")
+                        .onAppear { onLoadingAppear?() }
+                    if let loadingMessage, !loadingMessage.isEmpty {
+                        Text(loadingMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let errorMessage {
+                    if !errorMessage.isEmpty {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if let onRetry {
+                        Button(action: onRetry) {
+                            Text(retryTitle)
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .clipShape(Capsule())
+                    }
+                }
+                Spacer()
+            }
+            .padding(.vertical, 12)
+        }
+    }
+}
+
+/// Reusable adaptive `LazyVGrid` of `CoreMediaCard` items with optional `scrollTargetLayout`
+/// and bottom `PageBoundary` pagination trigger.
+struct PagedMediaGrid<ItemView: View>: View {
+    let items: [CoreMediaCard]
+    let columns: [GridItem]
+    var alignment: HorizontalAlignment = .center
+    var spacing: CGFloat = 20
+    var isScrollTargetLayout: Bool = false
+    var hasBoundary: Bool = true
+    var boundaryID: AnyHashable? = nil
+    var boundaryHeight: CGFloat = 160
+    var onReachBoundary: (@MainActor () async -> Void)? = nil
+    @ViewBuilder let itemView: (CoreMediaCard) -> ItemView
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: alignment, spacing: spacing) {
+            ForEach(items, id: \.stableKey) { card in
+                itemView(card)
+                    .id(card.stableKey)
+            }
+        }
+        .scrollTargetLayout(isEnabled: isScrollTargetLayout)
+        .overlay(alignment: .bottom) {
+            if hasBoundary, let onReachBoundary {
+                PageBoundary(load: onReachBoundary)
+                    .frame(height: boundaryHeight)
+                    .id(boundaryID ?? AnyHashable(items.count))
+            }
+        }
     }
 }
 
@@ -81,6 +227,21 @@ public struct AsyncCoverImage: View {
             }
             .clipped()
             .contentShape(Rectangle())
+            .onDisappear {
+                image = nil
+                loadedID = ""
+            }
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                image = nil
+                loadedID = ""
+            }
+            #elseif os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: AppStore.memoryPressureNotification)) { _ in
+                image = nil
+                loadedID = ""
+            }
+            #endif
         .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
             let cached = ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
             if identity != loadedID {
@@ -140,6 +301,7 @@ public struct MediaCardView: View {
 
     @State private var isHovering = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -162,6 +324,32 @@ public struct MediaCardView: View {
 
     private var ratio: Double {
         aspectRatio ?? card.resolvedAspectRatio
+    }
+
+    private var accessibilitySummary: String {
+        var parts: [String] = [card.title]
+        if showModeBadge, let mode = card.appleMode {
+            parts.append(mode.displayName)
+        }
+        let author = card.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !author.isEmpty {
+            parts.append(author)
+        }
+        let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !subtitle.isEmpty && subtitle != author {
+            parts.append(subtitle)
+        }
+        if !card.badge.isEmpty {
+            parts.append(card.badge)
+        } else if card.durationSec > 0 {
+            parts.append("时长 \(MediaFormatting.spokenDuration(card.durationSec))")
+        }
+        if card.progressFraction > 0.01 {
+            let pct = Int(round(min(1.0, card.progressFraction) * 100))
+            let verb = card.appleMode == .fanqie ? "已读" : (card.appleMode == .ximalaya ? "已听" : "已播放")
+            parts.append("\(verb) \(pct)%")
+        }
+        return parts.joined(separator: "，")
     }
 
     public var body: some View {
@@ -224,7 +412,14 @@ public struct MediaCardView: View {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(isHovering ? 0.28 : 0.08), lineWidth: isHovering ? 1.0 : 0.5)
+                        .strokeBorder(
+                            Color.primary.opacity(
+                                contrast == .increased
+                                    ? (isHovering ? 0.65 : 0.42)
+                                    : (isHovering ? 0.28 : 0.08)
+                            ),
+                            lineWidth: (contrast == .increased || isHovering) ? 1.0 : 0.5
+                        )
                 )
                 .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
@@ -253,6 +448,9 @@ public struct MediaCardView: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityAddTraits(.isButton)
         #if os(macOS)
         .onHover { hovering in isHovering = hovering }
         #else
@@ -347,24 +545,105 @@ public struct EpisodeGroupBar: View {
 public struct ToastOverlay: View {
     public let message: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     public init(message: String?) {
         self.message = message
     }
 
     public var body: some View {
-        if let message, !message.isEmpty {
-            Text(message)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .adaptiveChrome(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.appHairline, lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
-                .padding(.bottom, 20)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        Group {
+            if let message, !message.isEmpty {
+                Text(message)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .adaptiveChrome(.regularMaterial, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            contrast == .increased ? Color.primary.opacity(0.42) : Color.appHairline,
+                            lineWidth: contrast == .increased ? 1.0 : 0.5
+                        )
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+                    .padding(.bottom, 20)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .onChange(of: message, initial: true) { _, newMessage in
+            guard let newMessage, !newMessage.isEmpty else { return }
+            AccessibilityNotification.Announcement(newMessage).post()
+        }
+    }
+}
+
+/// Wrapping horizontal layout for secondary action pills on narrow widths or accessibility text sizes.
+public struct WrappingActionLayout: Layout {
+    public var horizontalSpacing: CGFloat
+    public var verticalSpacing: CGFloat
+
+    public init(horizontalSpacing: CGFloat = 10, verticalSpacing: CGFloat = 8) {
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            totalWidth = max(totalWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+        }
+        return CGSize(width: min(maxWidth, totalWidth), height: y + rowHeight)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: x, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
+            )
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+        }
+    }
+}
+
+public struct StoreToastHost: View {
+    @Environment(AppStore.self) private var store
+    public var bottomInset: CGFloat
+
+    public init(bottomInset: CGFloat = 0) {
+        self.bottomInset = bottomInset
+    }
+
+    public var body: some View {
+        ToastOverlay(message: store.toastMessage)
+            .padding(.bottom, bottomInset)
+            .allowsHitTesting(false)
     }
 }
 
@@ -374,6 +653,12 @@ public extension View {
             ToastOverlay(message: message)
                 .padding(.bottom, bottomInset)
                 .allowsHitTesting(false)
+        }
+    }
+
+    func storeToastHost(bottomInset: CGFloat = 0) -> some View {
+        overlay(alignment: .bottom) {
+            StoreToastHost(bottomInset: bottomInset)
         }
     }
 }

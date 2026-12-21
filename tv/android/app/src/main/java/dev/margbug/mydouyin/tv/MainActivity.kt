@@ -44,9 +44,12 @@ class MainActivity : ComponentActivity() {
         window.decorView.setBackgroundColor(Color.BLACK)
         WatchNextManager.parseDeepLink(intent)?.let(vm::openWatchNext)
         setContent {
-            val keepScreenOn = !vm.sleepTimer.isExpired &&
-                isPlayerRemoteState(vm.remote) &&
-                (vm.playback.isPlaying || vm.playback.buffering)
+            val keepScreenOn = shouldKeepScreenOnForPlayer(
+                sleepExpired = vm.sleepTimer.isExpired,
+                remote = vm.remote,
+                isPlaying = vm.playback.isPlaying,
+                buffering = vm.playback.buffering,
+            )
             LaunchedEffect(keepScreenOn) {
                 if (keepScreenOn) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -239,3 +242,13 @@ internal fun isPlayerRemoteState(state: RemoteState): Boolean =
         is RemoteState.LongPlayer, is RemoteState.ShortFeed -> true
         else -> false
     }
+
+/** Keeps display awake for active video playback. */
+internal fun shouldKeepScreenOnForPlayer(
+    sleepExpired: Boolean,
+    remote: RemoteState,
+    isPlaying: Boolean,
+    buffering: Boolean,
+): Boolean = !sleepExpired &&
+    isPlayerRemoteState(remote) &&
+    (isPlaying || buffering)

@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -399,7 +400,7 @@ func (w *webClient) BookDetail(ctx context.Context, bookID string) (*BookDetail,
 		return d
 	}
 
-	resolvedID := firstNonEmpty(p.BookID.String(), bookID)
+	resolvedID := cmp.Or(p.BookID.String(), bookID)
 	volNames, volumes, chapters, volUnmapped := buildVolumes(resolvedID, p.VolumeNameList, p.ChapterListWithVolume, fontID)
 	if volUnmapped {
 		unmapped = true
@@ -525,8 +526,8 @@ func (w *webClient) Chapter(ctx context.Context, bookID, itemID string) (*Chapte
 	)
 
 	ch := &ChapterContent{
-		BookID:          firstNonEmpty(cd.BookID.String(), bookID),
-		ItemID:          firstNonEmpty(cd.ItemID.String(), itemID),
+		BookID:          cmp.Or(cd.BookID.String(), bookID),
+		ItemID:          cmp.Or(cd.ItemID.String(), itemID),
 		SourceID:        BuiltinSourceID,
 		Title:           dec(StripHTMLText(cd.Title)),
 		BookName:        dec(StripHTMLText(cd.BookName)),
@@ -581,8 +582,8 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 	items := make([]BookSummary, 0, len(rows))
 	anyUnmapped := false
 	for _, r := range rows {
-		id := firstNonEmpty(r.BookID.String(), r.BookIDCam.String())
-		rawTitle := firstNonEmpty(r.BookName, r.BookNameCam, r.Title)
+		id := cmp.Or(r.BookID.String(), r.BookIDCam.String())
+		rawTitle := cmp.Or(strings.TrimSpace(r.BookName), strings.TrimSpace(r.BookNameCam), strings.TrimSpace(r.Title))
 		if id == "" && rawTitle == "" {
 			continue
 		}
@@ -599,7 +600,7 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 		if words == 0 {
 			words = r.WordNumberCam.Int64()
 		}
-		cat := dec(firstNonEmpty(r.Category, r.BookType))
+		cat := dec(cmp.Or(strings.TrimSpace(r.Category), strings.TrimSpace(r.BookType)))
 		if cat == "" {
 			catV2, u := decodeCategoryV2(r.CategoryV2, fontID)
 			if u {
@@ -610,7 +611,7 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 		}
 		title := dec(rawTitle)
 		author := dec(r.Author)
-		abstract := dec(firstNonEmpty(r.Abstract, r.Desc))
+		abstract := dec(cmp.Or(strings.TrimSpace(r.Abstract), strings.TrimSpace(r.Desc)))
 		b := BookSummary{
 			BookID:         id,
 			SourceID:       BuiltinSourceID,
@@ -618,11 +619,11 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 			Author:         author,
 			Abstract:       abstract,
 			Category:       cat,
-			CreationStatus: firstNonEmpty(r.CreationStatus.String(), r.CreationStatusCam.String()),
-			CoverURL:       firstNonEmpty(r.ThumbURL, r.ThumbURICam, r.CoverURL),
-			Score:          firstNonEmpty(NormalizeBookScore(r.Score.String()), NormalizeBookScore(r.RankScore.String())),
+			CreationStatus: cmp.Or(r.CreationStatus.String(), r.CreationStatusCam.String()),
+			CoverURL:       cmp.Or(strings.TrimSpace(r.ThumbURL), strings.TrimSpace(r.ThumbURICam), strings.TrimSpace(r.CoverURL)),
+			Score:          cmp.Or(NormalizeBookScore(r.Score.String()), NormalizeBookScore(r.RankScore.String())),
 			WordCount:      words,
-			ReadCount:      firstNonEmpty(r.ReadCount.String(), r.ReadCountCam.String()),
+			ReadCount:      cmp.Or(r.ReadCount.String(), r.ReadCountCam.String()),
 			FontUnmapped:   rowUnmapped,
 		}
 		if rowUnmapped {
@@ -731,7 +732,7 @@ func extractPrimaryCategoryV2(catV2 string) string {
 		var list []catEntry
 		if json.Unmarshal([]byte(trimmed), &list) == nil {
 			for _, item := range list {
-				if name := StripHTMLText(firstNonEmpty(item.Name, item.CategoryName)); name != "" {
+				if name := StripHTMLText(cmp.Or(strings.TrimSpace(item.Name), strings.TrimSpace(item.CategoryName))); name != "" {
 					return name
 				}
 			}
@@ -741,7 +742,7 @@ func extractPrimaryCategoryV2(catV2 string) string {
 	if strings.HasPrefix(trimmed, "{") {
 		var item catEntry
 		if json.Unmarshal([]byte(trimmed), &item) == nil {
-			return StripHTMLText(firstNonEmpty(item.Name, item.CategoryName))
+			return StripHTMLText(cmp.Or(strings.TrimSpace(item.Name), strings.TrimSpace(item.CategoryName)))
 		}
 		return ""
 	}
@@ -805,13 +806,13 @@ func (w *webClient) rankPage(ctx context.Context, path string) (*RanksResult, er
 	addBoard("new_rank", "新书榜", state.Rank.NewRankList)
 
 	for _, c := range rawCats {
-		name, u := DecodePUA(StripHTMLText(firstNonEmpty(c.Name, c.CatName)), fontID)
+		name, u := DecodePUA(StripHTMLText(cmp.Or(strings.TrimSpace(c.Name), strings.TrimSpace(c.CatName))), fontID)
 		if u {
 			res.FontUnmapped = true
 			res.RawFontURL = fontURL
 		}
 		res.Categories = append(res.Categories, RankCategory{
-			ID:   firstNonEmpty(c.ID.String(), c.TypeID.String(), strconv.Itoa(c.Type.Int())),
+			ID:   cmp.Or(c.ID.String(), c.TypeID.String(), strconv.Itoa(c.Type.Int())),
 			Name: name,
 			Type: c.Type.Int(),
 		})

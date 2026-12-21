@@ -262,7 +262,6 @@ internal fun DynamicPostModal(vm: AppViewModel) {
         return
     }
 
-    val isTv = LocalIsTv.current
     val stageFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
     val avatarUrl = remember(post.authorAvatar, vm.client) {
@@ -290,7 +289,7 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                     .background(TvColors.surface, RoundedCornerShape(20.dp))
                     .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .padding(if (isTv) 24.dp else 16.dp)
+                    .padding(24.dp)
                     .focusRestorer(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -305,14 +304,6 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                 )
 
                 Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.border))
-
-                if (!isTv && images.isNotEmpty()) {
-                    PillButton(
-                        if (images.size > 1) "保存全部 ${images.size} 张图片" else "保存图片",
-                        { vm.downloadImages(images) },
-                        leading = "↓",
-                    )
-                }
 
                 when {
                     body != null -> {
@@ -371,7 +362,6 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                             )
                             DpadScrollableTextColumn(
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                                isTv = isTv,
                             ) {
                                 DynamicPostTextSection(post = post)
                             }
@@ -380,7 +370,6 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                     images.isNotEmpty() -> {
                         DpadScrollableTextColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            isTv = isTv,
                             spacing = 14.dp,
                         ) {
                             DynamicPostTextSection(post = post)
@@ -399,7 +388,6 @@ internal fun DynamicPostModal(vm: AppViewModel) {
                     else -> {
                         DpadScrollableTextColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            isTv = isTv,
                         ) {
                             DynamicPostTextSection(post = post)
                         }
@@ -409,13 +397,11 @@ internal fun DynamicPostModal(vm: AppViewModel) {
         }
     }
 
-    if (isTv) {
-        LaunchedEffect(ui.card.id, images.isNotEmpty(), body != null) {
-            val target = if (body != null || images.isNotEmpty()) stageFocus else closeFocus
-            repeat(3) {
-                withFrameNanos { }
-                if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-            }
+    LaunchedEffect(ui.card.id, images.isNotEmpty(), body != null) {
+        val target = if (body != null || images.isNotEmpty()) stageFocus else closeFocus
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
 }
@@ -442,16 +428,12 @@ private fun ArticleParagraph(block: PostBlock) {
     val style = if (block.kind == "heading") MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
     val color = if (quote) TvColors.textDim else TvColors.text
     val modifier = if (quote) Modifier.background(TvColors.surfaceHigh, RoundedCornerShape(8.dp)).padding(12.dp) else Modifier
-    if (LocalIsTv.current) {
-        var focused by remember { mutableStateOf(false) }
-        Text(
-            text, color = color, style = style,
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.focusable()
-                .border(1.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp)).padding(5.dp).then(modifier),
-        )
-    } else {
-        SelectionContainer { Text(text, color = color, style = style, modifier = modifier) }
-    }
+    var focused by remember { mutableStateOf(false) }
+    Text(
+        text, color = color, style = style,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.focusable()
+            .border(1.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp)).padding(5.dp).then(modifier),
+    )
 }
 
 @Composable
@@ -627,7 +609,6 @@ private fun DynamicImageGalleryPane(
     onOpenFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isTv = LocalIsTv.current
     val accent = LocalAccent.current
     val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { images.size })
 
@@ -675,7 +656,7 @@ private fun DynamicImageGalleryPane(
             Box(Modifier.fillMaxSize()) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !isTv && images.size > 1,
+                    userScrollEnabled = false,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
                     GalleryPhoto(
@@ -696,12 +677,7 @@ private fun DynamicImageGalleryPane(
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
-                val hint = when {
-                    isTv && images.size > 1 -> "← → 切换图片 · 确定键查看大图"
-                    isTv -> "确定键查看大图"
-                    images.size > 1 -> "左右滑动切换 · 点击查看大图"
-                    else -> "点击查看大图"
-                }
+                val hint = if (images.size > 1) "← → 切换图片 · 确定键查看大图" else "确定键查看大图"
                 Text(
                     text = hint,
                     style = MaterialTheme.typography.labelSmall,
@@ -764,10 +740,8 @@ internal fun FullscreenImageOverlay(
     onSelect: (Int) -> Unit,
     onStep: (Int) -> Unit,
     onClose: () -> Unit,
-    /** Saves the pictures it is handed to the gallery; touch only, the TV keeps its remote-driven bar (#737). */
     onSave: ((List<String>) -> Unit)? = null,
 ) {
-    val isTv = LocalIsTv.current
     val closeFocus = remember { FocusRequester() }
     val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { images.size })
 
@@ -783,7 +757,7 @@ internal fun FullscreenImageOverlay(
     }
 
     MyDouyinTvTheme(LocalAccent.current, darkTheme = true) {
-        OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false, touchPadding = 0.dp) {
+        OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -808,10 +782,10 @@ internal fun FullscreenImageOverlay(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !isTv && images.size > 1,
+                    userScrollEnabled = false,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 56.dp, horizontal = if (isTv) 48.dp else 8.dp),
+                        .padding(vertical = 56.dp, horizontal = 48.dp),
                 ) { page ->
                     GalleryPhoto(
                         url = images[page],
@@ -843,25 +817,14 @@ internal fun FullscreenImageOverlay(
                     }
                     PillButton(closeLabel, onClose, Modifier.focusRequester(closeFocus))
                 }
-                if (!isTv && onSave != null) {
-                    Row(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PillButton("保存图片", { onSave(listOf(images[selectedIndex.coerceIn(images.indices)])) }, leading = "↓")
-                        if (images.size > 1) PillButton("保存全部", { onSave(images) })
-                    }
-                }
             }
         }
     }
 
-    if (isTv) {
-        LaunchedEffect(Unit) {
-            repeat(3) {
-                withFrameNanos { }
-                if (runCatching { closeFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-            }
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { closeFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
 }
@@ -896,41 +859,36 @@ private fun GalleryPhoto(
 @Composable
 private fun DpadScrollableTextColumn(
     modifier: Modifier,
-    isTv: Boolean,
     spacing: Dp = 12.dp,
     content: @Composable () -> Unit,
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    val tvMod = if (isTv) {
-        Modifier
-            .border(
-                width = if (focused) TvDims.focusBorder else 0.dp,
-                color = if (focused) TvColors.focusRing else Color.Transparent,
-                shape = RoundedCornerShape(10.dp),
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val step = (scroll.viewportSize * 0.75f).coerceAtLeast(120f)
-                when {
-                    e.key == Key.DirectionDown && scroll.canScrollForward -> {
-                        scope.launch { scroll.animateScrollBy(step) }
-                        true
-                    }
-                    e.key == Key.DirectionUp && scroll.canScrollBackward -> {
-                        scope.launch { scroll.animateScrollBy(-step) }
-                        true
-                    }
-                    else -> false
+    val tvMod = Modifier
+        .border(
+            width = if (focused) TvDims.focusBorder else 0.dp,
+            color = if (focused) TvColors.focusRing else Color.Transparent,
+            shape = RoundedCornerShape(10.dp),
+        )
+        .onFocusChanged { focused = it.isFocused }
+        .onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val step = (scroll.viewportSize * 0.75f).coerceAtLeast(120f)
+            when {
+                e.key == Key.DirectionDown && scroll.canScrollForward -> {
+                    scope.launch { scroll.animateScrollBy(step) }
+                    true
                 }
+                e.key == Key.DirectionUp && scroll.canScrollBackward -> {
+                    scope.launch { scroll.animateScrollBy(-step) }
+                    true
+                }
+                else -> false
             }
-            .focusable()
-            .padding(6.dp)
-    } else {
-        Modifier
-    }
+        }
+        .focusable()
+        .padding(6.dp)
     Column(
         modifier = modifier.then(tvMod).verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(spacing),

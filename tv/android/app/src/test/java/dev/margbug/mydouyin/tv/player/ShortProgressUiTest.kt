@@ -47,7 +47,6 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayActions
 import dev.margbug.mydouyin.tv.core.PlayRequest
-import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -214,16 +213,16 @@ class ShortProgressUiTest {
         setter.invoke(pb, player)
     }
 
-    private fun douyinSession(
-        id: String = "dy-1",
+    private fun shortVideoSession(
+        id: String = "sv-1",
         durationSec: Int = 180,
         resumeSec: Int = 45,
         live: Boolean = false,
     ) = PlaySession(
         sessionId = "s-$id-$live",
-        source = Mode.DOUYIN,
+        source = Mode.BILI,
         id = id,
-        title = "抖音长视频测试",
+        title = "竖屏长视频测试",
         author = "作者甲",
         streamUrl = "http://127.0.0.1/$id.mp4",
         isLive = live,
@@ -291,9 +290,9 @@ class ShortProgressUiTest {
     fun tvShortFeedShowsProgressAndSeeksFromActionDockWithoutBreakingFeedKeys() {
         val vm = createReadyVm()
         val fakePlayer = FakePlayerState(positionMs = 60_000L, durationMs = 300_000L)
-        val dy = douyinSession(id = "dy-tv", durationSec = 300, resumeSec = 60)
+        val dy = shortVideoSession(id = "sv-tv", durationSec = 300, resumeSec = 60)
         val hg = hongguoSession(id = "hg-tv", durationSec = 600, resumeSec = 150)
-        val live = douyinSession(id = "dy-tv-live", durationSec = 300, resumeSec = 0, live = true)
+        val live = shortVideoSession(id = "sv-tv-live", durationSec = 300, resumeSec = 0, live = true)
 
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTv provides true) {
@@ -303,11 +302,11 @@ class ShortProgressUiTest {
             }
         }
 
-        // 1. Douyin VOD on TV: stage progress bar + InfoPanel timestamp.
+        // 1. Vertical VOD on TV: stage progress bar + InfoPanel timestamp.
         composeRule.runOnIdle {
             attachPlayer(vm.playback, fakePlayer.asExoPlayer())
             vm.intent(UiIntent.PlayShort)
-            vm.playback.applyOpenedState(dy, PlayRequest(Mode.DOUYIN, dy.id), startAtSec = 60)
+            vm.playback.applyOpenedState(dy, PlayRequest(Mode.BILI, dy.id), startAtSec = 60)
         }
         composeRule.waitForIdle()
 
@@ -323,7 +322,7 @@ class ShortProgressUiTest {
         assertTrue("expected seek near 150s, got ${fakePlayer.seeks.last()}ms", fakePlayer.seeks.last() in 140_000L..160_000L)
         composeRule.runOnIdle {
             fakePlayer.positionMs = 60_000L
-            vm.playback.applyOpenedState(dy.copy(sessionId = "s-dy-tv-reset"), PlayRequest(Mode.DOUYIN, dy.id), startAtSec = 60)
+            vm.playback.applyOpenedState(dy.copy(sessionId = "s-sv-tv-reset"), PlayRequest(Mode.BILI, dy.id), startAtSec = 60)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("01:00 / 05:00").assertExists()
@@ -386,7 +385,7 @@ class ShortProgressUiTest {
         composeRule.runOnIdle {
             fakePlayer.positionMs = 0L
             fakePlayer.durationMs = 300_000L
-            vm.playback.applyOpenedState(live, PlayRequest(Mode.DOUYIN, live.id), startAtSec = 0)
+            vm.playback.applyOpenedState(live, PlayRequest(Mode.BILI, live.id), startAtSec = 0)
         }
         composeRule.waitForIdle()
 

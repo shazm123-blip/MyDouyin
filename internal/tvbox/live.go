@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -256,7 +257,7 @@ func parseM3U(text string, defaults map[string]string, allowLocal bool) []LiveCh
 			if i := strings.Index(rest, ","); i >= 0 {
 				ch.Name = strings.TrimSpace(rest[i+1:])
 			}
-			ch.Name = firstNonEmpty(ch.Name, attrs["tvg-name"])
+			ch.Name = cmp.Or(ch.Name, strings.TrimSpace(attrs["tvg-name"]))
 			ch.Group = attrs["group-title"]
 			ch.Logo = attrs["tvg-logo"]
 			cur = &ch
@@ -349,7 +350,7 @@ func groupChannels(channels []LiveChannel) []LiveGroup {
 	groupIdx := map[string]int{}
 	chanIdx := map[string]int{}
 	for _, ch := range channels {
-		g := firstNonEmpty(ch.Group, "未分组")
+		g := cmp.Or(strings.TrimSpace(ch.Group), "未分组")
 		gi, ok := groupIdx[g]
 		if !ok {
 			gi = len(groups)

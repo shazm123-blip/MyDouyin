@@ -345,7 +345,7 @@ class HongguoAutoAdvanceChromeTest {
     @Test
     fun focusedShortVideoActionPausesTimeoutUntilFocusLeaves() {
         val vm = createReadyVm()
-        val session = hongguoSession().copy(source = Mode.DOUYIN, authorId = "author", author = "作者甲")
+        val session = hongguoSession().copy(source = Mode.BILI, authorId = "author", author = "作者甲")
         showPlayer(vm, Timeouts(controls = 6_000), session, short = true)
         val author = composeRule.onNodeWithText("@作者甲")
         author.performSemanticsAction(SemanticsActions.RequestFocus)

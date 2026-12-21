@@ -5,6 +5,8 @@ import SwiftUI
 public struct HubHomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -134,11 +136,10 @@ public struct HubHomeView: View {
                     }.buttonStyle(.plain)
                 }
                 if history.isEmpty {
-                    ContentUnavailableView {
-                        Label("最近打开", systemImage: "clock")
-                    } description: {
-                        Text("观看、阅读或收听后，可以在这里继续。")
-                    } actions: {
+                    AsyncLoadStateView(
+                        state: .empty(title: "最近打开", systemImage: "clock", description: "观看、阅读或收听后，可以在这里继续。"),
+                        topPadding: 0
+                    ) {
                         Button("开始浏览") { onSelectMode(.bili) }
                             .buttonStyle(.borderedProminent)
                         Button("账号与同步") { onOpenSettings() }
@@ -223,14 +224,24 @@ public struct HubHomeView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                mode.accentColor(for: .dark)
-                AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 256, alignment: .center)
-                    .scaleEffect(1.35).blur(radius: 30)
-                LinearGradient(colors: [.black.opacity(0.58), .black.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if reduceTransparency || contrast == .increased {
+                Color.theaterChromeOpaque
+            } else {
+                ZStack {
+                    mode.accentColor(for: .dark)
+                    AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 256, alignment: .center)
+                        .scaleEffect(1.35).blur(radius: 30)
+                    LinearGradient(colors: [.black.opacity(0.58), .black.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            if contrast == .increased {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.0)
+            }
+        }
     }
 
     private func historyMenu(_ card: CoreMediaCard) -> some View {
@@ -279,22 +290,23 @@ public struct HubHomeView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("继续观看与阅读")
                             .font(.title3.weight(.semibold))
-                        LazyVGrid(columns: MediaCardView.gridColumns(for: nil), spacing: 20) {
-                            ForEach(displayedHistory.dropFirst().prefix(20), id: \.stableKey) { card in
-                                MediaCardView(
-                                    card: card,
-                                    aspectRatio: 16.0 / 9.0,
-                                    showModeBadge: true,
-                                    onSelect: { openDetail(card) },
-                                    onPlayDirect: {
-                                        keepHistoryOrder()
-                                        Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
-                                    },
-                                    onRemoveHistory: {
-                                        Task { await store.removeHistoryItem(card) }
-                                    }
-                                )
-                            }
+                        PagedMediaGrid(
+                            items: Array(displayedHistory.dropFirst().prefix(20)),
+                            columns: MediaCardView.gridColumns(for: nil)
+                        ) { card in
+                            MediaCardView(
+                                card: card,
+                                aspectRatio: 16.0 / 9.0,
+                                showModeBadge: true,
+                                onSelect: { openDetail(card) },
+                                onPlayDirect: {
+                                    keepHistoryOrder()
+                                    Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
+                                },
+                                onRemoveHistory: {
+                                    Task { await store.removeHistoryItem(card) }
+                                }
+                            )
                         }
                         .onScrollPhaseChange(trackScroll)
                     }

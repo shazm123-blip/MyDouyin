@@ -72,12 +72,11 @@ internal val LocalRailDrawerDismiss = staticCompositionLocalOf<(() -> Unit)?> { 
  */
 @Composable
 fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, modifier: Modifier = Modifier) {
-    val isTv = LocalIsTv.current
     val focusManager = LocalFocusManager.current
     val inDrawer = LocalRailDrawerDismiss.current != null
     var expanded by remember(inDrawer) { mutableStateOf(inDrawer) }
     val width by animateDpAsState(if (expanded) TvDims.railExpanded else TvDims.railCollapsed, tween(TvDims.FOCUS_ANIM_MS), label = "rail")
-    val interaction = if (isTv) Modifier
+    val interaction = Modifier
         .focusRequester(requester)
         .focusRestorer()
         .onFocusChanged {
@@ -99,9 +98,8 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
             true
         }
         .focusGroup()
-    else Modifier
-    val overscanH = if (isTv) TvDims.overscanH else 0.dp
-    val overscanV = if (isTv) TvDims.overscanV else 4.dp
+    val overscanH = TvDims.overscanH
+    val overscanV = TvDims.overscanV
     fun contentSelected() {
         expanded = false
         vm.intent(UiIntent.FocusedContent)
@@ -111,7 +109,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         contentSelected()
     }
     fun enterContent() {
-        if (isTv) vm.intent(UiIntent.EnterContent) else contentSelected()
+        vm.intent(UiIntent.EnterContent)
     }
     fun openPage(page: Page) {
         vm.showPage(page)
@@ -205,12 +203,11 @@ private fun RailItem(
     onClick: () -> Unit,
 ) {
     val accent = LocalAccent.current
-    val isTv = LocalIsTv.current
     var focused by remember { mutableStateOf(false) }
     val dismissDrawer = LocalRailDrawerDismiss.current
     val itemSemantics = Modifier.semantics {
         // The expanded TV label already supplies the name through merged text.
-        if (!isTv || !expanded) contentDescription = label
+        if (!expanded) contentDescription = label
         this.selected = selected
         if (signedIn != null) stateDescription = if (signedIn) "已登录" else "未登录"
     }
@@ -234,7 +231,7 @@ private fun RailItem(
                 afterClick()
             }
         },
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (isTv) 40.dp else 46.dp).then(itemSemantics),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).then(itemSemantics),
         shape = RoundedCornerShape(12.dp),
         container = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
         focusedContainer = TvColors.focusPillFill,
@@ -251,8 +248,8 @@ private fun RailItem(
                 .fillMaxWidth()
                 .align(Alignment.Center)
                 .padding(vertical = 4.dp)
-                .padding(horizontal = if (!isTv) 20.dp else if (expanded) 12.dp else 0.dp),
-            horizontalArrangement = if (expanded || !isTv) Arrangement.Start else Arrangement.Center,
+                .padding(horizontal = if (expanded) 12.dp else 0.dp),
+            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {

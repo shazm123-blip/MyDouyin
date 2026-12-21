@@ -47,21 +47,17 @@ class TvFocusVisibilityTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun defaultLayoutKeepsRemoteHintsAndFocusOutsideTouchOverride() {
+    fun defaultLayoutKeepsRemoteHintsAndFocus() {
         val first = FocusRequester()
         var clicked = false
         composeRule.setContent {
-            MyDouyinTvTheme(accentOf(Mode.DOUYIN, null)) {
+            MyDouyinTvTheme(accentOf(Mode.BILI, null)) {
                 Column {
-                    CompositionLocalProvider(LocalIsTv provides false) {
-                        KeyHint("OK", "触屏提示")
-                    }
                     KeyHint("OK", "遥控提示")
                     PillButton("默认选项", { clicked = true }, modifier = Modifier.focusRequester(first))
                 }
             }
         }
-        composeRule.onNodeWithText("触屏提示").assertDoesNotExist()
         composeRule.onNodeWithText("遥控提示").assertExists()
         composeRule.runOnIdle { first.requestFocus() }
         composeRule.onNodeWithText("默认选项").assertIsFocused()
@@ -133,7 +129,7 @@ class TvFocusVisibilityTest {
         var clicked = ""
 
         composeRule.setContent {
-            MyDouyinTvTheme(accentOf(Mode.DOUYIN, null)) {
+            MyDouyinTvTheme(accentOf(Mode.BILI, null)) {
                 CompositionLocalProvider(LocalIsTv provides true) {
                     Column(
                         modifier = Modifier.padding(16.dp),

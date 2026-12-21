@@ -84,7 +84,7 @@ class TvVideoScaleAndApi23SurfaceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val portrait = PlaySession(
-        sessionId = "portrait", source = Mode.DOUYIN, id = "video", streamUrl = "",
+        sessionId = "portrait", source = Mode.HONGGUO, id = "video", streamUrl = "",
         isVertical = true, aspectRatio = 9f / 16f,
     )
 

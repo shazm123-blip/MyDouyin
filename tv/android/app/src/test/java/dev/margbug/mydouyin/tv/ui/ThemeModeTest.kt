@@ -112,14 +112,10 @@ class ThemeModeTest {
 
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("theme_test", Context.MODE_PRIVATE)
         assertEquals(AppThemeMode.DARK, loadThemeMode(prefs))
-        assertEquals(AppThemeMode.DARK, loadThemeMode(prefs, isTv = true))
-        assertEquals(AppThemeMode.SYSTEM, loadThemeMode(prefs, isTv = false))
         saveThemeMode(prefs, AppThemeMode.LIGHT)
         assertEquals(AppThemeMode.LIGHT, loadThemeMode(prefs))
-        assertEquals(AppThemeMode.LIGHT, loadThemeMode(prefs, isTv = false))
         saveThemeMode(prefs, AppThemeMode.SYSTEM)
         assertEquals(AppThemeMode.SYSTEM, loadThemeMode(prefs))
-        assertEquals(AppThemeMode.SYSTEM, loadThemeMode(prefs, isTv = true))
     }
 
     @Test
@@ -160,15 +156,15 @@ class ThemeModeTest {
     @Test
     fun settingsThemeRowCyclesModesAndPersistsAcrossViewModels() {
         val vm = createReadyVm()
-        // Touch/phone devices default to SYSTEM (跟随系统) when unset.
-        assertEquals(AppThemeMode.SYSTEM, vm.themeMode)
+        // Android TV defaults to DARK (深色) when unset.
+        assertEquals(AppThemeMode.DARK, vm.themeMode)
 
         var renderedDark = false
         composeRule.setContent {
             val isDark = vm.themeMode.isDark(systemDark = false)
             MyDouyinTvTheme(accentOf(Mode.TVBOX, null, isDark), darkTheme = isDark) {
                 renderedDark = TvColors.isDark
-                CompositionLocalProvider(LocalIsTv provides false) {
+                CompositionLocalProvider(LocalIsTv provides true) {
                     Box(Modifier.size(960.dp, 540.dp)) {
                         SettingsPane(vm)
                     }
@@ -177,20 +173,13 @@ class ThemeModeTest {
         }
 
         composeRule.waitForIdle()
-        assertFalse(renderedDark)
+        assertTrue(renderedDark)
         composeRule.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("外观主题"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("外观主题").assertExists()
-        composeRule.onNodeWithText("跟随系统").assertExists()
-
-        // Click once: 跟随系统 -> 深色
-        composeRule.onNodeWithText("外观主题").performClick()
-        composeRule.waitForIdle()
-        assertEquals(AppThemeMode.DARK, vm.themeMode)
-        assertTrue(renderedDark)
         composeRule.onNodeWithText("深色").assertExists()
 
-        // Click again: 深色 -> 浅色
+        // Click once: 深色 -> 浅色
         composeRule.onNodeWithText("外观主题").performClick()
         composeRule.waitForIdle()
         assertEquals(AppThemeMode.LIGHT, vm.themeMode)
@@ -201,10 +190,17 @@ class ThemeModeTest {
         val reloaded = createReadyVm()
         assertEquals(AppThemeMode.LIGHT, reloaded.themeMode)
 
-        // Click third time: 浅色 -> 跟随系统
+        // Click second time: 浅色 -> 跟随系统
         composeRule.onNodeWithText("外观主题").performClick()
         composeRule.waitForIdle()
         assertEquals(AppThemeMode.SYSTEM, vm.themeMode)
         composeRule.onNodeWithText("跟随系统").assertExists()
+
+        // Click third time: 跟随系统 -> 深色
+        composeRule.onNodeWithText("外观主题").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppThemeMode.DARK, vm.themeMode)
+        assertTrue(renderedDark)
+        composeRule.onNodeWithText("深色").assertExists()
     }
 }

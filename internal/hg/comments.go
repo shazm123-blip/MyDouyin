@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/bits"
 	"net/http"
 	"net/url"
@@ -24,6 +23,8 @@ import (
 	"time"
 
 	"github.com/beilunyang/openhongguo/sdk"
+
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -328,15 +329,15 @@ func (c *Client) postCommentAPI(ctx context.Context, relPath string, payload map
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("评论服务请求失败（HTTP %d）", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCommentRespBytes+1))
+	raw, err := httpbody.Read(resp, maxCommentRespBytes)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			return nil, errInvalidCommentResponse
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, sdk.ErrTransport
-	}
-	if len(raw) > maxCommentRespBytes {
-		return nil, errInvalidCommentResponse
 	}
 	return raw, nil
 }

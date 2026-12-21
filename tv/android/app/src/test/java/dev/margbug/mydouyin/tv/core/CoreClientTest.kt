@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -81,6 +82,49 @@ class CoreClientTest {
         assertEquals("1", req.queryParameter("warm"))
         assertEquals("1", req.queryParameter("prefetch"))
         assertEquals(upstream, req.queryParameter("url"))
+    }
+
+    @Test fun onlyDisplayedCardsCanRepairAnAdoptedPreview() {
+        val key = "a".repeat(64)
+        val preview = "http://127.0.0.1:8888/api/v1/image?cache=thumb-v1&ck=$key&preview=1&token=old"
+        for ((source, id) in listOf(Mode.BILI to "BV1xx411c7mD", Mode.YOUTUBE to "0SXVsOH_HLw")) {
+            val card = MediaCard(source, id, cover = preview)
+            val display = client.displayCoverUrl(card).toHttpUrl()
+            assertTrue(client.isCoreUrl(display))
+            assertEquals(source.id, display.queryParameter("source"))
+            assertEquals(id, display.queryParameter("cover"))
+            assertEquals("1", display.queryParameter("preview"))
+            assertEquals("1", display.queryParameter("repair"))
+            assertEquals(key, display.queryParameter("ck"))
+            assertEquals(null, display.queryParameter("url"))
+            assertEquals(null, client.imageUrl(preview, source).toHttpUrl().queryParameter("repair"))
+            for (bad in listOf(card.copy(id = "../bad"), card.copy(isLive = true),
+                card.copy(cover = "$preview&cover=wrong"), card.copy(cover = preview.replace(key, "bad")))) {
+                assertEquals(null, client.displayCoverUrl(bad).toHttpUrl().queryParameter("repair"))
+            }
+        }
+        val poster = MediaCard(Mode.HONGGUO, "123", cover = "$preview&source=hongguo&cover=123&legacy=$key")
+        val live = client.displayCoverUrl(poster).toHttpUrl()
+        assertEquals(null, live.queryParameter("preview"))
+        assertEquals(key, live.queryParameter("legacy"))
+        assertEquals("1", client.imageUrl(poster.cover, poster.source).toHttpUrl().queryParameter("preview"))
+    }
+
+    @Test fun nativePostersKeepTheirCoilKeyAndResolveMissingBytesById() {
+        val digest = "e".repeat(64)
+        val local = "cached-cover:$digest"
+        for ((source, id) in listOf(Mode.BILI to "ss123", Mode.RENREN to "123", Mode.DONGPIAN to "av_fanren_s1")) {
+            val display = client.displayCoverUrl(MediaCard(source, id, cover = local)).toHttpUrl()
+            assertTrue(client.isCoreUrl(display))
+            assertEquals(digest, display.queryParameter("ck"))
+            assertEquals(null, display.queryParameter("cache"))
+            assertEquals(source.id, display.queryParameter("source"))
+            assertEquals(id, display.queryParameter("cover"))
+            assertEquals("1", display.queryParameter("repair"))
+            assertEquals(local, client.imageUrl(local, source))
+        }
+        assertEquals(local, client.displayCoverUrl(MediaCard(Mode.TVBOX, "123", cover = local)))
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun cacheUsageSupportsMoreThanTwoGiB() = runBlocking {
@@ -198,7 +242,7 @@ class CoreClientTest {
     fun errorsCarryTheContractErrorBody() = runBlocking {
         server.enqueue(json("""{"error":{"code":"need_proxy","message":"需要海外代理","action":"proxy"}}""", 502))
         try {
-            client.feed(Mode.TIKTOK, "foryou")
+            client.feed(Mode.YOUTUBE, "home")
             fail("expected CoreException")
         } catch (e: CoreException) {
             assertEquals(502, e.status)

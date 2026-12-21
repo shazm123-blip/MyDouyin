@@ -37,7 +37,7 @@ class MarqueeTitleTest {
             CompositionLocalProvider(LocalIsTv provides true) {
                 measurer = rememberTextMeasurer()
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                MediaCardView(MediaCard(Mode.DOUYIN, "v1", title = caption), Aspect.VERTICAL, onClick = {}, restoreFocus = true)
+                MediaCardView(MediaCard(Mode.HONGGUO, "v1", title = caption), Aspect.VERTICAL, onClick = {}, restoreFocus = true)
             }
         }
         compose.waitForIdle()

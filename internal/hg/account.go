@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	mrand "math/rand/v2"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"douyin/internal/hg/hgsign"
+	"douyin/internal/httpbody"
 )
 
 const (
@@ -174,12 +174,12 @@ func (s *AccountService) callWith(ctx context.Context, sess *accountSession, met
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("红果账号请求失败（HTTP %d）", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAccountBodyBytes+1))
+	body, err := httpbody.Read(resp, maxAccountBodyBytes)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			return nil, errors.New("红果账号接口响应过大")
+		}
 		return nil, errors.New("红果账号网络请求失败，请稍后重试")
-	}
-	if len(body) > maxAccountBodyBytes {
-		return nil, errors.New("红果账号接口响应过大")
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, errors.New("红果账号接口返回空响应，请稍后重试")
@@ -253,10 +253,10 @@ func (s *AccountService) fetchProfile(ctx context.Context, sess *accountSession)
 		return Account{}, errors.New("扫码账号暂时无法连接红果账号数据，请重试")
 	}
 	acc := Account{
-		UserID:    firstNonEmpty(stringField(data, "user_id"), stringField(data, "user_id_str"), stringField(data, "uid")),
+		UserID:    cmp.Or(stringField(data, "user_id"), stringField(data, "user_id_str"), stringField(data, "uid")),
 		BizUserID: stringField(data, "biz_user_id"),
-		Name:      firstNonEmpty(stringField(data, "user_name"), stringField(data, "name")),
-		AvatarURL: firstNonEmpty(stringField(data, "avatar_url"), stringField(data, "avatar")),
+		Name:      cmp.Or(stringField(data, "user_name"), stringField(data, "name")),
+		AvatarURL: cmp.Or(stringField(data, "avatar_url"), stringField(data, "avatar")),
 	}
 	if acc.UserID == "0" {
 		acc.UserID = ""
@@ -330,7 +330,7 @@ func (s *AccountService) CloudHistory(ctx context.Context, bookType, offset, lim
 }
 
 func parseCloudProgress(row map[string]any) (CloudProgress, bool) {
-	id := firstNonEmpty(stringField(row, "book_id_str"), stringField(row, "book_id"), stringField(row, "series_id"))
+	id := cmp.Or(stringField(row, "book_id_str"), stringField(row, "book_id"), stringField(row, "series_id"))
 	if !numericID.MatchString(id) {
 		return CloudProgress{}, false
 	}
@@ -605,7 +605,7 @@ func parseCloudFavorites(obj map[string]any) ([]CloudFavorite, error) {
 		if video == nil {
 			video = row
 		}
-		id := firstNonEmpty(stringField(video, "series_id"), stringField(row, "series_id"), stringField(row, "book_id"))
+		id := cmp.Or(stringField(video, "series_id"), stringField(row, "series_id"), stringField(row, "book_id"))
 		if !numericID.MatchString(id) || seen[id] {
 			continue
 		}
@@ -614,9 +614,9 @@ func parseCloudFavorites(obj map[string]any) ([]CloudFavorite, error) {
 		out = append(out, CloudFavorite{
 			Series: Series{
 				ID:           id,
-				Title:        firstNonEmpty(stringField(row, "series_title"), stringField(video, "title"), stringField(row, "book_name")),
-				CoverURL:     firstNonEmpty(stringField(row, "series_cover_url"), stringField(video, "cover"), stringField(video, "cover_url"), stringField(video, "thumb_url"), stringField(row, "thumb_url")),
-				Abstract:     firstNonEmpty(stringField(row, "series_intro"), stringField(video, "video_desc"), stringField(row, "abstract")),
+				Title:        cmp.Or(stringField(row, "series_title"), stringField(video, "title"), stringField(row, "book_name")),
+				CoverURL:     cmp.Or(stringField(row, "series_cover_url"), stringField(video, "cover"), stringField(video, "cover_url"), stringField(video, "thumb_url"), stringField(row, "thumb_url")),
+				Abstract:     cmp.Or(stringField(row, "series_intro"), stringField(video, "video_desc"), stringField(row, "abstract")),
 				EpisodeCount: count,
 				ContentType:  int(firstPositive(jsonInt(row, "content_type"), jsonInt(video, "content_type"))),
 			},
@@ -724,7 +724,7 @@ func (s *AccountService) CloudReservations(ctx context.Context, online bool) ([]
 		if more, _ := data["has_more"].(bool); !more || len(jsonArr(data, "subscribe_items")) == 0 || next <= offset {
 			break
 		}
-		offset, session = next, firstNonEmpty(stringField(data, "session_id"), session)
+		offset, session = next, cmp.Or(stringField(data, "session_id"), session)
 	}
 	if !online {
 		return items, nil
@@ -772,7 +772,7 @@ func parseCloudReservations(obj map[string]any, online bool) ([]CloudReservation
 			video = row
 		}
 		rawItemID := stringField(row, "item_id")
-		seriesID := firstNonEmpty(stringField(video, "series_id"), stringField(row, "series_id"), stringField(row, "book_id"))
+		seriesID := cmp.Or(stringField(video, "series_id"), stringField(row, "series_id"), stringField(row, "book_id"))
 		id, playable := seriesID, true
 		if !numericID.MatchString(seriesID) {
 			if online || !flat || !numericID.MatchString(rawItemID) || rawItemID == "0" {
@@ -787,7 +787,7 @@ func parseCloudReservations(obj map[string]any, online bool) ([]CloudReservation
 		if v, ok := row["is_online"].(bool); ok && v != online {
 			continue
 		}
-		title := firstNonEmpty(stringField(row, "series_title"), stringField(video, "title"), stringField(video, "book_name"), stringField(row, "name"))
+		title := cmp.Or(stringField(row, "series_title"), stringField(video, "title"), stringField(video, "book_name"), stringField(row, "name"))
 		if title == "" || seen[id] {
 			continue
 		}
@@ -795,8 +795,8 @@ func parseCloudReservations(obj map[string]any, online bool) ([]CloudReservation
 		series := Series{
 			ID:           id,
 			Title:        title,
-			CoverURL:     firstNonEmpty(stringField(row, "series_cover_url"), stringField(video, "cover"), stringField(video, "cover_url"), stringField(video, "thumb_url")),
-			Abstract:     firstNonEmpty(stringField(video, "video_desc"), stringField(row, "abstract"), stringField(row, "item_desc")),
+			CoverURL:     cmp.Or(stringField(row, "series_cover_url"), stringField(video, "cover"), stringField(video, "cover_url"), stringField(video, "thumb_url")),
+			Abstract:     cmp.Or(stringField(video, "video_desc"), stringField(row, "abstract"), stringField(row, "item_desc")),
 			Category:     stringField(video, "category"),
 			EpisodeCount: int(firstPositive(jsonInt(video, "episode_cnt"), jsonInt(video, "episode_count"), jsonInt(row, "episode_cnt"))),
 		}

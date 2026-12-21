@@ -83,16 +83,12 @@ internal fun androidBugPlatformLabel(isTv: Boolean): String =
     if (isTv) "Android TV" else "Android（手机 / 平板）"
 
 internal fun androidBugModeLabel(mode: Mode): String = when (mode) {
-    Mode.DOUYIN -> "抖音（MyMedia）"
     Mode.HONGGUO -> "红果短剧（MyHongguo）"
-    Mode.TIKTOK -> "TikTok（MyTikTok）"
     Mode.BILI -> "哔哩哔哩（MyBili）"
     Mode.YOUTUBE -> "YouTube（MyYouTube）"
     Mode.RENREN -> "人人视频（MyRenren）"
     Mode.TVBOX -> "影视（MyTV / TVBox）"
-    Mode.FANQIE -> "番茄小说（MyFanqie）"
-    Mode.LIVE -> "聚合直播（MyLive）"
-    Mode.XIMALAYA -> "喜马拉雅（MyXimalaya）"
+    Mode.DONGPIAN -> "懂片帝（MyDongpian）"
     else -> "插件市场 / 扩展插件"
 }
 
@@ -156,7 +152,6 @@ private fun copyDiagnosticsToClipboard(context: Context, text: String): Boolean 
 internal fun DiagnosticsDialog(vm: AppViewModel) {
     if (!vm.diagnosticsOpen) return
     val context = LocalContext.current
-    val isTv = LocalIsTv.current
     val diagnostics = vm.playback.diagnostics
     var revision by remember { mutableIntStateOf(0) }
     var report by remember(revision) { mutableStateOf(diagnostics.report(context)) }
@@ -169,7 +164,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
             DiagnosticsSnapshot(
                 report = full,
                 version = androidBugVersion(BuildConfig.VERSION_NAME),
-                platform = androidBugPlatformLabel(isTv),
+                platform = androidBugPlatformLabel(true),
                 osDetail = androidBugOsDetail(),
                 mode = androidBugModeLabel(vm.mode),
             )
@@ -183,11 +178,12 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
         var focused by remember { mutableStateOf(false) }
         val shape = RoundedCornerShape(10.dp)
         Column(
-            Modifier.fillMaxWidth(if (isTv) .86f else .94f).fillMaxHeight(.86f)
+            Modifier.fillMaxWidth(.86f).fillMaxHeight(.86f)
                 .background(TvColors.surface, RoundedCornerShape(18.dp))
                 .border(1.dp, TvColors.border, RoundedCornerShape(18.dp))
-                .padding(if (isTv) 24.dp else 14.dp)
-                .then(if (isTv) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier),
+                .padding(24.dp)
+                .focusProperties { onExit = { cancelFocusChange() } }
+                .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("诊断信息", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
@@ -208,56 +204,47 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                 }
                 .focusable().verticalScroll(scroll).padding(12.dp)
 
-            if (isTv) {
-                Row(
-                    Modifier.fillMaxWidth().weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
-                        report,
-                        color = TvColors.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f).fillMaxHeight().then(reportBoxModifier),
-                    )
-                    Column(
-                        Modifier.width(220.dp).fillMaxHeight()
-                            .background(TvColors.ground, shape)
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("手机扫码导出", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
-                        if (diagQrUrl.isNotEmpty()) {
-                            QrCode(diagQrUrl, 168.dp, contentDescription = "诊断日志导出二维码")
-                            Text(
-                                "同一 Wi-Fi 用手机扫码，可一键复制完整日志或直达 GitHub 提 Issue",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TvColors.textDim,
-                            )
-                            Text(
-                                diagQrUrl,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TvColors.textFaint,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } else {
-                            Text(
-                                "暂未获取到局域网地址，确认电视联网后点「刷新」即可生成扫码导出二维码。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TvColors.textDim,
-                            )
-                        }
-                    }
-                }
-            } else {
+            Row(
+                Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 Text(
                     report,
                     color = TvColors.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().weight(1f).then(reportBoxModifier),
+                    modifier = Modifier.weight(1f).fillMaxHeight().then(reportBoxModifier),
                 )
+                Column(
+                    Modifier.width(220.dp).fillMaxHeight()
+                        .background(TvColors.ground, shape)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("手机扫码导出", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+                    if (diagQrUrl.isNotEmpty()) {
+                        QrCode(diagQrUrl, 168.dp, contentDescription = "诊断日志导出二维码")
+                        Text(
+                            "同一 Wi-Fi 用手机扫码，可一键复制完整日志或直达 GitHub 提 Issue",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TvColors.textDim,
+                        )
+                        Text(
+                            diagQrUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TvColors.textFaint,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            "暂未获取到局域网地址，确认电视联网后点「刷新」即可生成扫码导出二维码。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvColors.textDim,
+                        )
+                    }
+                }
             }
 
             FlowRow(
@@ -268,28 +255,6 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                     val copied = copyDiagnosticsToClipboard(context, report)
                     Toast.makeText(context, if (copied) "已复制诊断信息" else "无法访问剪贴板", Toast.LENGTH_SHORT).show()
                 }, Modifier.focusRequester(focus))
-                if (!isTv) {
-                    PillButton("一键反馈", {
-                        copyDiagnosticsToClipboard(context, report)
-                        val issueUrl = buildAndroidFeedbackIssueUrl(
-                            versionName = BuildConfig.VERSION_NAME,
-                            isTv = false,
-                            osDetail = androidBugOsDetail(),
-                            mode = vm.mode,
-                            report = report,
-                        )
-                        val opened = runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                        }.isSuccess
-                        Toast.makeText(
-                            context,
-                            if (opened) "已打开问题反馈页，完整诊断信息也已复制" else "已复制诊断信息，但未找到可用浏览器",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    })
-                }
                 PillButton("刷新", {
                     revision++
                     vm.refreshRemoteUrl()
@@ -297,7 +262,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
                 PillButton("关闭", vm::closeDiagnostics)
             }
         }
-        if (isTv) LaunchedEffect(Unit) {
+        LaunchedEffect(Unit) {
             repeat(3) {
                 withFrameNanos { }
                 if (runCatching { focus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect

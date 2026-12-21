@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"regexp"
 	"sort"
 	"strings"
@@ -67,8 +68,8 @@ func MergeSearchHits(query string, hits []SearchHit) []MergedVod {
 			if key == "" {
 				continue
 			}
-			v.SiteKey = firstNonEmpty(v.SiteKey, h.SiteKey)
-			v.SiteName = firstNonEmpty(v.SiteName, h.SiteName)
+			v.SiteKey = cmp.Or(strings.TrimSpace(v.SiteKey), strings.TrimSpace(h.SiteKey))
+			v.SiteName = cmp.Or(strings.TrimSpace(v.SiteName), strings.TrimSpace(h.SiteName))
 			id := key + "\x00" + itemKey(v.SiteKey, v.ID)
 			if seen[id] {
 				continue
@@ -81,10 +82,10 @@ func MergeSearchHits(query string, hits []SearchHit) []MergedVod {
 				groups = append(groups, g)
 			}
 			g.Hits = append(g.Hits, v)
-			g.CoverURL = firstNonEmpty(g.CoverURL, v.CoverURL)
-			g.Year = firstNonEmpty(g.Year, v.Year)
-			g.Area = firstNonEmpty(g.Area, v.Area)
-			g.Remarks = firstNonEmpty(g.Remarks, v.Remarks)
+			g.CoverURL = cmp.Or(strings.TrimSpace(g.CoverURL), strings.TrimSpace(v.CoverURL))
+			g.Year = cmp.Or(strings.TrimSpace(g.Year), strings.TrimSpace(v.Year))
+			g.Area = cmp.Or(strings.TrimSpace(g.Area), strings.TrimSpace(v.Area))
+			g.Remarks = cmp.Or(strings.TrimSpace(g.Remarks), strings.TrimSpace(v.Remarks))
 			if s := strings.TrimSpace(v.Score); g.Score == "" && s != "" && strings.Trim(s, "0.") != "" {
 				g.Score = s
 			}

@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeUp
@@ -333,6 +336,9 @@ class BiliLongPlayerCommentsTest {
         composeRule.onNodeWithText("复制全部评论").assertDoesNotExist()
         composeRule.onNodeWithText("复制").assertDoesNotExist()
         composeRule.onNodeWithText("热评内容-ep101-1").assertExists()
+        composeRule.onNodeWithText("观众：说得对").assertExists()
+        composeRule.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToNode(hasText("第二页评论-ep101"))
         composeRule.onNodeWithText("第二页评论-ep101").assertExists()
 
         // Close drawer and switch episode to ep102 -> onSessionResolved must reset comments state to null.
@@ -356,80 +362,23 @@ class BiliLongPlayerCommentsTest {
         assertFalse(vm.comments?.load?.valueOrNull?.items.orEmpty().any { it.id.startsWith("ep101-") })
     }
 
-    @Test
-    @Config(qualifiers = "w412dp-h844dp-port-xhdpi")
-    fun shortVideoCopiesLoadedTextAndHidesCopyForEmptyList() {
+    private fun openPhotoComments(): AppViewModel {
         val vm = createReadyVm()
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
-        fun open(id: String) {
-            val session = PlaySession(sessionId = id, source = Mode.DOUYIN, id = id, streamUrl = server.url("/video.mp4").toString())
-            composeRule.runOnIdle {
-                vm.intent(UiIntent.PlayShort)
-                vm.playback.applyOpenedState(session, PlayRequest(Mode.DOUYIN, id), startAtSec = 0)
-                vm.openShortDrawer(ShortDrawerTab.COMMENTS)
-            }
-            waitForCondition { vm.comments?.sessionKey == commentSessionKey(session) && vm.comments?.load is Load.Ready }
-        }
-        open("short")
-        composeRule.onNodeWithText("复制全部评论").assertIsDisplayed().performTouchInput { click() }
-        val clipboard = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        assertEquals("短视频评论", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        open("empty")
-        composeRule.onNodeWithText("还没有评论").assertIsDisplayed()
-        composeRule.onNodeWithText("复制全部评论").assertDoesNotExist()
-    }
-
-    private fun openPhotoComments(tv: Boolean): AppViewModel {
-        val vm = createReadyVm()
-        val source = if (tv) Mode.BILI else Mode.DOUYIN
-        val session = PlaySession("photos", source, "BVphotos", streamUrl = server.url("/video.mp4").toString())
-        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides tv) { AppRoot(vm) } }
+        val session = PlaySession("photos", Mode.BILI, "BVphotos", streamUrl = server.url("/video.mp4").toString())
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
         composeRule.runOnIdle {
-            vm.intent(if (tv) UiIntent.PlayLong(live = false) else UiIntent.PlayShort)
-            vm.playback.applyOpenedState(session, PlayRequest(source, session.id))
-            if (tv) vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN)) else vm.openShortDrawer(ShortDrawerTab.COMMENTS)
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(Mode.BILI, session.id))
+            vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
         }
-        if (tv) composeRule.onNodeWithText("评论").performClick()
+        composeRule.onNodeWithText("评论").performClick()
         waitForCondition { vm.comments?.load is Load.Ready }
         return vm
     }
 
     @Test
-    @Config(sdk = [28], qualifiers = "w412dp-h844dp-port-xhdpi")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun commentImagesRenderAndPageOnPhone() {
-        val vm = openPhotoComments(tv = false)
-        val loader = CoverImages.loader(RuntimeEnvironment.getApplication(), checkNotNull(vm.client))
-        try {
-            composeRule.runOnIdle {
-                AppViewModel::class.java.declaredMethods.first { it.name == "setImageLoader" }.apply {
-                    isAccessible = true
-                    invoke(vm, loader)
-                }
-            }
-            val second = composeRule.onNodeWithContentDescription("评论图片 2 / 2")
-            composeRule.waitUntil(5_000) {
-                ShadowLooper.idleMainLooper()
-                val pixel = second.renderedPixel(30, 30)
-                pixel.green > 0.95f && pixel.red < 0.05f
-            }
-            second.performTouchInput { click() }
-            composeRule.onNodeWithText("2 / 2").assertIsDisplayed()
-            composeRule.onNodeWithText("上一张").performClick()
-            composeRule.onNodeWithText("1 / 2").assertIsDisplayed()
-            composeRule.onNodeWithText("返回评论").performClick()
-            composeRule.onNodeWithText("展开 1 条回复").performClick()
-            composeRule.onNodeWithContentDescription("评论图片 1 / 1").performClick()
-            composeRule.onNodeWithText("返回评论").assertIsDisplayed().performClick()
-            assertTrue(vm.remote is RemoteState.ShortFeed)
-        } finally {
-            loader.shutdown()
-        }
-    }
-
-    @Test
     fun commentImagesPageAndBackReturnsToDrawerOnTv() {
-        val vm = openPhotoComments(tv = true)
+        val vm = openPhotoComments()
         val first = composeRule.onNodeWithContentDescription("评论图片 1 / 2")
         composeRule.onNodeWithText("观众", substring = true).assertIsFocused().performKeyInput {
             pressKey(Key.DirectionDown)

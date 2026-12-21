@@ -1,4 +1,4 @@
-//go:build !applecore
+//go:build !applecore && !tvcore
 
 package core
 
@@ -12,6 +12,7 @@ import (
 
 type pluginRegistry = plugin.Registry
 type pluginManifestInfo = plugin.Manifest
+type pluginManifestNetwork = plugin.NetworkPolicy
 type pluginMarketItem = plugin.MarketItem
 
 func initCorePlugins(cfg Config, configDir, profileDir string, allowedPlugins []Mode, proxyURL string) (*pluginRegistry, bool, error) {
@@ -173,4 +174,47 @@ func (c *Core) syncPluginModes() {
 	for _, l := range stale {
 		l.reset()
 	}
+}
+
+func matchPluginOpenText(text string, reg *pluginRegistry) (openTarget, bool) {
+	if reg == nil {
+		return openTarget{}, false
+	}
+	if pid, itemID, _, _, ok := reg.MatchOpen(text); ok && itemID != "" {
+		return openTarget{Source: Mode(pid), ID: itemID}, true
+	}
+	return openTarget{}, false
+}
+
+func matchPluginOpenURL(hostname, raw string, reg *pluginRegistry) (target openTarget, hostMatched bool) {
+	if reg == nil {
+		return openTarget{}, false
+	}
+	for _, m := range reg.Manifests() {
+		if m.MatchesHost(hostname) {
+			if itemID, _, _, matched := m.MatchOpen(raw); matched && itemID != "" {
+				return openTarget{Source: Mode(m.ID), ID: itemID, URL: raw}, true
+			}
+			return openTarget{}, true
+		}
+	}
+	return openTarget{}, false
+}
+
+func matchPluginOpenSearchFallback(hostname, raw, trimmed string, reg *pluginRegistry) (query, mode string, ok bool) {
+	if reg == nil {
+		return "", "", false
+	}
+	for _, m := range reg.Manifests() {
+		if !m.MatchesHost(hostname) {
+			continue
+		}
+		if _, _, sq, matched := m.MatchOpen(raw); matched && sq != "" {
+			return sq, m.ID, true
+		}
+		if around := strings.TrimSpace(strings.Replace(trimmed, raw, "", 1)); around != "" {
+			return around, m.ID, true
+		}
+	}
+	return "", "", false
 }

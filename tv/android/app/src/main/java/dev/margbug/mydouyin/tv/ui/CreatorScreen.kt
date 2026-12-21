@@ -3,7 +3,6 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,12 +16,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -52,17 +49,11 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** Creator profile header and paginated works grid (e.g. Douyin author page). */
+/** Creator profile header and paginated works grid. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
     val ui = vm.creator ?: return
-    WideCreatorScreen(vm = vm, ui = ui, blocked = blocked, isTv = true)
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean, isTv: Boolean) {
     val key = vm.feedKey(ui.source, ui.channel)
     val present = vm.feeds[key]
     LaunchedEffect(key, present == null) {
@@ -89,7 +80,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
 
     val statLine = formatCreatorStats(followers, liked, works).ifEmpty { ui.initialSubtitle }
     val identityLine = listOfNotNull(
-        handle.takeIf { it.isNotEmpty() }?.let { "抖音号 $it" },
+        handle.takeIf { it.isNotEmpty() },
         place.takeIf { it.isNotEmpty() }?.let { "IP属地：$it" },
     ).joinToString("  ·  ")
 
@@ -100,15 +91,8 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
             .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
             .focusGroup(),
     ) {
-        BoxWithConstraints(
-            if (isTv) Modifier.fillMaxSize().padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)
-            else Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-        ) {
-            val columns = if (isTv) {
-                if (aspect == Aspect.LANDSCAPE) 4 else 6
-            } else {
-                tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 14.dp).coerceAtLeast(3)
-            }
+        Box(Modifier.fillMaxSize().padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)) {
+            val columns = if (aspect == Aspect.LANDSCAPE) 4 else 6
             val grid = androidx.compose.runtime.key(state.visit) { rememberLazyGridState() }
             LaunchedEffect(vm.restoreFocusKey, items) {
                 items.restoredIndex("$key/creator", vm.restoreFocusKey)?.let { index ->
@@ -138,25 +122,19 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                     }
                 }
             }
-            CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.38f)) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    state = grid,
-                    modifier = Modifier.fillMaxSize().trackBrowseInput(vm, key).resumeFeedAtTail(state, {
-                        grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size + 1 - columns }
-                    }) { vm.loadMore(ui.source, ui.channel) }.focusRestorer(),
-                    contentPadding = PaddingValues(
-                        start = if (isTv) 10.dp else 4.dp,
-                        end = if (isTv) 10.dp else 4.dp,
-                        top = if (isTv) 12.dp else 8.dp,
-                        bottom = if (isTv) 120.dp else 28.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
+            TvPivotGrid(
+                columns = GridCells.Fixed(columns),
+                state = grid,
+                modifier = Modifier.fillMaxSize().trackBrowseInput(vm, key).resumeFeedAtTail(state, {
+                    grid.layoutInfo.visibleItemsInfo.any { it.index >= items.size + 1 - columns }
+                }) { vm.loadMore(ui.source, ui.channel) }.focusRestorer(),
+                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                pivot = 0.38f,
+            ) {
                     item(key = "creator-header", span = { GridItemSpan(maxLineSpan) }) {
                         CreatorHeader(
-                            isTv = isTv,
                             name = name,
                             avatarUrl = avatarUrl,
                             identityLine = identityLine,
@@ -169,7 +147,6 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                             worksCount = items.size,
                             hasMore = page?.hasMore == true,
                             firstFocus = if (items.isEmpty()) firstFocus else null,
-                            onBack = { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) },
                             onToggleFollow = vm::toggleCreatorFollow,
                             onOpenLive = { card -> vm.openCard(card, listOf(card)) },
                         )
@@ -179,7 +156,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                             StatusMessage("正在加载创作者作品…")
                         }
                         is Load.Failed -> item(key = "creator-error", span = { GridItemSpan(maxLineSpan) }) {
-                            ErrorPane(vm, load.error, autoFocus = isTv, retry = vm::reloadCreator)
+                            ErrorPane(vm, load.error, autoFocus = true, retry = vm::reloadCreator)
                         }
                         is Load.Ready -> {
                             if (items.isEmpty()) {
@@ -193,12 +170,12 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                         card = card,
                                         aspect = aspect,
                                         width = null,
-                                        modifier = if (isTv && i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                                        modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
                                         onClick = { vm.openCard(card, items, key) },
                                         onLongClick = { vm.openCardMenu(card, focusKey, items, key) },
                                         onFocused = {
                                             vm.onCardFocused(card, focusKey, items, key)
-                                            if (ui.source != Mode.YOUTUBE && isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
+                                            if (ui.source != Mode.YOUTUBE && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
                                         },
                                         restoreFocus = vm.restoreFocusKey == focusKey,
                                         onRestored = { vm.restoreFocusKey = null },
@@ -224,11 +201,10 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                         }
                     }
                 }
-            }
         }
     }
 
-    if (isTv) LaunchedEffect(key, items.isNotEmpty(), blocked) {
+    LaunchedEffect(key, items.isNotEmpty(), blocked) {
         if (!blocked && vm.restoreFocusKey == null) {
             withFrameNanos { }
             runCatching { firstFocus.requestFocus() }
@@ -238,7 +214,6 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
 
 @Composable
 private fun CreatorHeader(
-    isTv: Boolean,
     name: String,
     avatarUrl: String,
     identityLine: String,
@@ -251,14 +226,10 @@ private fun CreatorHeader(
     worksCount: Int,
     hasMore: Boolean,
     firstFocus: FocusRequester?,
-    onBack: () -> Unit,
     onToggleFollow: () -> Unit,
     onOpenLive: (MediaCard) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!isTv) {
-            PillButton("返回", onBack, leading = "‹")
-        }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -266,7 +237,7 @@ private fun CreatorHeader(
         ) {
             Cover(
                 avatarUrl,
-                Modifier.size(if (isTv) 76.dp else 64.dp).clip(CircleShape),
+                Modifier.size(76.dp).clip(CircleShape),
                 maxDecodeWidthPx = 192,
                 maxDecodeHeightPx = 192,
             )
@@ -285,7 +256,7 @@ private fun CreatorHeader(
         }
         val hasActions = canFollow || liveCard != null
         if (hasActions) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.focusRestorer()) {
                 if (liveCard != null) {
                     val liveMod = if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier
                     PillButton("● 正在直播 · 进入直播间", { onOpenLive(liveCard) }, liveMod, selected = true)
@@ -316,11 +287,3 @@ internal fun formatCreatorStats(followers: Long, liked: Long, works: Int): Strin
     liked.takeIf { it > 0L }?.let { "${formatCountCN(it)} 获赞" },
     works.takeIf { it > 0 }?.let { "$it 作品" },
 ).joinToString("  ·  ")
-
-internal fun formatCountCN(n: Int): String = formatCountCN(n.toLong())
-
-internal fun formatCountCN(n: Long): String = when {
-    n >= 100_000_000L -> String.format(java.util.Locale.US, "%.1f亿", n / 100_000_000.0)
-    n >= 10_000L -> String.format(java.util.Locale.US, "%.1f万", n / 10_000.0)
-    else -> n.toString()
-}

@@ -122,7 +122,7 @@ class TvSingleModeSearchAndContextMenuTest {
                             return MockResponse().setBody("""{"sections":[$section]}""")
                         }
                         MockResponse().setResponseCode(200).setBody(
-                            """{"sections":[{"source":"${if (mode == "all") "douyin" else mode}","kind":"video","label":"视频","items":[{"source":"${if (mode == "all") "douyin" else mode}","id":"sr-1","title":"搜索结果-$q","author":"作者甲","authorId":"sec-author-1"}]}]}""",
+                            """{"sections":[{"source":"${if (mode == "all") "bili" else mode}","kind":"video","label":"视频","items":[{"source":"${if (mode == "all") "bili" else mode}","id":"sr-1","title":"搜索结果-$q","author":"作者甲","authorId":"sec-author-1"}]}]}""",
                         )
                     }
                     path == "/api/v1/search/suggest" -> {
@@ -131,17 +131,11 @@ class TvSingleModeSearchAndContextMenuTest {
                         suggestRequests += "$mode:$q"
                         MockResponse().setResponseCode(200).setBody("""{"hot":["猫咪","科技"],"recent":[],"suggestions":[]}""")
                     }
-                    path == "/api/v1/modes/douyin/channels" -> MockResponse().setResponseCode(200).setBody(
-                        """{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""",
-                    )
-                    path == "/api/v1/modes/douyin/feed" -> MockResponse().setResponseCode(200).setBody(
-                        """{"items":[{"source":"douyin","id":"dy-1","title":"抖音视频一","author":"姜姜","authorId":"sec-dy-1","aspect":"9:16","isVertical":true},{"source":"douyin","id":"dy-2","title":"抖音视频二","author":"小李","authorId":"sec-dy-2","aspect":"9:16","isVertical":true}]}""",
-                    )
                     path == "/api/v1/modes/bili/channels" -> MockResponse().setResponseCode(200).setBody(
                         """{"channels":[{"id":"popular","title":"热门","kind":"grid"},{"id":"anime","title":"番剧","kind":"grid"}]}""",
                     )
                     path == "/api/v1/modes/bili/feed" -> MockResponse().setResponseCode(200).setBody(
-                        """{"filters":[{"key":"sort","label":"排序","options":[{"value":"new","label":"最新发布"},{"value":"hot","label":"最多播放"}]}],"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"}]}""",
+                        """{"filters":[{"key":"sort","label":"排序","options":[{"value":"new","label":"最新发布"},{"value":"hot","label":"最多播放"}]}],"items":[{"source":"bili","id":"BV1xx","title":"B站视频一","author":"UP主","authorId":"10086","aspect":"16:9"},{"source":"bili","id":"BV2xx","title":"B站视频二","author":"小李","authorId":"10087","aspect":"16:9"}]}""",
                     )
                     path == "/api/v1/hub/history" && request.method == "GET" -> MockResponse().setResponseCode(200).setBody(
                         """{"items":[{"source":"douyin","id":"hist-1","title":"历史抖音视频","author":"姜姜","authorId":"sec-hist-1","progressSec":25,"durationSec":100},{"source":"bili","id":"BVhist","title":"电视观看记录","progressSec":15,"durationSec":120}]}""",
@@ -169,7 +163,7 @@ class TvSingleModeSearchAndContextMenuTest {
         server.shutdown()
     }
 
-    private fun createReadyVm(initialMode: Mode = Mode.DOUYIN): AppViewModel {
+    private fun createReadyVm(initialMode: Mode = Mode.BILI): AppViewModel {
         val app = RuntimeEnvironment.getApplication()
         if (app.applicationInfo.nativeLibraryDir == null) {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
@@ -321,7 +315,7 @@ class TvSingleModeSearchAndContextMenuTest {
         composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
         composeRule.onNodeWithText("修改关键词").assertExists()
         assertEquals(RemoteState.BrowseContent, vm.remote)
-        assertEquals(listOf("all:电影"), searchRequests.toList())
+        assertEquals(Mode.TV_PROFILE_MODES.map { "${it.id}:电影" }.sorted(), searchRequests.sorted())
     }
 
     @Test
@@ -348,7 +342,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @Test
     fun modeSupportsSearchHonorsBuiltinAndPluginCapabilities() {
-        assertTrue(modeSupportsSearch(Mode.DOUYIN))
+        assertTrue(modeSupportsSearch(Mode.YOUTUBE))
         assertTrue(modeSupportsSearch(Mode.HONGGUO))
         assertTrue(modeSupportsSearch(Mode.BILI))
         val searchablePlugin = Mode.of("custom_vod")
@@ -369,7 +363,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @Test
     fun rightPaneSingleModeSearchLocksToCurrentModeNeverCallsAllAndBackReturnsToBrowse() {
-        val vm = createReadyVm(Mode.DOUYIN)
+        val vm = createReadyVm(Mode.BILI)
         var exitCount = 0
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTv provides true) {
@@ -380,16 +374,16 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
+            vm.feeds[vm.feedKey(Mode.BILI, "popular")]?.load is Load.Ready
         }
         pumpFrames()
 
-        // Right-side content header exposes dedicated single-mode search pill "搜索抖音".
-        composeRule.onNode(hasText("搜索抖音", substring = true) and hasClickAction()).assertExists().performClick()
+        // Right-side content header exposes dedicated single-mode search pill "搜索哔哩哔哩".
+        composeRule.onNode(hasText("搜索哔哩哔哩", substring = true) and hasClickAction()).assertExists().performClick()
         pumpFrames()
 
         assertEquals(Page.SEARCH, vm.page)
-        assertEquals(Mode.DOUYIN, vm.search.lockedMode)
+        assertEquals(Mode.BILI, vm.search.lockedMode)
         assertEquals(RemoteState.BrowseContent, vm.remote)
         // Keypad receives focus immediately and "在所有来源中搜索" toggle is hidden in single-mode search.
         composeRule.onNode(hasText("1") and hasClickAction()).assertIsFocused()
@@ -399,18 +393,18 @@ class TvSingleModeSearchAndContextMenuTest {
         // Wait for immediate single-mode suggest call.
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            suggestRequests.any { it.startsWith("douyin:") }
+            suggestRequests.any { it.startsWith("bili:") }
         }
-        assertTrue("suggest must only query douyin", suggestRequests.all { it.startsWith("douyin:") })
+        assertTrue("suggest must only query bili", suggestRequests.all { it.startsWith("bili:") })
 
-        // Even if submitSearch(..., allSources = true) is invoked, locked single-mode search MUST stay on douyin (never all).
+        // Even if submitSearch(..., allSources = true) is invoked, locked single-mode search MUST stay on bili (never all).
         composeRule.runOnIdle { vm.submitSearch("猫咪", allSources = true) }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            searchRequests.contains("douyin:猫咪")
+            searchRequests.contains("bili:猫咪")
         }
         assertFalse("single-mode search must NEVER call mode=all", searchRequests.any { it.startsWith("all:") })
-        assertEquals(Mode.DOUYIN, vm.search.submission?.mode)
+        assertEquals(Mode.BILI, vm.search.submission?.mode)
 
         // Pressing Back from single-mode search returns cleanly to the browse pane (not Rail, not exiting).
         composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
@@ -420,7 +414,7 @@ class TvSingleModeSearchAndContextMenuTest {
         assertNull(vm.search.lockedMode)
         assertEquals(RemoteState.BrowseContent, vm.remote)
         assertEquals(0, exitCount)
-        composeRule.onNodeWithText("抖音视频一").assertExists()
+        composeRule.onNodeWithText("B站视频一").assertExists()
 
         // Top-left Rail global search icon still opens unlocked search for cross-platform aggregation.
         composeRule.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
@@ -433,13 +427,13 @@ class TvSingleModeSearchAndContextMenuTest {
         composeRule.runOnIdle { vm.submitSearch("测试", allSources = true) }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            searchRequests.contains("all:测试")
+            searchRequests.contains("bili:测试") && searchRequests.contains("youtube:测试")
         }
     }
 
     @Test
     fun menuOnLeftRailOpensContextualMenuTrapsFocusClosesOnBackAndReachesSettingsAndModePicker() {
-        val vm = createReadyVm(Mode.DOUYIN)
+        val vm = createReadyVm(Mode.BILI)
         var exitCount = 0
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTv provides true) {
@@ -450,7 +444,7 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
+            vm.feeds[vm.feedKey(Mode.BILI, "popular")]?.load is Load.Ready
         }
         pumpFrames()
         assertEquals(RemoteState.BrowseRail, vm.remote)
@@ -460,8 +454,8 @@ class TvSingleModeSearchAndContextMenuTest {
         pumpFrames()
         assertEquals(ModalKind.CONTEXT_MENU, (vm.remote as? RemoteState.Modal)?.kind)
         composeRule.onNode(hasText("刷新当前内容", substring = true) and hasClickAction()).assertIsFocused()
-        // Both the right-pane search bar beneath and the context menu modal expose "搜索抖音".
-        composeRule.onAllNodes(hasText("搜索抖音", substring = true) and hasClickAction()).assertCountEquals(2)
+        // Both the right-pane search bar beneath and the context menu modal expose "搜索哔哩哔哩".
+        composeRule.onAllNodes(hasText("搜索哔哩哔哩", substring = true) and hasClickAction()).assertCountEquals(2)
         composeRule.onNode(hasText("平台显隐管理") and hasClickAction()).assertExists()
         composeRule.onNode(hasText("切换平台（全部模式）") and hasClickAction()).assertExists()
 
@@ -505,7 +499,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @Test
     fun menuOnFocusedCardShowsCardActionsAndHistoryRemoveAndRestoresFocusOnBack() {
-        val vm = createReadyVm(Mode.DOUYIN)
+        val vm = createReadyVm(Mode.BILI)
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTv provides true) {
                 Box(Modifier.size(960.dp, 540.dp)) {
@@ -515,15 +509,15 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             ShadowLooper.idleMainLooper()
-            vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
+            vm.feeds[vm.feedKey(Mode.BILI, "popular")]?.load is Load.Ready
         }
         pumpFrames()
 
-        // Focus a Douyin card in the right-pane browse grid.
-        val cards = vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]!!.load.valueOrNull!!.items
+        // Focus a Bili card in the right-pane browse grid.
+        val cards = vm.feeds[vm.feedKey(Mode.BILI, "popular")]!!.load.valueOrNull!!.items
         composeRule.runOnIdle {
             vm.intent(UiIntent.FocusedContent)
-            vm.onCardFocused(cards[1], "${vm.feedKey(Mode.DOUYIN, "recommend")}/grid/${cards[1].id}/1", cards, vm.feedKey(Mode.DOUYIN, "recommend"))
+            vm.onCardFocused(cards[1], "${vm.feedKey(Mode.BILI, "popular")}/grid/${cards[1].id}/1", cards, vm.feedKey(Mode.BILI, "popular"))
         }
         pumpFrames()
 
@@ -532,10 +526,10 @@ class TvSingleModeSearchAndContextMenuTest {
         pumpFrames()
         assertEquals(ModalKind.CONTEXT_MENU, (vm.remote as? RemoteState.Modal)?.kind)
         // Card title appears on both the card beneath and the ContextMenuModal header above.
-        composeRule.onAllNodes(hasText("抖音视频二")).assertCountEquals(2)
+        composeRule.onAllNodes(hasText("B站视频二")).assertCountEquals(2)
         composeRule.onNode(hasText("立即播放", substring = true) and hasClickAction()).assertIsFocused()
         composeRule.onNode(hasText("进入作者主页", substring = true) and hasClickAction()).assertExists()
-        composeRule.onAllNodes(hasText("搜索抖音", substring = true) and hasClickAction()).assertCountEquals(2)
+        composeRule.onAllNodes(hasText("搜索哔哩哔哩", substring = true) and hasClickAction()).assertCountEquals(2)
         composeRule.onNode(hasText("刷新当前列表", substring = true) and hasClickAction()).assertExists()
         composeRule.onNode(hasText("切换平台") and hasClickAction()).assertExists()
 
@@ -805,7 +799,7 @@ class TvSingleModeSearchAndContextMenuTest {
         deleteGate!!.countDown()
         composeRule.waitUntil(5_000) {
             ShadowLooper.idleMainLooper()
-            vm.history.valueOrNull?.singleOrNull()?.source == Mode.DOUYIN
+            vm.history.valueOrNull?.singleOrNull()?.source == Mode.of("douyin")
         }
         pumpFrames()
         assertEquals(listOf("bili:BVhist"), deletedHistoryQueries.toList())
@@ -833,7 +827,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
     @Test
     fun menuInShortFeedAndLongPlayerShowsContextActionsDismissesOnBackAndReachesModePicker() {
-        val vm = createReadyVm(Mode.DOUYIN)
+        val vm = createReadyVm(Mode.BILI)
         // Start with danmaku disabled so DanmakuLayer's per-frame Canvas loop does not spin Robolectric waitForIdle().
         vm.updateSettings { it.copy(danmakuEnabled = false) }
         composeRule.setContent {
@@ -848,11 +842,11 @@ class TvSingleModeSearchAndContextMenuTest {
         // 1. ShortFeed player MENU opens ActionDock with like/collect/creator/danmaku/sleep/switch-mode.
         val shortSession = PlaySession(
             sessionId = "s-short-466",
-            source = Mode.DOUYIN,
-            id = "dy-play-1",
+            source = Mode.BILI,
+            id = "BV1play1",
             title = "测试短视频",
             author = "姜姜",
-            authorId = "sec-dy-1",
+            authorId = "10086",
             streamUrl = server.url("/video.mp4").toString(),
             isVertical = true,
             danmaku = DanmakuInfo(supported = true, mode = DanmakuMode.VOD),
@@ -860,7 +854,7 @@ class TvSingleModeSearchAndContextMenuTest {
         )
         composeRule.runOnIdle {
             vm.intent(UiIntent.PlayShort)
-            vm.playback.applyOpenedState(shortSession, PlayRequest(Mode.DOUYIN, "dy-play-1"), startAtSec = 0)
+            vm.playback.applyOpenedState(shortSession, PlayRequest(Mode.BILI, "BV1play1"), startAtSec = 0)
             vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
         }
         pumpFrames()

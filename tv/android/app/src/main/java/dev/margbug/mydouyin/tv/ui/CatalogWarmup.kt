@@ -163,7 +163,7 @@ internal class DramaWarmup(val id: String = java.util.UUID.randomUUID().toString
 }
 
 internal fun usesCatalogWindow(mode: Mode, channel: String): Boolean =
-    mode == Mode.YOUTUBE || ((mode == Mode.HONGGUO || mode == Mode.FANQIE) && supportsFeedPreview(mode, channel))
+    mode == Mode.YOUTUBE || (mode == Mode.HONGGUO && supportsFeedPreview(mode, channel))
 
 internal fun catalogLifetimeMs(mode: Mode, channel: String, filter: Map<String, String>): Long {
     if (mode == Mode.TVBOX || channel == "live") return 0L
@@ -175,13 +175,6 @@ internal fun catalogLifetimeMs(mode: Mode, channel: String, filter: Map<String, 
 }
 
 internal fun FeedPage.missingCatalog(mode: Mode, channel: String, filter: Map<String, String>): Boolean {
-    if ((mode != Mode.HONGGUO && mode != Mode.FANQIE) || !supportsFeedPreview(mode, channel)) return false
-    if (items.isNotEmpty() || shelves.any { it.items.isNotEmpty() }) return false
-    if (mode == Mode.FANQIE && channel == "category" && filter["category"].isNullOrEmpty()) {
-        return filters.none { it.key == "category" && it.options.isNotEmpty() }
-    }
-    if (mode == Mode.FANQIE && channel == "charts" && filter["board"].isNullOrEmpty()) {
-        return filters.none { it.options.isNotEmpty() }
-    }
-    return true
+    if (mode != Mode.HONGGUO || !supportsFeedPreview(mode, channel)) return false
+    return items.isEmpty() && shelves.none { it.items.isNotEmpty() }
 }

@@ -33,8 +33,7 @@ class FanqieSmsLoginTest {
     }
 
     @Test
-    fun modeSupportsSmsLoginMatchesFanqieHongguoAndCanSmsFlag() {
-        assertTrue(modeSupportsSmsLogin(Mode.FANQIE, null))
+    fun modeSupportsSmsLoginMatchesHongguoAndCanSmsFlag() {
         assertTrue(modeSupportsSmsLogin(Mode.HONGGUO, null))
         assertFalse(modeSupportsSmsLogin(Mode.BILI, null))
         assertTrue(modeSupportsSmsLogin(Mode.YOUTUBE, AuthModeStatus(canSms = true)))
@@ -47,45 +46,16 @@ class FanqieSmsLoginTest {
             MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
-                .setBody("""{"success":true,"maskedMobile":"+86 138******00","retrySeconds":60,"notice":"验证码已发送"}"""),
-        )
-        val sendResp = client.smsSend(Mode.FANQIE, "13800138000")
-        assertTrue(sendResp.success)
-        assertEquals("+86 138******00", sendResp.maskedMobile)
-        assertEquals(60, sendResp.retrySeconds)
-        val sendReq = server.takeRequest()
-        assertEquals("POST", sendReq.method)
-        assertEquals("/api/v1/auth/fanqie/sms/send", sendReq.path)
-        assertTrue(sendReq.body.readUtf8().contains("13800138000"))
-
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"success":true,"auth":{"signedIn":true,"account":"番茄电视读者","canSms":true,"canImport":true},"notice":"登录成功"}"""),
-        )
-        val verifyResp = client.smsVerify(Mode.FANQIE, "123456")
-        assertTrue(verifyResp.success)
-        assertEquals(true, verifyResp.auth?.signedIn)
-        assertEquals("番茄电视读者", verifyResp.auth?.account)
-        assertEquals(true, verifyResp.auth?.canSms)
-        val verifyReq = server.takeRequest()
-        assertEquals("POST", verifyReq.method)
-        assertEquals("/api/v1/auth/fanqie/sms/verify", verifyReq.path)
-        assertTrue(verifyReq.body.readUtf8().contains("123456"))
-
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
                 .setBody("""{"success":true,"maskedMobile":"+86 139******00","retrySeconds":60,"notice":"验证码已发送"}"""),
         )
         val hgSend = client.smsSend(Mode.HONGGUO, "13900139000")
         assertTrue(hgSend.success)
         assertEquals("+86 139******00", hgSend.maskedMobile)
+        assertEquals(60, hgSend.retrySeconds)
         val hgSendReq = server.takeRequest()
         assertEquals("POST", hgSendReq.method)
         assertEquals("/api/v1/auth/hongguo/sms/send", hgSendReq.path)
+        assertTrue(hgSendReq.body.readUtf8().contains("13900139000"))
 
         server.enqueue(
             MockResponse()

@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -369,7 +370,7 @@ func (s *Service) ExportBookTXT(sourceID, bookID string, meta BookSummary, dir *
 			}
 			items = append(items, exportChapterItem{
 				volumeName: strings.TrimSpace(chMeta.VolumeName),
-				title:      firstNonEmpty(chMeta.Title, ch.Title),
+				title:      cmp.Or(strings.TrimSpace(chMeta.Title), strings.TrimSpace(ch.Title)),
 				content:    ch,
 			})
 		}
@@ -415,8 +416,8 @@ func (s *Service) ExportBookTXT(sourceID, bookID string, meta BookSummary, dir *
 	}()
 
 	bw := bufio.NewWriter(f)
-	bookTitle := firstNonEmpty(meta.Title, items[0].content.BookName, bookID)
-	bookAuthor := firstNonEmpty(meta.Author, items[0].content.Author)
+	bookTitle := cmp.Or(strings.TrimSpace(meta.Title), strings.TrimSpace(items[0].content.BookName), bookID)
+	bookAuthor := cmp.Or(strings.TrimSpace(meta.Author), strings.TrimSpace(items[0].content.Author))
 
 	if _, err := bw.WriteString(bookTitle + "\n"); err != nil {
 		return 0, err

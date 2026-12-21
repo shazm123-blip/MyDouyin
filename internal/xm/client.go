@@ -868,12 +868,3 @@ func (c *Client) finalizePlayURL(ctx context.Context, rawURL string) (string, er
 	}
 	return upgradeCDNHTTPS(u), nil
 }
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}

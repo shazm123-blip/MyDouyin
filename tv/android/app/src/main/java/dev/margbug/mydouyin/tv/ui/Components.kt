@@ -13,17 +13,16 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +32,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +76,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,6 +86,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -101,6 +115,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.Precision
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -167,6 +182,90 @@ class PivotSpec(private val fraction: Float) : BringIntoViewSpec {
     }
 }
 
+internal const val DEFAULT_TV_PIVOT = 0.4f
+
+/** Provides a remembered [PivotSpec] via [LocalBringIntoViewSpec] for TV focus scrolling. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TvPivotScope(
+    pivot: Float = DEFAULT_TV_PIVOT,
+    content: @Composable () -> Unit,
+) {
+    val spec = remember(pivot) { PivotSpec(pivot) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+/** TV-focused [LazyColumn] wrapped in [TvPivotScope]. */
+@Composable
+fun TvPivotColumn(
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    pivot: Float = DEFAULT_TV_PIVOT,
+    content: LazyListScope.() -> Unit,
+) {
+    TvPivotScope(pivot) {
+        LazyColumn(
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = horizontalAlignment,
+            content = content,
+        )
+    }
+}
+
+/** TV-focused [LazyRow] wrapped in [TvPivotScope]. */
+@Composable
+fun TvPivotRow(
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    verticalAlignment: Alignment.Vertical = Alignment.Top,
+    pivot: Float = 0.2f,
+    content: LazyListScope.() -> Unit,
+) {
+    TvPivotScope(pivot) {
+        LazyRow(
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            horizontalArrangement = horizontalArrangement,
+            verticalAlignment = verticalAlignment,
+            content = content,
+        )
+    }
+}
+
+/** TV-focused [LazyVerticalGrid] wrapped in [TvPivotScope]. */
+@Composable
+fun TvPivotGrid(
+    columns: GridCells,
+    modifier: Modifier = Modifier,
+    state: LazyGridState = rememberLazyGridState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    pivot: Float = DEFAULT_TV_PIVOT,
+    content: LazyGridScope.() -> Unit,
+) {
+    TvPivotScope(pivot) {
+        LazyVerticalGrid(
+            columns = columns,
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            verticalArrangement = verticalArrangement,
+            horizontalArrangement = horizontalArrangement,
+            content = content,
+        )
+    }
+}
+
 /** The standard focusable TV surface: focused, it scales, lightens and wears an unclipped white focus ring. */
 @Composable
 fun TvSurface(
@@ -186,21 +285,8 @@ fun TvSurface(
         focused = it.hasFocus
         onFocus?.invoke(it.hasFocus)
     }
-    if (!LocalIsTv.current) {
-        Box(
-            modifier
-                .clip(shape)
-                .background(if (focused) focusedContainer else container)
-                .then(if (focused) Modifier.border(TvDims.focusBorder, TvColors.focusRing, shape) else Modifier)
-                .then(focusObserver)
-                .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick),
-            content = content,
-        )
-        return
-    }
     val accent = LocalAccent.current
-    val pointer = remember { MutableInteractionSource() }
-    val hovered by pointer.collectIsHoveredAsState()
+    var hovered by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val isDark = TvColors.isDark
     val hoverContainer = if ((isDark && focusedContainer.luminance() > 0.5f) || (!isDark && focusedContainer.luminance() < 0.35f)) {
@@ -219,7 +305,17 @@ fun TvSurface(
             .zIndex(if (focused) 1f else 0f)
             .focusRequester(focus)
             .then(focusObserver)
-            .hoverable(pointer)
+            .pointerInput(Unit) {
+                // Lazy pointer hover tracking: zero idle coroutines launched on D-pad-only TV screens.
+                awaitPointerEventScope {
+                    while (true) {
+                        when (awaitPointerEvent(PointerEventPass.Initial).type) {
+                            PointerEventType.Enter -> hovered = true
+                            PointerEventType.Exit -> hovered = false
+                        }
+                    }
+                }
+            }
             .tvPointerClick(
                 onClick = onPointerClick ?: { activate(onClick) },
                 onLongClick = onLongClick?.let { action -> { activate(action) } },
@@ -325,9 +421,32 @@ internal data class NonCkProxyCacheIdentity(
 private val SIGNED_UPSTREAM_QUERY_KEYS = setOf(
     "x-expires", "expires", "expire", "exp",
     "x-signature", "signature", "sig", "sign",
-    "auth_key", "token", "t", "wssecret", "e", "k",
+    "auth_key", "token", "wssecret",
     "x-amz-signature", "x-oss-signature", "policy",
 )
+
+private fun isPublicUpstreamHost(host: String): Boolean {
+    val h = host.trim().lowercase().trimEnd('.')
+    if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost")) return false
+    if (h == "::1" || h == "[::1]" || h == "0.0.0.0") return false
+    if (':' in h) {
+        val v6 = h.removePrefix("[").removeSuffix("]")
+        if (v6 == "::1" || v6 == "::" || v6.startsWith("fe80:") || v6.startsWith("fc") || v6.startsWith("fd")) return false
+        return true
+    }
+    val parts = h.split('.')
+    if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
+        val a = parts[0].toInt()
+        val b = parts[1].toInt()
+        if (a == 0 || a == 10 || a == 127) return false
+        if (a == 169 && b == 254) return false
+        if (a == 172 && b in 16..31) return false
+        if (a == 192 && b == 168) return false
+        if (a == 100 && b in 64..127) return false
+        return true
+    }
+    return '.' in h
+}
 
 private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
 
@@ -382,8 +501,12 @@ private fun nonCkProxyCacheIdentity(proxy: okhttp3.HttpUrl?): NonCkProxyCacheIde
         "proxy-v1|$source|$format|$stableParams"
     }
     val digest = sha256Hex(canonical)
-    val upstreamUrl = upstream.takeIf { it.startsWith("https://", ignoreCase = true) }?.toHttpUrlOrNull()
+    val upstreamUrl = upstream.takeIf {
+        it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+    }?.toHttpUrlOrNull()
     val cacheableUpstream = upstreamUrl != null &&
+        upstreamUrl.username.isEmpty() && upstreamUrl.password.isEmpty() &&
+        isPublicUpstreamHost(upstreamUrl.host) &&
         upstreamUrl.queryParameterNames.none { it.lowercase() in SIGNED_UPSTREAM_QUERY_KEYS }
     return NonCkProxyCacheIdentity(
         memoryKey = "proxy:$format:$digest",
@@ -414,10 +537,16 @@ internal fun coverMemoryBucket(maxDecodeWidthPx: Int, maxDecodeHeightPx: Int, sp
     }
 }
 
+internal fun heroBackdropDecodeBounds(
+    is64Bit: Boolean = runCatching { android.os.Process.is64Bit() }.getOrDefault(true),
+    displayWidthPx: Int = 1920,
+): Pair<Int, Int> = if (!is64Bit || displayWidthPx <= 1920) 960 to 540 else 1280 to 720
+
 internal fun coverRequest(
     context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
     speculative: Boolean = false,
     memoryWrite: Boolean = true,
+    crossfade: Boolean = true,
 ): Any {
     val preview = activeUrl.startsWith("cached-cover:")
     val parsed = if (preview) null else activeUrl.toHttpUrlOrNull()
@@ -427,7 +556,7 @@ internal fun coverRequest(
     val key = identity?.requestKey()
     val sized = maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0
     val sourceParam = parsed?.queryParameter("source")
-    val portraitPoster = mode != null && (sourceParam == Mode.HONGGUO.id || sourceParam == Mode.FANQIE.id)
+    val portraitPoster = mode != null && sourceParam == Mode.HONGGUO.id
     val requestData: Any = when {
         preview -> "http://127.0.0.1/preview/$key"
         speculative && mode != null ->
@@ -435,10 +564,11 @@ internal fun coverRequest(
                 ?: "$activeUrl&prefetch=1"
         else -> activeUrl
     }
-    return if (!speculative && key == null && proxyIdentity == null && !sized) activeUrl else ImageRequest.Builder(context)
+    return if (!speculative && key == null && proxyIdentity == null && !sized && crossfade) activeUrl else ImageRequest.Builder(context)
         // Use Coil's HTTP disk reader, with network disabled on a preview miss.
         .data(requestData)
         .apply {
+            if (!crossfade) crossfade(false)
             if (speculative) {
                 size(640, 480).precision(Precision.INEXACT)
                 // Persist a validated public digest on the first miss.
@@ -472,6 +602,7 @@ fun Cover(
     alignment: Alignment = Alignment.Center,
     maxDecodeWidthPx: Int = 0,
     maxDecodeHeightPx: Int = 0,
+    crossfade: Boolean = true,
 ) {
     val loader = LocalImageLoader.current
     val placeholderBg = TvColors.surfaceHigh.copy(alpha = alpha.coerceIn(0f, 1f))
@@ -482,8 +613,8 @@ fun Cover(
     var activeUrl by remember(url) { mutableStateOf(url) }
     var loaded by remember(url) { mutableStateOf(false) }
     val context = LocalContext.current
-    val model: Any = remember(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx) {
-        coverRequest(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx)
+    val model: Any = remember(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx, crossfade) {
+        coverRequest(context, activeUrl, maxDecodeWidthPx, maxDecodeHeightPx, crossfade = crossfade)
     }
     AsyncImage(
         model = model,
@@ -601,6 +732,21 @@ internal fun cardCoverDecodeBounds(aspect: Aspect): Pair<Int, Int> = when (aspec
     else -> 480 to 640
 }
 
+internal fun mediaCardContentDescription(card: MediaCard): String = buildList {
+    add(card.title.ifBlank { card.id })
+    val meta = cardMeta(card)
+    if (meta.isNotEmpty()) add(meta)
+    if (card.isLive) {
+        add("直播中")
+    } else if (card.badge.isNotBlank()) {
+        add(card.badge)
+    }
+    if (card.progressSec > 0 && card.durationSec > 0) {
+        val pct = ((card.progressSec.toFloat() / card.durationSec.toFloat()).coerceIn(0f, 1f) * 100f).toInt().coerceIn(1, 100)
+        add("已观看 $pct%")
+    }
+}.joinToString("，")
+
 /**
  * A poster/thumbnail card. [restoreFocus] asks it to take focus once it is composed again,
  * which is how focus survives the browse layer leaving composition under a player.
@@ -624,9 +770,9 @@ fun MediaCardView(
     var focused by remember { mutableStateOf(false) }
     val requester = remember { FocusRequester() }
     val coverUrl = LocalCoverUrl.current(card)
-    val isTv = LocalIsTv.current
-    LaunchedEffect(isTv, restoreFocus) {
-        if (isTv && restoreFocus) {
+    val cardDescription = remember(card) { mediaCardContentDescription(card) }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
             if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
                 withFrameNanos { }
                 runCatching { requester.requestFocus() }
@@ -642,14 +788,17 @@ fun MediaCardView(
         TvSurface(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = modifier.fillMaxWidth().focusRequester(requester),
+            modifier = modifier
+                .fillMaxWidth()
+                .focusRequester(requester)
+                .semantics(mergeDescendants = true) { contentDescription = cardDescription },
             onFocus = onFocus,
             focusScale = 1.02f,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(
                     coverUrl,
-                    Modifier.width(if (isTv) 78.dp else 66.dp).aspectRatio(aspect.ratio),
+                    Modifier.width(78.dp).aspectRatio(aspect.ratio),
                     maxDecodeWidthPx = 320,
                     maxDecodeHeightPx = 320,
                 )
@@ -672,7 +821,10 @@ fun MediaCardView(
         TvSurface(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = modifier.fillMaxWidth().focusRequester(requester),
+            modifier = modifier
+                .fillMaxWidth()
+                .focusRequester(requester)
+                .semantics(mergeDescendants = true) { contentDescription = cardDescription },
             onFocus = onFocus,
             focusScale = 1.02f,
         ) {
@@ -723,7 +875,11 @@ fun MediaCardView(
         return
     }
     val cardModifier = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
-    Column(cardModifier.zIndex(if (focused) 1f else 0f)) {
+    Column(
+        cardModifier
+            .zIndex(if (focused) 1f else 0f)
+            .semantics(mergeDescendants = true) { contentDescription = cardDescription },
+    ) {
         TvSurface(
             onClick = onClick,
             onLongClick = onLongClick,
@@ -752,9 +908,7 @@ fun MediaCardView(
             }
         }
         val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
-        val marquee = isTv && focused
-        val titleLines = if (isTv) 1 else 2
-        val title = if (marquee) {
+        val title = if (focused) {
             val measurer = rememberTextMeasurer()
             remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) }
         } else {
@@ -763,13 +917,13 @@ fun MediaCardView(
         Text(
             title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
-                .then(if (marquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
+                .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
             style = titleStyle,
             color = if (focused) TvColors.focusText else TvColors.text,
-            minLines = titleLines,
-            maxLines = titleLines,
-            softWrap = titleLines > 1,
-            overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+            minLines = 1,
+            maxLines = 1,
+            softWrap = false,
+            overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
         )
         val meta = cardMeta(card)
         Text(
@@ -780,7 +934,8 @@ fun MediaCardView(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.padding(horizontal = 2.dp)
+                .then(if (meta.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier),
         )
     }
 }
@@ -865,7 +1020,7 @@ fun PillButton(
         else -> TvColors.text
     }
     val label = listOfNotNull(if (leadingIcon == null) leading else null, text).joinToString(" ")
-    val runMarquee = marqueeOnFocus && focused && LocalIsTv.current
+    val runMarquee = marqueeOnFocus && focused
     TvSurface(
         onClick = onClick,
         modifier = modifier.semantics {
@@ -898,7 +1053,8 @@ fun PillButton(
                 )
             }
             val displayLabel = if (runMarquee) {
-                marqueeText(label, labelStyle, rememberTextMeasurer())
+                val measurer = rememberTextMeasurer()
+                remember(label, labelStyle, measurer) { marqueeText(label, labelStyle, measurer) }
             } else {
                 label
             }
@@ -963,7 +1119,6 @@ fun StatusMessage(
 
 @Composable
 fun KeyHint(keys: String, label: String, onClick: (() -> Unit)? = null) {
-    if (!LocalIsTv.current) return
     if (onClick == null) {
         KeyHintLabel(keys, label)
     } else {
@@ -1048,14 +1203,6 @@ fun qrBitmap(content: String, sizePx: Int): ImageBitmap? {
 
 /** Bottom scrim used behind hero text and player chrome. */
 val BottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))
-
-fun formatTime(sec: Long): String {
-    val s = sec.coerceAtLeast(0)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    val ss = s % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, ss) else "%02d:%02d".format(m, ss)
-}
 
 /** Shared TV-friendly single-line text field with high-contrast focus ring and optional masking. */
 @Composable

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"douyin/internal/atomicfile"
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -268,7 +269,7 @@ func (c *Client) QRPoll(ctx context.Context, key string) (QRPollResult, error) {
 	if err != nil {
 		return QRPollResult{}, err
 	}
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return QRPollResult{}, rerr
@@ -353,7 +354,7 @@ func (c *Client) AppQRGenerate(ctx context.Context) (QRCode, error) {
 	if err != nil {
 		return QRCode{}, err
 	}
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return QRCode{}, rerr
@@ -416,7 +417,7 @@ func (c *Client) appQRPoll(ctx context.Context, authCode string, adoptWebCookies
 	if err != nil {
 		return QRPollResult{}, err
 	}
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return QRPollResult{}, rerr
@@ -660,7 +661,7 @@ func (c *Client) appAuthWithWeb(ctx context.Context, sess Session) error {
 	if err != nil {
 		return err
 	}
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return rerr
@@ -1074,7 +1075,7 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	htmlBody, rerr := io.ReadAll(io.LimitReader(cResp.Body, maxJSONBodyBytes))
+	htmlBody, rerr := httpbody.Read(cResp, maxJSONBodyBytes)
 	cResp.Body.Close()
 	if rerr != nil {
 		return false, rerr
@@ -1108,7 +1109,7 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rBody, rerr := io.ReadAll(io.LimitReader(rResp.Body, maxJSONBodyBytes))
+	rBody, rerr := httpbody.Read(rResp, maxJSONBodyBytes)
 	rResp.Body.Close()
 	if rerr != nil {
 		return false, rerr

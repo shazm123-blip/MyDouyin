@@ -23,6 +23,5 @@ class HubResumeTest {
 
     @Test fun preservesEpisodeResumeFromCore() {
         assertNull(video.copy(source = Mode.HONGGUO).historyStartSec())
-        assertNull(video.copy(source = Mode.XIMALAYA).historyStartSec())
     }
 }

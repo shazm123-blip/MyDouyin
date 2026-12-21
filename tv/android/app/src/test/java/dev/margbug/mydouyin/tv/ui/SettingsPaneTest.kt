@@ -78,7 +78,7 @@ class SettingsPaneTest {
         val hidden = setOf(Mode.YOUTUBE, Mode.TVBOX, Mode.RENREN, Mode.DONGPIAN)
         // Only BILI and HONGGUO are visible.
         val tvInfos = Mode.TV_PROFILE_MODES.map { ModeInfo(it) }
-        assertEquals(listOf(Mode.BILI, Mode.HONGGUO), startupPlatforms(tvInfos + ModeInfo(Mode.TIKTOK), hidden))
+        assertEquals(listOf(Mode.BILI, Mode.HONGGUO), startupPlatforms(tvInfos + ModeInfo(Mode.of("tiktok")), hidden))
         assertNull(startupMode("bili", Mode.BILI, tvInfos, Mode.TV_PROFILE_MODES.toSet()))
         assertNull(startupMode(null, Mode.TVBOX, emptyList()))
         assertEquals(Mode.BILI, startupMode(lastModeId = "tvbox", defaultMode = Mode.YOUTUBE, modes = tvInfos, hiddenModes = hidden))

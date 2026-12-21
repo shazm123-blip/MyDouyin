@@ -2,8 +2,8 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Local-sign Release, R8 and compressed JNI, Go 1.27.4 / NDK 27.3, before P3-17.
-BASELINE = {"arm64-v8a": 15_608_453, "armeabi-v7a": 16_228_849, "universal": 26_127_224}
+# Local-sign Release, R8 and compressed JNI, audit-r6 (Wave 1-4, native dongpian / zero moejs).
+BASELINE = {"arm64-v8a": 9_179_385, "armeabi-v7a": 9_751_021, "universal": 16_221_124}
 
 
 def check_sizes(directory, version):

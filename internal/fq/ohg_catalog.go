@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"github.com/beilunyang/openhongguo/adapters/filestore"
 	"github.com/beilunyang/openhongguo/adapters/memstore"
 	"github.com/beilunyang/openhongguo/sdk"
@@ -205,7 +206,7 @@ func (t *ohgHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOHGBodyBytes))
+	body, err := httpbody.Read(resp, maxOHGBodyBytes)
 	if err != nil {
 		return nil, err
 	}

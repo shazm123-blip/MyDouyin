@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -248,7 +249,7 @@ func (c *Client) PushCompanionPanCookie(ctx context.Context, provider, cookie st
 			Msg  string `json:"msg"`
 		}
 		if json.Unmarshal(data, &out) == nil && out.Code != 0 {
-			lastErr = errors.New(firstNonEmpty(out.Msg, "写入 Cookie 失败"))
+			lastErr = errors.New(cmp.Or(strings.TrimSpace(out.Msg), "写入 Cookie 失败"))
 			continue
 		}
 		okCount++

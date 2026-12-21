@@ -2,6 +2,7 @@ package rr
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -367,7 +368,7 @@ func (c *Client) doSignedHTTP(ctx context.Context, base, method, path string, qu
 	defer resp.Body.Close()
 
 	c.recordServerTimestamp(resp.Header)
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	raw, err := httpbody.Read(resp, maxJSONBodyBytes)
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
@@ -462,14 +463,14 @@ func (c *Client) HomePage(ctx context.Context, position string, pageNum int) (Ho
 	banners := make([]Banner, 0, len(payload.BannerTop))
 	for _, b := range payload.BannerTop {
 		dramaID := extractBannerDramaID(b.DramaID.String(), b.TargetURL.String(), b.RedirectURL, b.Type)
-		title := firstNonEmpty(b.Name, b.FilmTitle, b.Title)
+		title := strings.TrimSpace(cmp.Or(strings.TrimSpace(b.Name), strings.TrimSpace(b.FilmTitle), strings.TrimSpace(b.Title)))
 		subtitle := ""
 		if strings.TrimSpace(b.Title) != "" && strings.TrimSpace(b.Title) != title {
 			subtitle = strings.TrimSpace(b.Title)
 		} else {
 			subtitle = strings.TrimSpace(b.FilmSubtitle)
 		}
-		cover := NormalizeImageURL(firstNonEmpty(b.WebImgURL, b.ImgURL, b.Cover, b.MobileImgURL), false)
+		cover := NormalizeImageURL(cmp.Or(b.WebImgURL, b.ImgURL, b.Cover, b.MobileImgURL), false)
 		if title == "" && cover == "" {
 			continue
 		}
@@ -862,7 +863,7 @@ func (c *Client) HotSearch(ctx context.Context) ([]HotSearchItem, error) {
 		out = append(out, HotSearchItem{
 			DramaID:    it.DramaID.String(),
 			Title:      stripHTML(it.Title),
-			CoverURL:   NormalizeImageURL(firstNonEmpty(it.Cover, it.CoverURL), false),
+			CoverURL:   NormalizeImageURL(cmp.Or(it.Cover, it.CoverURL), false),
 			Score:      it.Score.String(),
 			CornerMark: strings.TrimSpace(it.CornerMark),
 			Year:       it.Year.String(),
@@ -929,7 +930,7 @@ func (c *Client) Search(ctx context.Context, keyword, searchAfter string, size i
 	items := make([]Drama, 0, len(payload.SearchDramaList))
 	var nextCursor string
 	for _, it := range payload.SearchDramaList {
-		id := firstNonEmpty(it.ID.String(), it.DramaID.String())
+		id := cmp.Or(it.ID.String(), it.DramaID.String())
 		if id == "" {
 			continue
 		}
@@ -950,7 +951,7 @@ func (c *Client) Search(ctx context.Context, keyword, searchAfter string, size i
 			ID:           id,
 			Title:        stripHTML(it.Title),
 			Subtitle:     stripHTML(it.Subtitle),
-			CoverURL:     NormalizeImageURL(firstNonEmpty(it.Cover, it.Cover3), false),
+			CoverURL:     NormalizeImageURL(cmp.Or(it.Cover, it.Cover3), false),
 			DramaType:    dt,
 			Area:         strings.TrimSpace(it.Area),
 			Year:         it.Year.String(),
@@ -1191,13 +1192,13 @@ func (c *Client) DramaPage(ctx context.Context, dramaID, quality string, forceAl
 
 	episodes := make([]Episode, 0, len(payload.EpisodeList))
 	for i, ep := range payload.EpisodeList {
-		sid := firstNonEmpty(ep.SID.String(), ep.ID.String())
+		sid := cmp.Or(ep.SID.String(), ep.ID.String())
 		epNo := int(ep.EpisodeNo)
 		if epNo == 0 {
 			epNo = i + 1
 		}
 		episodes = append(episodes, Episode{
-			ID:        firstNonEmpty(ep.ID.String(), sid),
+			ID:        cmp.Or(ep.ID.String(), sid),
 			SID:       sid,
 			EpisodeNo: epNo,
 			Title:     strings.TrimSpace(ep.Title),
@@ -1213,7 +1214,7 @@ func (c *Client) DramaPage(ctx context.Context, dramaID, quality string, forceAl
 
 	trailers := make([]Trailer, 0, len(payload.TrailerList))
 	for _, tr := range payload.TrailerList {
-		rawURL := firstNonEmpty(tr.URL, tr.PlayURL, tr.VideoPlayLink)
+		rawURL := strings.TrimSpace(cmp.Or(strings.TrimSpace(tr.URL), strings.TrimSpace(tr.PlayURL), strings.TrimSpace(tr.VideoPlayLink)))
 		if rawURL != "" && !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") && newSign != "" {
 			if dec, derr := DecryptPlayURL(rawURL, newSign); derr == nil && dec != "" {
 				rawURL = dec
@@ -1221,9 +1222,9 @@ func (c *Client) DramaPage(ctx context.Context, dramaID, quality string, forceAl
 		}
 		trailers = append(trailers, Trailer{
 			ID:       tr.ID.String(),
-			Title:    firstNonEmpty(tr.Title, tr.Name),
+			Title:    strings.TrimSpace(cmp.Or(strings.TrimSpace(tr.Title), strings.TrimSpace(tr.Name))),
 			URL:      rawURL,
-			CoverURL: NormalizeImageURL(firstNonEmpty(tr.CoverURL, tr.Cover, tr.ImgURL), false),
+			CoverURL: NormalizeImageURL(cmp.Or(tr.CoverURL, tr.Cover, tr.ImgURL), false),
 			Duration: time.Duration(float64(tr.Duration) * float64(time.Second)),
 		})
 	}
@@ -1354,7 +1355,7 @@ func (c *Client) DramaSecondary(ctx context.Context, dramaID string) ([]Season, 
 			DramaID:   s.DramaID.String(),
 			Label:     strings.TrimSpace(s.SeriesName),
 			Title:     strings.TrimSpace(s.Name),
-			CoverURL:  NormalizeImageURL(firstNonEmpty(s.Cover, s.CoverURL), false),
+			CoverURL:  NormalizeImageURL(cmp.Or(s.Cover, s.CoverURL), false),
 			DramaType: strings.TrimSpace(s.DramaType),
 		})
 	}
@@ -1434,7 +1435,7 @@ func (c *Client) ResolvePlay(ctx context.Context, dramaID, episodeSID, quality s
 		return Playback{}, err
 	}
 	curQ := strings.TrimSpace(payload.M3U8.CurrentQuality)
-	epSID := firstNonEmpty(payload.M3U8.EpisodeSID.String(), sid)
+	epSID := cmp.Or(payload.M3U8.EpisodeSID.String(), sid)
 	return Playback{
 		DramaID:        id,
 		EpisodeSID:     epSID,
@@ -1688,10 +1689,10 @@ type rawDrama struct {
 }
 
 func (r rawDrama) toDrama() Drama {
-	id := firstNonEmpty(r.DramaID.String(), r.ID.String())
-	cover := NormalizeImageURL(firstNonEmpty(r.CoverURL, r.Cover, r.VerticalURL, r.Cover3URL), false)
-	subtitle := firstNonEmpty(r.Subtitle, r.SubTitle, r.ShortDesc)
-	brief := firstNonEmpty(r.Brief, r.Description)
+	id := cmp.Or(r.DramaID.String(), r.ID.String())
+	cover := NormalizeImageURL(cmp.Or(r.CoverURL, r.Cover, r.VerticalURL, r.Cover3URL), false)
+	subtitle := strings.TrimSpace(cmp.Or(strings.TrimSpace(r.Subtitle), strings.TrimSpace(r.SubTitle), strings.TrimSpace(r.ShortDesc)))
+	brief := strings.TrimSpace(cmp.Or(strings.TrimSpace(r.Brief), strings.TrimSpace(r.Description)))
 	plotType := strings.TrimSpace(r.PlotType)
 	if plotType == "" && len(r.PlotTypeList) > 0 {
 		plotType = strings.Join(cleanStrings(r.PlotTypeList), "/")
@@ -1730,15 +1731,6 @@ func (r rawDrama) toDrama() Drama {
 		EpisodeTotal: epTotal,
 		Tags:         tags,
 	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 func cleanStrings(in []string) []string {

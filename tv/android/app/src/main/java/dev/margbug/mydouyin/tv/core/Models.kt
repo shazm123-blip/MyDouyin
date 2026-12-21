@@ -91,17 +91,11 @@ class Mode private constructor(
         val HONGGUO: Mode = builtin("hongguo", "MyHongguo", "红果短剧", 0xFFFF6947, true, R.drawable.mode_hongguo)
         val RENREN: Mode = builtin("renren", "MyRenren", "人人视频", 0xFF0A84FF, false, R.drawable.mode_renren)
         val YOUTUBE: Mode = builtin("youtube", "MyYouTube", "YouTube", 0xFFFF5A52, false, R.drawable.mode_youtube)
-        val DOUYIN: Mode = builtin("douyin", "MyMedia", "抖音", 0xFFFE2C55, true, R.drawable.mode_douyin)
-        val TIKTOK: Mode = builtin("tiktok", "MyTikTok", "TikTok", 0xFF25F4EE, true, R.drawable.mode_tiktok)
-        val LIVE: Mode = builtin("live", "MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live)
-        val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFF9F0A, false, R.drawable.mode_fanqie)
-        val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFFF6347, false, R.drawable.mode_ximalaya)
-        val WEREAD: Mode = builtin("weread", "MyWXRead", "微信读书", 0xFF1E88E5, false, R.drawable.mode_weread)
         val DONGPIAN: Mode = builtin("dongpian", "MyDongpian", "懂片帝", 0xFF6366F1, false, R.drawable.mode_dongpian)
 
-        /** Canonical built-in mode list in default order. */
+        /** Canonical built-in mode list in default order (pure 6-mode Android TV profile). */
         val entries: List<Mode> = listOf(
-            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, DONGPIAN,
+            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DONGPIAN,
         )
 
         /** Pure 6-mode zero-WebView Android TV profile (5 Go built-ins + embedded 懂片帝). */
@@ -191,8 +185,7 @@ data class MediaCard(
     val extra: JsonObject = EmptyExtra,
 ) {
     val isCollection: Boolean get() =
-        (source == Mode.DOUYIN && id.startsWith("mix:")) ||
-            (source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:")))
+        source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:"))
 
     /** For Hongguo Detail.related: true only for genuine same-work seasons or same-novel/same-title adaptations (not generic recommends). */
     val isHongguoSameWork: Boolean get() {
@@ -521,9 +514,6 @@ data class ProgressReport(
     val episodeId: String = "",
 )
 
-internal val PlaySession.isDouyinShortVideo: Boolean
-    get() = source == Mode.DOUYIN && !isLive && episodes.size <= 1 && !id.startsWith("mix:")
-
 @Serializable
 enum class InteractAction {
     @SerialName("like") LIKE,
@@ -721,26 +711,6 @@ data class LiveGroup(val name: String, val channels: List<LiveChannel> = emptyLi
 @Serializable
 data class LiveGroups(val groups: List<LiveGroup> = emptyList())
 
-/** GET /api/v1/fanqie/chapter: one chapter as paragraphs; [paragraph] is where to resume in it. */
-@Serializable
-data class ReadChapter(
-    val bookId: String,
-    val bookTitle: String = "",
-    val itemId: String,
-    val title: String = "",
-    val index: Int = 0,
-    val total: Int = 0,
-    val prevId: String = "",
-    val nextId: String = "",
-    val paragraphs: List<String> = emptyList(),
-    val paragraph: Int = 0,
-    val locked: Boolean = false,
-    val notice: String = "",
-)
-
-@Serializable
-data class ReadProgress(val bookId: String, val itemId: String, val paragraph: Int)
-
 @Serializable
 data class AuthModeStatus(
     val signedIn: Boolean = false,
@@ -832,13 +802,6 @@ enum class VideoScaleMode(val id: String, val label: String) {
     }
 }
 
-/** Which tap pauses phone playback (internal/core TapToPause); the other tap shows or hides the controls. */
-@Serializable
-enum class TapToPause(val label: String) {
-    @SerialName("double") DOUBLE("双击暂停"),
-    @SerialName("single") SINGLE("单击暂停"),
-}
-
 /**
  * TV settings (internal/core Settings). `PUT /api/v1/settings` replaces the whole object, so every
  * field the core has must round-trip here, including ones the TV never edits ([theme], [danmakuBlock]).
@@ -891,7 +854,7 @@ data class TvSettings(
     val newModesDisabled: Boolean = false,
     /** Platforms this installation has already seen, paired with [newModesDisabled]. */
     val knownModes: List<Mode> = emptyList(),
-    val tapToPause: TapToPause = TapToPause.DOUBLE,
+    val tapToPause: String = "double",
     /** A phone video keeps playing its sound after the app leaves the screen, with a media notification. */
     val backgroundPlayback: Boolean = false,
 )
@@ -1007,7 +970,10 @@ data class WebDavPatch(
 
 /** `POST /api/v1/webdav/upload` and `/restore`: the login files the folder holds, or this device took in. */
 @Serializable
-data class WebDavResult(val logins: Int = 0)
+data class WebDavResult(
+    val logins: Int = 0,
+    val unchanged: Boolean = false,
+)
 
 @Serializable
 data class ProxyUpdate(val proxyUrl: String)

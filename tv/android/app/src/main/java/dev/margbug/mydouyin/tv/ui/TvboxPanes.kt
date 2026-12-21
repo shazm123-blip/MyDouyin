@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,7 +37,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,7 +106,6 @@ internal fun T3Diagnostics(local: List<String>, skipped: List<String>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SourcesPane(vm: AppViewModel) {
-    val isTv = LocalIsTv.current
     var addFormOpen by rememberSaveable { mutableStateOf(false) }
     var addKind by rememberSaveable { mutableStateOf("live") }
     var addName by rememberSaveable { mutableStateOf("") }
@@ -122,11 +118,9 @@ fun SourcesPane(vm: AppViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("片源管理", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
             Spacer(Modifier.width(16.dp))
-            if (isTv) {
-                KeyHint("OK", "启用")
-                Spacer(Modifier.width(12.dp))
-                KeyHint("长按 OK", "管理")
-            } else Text("长按管理", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)
+            KeyHint("OK", "启用")
+            Spacer(Modifier.width(12.dp))
+            KeyHint("长按 OK", "管理")
         }
         when (val s = vm.sources) {
             Load.Loading -> StatusMessage("加载中…")
@@ -399,11 +393,10 @@ private fun SourceMenu(
     var attempt by remember(entry) { mutableIntStateOf(0) }
     Dialog(onDismissRequest = { if (!busy) dismiss() }) {
         val cancel = remember { FocusRequester() }
-        val isTv = LocalIsTv.current
         Column(
             Modifier.width(420.dp).background(TvColors.surfaceHigh, RoundedCornerShape(18.dp))
                 .padding(24.dp)
-                .then(if (isTv) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier)
+                .focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
                 .onPreviewKeyEvent { event ->
                     when {
                         busy || event.nativeKeyEvent.repeatCount > 0 -> true
@@ -577,7 +570,7 @@ private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
                 else -> LazyColumn(
                     Modifier.focusRestorer(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = if (LocalIsTv.current) 120.dp else 24.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 120.dp),
                 ) {
                     itemsIndexed(disks, key = { i, disk -> "${disk.id}:$i" }) { _, disk ->
                         ListRow("🗄", disk.name.ifEmpty { disk.id }, disk.url,
@@ -595,31 +588,29 @@ private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         Text("${d.sourceName} ${d.path.last()}", style = MaterialTheme.typography.titleLarge, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val upLabel = if (d.path.size > 1) "上一级" else "网盘列表"
-        if (LocalIsTv.current) KeyHint("返回", upLabel) else PillButton(upLabel, { vm.diskUp() }, leading = "‹")
+        KeyHint("返回", upLabel)
         when (val e = d.entries) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, e.error) { vm.listDisk() }
             is Load.Ready -> if (e.value.isEmpty()) {
                 StatusMessage("空文件夹")
             } else {
-                CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-                    LazyColumn(
-                        Modifier.fillMaxSize().focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = if (LocalIsTv.current) 120.dp else 24.dp),
-                    ) {
-                        itemsIndexed(e.value, key = { i, entry -> "${entry.path}:$i" }) { _, entry ->
-                            ListRow(
-                                if (entry.isDir) "📁" else if (entry.isVideo) "🎬" else "📄",
-                                entry.name,
-                                if (entry.isDir) "" else formatSize(entry.size),
-                                enabled = entry.isDir || entry.isVideo,
-                                restore = restore == entry.path, restored = { restore = null },
-                            ) {
-                                if (entry.isDir) enteringChild()
-                                restore = entry.path
-                                vm.diskEnter(entry)
-                            }
+                TvPivotColumn(
+                    modifier = Modifier.fillMaxSize().focusRestorer(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 120.dp),
+                ) {
+                    itemsIndexed(e.value, key = { i, entry -> "${entry.path}:$i" }) { _, entry ->
+                        ListRow(
+                            if (entry.isDir) "📁" else if (entry.isVideo) "🎬" else "📄",
+                            entry.name,
+                            if (entry.isDir) "" else formatFileSize(entry.size),
+                            enabled = entry.isDir || entry.isVideo,
+                            restore = restore == entry.path, restored = { restore = null },
+                        ) {
+                            if (entry.isDir) enteringChild()
+                            restore = entry.path
+                            vm.diskEnter(entry)
                         }
                     }
                 }
@@ -684,13 +675,6 @@ private fun ListRow(
     }
 }
 
-private fun formatSize(bytes: Long): String = when {
-    bytes <= 0 -> ""
-    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
-    bytes >= 1L shl 20 -> "%.0f MB".format(bytes / (1L shl 20).toDouble())
-    else -> "${bytes / 1024} KB"
-}
-
 /** MyTV live: groups on the left, channels on the right; OK tunes in. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -706,17 +690,6 @@ fun LivePane(vm: AppViewModel) {
             }
             var selected by rememberSaveable { mutableIntStateOf(0) }
             val groupIndex = if (selected in groups.indices) selected else 0
-            if (!LocalIsTv.current) {
-                Column(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(groups, key = { i, it -> "${it.name}#$i" }) { i, group ->
-                            PillButton("${group.name} ${group.channels.size}", { selected = i }, selected = i == groupIndex)
-                        }
-                    }
-                    LiveChannelGrid(vm, groups, groupIndex, Modifier.fillMaxSize())
-                }
-                return
-            }
             Row(Modifier.fillMaxSize().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 LazyColumn(
                     Modifier.width(176.dp).fillMaxHeight().focusRestorer(),
@@ -736,50 +709,46 @@ fun LivePane(vm: AppViewModel) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LiveChannelGrid(vm: AppViewModel, groups: List<LiveGroup>, group: Int, modifier: Modifier) {
-    val isTv = LocalIsTv.current
-    BoxWithConstraints(modifier) {
-        val columns = if (isTv) 3 else tabletColumns(maxWidth - 8.dp, 164.dp, 12.dp)
+    Box(modifier) {
         key(group) {
-            CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
-                LazyVerticalGrid(
-                    GridCells.Fixed(columns),
-                    Modifier.fillMaxSize().focusRestorer(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = if (isTv) 120.dp else 20.dp),
-                ) {
-                    itemsIndexed(groups[group].channels, key = { i, channel -> "${channel.id}#$i" }) { i, channel ->
-                        var chFocused by remember { mutableStateOf(false) }
-                        TvSurface(
-                            onClick = { vm.playTvboxLive(groups, group, i) },
-                            onFocus = { chFocused = it },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            shape = RoundedCornerShape(12.dp),
+            TvPivotGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize().focusRestorer(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 120.dp),
+            ) {
+                itemsIndexed(groups[group].channels, key = { i, channel -> "${channel.id}#$i" }) { i, channel ->
+                    var chFocused by remember { mutableStateOf(false) }
+                    TvSurface(
+                        onClick = { vm.playTvboxLive(groups, group, i) },
+                        onFocus = { chFocused = it },
+                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (channel.logo.isNotEmpty()) {
-                                    Cover(
-                                        vm.client?.imageUrl(channel.logo, Mode.TVBOX) ?: channel.logo,
-                                        Modifier.size(width = 56.dp, height = 36.dp),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                        maxDecodeWidthPx = 160,
-                                        maxDecodeHeightPx = 104,
-                                    )
-                                }
-                                Text(
-                                    channel.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (chFocused) TvColors.focusText else TvColors.text,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                            if (channel.logo.isNotEmpty()) {
+                                Cover(
+                                    vm.client?.imageUrl(channel.logo, Mode.TVBOX) ?: channel.logo,
+                                    Modifier.size(width = 56.dp, height = 36.dp),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    maxDecodeWidthPx = 160,
+                                    maxDecodeHeightPx = 104,
                                 )
                             }
+                            Text(
+                                channel.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (chFocused) TvColors.focusText else TvColors.text,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }

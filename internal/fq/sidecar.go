@@ -5,6 +5,7 @@ package fq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -396,7 +397,7 @@ func decodeSidecarChapter(bookID, itemID string, body []byte, now time.Time) (*C
 		return nil, fmt.Errorf("fq: parse sidecar json: %w", err)
 	}
 	if env.Code != nil && env.Code.Int() != 0 {
-		return nil, fmt.Errorf("fq: sidecar error code %d: %s", env.Code.Int(), firstNonEmpty(env.Message, env.Msg))
+		return nil, fmt.Errorf("fq: sidecar error code %d: %s", env.Code.Int(), cmp.Or(strings.TrimSpace(env.Message), strings.TrimSpace(env.Msg)))
 	}
 
 	rawPayload := body
@@ -429,8 +430,8 @@ func decodeSidecarChapter(bookID, itemID string, body []byte, now time.Time) (*C
 		BookName:   StripHTMLText(p.BookName),
 		Author:     StripHTMLText(p.Author),
 		Order:      p.Order.Int(),
-		PrevItemID: firstNonEmpty(p.PrevID.String(), p.PrevItemID.String(), p.PreItemID.String()),
-		NextItemID: firstNonEmpty(p.NextID.String(), p.NextItemID.String()),
+		PrevItemID: cmp.Or(p.PrevID.String(), p.PrevItemID.String(), p.PreItemID.String()),
+		NextItemID: cmp.Or(p.NextID.String(), p.NextItemID.String()),
 		Paragraphs: paras,
 		Locked:     p.Locked.Bool(),
 		LockReason: strings.TrimSpace(p.LockReason),

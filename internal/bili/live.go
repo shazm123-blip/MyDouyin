@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -15,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/httpbody"
 )
 
 // LiveSuperChats fetches the currently active SuperChat messages for a Bilibili live room.
@@ -344,7 +345,7 @@ func (c *Client) LiveRoomStatusesBatch(ctx context.Context, roomIDs []int64) (ma
 				chunkErr = err
 				break
 			}
-			body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+			body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 			resp.Body.Close()
 			if rerr != nil {
 				chunkErr = rerr
@@ -910,7 +911,7 @@ func (c *Client) SendLiveDanmaku(ctx context.Context, roomID int64, msg string) 
 	if err != nil {
 		return err
 	}
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
+	body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return rerr

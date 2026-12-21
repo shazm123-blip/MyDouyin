@@ -1247,6 +1247,11 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 		if it.Episode > 0 {
 			card.Subtitle = "听到第 " + strconv.Itoa(it.Episode) + " 集"
 		}
+	case ModeDongpian:
+		card.Aspect = Aspect2x3
+		if it.Episode > 0 {
+			card.Subtitle = "看到第 " + strconv.Itoa(it.Episode) + " 集"
+		}
 	default:
 		if pm, ok := c.pluginManifest(m); ok {
 			if pm.IsVertical {
