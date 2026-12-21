@@ -1,10 +1,5 @@
 package core
 
-import (
-	"context"
-	"net/http"
-)
-
 // webCookie mirrors dy.Cookie without pulling internal/dy into slim Apple/TV core builds.
 type webCookie struct {
 	Name     string `json:"name"`
@@ -15,18 +10,6 @@ type webCookie struct {
 	Secure   bool   `json:"secure"`
 	HTTPOnly bool   `json:"httpOnly"`
 	LocalWeb bool   `json:"localWeb,omitempty"`
-}
-
-func bridgeEval(context.Context, *bridge, string, string, bool, ...webCookie) (WebResult, error) {
-	return WebResult{}, ErrUnsupported("当前版本未启用内置 WebView")
-}
-
-func (c *Core) dyDMInbox(*http.Request) (any, error) {
-	return nil, ErrUnsupported("当前版本未启用抖音私信")
-}
-
-func (c *Core) dyDMThread(*http.Request) (any, error) {
-	return nil, ErrUnsupported("当前版本未启用抖音私信")
 }
 
 // DMConversation is a conversation wire type retained for contract compatibility.
@@ -73,8 +56,4 @@ type LiveCommentRequest struct {
 // LiveCommentResult is a live comment response wire type retained for contract compatibility.
 type LiveCommentResult struct {
 	Item DanmakuItem `json:"item"`
-}
-
-func (c *Core) liveComment(*http.Request) (any, error) {
-	return nil, ErrUnsupported("当前版本未启用直播评论")
 }

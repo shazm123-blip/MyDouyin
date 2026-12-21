@@ -241,8 +241,6 @@ func TestOAuthDeviceLoginRefreshAndTVTileParsing(t *testing.T) {
 		case "/youtubei/v1/browse":
 			lastAuth = r.Header.Get("Authorization")
 			_, _ = w.Write([]byte(`{"contents":{"tvBrowseRenderer":{"content":{"tvSurfaceContentRenderer":{"content":{"sectionListRenderer":{"contents":[{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[{"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO","contentId":"M7lc1UVf-VE","header":{"tileHeaderRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg"}]},"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"text":{"simpleText":"12:34"}}}]}},"metadata":{"tileMetadataRenderer":{"title":{"simpleText":"TV Personalized Video"},"lines":[{"lineRenderer":{"items":[{"lineItemRenderer":{"text":{"runs":[{"text":"Creator TV","navigationEndpoint":{"browseEndpoint":{"browseId":"UCcreator123"}}}]}}}]}},{"lineRenderer":{"items":[{"lineItemRenderer":{"text":{"simpleText":"50万次观看"}}},{"lineItemRenderer":{"text":{"runs":[{"text":"•"}]}}},{"lineItemRenderer":{"text":{"simpleText":"3天前"}}}]}}]}},"onSelectCommand":{"watchEndpoint":{"videoId":"M7lc1UVf-VE"}}}}]}}}}],"continuations":[{"nextContinuationData":{"continuation":"tv-next-1"}}]}}}}}}}`))
-		case "/youtubei/v1/next":
-			_, _ = w.Write([]byte(`{"contents":{"singleColumnWatchNextResults":{"results":{"results":{"contents":[{"itemSectionRenderer":{"contents":[{"videoMetadataRenderer":{"owner":{"videoOwnerRenderer":{"thumbnail":{"thumbnails":[{"url":"https://yt3.ggpht.com/other=s48","width":48},{"url":"https://yt3.ggpht.com/other=s88","width":88}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"UCother456"}}}}}}]}}]}}}}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -295,13 +293,6 @@ func TestOAuthDeviceLoginRefreshAndTVTileParsing(t *testing.T) {
 	}
 	if v := page.Items[0]; v.ViewText != "50万次观看" || v.PublishText != "3天前" {
 		t.Fatalf("views and date of a TV tile: %q, %q", v.ViewText, v.PublishText)
-	}
-
-	// The TV tile names its author but has no avatar: the video's TV watch-next has it.
-	items := []Video{{ID: "dQw4w9WgXcQ", Title: "Other", Author: "Other"}}
-	c2.FillOwners(context.Background(), items)
-	if items[0].AuthorAvatar != "https://yt3.ggpht.com/other=s88" || items[0].ChannelID != "UCother456" {
-		t.Fatalf("owner of a TV tile: %+v", items[0])
 	}
 }
 

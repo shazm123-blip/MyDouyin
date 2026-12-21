@@ -82,17 +82,27 @@ type tvboxMode struct {
 	cfg           *tvbox.LoadedConfig
 	cfgKey        string // subscription URL and depot cfg was loaded for
 	cfgGeneration uint64 // a subscription may replace its sites in place
-	homes         map[string]tvboxHome
-	details       map[string]tvboxDetail
-	liveData      map[string]tvboxLiveData
-	disc          map[string]tvboxDisc
-	sessions      map[string]tvboxSession // by play session id, for Report
-	lives         []tvboxLive             // live playlists added on the TV
+	tvboxCaches
+	sessions map[string]tvboxSession // by play session id, for Report
+	lives    []tvboxLive             // live playlists added on the TV
 }
 
-type tvboxHome struct {
-	res *tvbox.HomeResult
-	at  time.Time
+type tvboxCaches struct {
+	homes    adaptCache[*tvbox.HomeResult]
+	details  adaptCache[tvboxDetail]
+	liveData adaptCache[[]tvbox.LiveGroup]
+	disc     adaptCache[tvboxDisc]
+}
+
+func newTVBoxCaches() tvboxCaches {
+	return tvboxCaches{
+		homes: newModeCache[*tvbox.HomeResult](64, tvboxCacheTTL),
+		// vodDetail checks freshness for playback. Interact can still use
+		// the last known title and artwork until eviction or a config change.
+		details:  newModeCache[tvboxDetail](tvboxDetailCache, 0),
+		liveData: newModeCache[[]tvbox.LiveGroup](64, tvboxCacheTTL),
+		disc:     newModeCache[tvboxDisc](128, tvboxCacheTTL),
+	}
 }
 
 type tvboxDetail struct {
@@ -103,7 +113,6 @@ type tvboxDetail struct {
 type tvboxDisc struct {
 	items []tvbox.DiscoverItem
 	more  bool
-	at    time.Time
 }
 
 // tvboxSession is what a progress report of a play session leaves out.
@@ -129,10 +138,7 @@ func newTVBoxMode(e *env) (adapter, error) {
 		dir:         dir,
 		noEngineDir: filepath.Join(e.cacheDir, "tvbox-no-local-engine"),
 		discover:    svc.Discover,
-		homes:       map[string]tvboxHome{},
-		details:     map[string]tvboxDetail{},
-		liveData:    map[string]tvboxLiveData{},
-		disc:        map[string]tvboxDisc{},
+		tvboxCaches: newTVBoxCaches(),
 		sessions:    map[string]tvboxSession{},
 		lives:       readTVBoxLives(filepath.Join(dir, tvboxLivesFile)),
 	}
@@ -175,10 +181,10 @@ func (t *tvboxMode) Trim() {
 	t.mu.Lock()
 	t.cfgGeneration++
 	t.cfg, t.cfgKey = nil, ""
-	t.homes = map[string]tvboxHome{}
-	t.details = map[string]tvboxDetail{}
-	t.liveData = map[string]tvboxLiveData{}
-	t.disc = map[string]tvboxDisc{}
+	t.homes.clear()
+	t.details.clear()
+	t.liveData.clear()
+	t.disc.clear()
 	t.mu.Unlock()
 	if t.svc != nil {
 		t.svc.Trim()
@@ -275,9 +281,9 @@ func (t *tvboxMode) setConfig(key string, cfg *tvbox.LoadedConfig) {
 	t.selection++
 	t.cfgGeneration++
 	t.cfg, t.cfgKey = cfg, key
-	t.homes = map[string]tvboxHome{}
-	t.details = map[string]tvboxDetail{}
-	t.liveData = map[string]tvboxLiveData{}
+	t.homes.clear()
+	t.details.clear()
+	t.liveData.clear()
 	t.mu.Unlock()
 }
 
@@ -309,8 +315,8 @@ func (t *tvboxMode) vodConfig(ctx context.Context) (*tvbox.LoadedConfig, error) 
 		if local, failed := t.svc.AndroidSite(s); local || failed {
 			if _, err := t.svc.StartCompanion(ctx); err == nil {
 				t.mu.Lock()
-				clear(t.homes)
-				clear(t.details)
+				t.homes.clear()
+				t.details.clear()
 				t.mu.Unlock()
 			}
 			break
@@ -443,10 +449,10 @@ func (t *tvboxMode) searchSites(cfg *tvbox.LoadedConfig) []tvbox.Site {
 func (t *tvboxMode) home(ctx context.Context, site tvbox.Site) (*tvbox.HomeResult, error) {
 	t.mu.Lock()
 	current := t.cfg
-	h, ok := t.homes[site.Key]
+	h, ok := t.homes.get(site.Key)
 	t.mu.Unlock()
-	if ok && time.Since(h.at) < tvboxCacheTTL {
-		return h.res, nil
+	if ok {
+		return h, nil
 	}
 	homeTimeout := catalogSiteTimeout(site)
 	if site.Type == tvbox.SiteSpider {
@@ -463,9 +469,7 @@ func (t *tvboxMode) home(ctx context.Context, site tvbox.Site) (*tvbox.HomeResul
 	}
 	t.mu.Lock()
 	if t.cfg == current {
-		now := time.Now()
-		pruneTVBoxTimedMap(t.homes, 64, tvboxCacheTTL, func(v tvboxHome) time.Time { return v.at }, now)
-		t.homes[site.Key] = tvboxHome{res: res, at: now}
+		t.homes.put(site.Key, res)
 	}
 	t.mu.Unlock()
 	return res, nil
@@ -803,9 +807,9 @@ func (t *tvboxMode) discoverPage(ctx context.Context, cursor string) (FeedPage, 
 func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) ([]tvbox.DiscoverItem, bool, error) {
 	key := catID + ":" + strconv.Itoa(page)
 	t.mu.Lock()
-	d, ok := t.disc[key]
+	d, ok := t.disc.get(key)
 	t.mu.Unlock()
-	if ok && time.Since(d.at) < tvboxCacheTTL {
+	if ok {
 		return d.items, d.more, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, tvboxCatalogTimeout)
@@ -815,32 +819,9 @@ func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) (
 		return nil, false, err
 	}
 	t.mu.Lock()
-	now := time.Now()
-	pruneTVBoxTimedMap(t.disc, 128, tvboxCacheTTL, func(v tvboxDisc) time.Time { return v.at }, now)
-	t.disc[key] = tvboxDisc{items: items, more: more, at: now}
+	t.disc.put(key, tvboxDisc{items: items, more: more})
 	t.mu.Unlock()
 	return items, more, nil
-}
-
-func pruneTVBoxTimedMap[V any](m map[string]V, maxLen int, ttl time.Duration, at func(V) time.Time, now time.Time) {
-	if len(m) < maxLen {
-		return
-	}
-	var oldest string
-	var oldestAt time.Time
-	for k, v := range m {
-		ts := at(v)
-		if now.Sub(ts) >= ttl {
-			delete(m, k)
-			continue
-		}
-		if oldest == "" || ts.Before(oldestAt) {
-			oldest, oldestAt = k, ts
-		}
-	}
-	if len(m) >= maxLen && oldest != "" {
-		delete(m, oldest)
-	}
 }
 
 // Persist a selection only once that source has produced a usable

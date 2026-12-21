@@ -1,27 +1,46 @@
-#if os(macOS)
-import AppKit
 import MyDouyinKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
-struct MacPlaybackMenu: Commands {
+/// Unified playback `CommandMenu` shared by macOS and iPadOS/iOS hardware keyboards.
+struct PlaybackCommands: Commands {
     let store: AppStore
-    @FocusedValue(VideoPlaybackEngine.self) private var player
+    #if os(macOS)
+    @FocusedValue(VideoPlaybackEngine.self) private var focusedPlayer
+    #endif
+
+    private var activePlayer: VideoPlaybackEngine? {
+        #if os(macOS)
+        return focusedPlayer
+        #else
+        return store.videoEngine
+        #endif
+    }
 
     private var target: MacPlaybackCommand.Target {
-        guard let player else { return .inactive }
+        guard let player = activePlayer else { return .inactive }
+        #if os(macOS)
         if player !== store.videoEngine {
             guard let session = player.session else { return .inactive }
             return .auxiliary(live: session.isLive)
         }
+        #endif
         if let active = store.activeVideoSession {
+            #if os(macOS)
             guard let session = player.session, session.sessionId == active.sessionId else { return .inactive }
+            #else
+            let session = player.session ?? active
+            #endif
             let position = session.episodes.firstIndex { $0.index == session.currentEpisodeIndex } ?? 0
             let effectiveCount = session.nextCard != nil ? max(session.episodes.count, position + 2) : session.episodes.count
             return .video(live: session.isLive, position: position, count: effectiveCount,
                           danmaku: session.danmaku.supported)
         }
-        if store.audioEngine.hasActiveSession { return .audio }
+        if store.audioEngine.isPlaying { return .audio }
         if store.ttsEngine.isSpeaking { return .narration }
+        if store.audioEngine.hasActiveSession { return .audio }
         return .inactive
     }
 
@@ -40,9 +59,9 @@ struct MacPlaybackMenu: Commands {
             item(.previous, "上一集")
             item(.next, "下一集")
             Divider()
-            Button((player?.isMuted ?? false) ? "取消静音" : "静音") {
-                guard let player, canMute else { return }
-                if NSApp.currentEvent?.type == .keyDown, NSApp.keyWindow?.firstResponder is NSText { return }
+            Button((activePlayer?.isMuted ?? false) ? "取消静音" : "静音") {
+                guard let player = activePlayer, canMute else { return }
+                guard !isTypingInMacTextInput else { return }
                 player.toggleMute()
             }
             .keyboardShortcut("m", modifiers: [.option, .command])
@@ -52,10 +71,18 @@ struct MacPlaybackMenu: Commands {
         }
     }
 
+    private var isTypingInMacTextInput: Bool {
+        #if os(macOS)
+        return NSApp.currentEvent?.type == .keyDown && NSApp.keyWindow?.firstResponder is NSText
+        #else
+        return false
+        #endif
+    }
+
     private func item(_ command: MacPlaybackCommand, _ label: String) -> some View {
         Button(label) {
-            guard let player, command.enabled(for: target) else { return }
-            if NSApp.currentEvent?.type == .keyDown, NSApp.keyWindow?.firstResponder is NSText { return }
+            guard let player = activePlayer, command.enabled(for: target) else { return }
+            guard !isTypingInMacTextInput else { return }
             switch command {
             case .toggle:
                 switch target {
@@ -78,4 +105,3 @@ struct MacPlaybackMenu: Commands {
         .disabled(!command.enabled(for: target))
     }
 }
-#endif

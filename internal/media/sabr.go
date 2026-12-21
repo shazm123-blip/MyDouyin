@@ -86,7 +86,7 @@ type SABRSource struct {
 	Duration        time.Duration
 	ForceMPEGTS     bool
 	// ForceMuxedFMP4 serves the tracks muxed into one fMP4 stream, as
-	// Windows plays AV1 (and DownloadSABR writes every video).
+	// Windows plays AV1 in this form.
 	ForceMuxedFMP4 bool
 	// Live streams start at the broadcast head and keep following it: the
 	// playlists list the newest segments fetched instead of a fixed timeline.
@@ -1517,12 +1517,6 @@ func (p *sabrPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Req
 		serveM3U8(w, r, buildSABRLivePlaylist(p.video, "video_init.mp4", "video_seg_"))
 	case p.src.Live && leaf == "audio.m3u8" && p.audio != nil:
 		serveM3U8(w, r, buildSABRLivePlaylist(p.audio, "audio_init.mp4", "audio_seg_"))
-	case p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" && leaf == "audio.m3u8":
-		serveM3U8(w, r, buildSABRFMP4MediaPlaylist(p.audio, "audio_init.mp4", "audio_seg_"))
-	case p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" && leaf == "audio_init.mp4":
-		serveBytes(w, r, "audio/mp4", p.audio.initData)
-	case p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" && strings.HasPrefix(leaf, "audio_seg_") && strings.HasSuffix(leaf, ".m4s"):
-		p.serveM4SSegment(ctx, w, r, p.audio, strings.TrimSuffix(strings.TrimPrefix(leaf, "audio_seg_"), ".m4s"), "audio/mp4")
 	case p.muxed && leaf == "init.mp4":
 		serveBytes(w, r, "video/mp4", p.initMP4)
 	case p.muxed && strings.HasPrefix(leaf, "seg_") && strings.HasSuffix(leaf, ".m4s"):
@@ -1579,7 +1573,7 @@ func (p *sabrPlan) serveM4SSegment(ctx context.Context, w http.ResponseWriter, r
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if !p.src.Live || r.Method != http.MethodGet || r.Header.Get(subtitleAudioHeader) != "" {
+	if !p.src.Live || r.Method != http.MethodGet {
 		serveBytes(w, r, ct, data)
 		return
 	}

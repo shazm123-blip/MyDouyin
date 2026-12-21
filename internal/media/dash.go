@@ -54,9 +54,6 @@ type DASHSource struct {
 	AudioOnly      bool // serve the indexed audio playlist alongside a separate WebM video
 	Duration       time.Duration
 	ForceMuxedFMP4 bool // forces single-stream muxed fMP4 HLS (used by cross-platform tests)
-	// Accel, when set, fetches the tracks' bytes over parallel connections
-	// and CDN hosts and the next video subsegments ahead (dash_ripper.go).
-	Accel *DASHAccel
 }
 
 type dashMuxMode int
@@ -102,17 +99,12 @@ type dashTrackState struct {
 	segMu    sync.Mutex
 	segOrder []int
 	segCache map[int][]fMP4Sample
-
-	// ahead holds video subsegments fetched ahead of the player; nil without
-	// DASHSource.Accel and for audio.
-	ahead *aheadCache
 }
 
 type dashPlan struct {
 	client  *http.Client
 	headers map[string]string
 	mode    dashMuxMode
-	accel   *DASHAccel // nil: one connection at a time, host after host
 
 	video *dashTrackState
 	audio *dashTrackState
@@ -135,7 +127,7 @@ type dashPlan struct {
 	onBytes   func(int)
 }
 
-func (ts *dashTrackState) trimCache(a *DASHAccel) {
+func (ts *dashTrackState) trimCache() {
 	if ts == nil {
 		return
 	}
@@ -143,17 +135,14 @@ func (ts *dashTrackState) trimCache(a *DASHAccel) {
 	clear(ts.segCache)
 	ts.segOrder = nil
 	ts.segMu.Unlock()
-	if ts.ahead != nil {
-		ts.ahead.clear(a)
-	}
 }
 
 func (p *dashPlan) trimCache() {
 	if p == nil {
 		return
 	}
-	p.video.trimCache(p.accel)
-	p.audio.trimCache(p.accel)
+	p.video.trimCache()
+	p.audio.trimCache()
 }
 
 func (p *dashPlan) setOnBytes(fn func(int)) {
@@ -226,15 +215,10 @@ func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, head
 		client:  client,
 		headers: headers,
 		mode:    mode,
-		accel:   src.Accel,
 		video:   vState,
 		audio:   aState,
 		onBytes: onBytes,
 	}
-	if p.accel != nil && p.accel.lookahead > 0 {
-		vState.ahead = &aheadCache{entries: map[int]*aheadEntry{}}
-	}
-
 	// Fetch video and audio init+sidx headers concurrently.
 	parseInit := mode != dashModeSplitFMP4
 	var (
@@ -559,13 +543,6 @@ func (p *dashPlan) fetchUpstreamRange(ctx context.Context, ts *dashTrackState, s
 		return nil, fmt.Errorf("media: invalid DASH range %d-%d", start, end)
 	}
 	rangeHdr := fmt.Sprintf("bytes=%d-%d", start, end)
-	if p.accel != nil && !allowEOF {
-		buf, err := p.fetchAccel(ctx, ts, start, end)
-		if err == nil || ctx.Err() != nil {
-			return buf, err
-		}
-		log.Printf("dash: accelerated fetch of %s: %v; one connection instead", rangeHdr, err)
-	}
 	var lastErr error
 	for _, idx := range ts.orderedURLIndices() {
 		if ctx.Err() != nil {
@@ -642,16 +619,6 @@ func (p *dashPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if leaf == "stream.m3u8" {
 		serveM3U8(w, r, p.masterM3U8)
 		return
-	}
-	if p.mode == dashModeMuxedFMP4 && p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" {
-		switch leaf {
-		case "audio.m3u8":
-			serveM3U8(w, r, buildFMP4MediaPlaylist(p.audio, "audio.m4s"))
-			return
-		case "audio.m4s":
-			p.serveM4S(ctx, w, r, p.audio, "audio/mp4")
-			return
-		}
 	}
 	switch p.mode {
 	case dashModeSplitFMP4:
@@ -773,10 +740,6 @@ func (p *dashPlan) serveM4S(ctx context.Context, w http.ResponseWriter, r *http.
 		p.serveDecryptedM4S(ctx, w, r, ts, defaultCT)
 		return
 	}
-	if p.accel != nil && r.Method == http.MethodGet && p.serveAccel(ctx, w, r, ts, defaultCT) {
-		return
-	}
-
 	method := r.Method
 	if method != http.MethodHead {
 		method = http.MethodGet
@@ -1800,4 +1763,28 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func urlHosts(urls []string) []string {
+	hosts := make([]string, len(urls))
+	for i, raw := range urls {
+		if u, err := url.Parse(raw); err == nil {
+			hosts[i] = strings.ToLower(u.Host)
+		}
+	}
+	return hosts
+}
+
+func writeRangeHeaders(w http.ResponseWriter, contentType string, start, end, total int64, partial bool) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+	h.Set("Cache-Control", "no-store")
+	if !partial {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+	w.WriteHeader(http.StatusPartialContent)
 }

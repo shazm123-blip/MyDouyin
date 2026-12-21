@@ -110,7 +110,7 @@ public actor ImagePipeline {
         self.loopbackSession = URLSession(configuration: loopbackCfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
     }
 
-    public func configure(endpoint: CoreEndpoint?, embedded: Bool = false) {
+    func configure(endpoint: CoreEndpoint?, embedded: Bool = false) {
         self.embedded = embedded
         self.endpoint = endpoint.flatMap { value in
             guard let base = URL(string: value.apiBaseUrl), NetworkPrivacy.isCoreAddress(base),
@@ -139,7 +139,7 @@ public actor ImagePipeline {
         encodedCache.store(data, key: key)
     }
 
-    public func clearDiskCache() {
+    func clearDiskCache() {
         cache.removeAllObjects()
         // Cancel all in-flight image fetches (prefetch + foreground) so none
         // race back into disk cache immediately after an explicit clear.
@@ -391,7 +391,7 @@ public actor ImagePipeline {
         return nil
     }
 
-    public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
+    func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
         await loadImage(rawURL: rawURL, source: source, maxPixelDimension: maxPixelDimension, prefetch: prefetch, backfillEncodedKey: nil)
     }
 
@@ -689,7 +689,7 @@ public actor ImagePipeline {
         return sha256Hex("cdn-v1|\(source)|\(rawUpstream)")
     }
 
-    public nonisolated static func unwrapProxyURL(_ rawURL: String) -> String {
+    nonisolated static func unwrapProxyURL(_ rawURL: String) -> String {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let comps = URLComponents(string: trimmed),
@@ -764,7 +764,7 @@ public actor ImagePipeline {
         return parsed
     }
 
-    public nonisolated static func downsample(data: Data, maxPixelDimension: Int) -> CGImage? {
+    nonisolated static func downsample(data: Data, maxPixelDimension: Int) -> CGImage? {
         let sourceOpts: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
         ]

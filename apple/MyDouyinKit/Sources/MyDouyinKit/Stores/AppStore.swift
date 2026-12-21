@@ -47,8 +47,8 @@ public final class AppStore {
     public private(set) var runtimeState: CoreRuntimeState = .stopped
     public private(set) var client: CoreClient?
 
-    @ObservationIgnored public private(set) var browseErrors: [String: String] = [:]
-    @ObservationIgnored public private(set) var loadMoreErrors: [String: String] = [:]
+    @ObservationIgnored private(set) var browseErrors: [String: String] = [:]
+    @ObservationIgnored private(set) var loadMoreErrors: [String: String] = [:]
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var checkingConnection = false
 
@@ -69,13 +69,13 @@ public final class AppStore {
     public private(set) var channelsByMode: [AppleMode: [CoreChannelTab]] = [:]
     public private(set) var activeChannelByMode: [AppleMode: String] = [:]
     @ObservationIgnored private var feedStates: [String: FeedChannelState] = [:]
-    @ObservationIgnored public private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
-    @ObservationIgnored public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
+    @ObservationIgnored private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
+    @ObservationIgnored private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
     // A preview can be displayed, but never counts as a completed request or a pagination source.
-    @ObservationIgnored public private(set) var feedPreviews: [String: CoreFeedPage] = [:]
+    @ObservationIgnored private(set) var feedPreviews: [String: CoreFeedPage] = [:]
     public private(set) var recommendationRevision: [AppleMode: UUID] = [:]
     // Keep the controls available while a new filter has no results yet.
-    @ObservationIgnored public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
+    @ObservationIgnored private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
     @ObservationIgnored var feedNow: () -> Date = { Date() }
     @ObservationIgnored private var feedLoadedAt: [String: Date] = [:]
     @ObservationIgnored private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
@@ -86,10 +86,12 @@ public final class AppStore {
     }
     @ObservationIgnored private var heads: [(HeadKey, CoreFeedPage)] = []
     @ObservationIgnored private var protectedRequests: Set<UUID> = []
-    @ObservationIgnored public private(set) var feedVisits: [String: UUID] = [:]
+    @ObservationIgnored private(set) var feedVisits: [String: UUID] = [:]
     public private(set) var accountEpoch = UUID()
     public private(set) var subscriptionID = ""
-    public var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
+    // Non-observable internal/test diagnostic derived from @ObservationIgnored feedRequests.
+    // SwiftUI views MUST observe `feedState(for: key).isLoading` instead.
+    var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
 
     public func feedState(for key: String) -> FeedChannelState {
         if let existing = feedStates[key] { return existing }
@@ -326,8 +328,6 @@ public final class AppStore {
     @ObservationIgnored private var launchRequests: [String: UUID] = [:]
     @ObservationIgnored private var inBackground = false
 
-    public nonisolated static let memoryPressureNotification = Notification.Name("MyDouyin.memoryPressure")
-
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
     private static let maxCachedFeeds = 8
     private static let maxDetailCacheEntries = 8
@@ -398,7 +398,6 @@ public final class AppStore {
                 guard let self else { return }
                 self.evictInactiveFeeds()
                 self.purgeCoverBitmaps()
-                NotificationCenter.default.post(name: Self.memoryPressureNotification, object: nil)
                 Task { await self.catalogImages.clearMemory() }
             }
         }
@@ -454,7 +453,7 @@ public final class AppStore {
         return entry.detail
     }
 
-    public func clearDetailCache() {
+    func clearDetailCache() {
         detailCache.removeAll()
     }
 
@@ -787,7 +786,7 @@ public final class AppStore {
     // The built-in browse views always reopen at the top.
     @ObservationIgnored private var launchFallbacks: [AppleMode: (key: String, index: Int)] = [:]
 
-    public func launchFallback(for mode: AppleMode, key: String) -> Int? {
+    func launchFallback(for mode: AppleMode, key: String) -> Int? {
         guard !key.isEmpty, let fallback = launchFallbacks[mode], fallback.key == key else { return nil }
         return fallback.index
     }
@@ -1501,11 +1500,11 @@ public final class AppStore {
         return usage
     }
 
-    public func cachedHead(feed: String, filters: [String: String]) -> CoreFeedPage? {
+    func cachedHead(feed: String, filters: [String: String]) -> CoreFeedPage? {
         heads.last { $0.0 == HeadKey(feed: feed, filter: filters) }?.1
     }
 
-    public func saveHead(_ page: CoreFeedPage, feed: String, filters: [String: String]) {
+    func saveHead(_ page: CoreFeedPage, feed: String, filters: [String: String]) {
         let key = HeadKey(feed: feed, filter: filters)
         var compact = page
         if compact.items.count > 40 {
@@ -1528,8 +1527,18 @@ public final class AppStore {
         activate(mode: mode, channel: channel, repeated: reselect)
     }
 
+    /// Returns the live page for `key` when its active filters match, or a cached
+    /// first-page placeholder for `filters` during synchronous filter transitions.
+    public func displayPage(for key: String, matching filters: [String: String]) -> CoreFeedPage? {
+        let state = feedState(for: key)
+        if state.filters == filters, let page = state.displayPage {
+            return page
+        }
+        return cachedHead(feed: key, filters: filters)
+    }
+
     /// Attach to the existing catalog (including a launch warmup) without starting a new visit.
-    public func selectChannel(mode: AppleMode, channelID: String) async {
+    func selectChannel(mode: AppleMode, channelID: String) async {
         activeChannelByMode[mode] = channelID
         await ensureFeedLoaded(mode: mode, channel: channelID)
     }
@@ -1559,6 +1568,26 @@ public final class AppStore {
         if !id.isEmpty { didBrowse(feedKey(mode: .youtube, channel: "subs")) }
         subscriptionID = id
         return enterFeed(mode: .youtube, channel: id.isEmpty ? "subs" : "author:\(id)")
+    }
+
+    /// Atomically applies a full filter dictionary for `(mode, channel)` and enters the shared feed engine.
+    @discardableResult
+    public func enterFeed(
+        mode: AppleMode,
+        channel: String,
+        filters: [String: String],
+        forceRefresh: Bool = false
+    ) -> Task<Void, Never>? {
+        activeChannelByMode[mode] = channel
+        let key = feedKey(mode: mode, channel: channel)
+        let previous = activeFiltersByFeed[key] ?? [:]
+        if filters != previous {
+            setActiveFilters(filters, for: key)
+            cancelAndRemoveFeedRequest(for: key)
+            setFeedPage(nil, for: key)
+            setFeedPreview(nil, for: key)
+        }
+        return enterFeed(mode: mode, channel: channel, keepFilters: true, forceRefresh: forceRefresh)
     }
 
     @discardableResult
@@ -1609,15 +1638,18 @@ public final class AppStore {
             setFeedPreview(placeholder, for: key)
             feedLoadedAt[key] = nil
         } else if head != nil { setFeedPreview(nil, for: key) }
-        if let first = head ?? feedPreviews[key] { setFilterGroups(first.filters, for: key) }
-        else if !keepFilters { setFilterGroups(nil, for: key) }
+        if let first = head ?? feedPreviews[key], !first.filters.isEmpty {
+            setFilterGroups(first.filters, for: key)
+        } else if !keepFilters {
+            setFilterGroups(nil, for: key)
+        }
         return startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh, checkDisk: checkDisk)
     }
 
     // Disk previews have no reusable continuation. Ask for one only after
     // the user starts browsing or explicitly requests more rows.
     @discardableResult
-    public func continueDramaPreview(channel: String) -> Task<Void, Never>? {
+    func continueDramaPreview(channel: String) -> Task<Void, Never>? {
         continuePreview(mode: .hongguo, channel: channel)
     }
 
@@ -1667,7 +1699,7 @@ public final class AppStore {
         return enterFeed(mode: mode, channel: channel, keepFilters: true)
     }
 
-    public func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
+    func setFeedFilter(mode: AppleMode, channel: String, key: String, value: String) async {
         guard !Task.isCancelled else { return }
         await waitForFeed(requestFeedFilter(mode: mode, channel: channel, key: key, value: value))
     }
@@ -1977,8 +2009,8 @@ public final class AppStore {
                 }
                 self.setFeedPage(page, for: key)
                 if self.launchRequests[key] != id { self.fillPosters(page) }
-                // Fanqie returns the directory only before a category is selected.
-                if mode != .fanqie || channel != "category" || filters["category"] == nil || !page.filters.isEmpty {
+                // Fanqie returns the directory / top-level chart list only before a sub-selection is active.
+                if mode != .fanqie || (channel != "category" && channel != "charts") || (filters["category"] == nil && filters["board"] == nil) || !page.filters.isEmpty {
                     self.setFilterGroups(page.filters, for: key)
                 }
                 self.touchFeedLRU(key)
@@ -2725,7 +2757,7 @@ public final class AppStore {
 
     /// Resolves the next `count` chapter IDs after `currentChapter` using `toc` when available,
     /// falling back to `currentChapter.nextId`.
-    public nonisolated static func upcomingFanqieChapterIDs(
+    nonisolated static func upcomingFanqieChapterIDs(
         currentItemID: String,
         nextItemID: String,
         toc: [CoreEpisode],
@@ -3168,7 +3200,7 @@ public final class AppStore {
                 for key in Set(feedLRUOrder).union(feedRequests.keys) where key.hasPrefix(raw + "::") || (mode == .fanqie && key == "hongguo::track") {
                     evictFeed(key)
                 }
-                heads.removeAll { $0.0.feed.hasPrefix(raw + "::") || (mode == .fanqie && ($0.0.feed.hasPrefix("bookstore:") || $0.0.feed == "hongguo::track")) }
+                heads.removeAll { $0.0.feed.hasPrefix(raw + "::") || (mode == .fanqie && $0.0.feed == "hongguo::track") }
                 channelsByMode[mode] = nil
                 preparedModes.remove(mode)
                 launchFallbacks[mode] = nil
@@ -3433,7 +3465,7 @@ extension CoreFeedPage {
     }
 
     /// Merge by identity, never by rank. Only the active page owns a cursor.
-    public func recoveringCatalogTail(from cached: CoreFeedPage, limit: Int = 300) -> CoreFeedPage? {
+    func recoveringCatalogTail(from cached: CoreFeedPage, limit: Int = 300) -> CoreFeedPage? {
         guard !positionKey.isEmpty, positionKey == cached.positionKey, !items.isEmpty, items.count < limit else { return nil }
         var seen = Set(items.map(\.stableKey))
         var result = self
@@ -3452,7 +3484,7 @@ extension CoreFeedPage {
 
     /// Upgrade local-only preview=1 cover URLs (from background bindPreview)
     /// into display-repairable URLs, preferring fresh covers from `live` when available.
-    public func upgradingPreviewCovers(from live: CoreFeedPage? = nil) -> CoreFeedPage {
+    func upgradingPreviewCovers(from live: CoreFeedPage? = nil) -> CoreFeedPage {
         var freshCovers: [String: String] = [:]
         if let live {
             for card in live.items where !card.cover.isEmpty {
@@ -3486,7 +3518,7 @@ extension CoreFeedPage {
 
     /// Retain the visible window only within the same account and filter scope.
     /// Only the live result supplies pagination or updates existing metadata.
-    public func preservingOrder(of preview: CoreFeedPage?, keepRows: Bool = false) -> CoreFeedPage {
+    func preservingOrder(of preview: CoreFeedPage?, keepRows: Bool = false) -> CoreFeedPage {
         guard let preview else { return self }
         // An explicit ranking supersedes the old occupants of those slots.
         if items.first?.badge == "TOP 1" {

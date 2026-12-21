@@ -72,7 +72,7 @@ func (t *tvboxMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 func (t *tvboxMode) vodDetail(ctx context.Context, site tvbox.Site, vodID string) (*tvbox.VodDetail, error) {
 	key := tvboxID(site.Key, vodID)
 	t.mu.Lock()
-	c, ok := t.details[key]
+	c, ok := t.details.get(key)
 	t.mu.Unlock()
 	if ok && time.Since(c.at) < tvboxCacheTTL {
 		return c.d, nil
@@ -93,16 +93,7 @@ func (t *tvboxMode) vodDetail(ctx context.Context, site tvbox.Site, vodID string
 		return nil, ErrUnsupported("这部影片没有可播放的剧集")
 	}
 	t.mu.Lock()
-	if len(t.details) >= tvboxDetailCache {
-		var oldest string
-		for k, v := range t.details {
-			if oldest == "" || v.at.Before(t.details[oldest].at) {
-				oldest = k
-			}
-		}
-		delete(t.details, oldest)
-	}
-	t.details[key] = tvboxDetail{d: d, at: time.Now()}
+	t.details.put(key, tvboxDetail{d: d, at: time.Now()})
 	t.mu.Unlock()
 	return d, nil
 }
@@ -826,7 +817,7 @@ func (t *tvboxMode) Interact(ctx context.Context, in Interaction) (PlayActions, 
 	if t.store.IsFavorite(siteKey, vodID) != in.On {
 		e := tvbox.FavoriteEntry{SiteKey: siteKey, VodID: vodID, Title: vodID}
 		t.mu.Lock()
-		if c, ok := t.details[tvboxID(siteKey, vodID)]; ok {
+		if c, ok := t.details.get(tvboxID(siteKey, vodID)); ok {
 			e.Title, e.CoverURL, e.Remarks, e.SiteName = c.d.Vod.Title, c.d.Vod.CoverURL, c.d.Vod.Remarks, c.d.Vod.SiteName
 		}
 		t.mu.Unlock()

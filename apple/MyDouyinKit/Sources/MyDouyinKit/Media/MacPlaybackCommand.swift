@@ -1,5 +1,7 @@
-#if os(macOS)
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 public enum MacPlaybackCommand: CaseIterable, Sendable {
     case toggle, backward, forward, previous, next, danmaku, sidebar
@@ -41,6 +43,7 @@ public enum MacPlaybackCommand: CaseIterable, Sendable {
         }
     }
 
+    #if os(macOS)
     /// Bare player keys yield to focus navigation, editing and menu equivalents.
     public static func acceptsPlayerKey(
         modifiers: NSEvent.ModifierFlags, editing: Bool, fullKeyboardAccess: Bool, exitingTheater: Bool = false
@@ -48,5 +51,5 @@ public enum MacPlaybackCommand: CaseIterable, Sendable {
         !editing && (!fullKeyboardAccess || exitingTheater) &&
             modifiers.intersection([.command, .option, .control, .shift]).isEmpty
     }
+    #endif
 }
-#endif

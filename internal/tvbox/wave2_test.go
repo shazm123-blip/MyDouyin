@@ -1,7 +1,6 @@
 package tvbox
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,44 +89,4 @@ func TestClientCloseIdleConnectionsCoversDirectAndCompanion(t *testing.T) {
 	resp2.Body.Close()
 
 	c.CloseIdleConnections()
-}
-
-func TestEveryfilmCacheOldestExpiryEviction(t *testing.T) {
-	resetEveryfilmCache(t)
-	for i := range everyfilmMaxKeys {
-		everyfilmCache.SetWithTTL(
-			fmt.Sprintf("film-%03d||false", i),
-			&EveryfilmMeta{Title: fmt.Sprintf("Film %d", i)},
-			time.Duration(i+1)*time.Minute,
-		)
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/search":
-			_, _ = w.Write([]byte(`{"results":{"media":[{"id":"u-new","type":"movie","display_title":"New Film","original_title":"New Film","original_release_date":"2026-01-01"}]}}`))
-		case "/api/v1/media/u-new":
-			_, _ = w.Write([]byte(`{"id":"u-new","type":"movie","original_title":"New Film","original_release_date":"2026-01-01"}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	setBase(t, &everyfilmBase, srv.URL)
-
-	c := New(Config{ProxyMode: ProxyDirect})
-	if _, err := c.LookupEveryfilm(t.Context(), "New Film", "2026", false); err != nil {
-		t.Fatal(err)
-	}
-
-	if everyfilmCache.Len() != everyfilmMaxKeys {
-		t.Fatalf("everyfilmCache len = %d, want %d", everyfilmCache.Len(), everyfilmMaxKeys)
-	}
-	if _, ok := everyfilmCache.Get("film-000||false"); ok {
-		t.Fatal("expected earliest-expiring film-000 to be evicted")
-	}
-	if _, ok := everyfilmCache.Get("film-001||false"); !ok {
-		t.Fatal("expected film-001 to remain cached")
-	}
 }

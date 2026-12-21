@@ -1,5 +1,3 @@
-//go:build applecore || tvcore
-
 package core
 
 import (
@@ -24,17 +22,7 @@ type pluginManifestInfo struct {
 
 func (pluginManifestInfo) SessionFileName() string { return "" }
 
-type pluginMarketItem struct{}
-
-func initCorePlugins(Config, string, string, []Mode, string) (*pluginRegistry, bool, error) {
-	return nil, false, nil
-}
-
-func (c *Core) closePlugins()                    {}
 func (c *Core) reloadPlugins()                   {}
-func (c *Core) setPluginsProxy(string)           {}
-func (c *Core) syncPluginModes()                 {}
-func isPluginAdapter(adapter) bool               { return false }
 func pluginModeInfo(pluginManifestInfo) ModeInfo { return ModeInfo{} }
 
 func (c *Core) modeIcon(w http.ResponseWriter, r *http.Request) {

@@ -9,8 +9,10 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import coil3.ImageLoader
 import coil3.asImage
+import coil3.bitmapFactoryExifOrientationStrategy
 import coil3.decode.DecodeResult
 import coil3.decode.Decoder
+import coil3.decode.ExifOrientationStrategy
 import coil3.decode.ImageSource
 import coil3.disk.DiskCache
 import coil3.fetch.SourceFetchResult
@@ -125,6 +127,7 @@ object CoverImages {
             .build()
         activeHttpClient.set(http)
         return ImageLoader.Builder(context)
+            .bitmapFactoryExifOrientationStrategy(ExifOrientationStrategy.IGNORE)
             .apply {
                 // Bound even non-HEIF bitmap work on a 32-bit TV. The HEIF fallback has its own single permit.
                 if (!android.os.Process.is64Bit()) decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))

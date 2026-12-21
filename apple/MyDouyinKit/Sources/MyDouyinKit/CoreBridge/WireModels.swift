@@ -369,7 +369,7 @@ public struct CoreFeedPage: Codable, Sendable, Hashable {
     @Lenient public var nextCursor: String = ""
     @Lenient public var hasMore: Bool = false
 
-    public var cachedAtDate: Date? {
+    var cachedAtDate: Date? {
         cachedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(cachedAt)) : nil
     }
 

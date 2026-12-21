@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -31,13 +32,26 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.DefaultDashChunkSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.chunk.BundledChunkExtractor
+import androidx.media3.exoplayer.source.chunk.ChunkExtractor
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.flv.FlvExtractor
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.text.SubtitleParser as Media3SubtitleParser
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.extractor.ts.TsExtractor
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreJson
@@ -53,7 +67,6 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
-import dev.margbug.mydouyin.tv.core.legacyAmlogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,20 +100,41 @@ internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession
     if (previous == null || previous.source != source || previous.id != id) this
     else copy(episodes = episodes.withWatched(previous.watchedEpisodeIds))
 
-internal val PlaySession?.needsAmlogicHevcWorkaround: Boolean
-    get() = this != null && source == Mode.HONGGUO && legacyAmlogic &&
-        when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
-            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> true
-            else -> false
-        }
-
-// This decoder can start successfully and still output corrupt frames (#734).
-// Keep it as a last resort for firmware without a second HEVC decoder.
+// Preserve Media3's AVC and HEVC sample-dependency parsing when seeking within a GOP.
 @OptIn(UnstableApi::class)
-internal fun amlogicCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
-    val codecs = delegate.getDecoderInfos(mime, secure, tunneling)
-    if (mime != MimeTypes.VIDEO_H265 || secure || tunneling) codecs
-    else codecs.sortedBy { it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) }
+private const val FRAGMENT_FLAGS = FragmentedMp4Extractor.FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES or
+    FragmentedMp4Extractor.FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES_H265
+
+// Each progressive input (including separate audio) needs fresh, stateful extractors.
+// Probe fragmented MP4 first. The TV uses CueTrack and SubtitleLayer for core-provided subtitles.
+@OptIn(UnstableApi::class)
+internal val tvExtractors = ExtractorsFactory {
+    val noText = Media3SubtitleParser.Factory.UNSUPPORTED
+    arrayOf(
+        FragmentedMp4Extractor(noText, FRAGMENT_FLAGS),
+        Mp4Extractor(
+            noText, Mp4Extractor.FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES or
+                Mp4Extractor.FLAG_READ_WITHIN_GOP_SAMPLE_DEPENDENCIES_H265,
+        ),
+        TsExtractor(noText),
+        MatroskaExtractor(noText), FlvExtractor(), Mp3Extractor(), AdtsExtractor(),
+    )
+}
+
+// DASH's bundled factory would pull still-image and standalone subtitle extractors back in.
+@OptIn(UnstableApi::class)
+internal val tvDashExtractors = ChunkExtractor.Factory { type, format, emsg, captions, emsgOutput, _ ->
+    val noText = Media3SubtitleParser.Factory.UNSUPPORTED
+    val extractor = when {
+        type == C.TRACK_TYPE_TEXT || type == C.TRACK_TYPE_IMAGE -> null
+        MimeTypes.isMatroska(format.containerMimeType) ->
+            MatroskaExtractor(noText, MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+        else -> FragmentedMp4Extractor(
+            noText, if (emsg) FRAGMENT_FLAGS or FragmentedMp4Extractor.FLAG_ENABLE_EMSG_TRACK else FRAGMENT_FLAGS,
+            null, null, captions, emsgOutput,
+        )
+    }
+    extractor?.let { BundledChunkExtractor(it, type, format) }
 }
 
 /**
@@ -409,10 +443,8 @@ class PlaybackController(
     ) {
         if (!switching && !endedFired) reportProgress(flush = true)
         cancelMediaPrefetch()
-        // Media3 fixes the codec selector and live/VOD LoadControl buffers when the player is built.
-        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
-            (builtForLive != null && builtForLive != session.isLive)
-        ) {
+        // Media3 fixes the live/VOD LoadControl buffers when the player is built.
+        if (builtForLive != null && builtForLive != session.isLive) {
             releasePlayerAndSession()
         }
         // Preparing the player can synchronously publish playWhenReady and start the new socket.
@@ -961,6 +993,14 @@ class PlaybackController(
     private var loudnessProcessor: LoudnessAudioProcessor? = null
 
     private fun buildRenderersFactory(passthrough: Boolean) = object : DefaultRenderersFactory(context) {
+        // No Media3 subtitle or still-image output is attached to the TV player.
+        override fun buildTextRenderers(
+            context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int,
+            out: ArrayList<Renderer>,
+        ) = Unit
+
+        override fun buildImageRenderers(context: Context, out: ArrayList<Renderer>) = Unit
+
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
             val processor = LoudnessAudioProcessor().apply {
                 bypassed = passthrough
@@ -1018,9 +1058,6 @@ class PlaybackController(
     private fun build(): ExoPlayer {
         val passthrough = allowPassthrough
         val renderers = buildRenderersFactory(passthrough)
-        if (session.needsAmlogicHevcWorkaround) {
-            renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
-        }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         runCatching { am?.getMemoryInfo(memInfo) }
@@ -1033,7 +1070,8 @@ class PlaybackController(
         )
         builtForLive = isLive
         val cinema = cinemaPrefs()
-        return ExoPlayer.Builder(context, renderers)
+        // prepare() always supplies an explicit MediaSource, including both tracks of merged VOD.
+        return ExoPlayer.Builder(context, renderers, MediaSource.Factory.UNSUPPORTED)
             .setLoadControl(load)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -1153,10 +1191,14 @@ class PlaybackController(
         }.build()
         val video = when (s.streamKind) {
             StreamType.HLS -> HlsMediaSource.Factory(dataFactory)
+                .setSubtitleParserFactory(Media3SubtitleParser.Factory.UNSUPPORTED)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(item)
-            StreamType.DASH -> DashMediaSource.Factory(dataFactory).createMediaSource(item)
-            StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(dataFactory).createMediaSource(item)
+            StreamType.DASH -> DashMediaSource.Factory(
+                DefaultDashChunkSource.Factory(tvDashExtractors, dataFactory, 1), dataFactory,
+            ).createMediaSource(item)
+            StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(dataFactory, tvExtractors)
+                .createMediaSource(item)
         }
         if (s.audioUrl.isEmpty()) return video
         val audioFactory: DataSource.Factory = if (!s.isLive && (s.audioUrl.startsWith("http://") || s.audioUrl.startsWith("https://"))) {
@@ -1164,7 +1206,8 @@ class PlaybackController(
         } else {
             http
         }
-        val audio = ProgressiveMediaSource.Factory(audioFactory).createMediaSource(MediaItem.fromUri(s.audioUrl))
+        val audio = ProgressiveMediaSource.Factory(audioFactory, tvExtractors)
+            .createMediaSource(MediaItem.fromUri(s.audioUrl))
         return MergingMediaSource(true, video, audio)
     }
 

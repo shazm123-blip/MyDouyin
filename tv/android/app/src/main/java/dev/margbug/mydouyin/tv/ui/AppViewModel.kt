@@ -102,7 +102,6 @@ import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -1173,7 +1172,6 @@ class AppViewModel internal constructor(
     private var hongguoCloudSyncJob: Job? = null
 
     init {
-        viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
         startCore(checkPreviousCrash = true)
     }
 
@@ -4240,58 +4238,7 @@ class AppViewModel internal constructor(
         }
     }
 
-    // ---------------------------------------------------------------- app update (#304)
-
-    var update by mutableStateOf<UpdateUi>(UpdateUi.Idle)
-        private set
-    private var updateJob: Job? = null
-
-    fun checkUpdate() {
-        update = UpdateUi.Idle
-        showToast("当前为独立原生构建，不跟随上游自动更新")
-    }
-
-    /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
-    fun installUpdate(force: Boolean = false) {
-        val r = update as? UpdateUi.Ready ?: return
-        if (r.installing) return
-        val app = getApplication<Application>()
-        val allowed = ApkInstall.allowed(app)
-        if (!force && !allowed && !r.permissionAttempted) {
-            update = r.copy(needsPermission = true, installing = false)
-            return
-        }
-        update = r.copy(needsPermission = !allowed, installing = true)
-        updateJob?.cancel()
-        updateJob = viewModelScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { ApkInstall.start(app, File(r.path)) } }
-                .getOrElse { t ->
-                    if (t is CancellationException) throw t
-                    ApkInstallResult.Failed(t.message ?: "启动安装失败")
-                }
-            val cur = update as? UpdateUi.Ready ?: return@launch
-            update = when (result) {
-                ApkInstallResult.SessionCommitted -> cur
-                ApkInstallResult.StartedFallback -> cur.copy(installing = false)
-                is ApkInstallResult.Failed -> UpdateUi.Failed(result.message, cur.update)
-            }
-        }
-    }
-
-    private fun onInstallEvent(event: ApkInstallEvent) {
-        val (next, notice) = applyInstallEvent(update, event)
-        update = next
-        if (notice != null) showToast(notice)
-    }
-
-    /** Back from background or system install-permission page (#505 D-3). */
     fun onResumed() {
-        (update as? UpdateUi.Ready)?.let { r ->
-            when {
-                r.needsPermission && ApkInstall.allowed(getApplication()) -> installUpdate()
-                r.installing && updateJob?.isActive != true -> update = r.copy(installing = false)
-            }
-        }
         syncHongguoCloud(force = false)
     }
 

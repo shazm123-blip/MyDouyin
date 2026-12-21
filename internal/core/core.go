@@ -44,19 +44,18 @@ type Config struct {
 	ApplePlayback      bool               `json:"applePlayback,omitempty"`
 	AppleAV1           bool               `json:"appleAV1,omitempty"`
 
-	DeviceID        string          `json:"deviceId"`
-	DeviceName      string          `json:"deviceName"`
-	AppVersion      string          `json:"appVersion"`
-	SystemProxy     string          `json:"systemProxy"`
-	EnableRemoteWeb bool            `json:"enableRemoteWeb"`
-	APIPort         int             `json:"apiPort"`
-	RemotePort      int             `json:"remotePort"`
-	EnabledModes    []Mode          `json:"enabledModes,omitempty"`
-	DisablePlugins  bool            `json:"disablePlugins,omitempty"`
-	DisableWebView  bool            `json:"disableWebView,omitempty"`
-	PreserveEnv     bool            `json:"preserveEnv,omitempty"`
-	ConfigDir       string          `json:"-"`
-	Plugins         *pluginRegistry `json:"-"`
+	DeviceID        string `json:"deviceId"`
+	DeviceName      string `json:"deviceName"`
+	AppVersion      string `json:"appVersion"`
+	SystemProxy     string `json:"systemProxy"`
+	EnableRemoteWeb bool   `json:"enableRemoteWeb"`
+	APIPort         int    `json:"apiPort"`
+	RemotePort      int    `json:"remotePort"`
+	EnabledModes    []Mode `json:"enabledModes,omitempty"`
+	DisablePlugins  bool   `json:"disablePlugins,omitempty"`
+	DisableWebView  bool   `json:"disableWebView,omitempty"`
+	PreserveEnv     bool   `json:"preserveEnv,omitempty"`
+	ConfigDir       string `json:"-"`
 }
 
 // Info is what startCore returns.
@@ -70,22 +69,16 @@ type Info struct {
 
 // Core is one running core.
 type Core struct {
-	cfg         Config
-	env         *env
-	plugins     *pluginRegistry
-	ownsPlugins bool
+	cfg     Config
+	env     *env
+	plugins *pluginRegistry
 
-	marketMu sync.Mutex
-	market   []pluginMarketItem // the last market fetched, for installs by id
-
-	modesMu        sync.Mutex
-	pluginSyncGen  atomic.Uint64
-	baseModes      []Mode
-	allowedPlugins []Mode
-	modes          map[Mode]*lazyMode
-	pluginModes    map[Mode]pluginManifestInfo
-	modeList       []Mode
-	info           Info
+	modesMu     sync.Mutex
+	baseModes   []Mode
+	modes       map[Mode]*lazyMode
+	pluginModes map[Mode]pluginManifestInfo
+	modeList    []Mode
+	info        Info
 
 	// profileMu keeps users of an adapter's profile files out of a companion
 	// import, from the old adapters' final flush through the last file write.
@@ -146,7 +139,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	}
 	// An update APK has served its purpose once the core starts again (#304).
 	_ = os.RemoveAll(filepath.Join(cacheDir, "update"))
-	baseModes, allowedPlugins, err := resolveEnabledModes(cfg.EnabledModes)
+	baseModes, err := resolveEnabledModes(cfg.EnabledModes)
 	if err != nil {
 		return nil, err
 	}
@@ -198,21 +191,14 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	if len(cfg.EnabledModes) > 0 && slices.Contains(baseModes, ModeTVBox) {
 		seedDefaultTVBoxSubscription(profileDir)
 	}
-	reg, ownsPlugins, err := initCorePlugins(cfg, configDir, profileDir, allowedPlugins, strings.TrimSpace(settings.Get().ProxyURL))
-	if err != nil {
-		return nil, err
-	}
 	c := &Core{
-		cfg:            cfg,
-		plugins:        reg,
-		ownsPlugins:    ownsPlugins,
-		baseModes:      baseModes,
-		allowedPlugins: allowedPlugins,
-		modes:          map[Mode]*lazyMode{},
-		pluginModes:    map[Mode]pluginManifestInfo{},
-		modeList:       append([]Mode(nil), baseModes...),
-		remoteKey:      randHex(6),
-		hidden:         openHidden(filepath.Join(dataDir, "hub-hidden.json")),
+		cfg:         cfg,
+		baseModes:   baseModes,
+		modes:       map[Mode]*lazyMode{},
+		pluginModes: map[Mode]pluginManifestInfo{},
+		modeList:    append([]Mode(nil), baseModes...),
+		remoteKey:   randHex(6),
+		hidden:      openHidden(filepath.Join(dataDir, "hub-hidden.json")),
 	}
 	coversLimit, pagesLimit := loadCacheShares(cacheDir, runtime.GOOS, settings.Get().CacheMiB, settings.adaptiveEnabled())
 	c.env = &env{
@@ -228,7 +214,6 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		profileDir:         profileDir,
 		token:              randHex(32),
 		settings:           settings,
-		plugins:            reg,
 		hub:                log,
 		events:             &events{},
 		bridge:             &bridge{disableWebView: cfg.DisableWebView},
@@ -238,7 +223,6 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	for _, m := range baseModes {
 		c.modes[m] = &lazyMode{mode: m}
 	}
-	c.syncPluginModes()
 	c.env.settings.updateAllModes(c.allModes())
 	registerEnvCore(c.env, c)
 	c.downloads = openDownloads(c)
@@ -608,7 +592,6 @@ func (c *Core) Stop() {
 	}
 	c.profileMu.Lock()
 	c.resetModes()
-	c.closePlugins()
 	c.profileMu.Unlock()
 	unregisterEnvCore(c.env)
 	if c.env.hub != nil {
@@ -617,7 +600,6 @@ func (c *Core) Stop() {
 }
 
 func (c *Core) allModes() []Mode {
-	c.syncPluginModes()
 	c.modesMu.Lock()
 	defer c.modesMu.Unlock()
 	if len(c.modeList) == 0 {
@@ -647,7 +629,6 @@ func (c *Core) parseMode(s string) (Mode, bool) {
 }
 
 func (c *Core) lazyModeOf(m Mode) *lazyMode {
-	c.syncPluginModes()
 	c.modesMu.Lock()
 	l := c.modes[m]
 	c.modesMu.Unlock()
@@ -657,13 +638,6 @@ func (c *Core) lazyModeOf(m Mode) *lazyMode {
 func (c *Core) pluginManifest(m Mode) (pluginManifestInfo, bool) {
 	c.modesMu.Lock()
 	pm, ok := c.pluginModes[m]
-	c.modesMu.Unlock()
-	if ok {
-		return pm, true
-	}
-	c.syncPluginModes()
-	c.modesMu.Lock()
-	pm, ok = c.pluginModes[m]
 	c.modesMu.Unlock()
 	return pm, ok
 }
@@ -700,10 +674,6 @@ func (c *Core) Trim(_ int) {
 		}
 	}
 	c.profileMu.RUnlock()
-
-	c.marketMu.Lock()
-	c.market = nil
-	c.marketMu.Unlock()
 
 	media.TrimCaches()
 	closeSharedIdleConnections()
@@ -858,38 +828,30 @@ func (c *Core) addSession(s *PlayScope, keepLive bool) {
 	}
 }
 
-func resolveEnabledModes(requested []Mode) ([]Mode, []Mode, error) {
+func resolveEnabledModes(requested []Mode) ([]Mode, error) {
 	if len(requested) == 0 {
-		return append([]Mode(nil), builtinModes...), nil, nil
+		return append([]Mode(nil), builtinModes...), nil
 	}
 	out := make([]Mode, 0, len(requested))
-	embedded := make([]Mode, 0, 1)
 	seen := make(map[Mode]bool, len(requested))
 	for _, raw := range requested {
 		s := strings.TrimSpace(string(raw))
 		if s == "" {
 			continue
 		}
-		if s == string(ModeDongpian) && constructors[ModeDongpian] == nil {
-			if !seen[ModeDongpian] {
-				seen[ModeDongpian] = true
-				embedded = append(embedded, ModeDongpian)
-			}
-			continue
-		}
 		m, ok := parseModeIn(s, builtinModes)
 		if !ok {
-			return nil, nil, errors.New("core: unknown enabled mode: " + s)
+			return nil, errors.New("core: unknown enabled mode: " + s)
 		}
 		if !seen[m] {
 			seen[m] = true
 			out = append(out, m)
 		}
 	}
-	if len(out) == 0 && len(embedded) == 0 {
-		return nil, nil, errors.New("core: enabledModes cannot contain only empty entries")
+	if len(out) == 0 {
+		return nil, errors.New("core: enabledModes cannot contain only empty entries")
 	}
-	return out, embedded, nil
+	return out, nil
 }
 
 // checkIOSDataDir holds the iOS path invariant: dataDir is the app's

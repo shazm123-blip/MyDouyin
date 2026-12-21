@@ -61,9 +61,8 @@ type Client struct {
 	pendingDeviceID string
 	transCache      *ttlcache.Cache[string, string]
 	transCooldown   [3]time.Time
-	owners          *ttlcache.Cache[string, owner] // by author name, see FillOwners
-	accounts        []SavedAccount                 // the logins kept, see accounts.go
-	activeID        string                         // the saved account the session is
+	accounts        []SavedAccount // the logins kept, see accounts.go
+	activeID        string         // the saved account the session is
 
 	nowFn func() time.Time
 }
@@ -76,7 +75,6 @@ func New(cfg Config) *Client {
 		suggestURL:    strings.TrimRight(strings.TrimSpace(cfg.SuggestURL), "/"),
 		clientVersion: defaultClientVersion,
 		transCache:    ttlcache.New[string, string](maxTransCache, 0),
-		owners:        ttlcache.New[string, owner](maxOwnersCache, 0),
 	}
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
@@ -118,9 +116,8 @@ func (c *Client) SetProxy(raw string) error {
 	return nil
 }
 
-// Trim clears rebuildable in-memory caches (channel owners and translation cache).
+// Trim clears the in-memory translation cache.
 func (c *Client) Trim() {
-	c.owners.Clear()
 	c.transCache.Clear()
 }
 

@@ -151,7 +151,6 @@ type proxyRoute struct {
 	headers        map[string]string
 	client         *http.Client // fetches source upstream
 	filterAds      bool
-	h5e            bool // CCTV H5E-encrypted live video (see h5e_live.go)
 	sessionID      string
 	live           bool
 	liveDelay      time.Duration
@@ -509,18 +508,16 @@ func (r *proxyRoute) loggedPlayerURL() string {
 	return "<unknown>"
 }
 
-func winSystemProxyBlocksLoopback(enabled uint64, server, override, pac string) bool {
-	return strings.TrimSpace(pac) != "" ||
-		enabled != 0 && strings.TrimSpace(server) != "" && !bypassesLoopback(override)
-}
+// H5EAvailable is queried by the optional plugin runtime.
+func H5EAvailable() bool { return false }
 
 // ProxyDiagnostics reports the current listener without starting it.
 func ProxyDiagnostics() string {
 	addr := localProxy.listenAddr()
 	if addr == "<stopped>" {
-		return "listen=未启动" + platformProxyDiagFields()
+		return "listen=未启动"
 	}
-	return fmt.Sprintf("listen=%s self_probe=(%s)%s", addr, localProxy.probeStatus(), platformProxyDiagFields())
+	return fmt.Sprintf("listen=%s self_probe=(%s)", addr, localProxy.probeStatus())
 }
 
 func (r *proxyRoute) mediaUnreached() bool {
@@ -534,13 +531,11 @@ func (r *proxyRoute) stallDiagnostic(reason string) (diagLine, userHint string) 
 	probe := localProxy.probeStatus()
 	playerURL := r.loggedPlayerURL()
 	mediaRequests, requests := r.mediaRequests.Load(), r.requests.Load()
-	diagLine = fmt.Sprintf("reason=%q url=%s listen=%s requests=%d media_requests=%d upstream_bytes=%d self_probe=(%s)%s",
-		reason, playerURL, localProxy.listenAddr(), requests, mediaRequests, r.bytesRead.Load(), probe, platformProxyDiagFields())
+	diagLine = fmt.Sprintf("reason=%q url=%s listen=%s requests=%d media_requests=%d upstream_bytes=%d self_probe=(%s)",
+		reason, playerURL, localProxy.listenAddr(), requests, mediaRequests, r.bytesRead.Load(), probe)
 	if mediaRequests == 0 {
 		if probe != "ok" && !strings.HasPrefix(probe, "ok;") {
 			userHint = "本地回环代理连接异常（127.0.0.1），请检查防火墙或网络过滤驱动"
-		} else {
-			userHint = platformLoopbackHint(playerURL, requests, mediaRequests)
 		}
 	}
 	return diagLine, userHint
@@ -566,8 +561,8 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 		// locator callback count, and an active loopback self-probe result.
 		// Once a run.
 		if serverNotFoundLogged.CompareAndSwap(false, true) {
-			log.Printf("MF server not found: url=%s listen=%s requests=%d media_requests=%d system_proxy=(%s) locator_calls=%d self_probe=(%s)",
-				r.loggedPlayerURL(), localProxy.listenAddr(), r.requests.Load(), r.mediaRequests.Load(), systemProxyShape(), mfDirectProxyCalls(), localProxy.probeStatus())
+			log.Printf("MF server not found: url=%s listen=%s requests=%d media_requests=%d system_proxy=(n/a) locator_calls=0 self_probe=(%s)",
+				r.loggedPlayerURL(), localProxy.listenAddr(), r.requests.Load(), r.mediaRequests.Load(), localProxy.probeStatus())
 		}
 	}
 }
@@ -815,7 +810,6 @@ var lanProxy = &streamProxy{
 // connections pooled with the one that stalled may be dead as well (#121).
 func DropIdleConnections() {
 	localProxy.client.CloseIdleConnections()
-	subtitleMediaClient.CloseIdleConnections()
 }
 
 // SuspendLoopback prepares the loopback proxy for OS background suspension:
@@ -2011,9 +2005,6 @@ func (p *streamProxy) register(ctx context.Context, source string, headers map[s
 }
 
 func (p *streamProxy) registerOptions(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
-	if p == localProxy {
-		SyncLoopbackProxy()
-	}
 	return p.registerAt(ctx, "", source, opts, vod)
 }
 
@@ -2074,7 +2065,6 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		headers:       hdrs,
 		client:        client,
 		filterAds:     opts.FilterAds && vod,
-		h5e:           cctvH5ESource(source),
 		sessionID:     hex.EncodeToString(signKey[:]),
 		live:          !vod,
 		passthrough:   opts.passthrough,
@@ -2901,15 +2891,10 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if route.split.accept(ts) && r.Header.Get(subtitleAudioHeader) == "" {
+		if route.split.accept(ts) {
 			ts = stripTS(ts, false)
 		}
 		serveBytesWithRange(w, r, "video/mp2t", ts)
-		return
-	}
-
-	if route.h5e && leaf == "seg.ts" && r.Method == http.MethodGet {
-		route.serveH5ESegment(reqCtx, w, r, target)
 		return
 	}
 

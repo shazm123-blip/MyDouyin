@@ -8,11 +8,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ifconfIfaces lists the IPv4 interfaces with the SIOCGIFCONF and
+func init() { ifconfIfaces = linuxIfconfIfaces }
+
+// linuxIfconfIfaces lists the IPv4 interfaces with the SIOCGIFCONF and
 // SIOCGIFFLAGS ioctls. Android 11 and later deny apps the netlink socket
 // net.Interfaces reads (b/155595000), which left the phone remote's QR code
 // on 127.0.0.1 (#306); these ioctls are still allowed.
-func ifconfIfaces() ([]LANInterface, error) {
+func linuxIfconfIfaces() ([]LANInterface, error) {
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err

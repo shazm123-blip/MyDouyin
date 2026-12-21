@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package fq implements the pure-Go backend for Fanqie Novel browsing, PUA font
-// decoding, HTML sanitization, local bookshelf/cache persistence, web session
-// cookie storage, optional external chapter sidecars, and declarative custom
-// book sources.
+// decoding, HTML sanitization, local bookshelf/cache persistence, and web
+// session cookie storage.
 package fq
 
 import (
@@ -36,11 +35,10 @@ const (
 	BuiltinSourceID = "fanqie"
 
 	// Source name tags recorded on responses.
-	SourceWeb     = "fanqie-web"
-	SourceApp     = "fanqie-app"
-	SourceSidecar = "sidecar"
-	SourceOHG     = "openhongguo"
-	SourceCache   = "cache"
+	SourceWeb   = "fanqie-web"
+	SourceApp   = "fanqie-app"
+	SourceOHG   = "openhongguo"
+	SourceCache = "cache"
 
 	// Chapter lock reasons.
 	LockReasonWebSVIP = "web_svip_required"
@@ -61,7 +59,6 @@ const (
 
 	maxPageBytes    = 16 << 20
 	maxChapterBytes = 2 << 20
-	maxFontBytes    = 2 << 20
 	maxSourceBytes  = 4 << 20
 )
 
@@ -72,11 +69,7 @@ var (
 	ErrNotFound             = errors.New("fq: not found")
 	ErrInvalidCookie        = errors.New("fq: invalid cookie")
 	ErrSecretNotFound       = errors.New("fq: secret not found")
-	ErrSidecarDisabled      = errors.New("fq: sidecar disabled")
-	ErrDecompressionLimit   = errors.New("fq: decompressed font exceeds limit")
-	ErrInvalidWOFF          = errors.New("fq: invalid WOFF font data")
 	ErrFontUnmapped         = errors.New("fq: PUA font hash is not mapped")
-	ErrInvalidSource        = errors.New("fq: invalid book source rule")
 	ErrPayloadTooLarge      = errors.New("fq: response body exceeds limit")
 	ErrNotShelfBackup       = errors.New("fq: not a shelf backup")
 	ErrSessionExpired       = errors.New("fq: web session expired or invalid")
@@ -119,9 +112,6 @@ type Config struct {
 	// Secrets stores the Fanqie web session cookie payload. Defaults to an
 	// in-memory store when nil.
 	Secrets SecretStore
-
-	// Sidecar configures an optional external HTTP chapter resolver.
-	Sidecar SidecarConfig
 
 	// UserAgent overrides the HTTP User-Agent sent to Fanqie web endpoints.
 	UserAgent string
@@ -473,26 +463,6 @@ type AuthStatus struct {
 	IsVIP         bool      `json:"is_vip,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at,omitempty"`
 	VerifiedAt    time.Time `json:"verified_at,omitempty"`
-}
-
-// SidecarConfig configures an optional external HTTP chapter resolver.
-type SidecarConfig struct {
-	BaseURL     string `json:"base_url,omitempty"`
-	Token       string `json:"token,omitempty"`
-	AllowRemote bool   `json:"allow_remote,omitempty"`
-	ChapterPath string `json:"chapter_path,omitempty"`
-	HealthPath  string `json:"health_path,omitempty"`
-	TimeoutSec  int    `json:"timeout_sec,omitempty"`
-}
-
-// SidecarStatus reports the outcome of a sidecar health probe.
-type SidecarStatus struct {
-	Enabled    bool   `json:"enabled"`
-	Healthy    bool   `json:"healthy"`
-	BaseURL    string `json:"base_url,omitempty"`
-	StatusCode int    `json:"status_code,omitempty"`
-	LatencyMs  int64  `json:"latency_ms,omitempty"`
-	Error      string `json:"error,omitempty"`
 }
 
 const (

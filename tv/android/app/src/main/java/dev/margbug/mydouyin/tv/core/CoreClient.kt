@@ -1,6 +1,5 @@
 package dev.margbug.mydouyin.tv.core
 
-import android.os.Build
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -20,8 +19,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
@@ -37,13 +34,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-
-// Pre-N TV decoders fall behind on 1080p HEVC whatever the SoC (Amlogic #734, HiSilicon #735).
-internal val legacyHevcDecoder: Boolean
-    get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.M
-
-internal val legacyAmlogic: Boolean
-    get() = legacyHevcDecoder && Build.HARDWARE.equals("amlogic", ignoreCase = true)
 
 /** A non-2xx reply from the core, carrying the contract's error body (§4). */
 class CoreException(val status: Int, val detail: ErrorDetail) :
@@ -236,11 +226,6 @@ class CoreClient(
         post<DiagnosticsSnapshot, Unit>(v1("diagnostics", "snapshot"), snapshot)
     }
 
-    // --- app update (#304) ---
-
-    /** [abis] is Build.SUPPORTED_ABIS, preferred first; the core picks the APK for them. */
-    suspend fun checkUpdate(abis: List<String>): TvUpdate = get(v1("update").addQueryParameter("abis", abis.joinToString(",")))
-
     suspend fun modes(): List<ModeInfo> = get<ModesResponse>(v1("modes")).modes
     suspend fun channels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).channels
 
@@ -353,12 +338,7 @@ class CoreClient(
 
     // --- playback ---
 
-    suspend fun play(request: PlayRequest): PlaySession {
-        val body = if (request.source == Mode.HONGGUO && legacyHevcDecoder) {
-            request.copy(extra = JsonObject(request.extra + ("legacyHevc" to JsonPrimitive(true))))
-        } else request
-        return post(v1("play"), body)
-    }
+    suspend fun play(request: PlayRequest): PlaySession = post(v1("play"), request)
     suspend fun closePlay(sessionId: String) {
         if (sessionId.isBlank()) return
         send<Unit>("DELETE", v1("play", sessionId))

@@ -3,7 +3,6 @@ module douyin
 go 1.27.3
 
 require (
-	github.com/MoeForge/moejs v0.1.1
 	github.com/andybalholm/brotli v1.3.0
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/coder/websocket v1.8.15
@@ -13,8 +12,6 @@ require (
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.43.0
 )
-
-require github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
 
 // Temporary: upstream PR #25 (keep x-medusa on /novel/player/video_model/v1/,
 // required by Hongguo since 2026-11-23), PR #26 (search series cards keep

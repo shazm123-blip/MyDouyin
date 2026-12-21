@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -30,10 +31,13 @@ func startProbeResponder(t *testing.T, peer Peer) int {
 // Android denies apps net.Interfaces (#306); the ioctl listing must name the
 // same interfaces and IPv4 addresses where both work.
 func TestIfconfListsWhatNetInterfacesDoes(t *testing.T) {
-	got, err := ifconfIfaces()
-	if errors.Is(err, errors.ErrUnsupported) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
 		t.Skip("Linux and Android only")
 	}
+	if ifconfIfaces == nil {
+		t.Fatal("missing ioctl fallback")
+	}
+	got, err := ifconfIfaces()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +67,13 @@ func TestIfconfListsWhatNetInterfacesDoes(t *testing.T) {
 
 func TestDiscoveryWithoutNetlink(t *testing.T) {
 	denied := func() ([]net.Interface, error) { return nil, syscall.EACCES }
+	t.Run("no ioctl on this platform", func(t *testing.T) {
+		ip := net.ParseIP("192.168.1.9")
+		got := localInterfaces(denied, nil, func() net.IP { return ip })
+		if len(got) != 1 || len(got[0].IPv4) != 1 || !got[0].IPv4[0].IP.Equal(ip) {
+			t.Fatalf("missing route fallback: %v", got)
+		}
+	})
 	wlan := LANInterface{
 		Interface: net.Interface{Name: "wlan0", Index: 7, Flags: net.FlagUp | net.FlagBroadcast | net.FlagMulticast},
 		IPv4:      []*net.IPNet{{IP: net.ParseIP("192.168.31.42"), Mask: net.CIDRMask(25, 32)}},

@@ -470,15 +470,58 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 	return catalogLoadWithOrigin(ctx, nil, s, mode, key, ttl, force, valid, fetch, accept, publish, pack)
 }
 
+// Keep the callbacks separate from the typed JSON destination. Only the
+// latter escapes to the decoder, so each caller can bind callbacks on stack.
+type catalogOp struct {
+	reset   func()
+	fetch   func() error
+	accept  func() bool
+	publish func(context.Context, []byte)
+	pack    func() *sharedFeed
+}
+
+func bindCatalog[T any](dst *T, fetch func() (T, error), accept func(T) bool) catalogOp {
+	return catalogOp{
+		reset:  func() { var zero T; *dst = zero },
+		fetch:  func() (err error) { *dst, err = fetch(); return err },
+		accept: func() bool { return accept(*dst) },
+	}
+}
+
+func bindCatalogOutput[T any](dst *T, publish func(context.Context, T, []byte), pack func(T) *sharedFeed) (pub func(context.Context, []byte), page func() *sharedFeed) {
+	if publish != nil {
+		pub = func(ctx context.Context, b []byte) { publish(ctx, *dst, b) }
+	}
+	if pack != nil {
+		page = func() *sharedFeed { return pack(*dst) }
+	}
+	return pub, page
+}
+
 func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
 	fetch func() (T, error), accept func(T) bool, publish func(context.Context, T, []byte), pack func(T) *sharedFeed) (T, error) {
-	var zero T
+	var result T
+	op := bindCatalog(&result, fetch, accept)
+	op.publish, op.pack = bindCatalogOutput(&result, publish, pack)
+	err := loadCatalog(ctx, origin, s, mode, key, ttl, force, valid, &result, op)
+	return result, err
+}
+
+func loadCatalog(ctx context.Context, origin *catalogOrigin, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool, dst any, op catalogOp) (err error) {
+	// Cached paths never expose partially decoded or superseded values.
+	// Uncached callers use op.fetch directly and retain the adapter's result.
+	defer func() {
+		if err != nil {
+			op.reset()
+		}
+	}()
+	fetch, accept, publish, pack := op.fetch, op.accept, op.publish, op.pack
 	for {
 		if err := ctx.Err(); err != nil {
-			return zero, err
+			return err
 		}
 		if !valid() {
-			return zero, context.Canceled
+			return context.Canceled
 		}
 		s.mu.Lock()
 		if force {
@@ -505,15 +548,14 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 				}
 				s.stats.Hits++
 				s.mu.Unlock()
-				var hit T
-				err := e.decode(&hit)
+				err := e.decode(dst)
 				if err == nil && (!valid() || ctx.Err() != nil) {
 					err = context.Canceled
 				}
 				if promote {
 					var page *sharedFeed
 					if err == nil {
-						page = pack(hit)
+						page = pack()
 						if !valid() || ctx.Err() != nil {
 							err, page = context.Canceled, nil
 						}
@@ -521,12 +563,12 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 					s.finishPromotion(key, e.revision, page)
 				}
 				if err != nil {
-					return zero, err
+					return err
 				}
 				if origin != nil {
 					*origin = catalogMemory
 				}
-				return hit, nil
+				return nil
 			}
 			s.forgetLocked(key)
 		}
@@ -543,11 +585,11 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 			s.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return zero, ctx.Err()
+				return ctx.Err()
 			case <-pending.done:
 			}
 			if pending.superseded || !valid() {
-				return zero, context.Canceled
+				return context.Canceled
 			}
 			// An interactive waiter gets its own attempt after a failed speculative fetch.
 			retry := pending.predicted && pending.err != nil && !assetcache.IsSpeculative(ctx)
@@ -555,23 +597,22 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 				continue
 			}
 			if pending.err != nil {
-				return zero, pending.err
+				return pending.err
 			}
-			var hit T
-			if err := decodeCatalog(pending.data, &hit); err != nil {
-				return zero, err
+			if err := decodeCatalog(pending.data, dst); err != nil {
+				return err
 			}
 			if origin != nil {
 				*origin = catalogJoined
 			}
-			return hit, nil
+			return nil
 		}
 		f := &catalogFlight{mode: mode, done: make(chan struct{}), predicted: assetcache.IsSpeculative(ctx)}
 		f.promote, _ = ctx.Value(promoteCatalogKey{}).(chan struct{})
 		s.loading[key] = f
 		s.stats.Misses++
 		s.mu.Unlock()
-		result, err := fetch()
+		err := fetch()
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -583,16 +624,16 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 		liveFeed := err == nil && mode == ModeTVBox && pack != nil && ttl() == 0
 		var encoded []byte
 		if err == nil && !liveFeed {
-			encoded, err = json.Marshal(result)
+			encoded, err = json.Marshal(dst)
 		}
 		var page *sharedFeed
-		shouldSave := err == nil && accept(result)
+		shouldSave := err == nil && accept()
 		if shouldSave && pack != nil && !liveFeed {
 			s.mu.Lock()
 			admit := s.loading[key] == f && s.admitsLocked(f, len(encoded), ttl())
 			s.mu.Unlock()
 			if admit {
-				page = pack(result)
+				page = pack()
 			}
 		}
 		// Wait for older writes before checking ownership. A forced reload
@@ -610,7 +651,7 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 		// Otherwise a single immutable buffer serves existing and late waiters.
 		if liveFeed && err == nil && f.joined && s.loading[key] == f {
 			s.mu.Unlock()
-			encoded, err = json.Marshal(result)
+			encoded, err = json.Marshal(dst)
 			if err == nil && (!valid() || ctx.Err() != nil) {
 				err = context.Canceled
 			}
@@ -638,12 +679,9 @@ func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s 
 			if !speculativeOnly && assetcache.IsSpeculative(ctx) {
 				pubCtx = assetcache.Foreground(ctx)
 			}
-			publish(pubCtx, result, encoded)
+			publish(pubCtx, encoded)
 		}
-		if err != nil {
-			return zero, err
-		}
-		return result, nil
+		return err
 	}
 }
 

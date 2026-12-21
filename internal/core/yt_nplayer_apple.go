@@ -1,4 +1,4 @@
-//go:build applecore && darwin
+//go:build !tvcore && darwin && cgo
 
 package core
 

@@ -189,27 +189,7 @@ private struct CompactTrailingView: View {
         if #available(iOS 27.0, *) {
             AdaptiveCompactTrailingView(context: context)
         } else {
-            standardTrailing
-        }
-    }
-
-    @ViewBuilder
-    private var standardTrailing: some View {
-        if context.attributes.kind == .audio,
-           context.state.isPlaying,
-           let start = context.state.timerStartDate,
-           let end = context.state.timerEndDate,
-           end > start {
-            Text(timerInterval: start...end, countsDown: true)
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .frame(maxWidth: 44, alignment: .trailing)
-        } else {
-            Text(context.state.trailingText)
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
-                .lineLimit(1)
+            CompactTrailingContent(context: context)
         }
     }
 }
@@ -223,11 +203,21 @@ private struct AdaptiveCompactTrailingView: View {
         if limitedWidth {
             // HIG: avoid duplicating the leading icon on limited-width landscape Dynamic Island.
             EmptyView()
-        } else if context.attributes.kind == .audio,
-                  context.state.isPlaying,
-                  let start = context.state.timerStartDate,
-                  let end = context.state.timerEndDate,
-                  end > start {
+        } else {
+            CompactTrailingContent(context: context)
+        }
+    }
+}
+
+private struct CompactTrailingContent: View {
+    let context: ActivityViewContext<MyDouyinActivityAttributes>
+
+    var body: some View {
+        if context.attributes.kind == .audio,
+           context.state.isPlaying,
+           let start = context.state.timerStartDate,
+           let end = context.state.timerEndDate,
+           end > start {
             Text(timerInterval: start...end, countsDown: true)
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.white)

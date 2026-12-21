@@ -23,6 +23,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,6 +81,10 @@ class CoverFallbackTest {
     }
 
     @Test fun sharedPreviewDisplaysFromCoreWithoutCoilDiskCopy() {
+        // Decode and render this JPEG on API 28 without the optional AndroidX EXIF reader.
+        assertThrows(ClassNotFoundException::class.java) {
+            Class.forName("androidx.exifinterface.media.ExifInterface")
+        }
         MockWebServer().use { server ->
             server.start()
             val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString()))

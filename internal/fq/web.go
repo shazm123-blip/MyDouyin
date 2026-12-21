@@ -10,15 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	"douyin/internal/netproxy"
 )
 
 type webClient struct {
@@ -26,15 +22,10 @@ type webClient struct {
 	searchBaseURL    string
 	httpClient       *http.Client
 	customHTTPClient bool
-	fontClient       *http.Client
 	limiter          *HostLimiter
 	auth             *AuthManager
 	userAgent        string
 	now              func() time.Time
-
-	testFontMu      sync.RWMutex
-	testFontOrigins map[string]bool
-	testFontClient  *http.Client
 }
 
 func newWebClient(webBase, searchBase string, hc *http.Client, customHC bool, lim *HostLimiter, auth *AuthManager, ua string, now func() time.Time) *webClient {
@@ -50,7 +41,7 @@ func newWebClient(webBase, searchBase string, hc *http.Client, customHC bool, li
 	if now == nil {
 		now = time.Now
 	}
-	w := &webClient{
+	return &webClient{
 		webBaseURL:       strings.TrimRight(webBase, "/"),
 		searchBaseURL:    strings.TrimRight(searchBase, "/"),
 		httpClient:       hc,
@@ -59,107 +50,6 @@ func newWebClient(webBase, searchBase string, hc *http.Client, customHC bool, li
 		auth:             auth,
 		userAgent:        ua,
 		now:              now,
-	}
-	w.fontClient = w.buildGuardedFontClient(func(ip netip.Addr) bool {
-		return isSourceIPAllowed(ip, false)
-	})
-	return w
-}
-
-func (w *webClient) buildGuardedFontClient(allowIP func(netip.Addr) bool) *http.Client {
-	tr := netproxy.NewTransport(nil)
-	tr.DialContext = newGuardedDialContext(allowIP)
-	return &http.Client{
-		Transport:     tr,
-		Timeout:       30 * time.Second,
-		CheckRedirect: w.checkFontRedirect,
-	}
-}
-
-func (w *webClient) checkFontRedirect(req *http.Request, via []*http.Request) error {
-	if err := safeCheckRedirect(req, via); err != nil {
-		return err
-	}
-	stripAuthHeaders(req.Header)
-	_, err := w.validateFontURL(req.URL.String())
-	return err
-}
-
-func (w *webClient) allowTestFontOrigin(rawURL string) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return
-	}
-	origin := canonicalOrigin(u)
-	if origin == "" {
-		return
-	}
-	w.testFontMu.Lock()
-	defer w.testFontMu.Unlock()
-	if w.testFontOrigins == nil {
-		w.testFontOrigins = make(map[string]bool)
-	}
-	w.testFontOrigins[origin] = true
-	if w.testFontClient == nil {
-		w.testFontClient = w.buildGuardedFontClient(func(ip netip.Addr) bool {
-			return isSidecarIPAllowed(ip, false)
-		})
-	}
-}
-
-func (w *webClient) isAllowedTestFontOrigin(u *url.URL) bool {
-	origin := canonicalOrigin(u)
-	if origin == "" {
-		return false
-	}
-	w.testFontMu.RLock()
-	defer w.testFontMu.RUnlock()
-	return w.testFontOrigins[origin]
-}
-
-func (w *webClient) validateFontURL(raw string) (isTestOrigin bool, err error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return false, ErrInvalidURL
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return false, ErrInvalidURL
-	}
-	if u.User != nil {
-		return false, fmt.Errorf("%w: userinfo not allowed in font URL", ErrInvalidURL)
-	}
-	host := u.Hostname()
-	if host == "" {
-		return false, ErrInvalidURL
-	}
-	if isTrustedFontHost(host) {
-		if ip, err := netip.ParseAddr(host); err == nil && !isSourceIPAllowed(ip, false) {
-			return false, fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
-		}
-		return false, nil
-	}
-	if w.isAllowedTestFontOrigin(u) {
-		if ip, err := netip.ParseAddr(host); err == nil && isAlwaysBlockedIP(ip) {
-			return false, fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
-		}
-		return true, nil
-	}
-	return false, fmt.Errorf("%w: untrusted font host %q", ErrSSRFBlocked, host)
-}
-
-func (w *webClient) closeIdleConnections() {
-	if w == nil {
-		return
-	}
-	if w.fontClient != nil {
-		w.fontClient.CloseIdleConnections()
-	}
-	w.testFontMu.RLock()
-	tc := w.testFontClient
-	w.testFontMu.RUnlock()
-	if tc != nil {
-		tc.CloseIdleConnections()
 	}
 }
 
@@ -1004,34 +894,6 @@ func (w *webClient) CategoryList(ctx context.Context, gender string) ([]FilterOp
 		return mainCats, nil
 	}
 	return allCats, nil
-}
-
-// FetchFontTTF downloads a WOFF or TTF font URL from a trusted ByteDance CDN
-// (enforcing SSRF IP/redirect guards) and returns raw SFNT (TTF/OTF) bytes.
-func (w *webClient) FetchFontTTF(ctx context.Context, fontURL string) ([]byte, error) {
-	fontURL = normalizeFontURL(fontURL)
-	isTestOrigin, err := w.validateFontURL(fontURL)
-	if err != nil {
-		return nil, err
-	}
-	client := w.fontClient
-	if isTestOrigin {
-		w.testFontMu.RLock()
-		client = w.testFontClient
-		w.testFontMu.RUnlock()
-	} else if w.customHTTPClient && w.httpClient != nil {
-		cp := *w.httpClient
-		cp.CheckRedirect = w.checkFontRedirect
-		client = &cp
-	}
-	body, err := w.getWithClient(ctx, client, fontURL, false, maxFontBytes)
-	if err != nil {
-		return nil, err
-	}
-	if isRawSFNT(body) {
-		return body, nil
-	}
-	return UnpackWOFFToTTF(body)
 }
 
 func buildVolumes(bookID string, rawVolNames []string, grouped [][]rawDirectoryChapter, fontID string) ([]string, []Volume, []ChapterMeta, bool) {

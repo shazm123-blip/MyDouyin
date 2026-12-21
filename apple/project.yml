@@ -34,6 +34,7 @@ settings:
       LLVM_LTO: YES_THIN
       SWIFT_OPTIMIZATION_LEVEL: -Osize
       SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_REFLECTION_METADATA_LEVEL: without-names
       ASSETCATALOG_COMPILER_OPTIMIZATION: space
 
 targets:
@@ -77,9 +78,6 @@ targets:
         NSAppTransportSecurity: &serviceTransport
           NSAllowsArbitraryLoads: true
           NSExceptionDomains:
-            dl.imclawd.tech: { NSIncludesSubdomains: true }
-            github.com: { NSIncludesSubdomains: true }
-            githubusercontent.com: { NSIncludesSubdomains: true }
             api.openai.com: { NSIncludesSubdomains: true }
             dav.jianguoyun.com: { NSIncludesSubdomains: true }
             oauth2.googleapis.com: { NSIncludesSubdomains: true }

@@ -4,7 +4,6 @@
 package fq
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -202,7 +201,7 @@ func cacheLimitMBToBytes(mb int) (int64, error) {
 
 // Service is the concurrency-safe facade exposing all Fanqie novel backend
 // capabilities (discovery, search, SSR reading, PUA font fallback, shelf/bookmarks,
-// bounded disk cache, web session auth, external sidecar, and custom book sources).
+// bounded disk cache, and web session auth).
 type Service struct {
 	httpClient     *http.Client
 	mediaClient    *http.Client
@@ -218,8 +217,6 @@ type Service struct {
 	appScoreEnrich bool
 	auth           *AuthManager
 	smsAuth        *smsAuthManager
-	sourceStore    *SourceStore
-	sourceClient   *SourceClient
 	now            func() time.Time
 
 	coverMu    sync.Mutex
@@ -231,9 +228,6 @@ type Service struct {
 	commentMu              sync.Mutex
 	commentFallbackProfile *appProfile
 
-	sidecarMu sync.RWMutex
-	sidecar   *SidecarClient
-
 	progressMu            sync.Mutex
 	progressCooldownUntil time.Time
 	progressUploadWG      sync.WaitGroup
@@ -243,7 +237,6 @@ type Service struct {
 	dirMem         dirMemCache
 	dirFlights     flightGroup[*Directory]
 	chapterFlights flightGroup[*ChapterContent]
-	fontFlights    flightGroup[[]byte]
 }
 
 // NewService creates a Service from cfg. Call DefaultConfig(dir) to start with
@@ -298,14 +291,6 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, err
 	}
 	smsAuth := newSMSAuthManager(auth, hc, limiter, cfg.PassportAPIOrigin, cfg.WebBaseURL, ua, now)
-	sidecar, err := NewSidecarClient(cfg.Sidecar, now)
-	if err != nil {
-		return nil, err
-	}
-	sourceStore, err := NewSourceStore(cfg.Dir)
-	if err != nil {
-		return nil, err
-	}
 	var profilePath string
 	if cfg.Dir != "" {
 		profilePath = filepath.Join(cfg.Dir, "fanqie-app-device.json")
@@ -367,10 +352,7 @@ func NewService(cfg Config) (*Service, error) {
 		appScoreEnrich: appScoreEnrich,
 		auth:           auth,
 		smsAuth:        smsAuth,
-		sourceStore:    sourceStore,
-		sourceClient:   NewSourceClient(limiter, ua, now),
 		now:            now,
-		sidecar:        sidecar,
 		audioToneCache: ttlcache.NewWithClock[string, *AudioToneInfo](audioToneCacheMax, audioToneCacheTTL, now),
 		dirMem:         dirMemCache{cache: ttlcache.New[string, *Directory](dirMemCacheMax, 0)},
 	}, nil
@@ -387,17 +369,8 @@ func (s *Service) CloseIdleConnections() {
 	if s.mediaClient != nil {
 		s.mediaClient.CloseIdleConnections()
 	}
-	if s.web != nil {
-		s.web.closeIdleConnections()
-	}
 	if s.ohg != nil {
 		s.ohg.closeIdleConnections()
-	}
-	if s.sourceClient != nil {
-		s.sourceClient.CloseIdleConnections()
-	}
-	if sc := s.getSidecar(); sc != nil {
-		sc.CloseIdleConnections()
 	}
 }
 
@@ -456,12 +429,6 @@ func (s *Service) waitProgressUploads(timeout time.Duration) {
 	case <-done:
 	case <-timer.C:
 	}
-}
-
-func (s *Service) getSidecar() *SidecarClient {
-	s.sidecarMu.RLock()
-	defer s.sidecarMu.RUnlock()
-	return s.sidecar
 }
 
 // MediaClient returns a streaming HTTP client (sharing transport and proxy
@@ -705,23 +672,6 @@ func (s *Service) Search(ctx context.Context, query string, offset, count int) (
 	return nil, err
 }
 
-// SearchSource routes a search query to the built-in Fanqie source (when sourceID
-// is "" or "fanqie") or to an enabled custom declarative BookSource.
-func (s *Service) SearchSource(ctx context.Context, sourceID, query string, page int) (*SearchResult, error) {
-	if isBuiltinSource(sourceID) {
-		if page <= 0 {
-			page = 1
-		}
-		const pageSize = 20
-		return s.Search(ctx, query, (page-1)*pageSize, pageSize)
-	}
-	src, ok := s.sourceStore.Get(sourceID)
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return s.sourceClient.Search(ctx, src, query, page)
-}
-
 // Discover fetches recommended novels from openhongguo's "小说" channel, falling
 // back to Fanqie's web recommend list if openhongguo is unavailable or errors.
 func (s *Service) Discover(ctx context.Context, cursor string) (*SearchResult, error) {
@@ -824,27 +774,6 @@ func (s *Service) PublicationList(ctx context.Context, pageIndex, pageCount int)
 	return board, nil
 }
 
-// RankGroups returns ranking channels from openhongguo.
-func (s *Service) RankGroups(ctx context.Context) ([]RankCategory, error) {
-	if s.ohg == nil {
-		return nil, ErrUnavailable
-	}
-	return s.ohg.RankGroups(ctx)
-}
-
-// RankRows fetches one openhongguo ranking channel page.
-func (s *Service) RankRows(ctx context.Context, cellID string, offset int) (*RankBoard, error) {
-	if s.ohg == nil {
-		return nil, ErrUnavailable
-	}
-	board, err := s.ohg.RankRows(ctx, cellID, offset)
-	if err != nil {
-		return nil, err
-	}
-	s.enrichSummaries(ctx, board.Items)
-	return board, nil
-}
-
 // CategoryList queries Fanqie's top-level novel categories (/api/author/book/category_list/v0/).
 func (s *Service) CategoryList(ctx context.Context, gender string) ([]FilterOption, error) {
 	return s.web.CategoryList(ctx, gender)
@@ -929,11 +858,7 @@ func (s *Service) BookDetail(ctx context.Context, sourceID, bookID string) (*Boo
 	if ext, ok := s.externalSource(sourceID); ok {
 		return ext.BookDetail(ctx, bookID)
 	}
-	src, ok := s.sourceStore.Get(sourceID)
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return s.sourceClient.BookDetail(ctx, src, bookID)
+	return nil, ErrNotFound
 }
 
 // Directory returns a book's chapter list, serving from the in-memory LRU or
@@ -1005,11 +930,7 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		} else if ext, ok := s.externalSource(srcID); ok {
 			d, err = ext.Directory(workCtx, bookID)
 		} else {
-			src, ok := s.sourceStore.Get(srcID)
-			if !ok {
-				return nil, ErrNotFound
-			}
-			d, err = s.sourceClient.Directory(workCtx, src, bookID)
+			return nil, ErrNotFound
 		}
 		if err != nil {
 			return nil, err
@@ -1033,9 +954,8 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 }
 
 // Chapter retrieves sanitized chapter paragraphs using the chain:
-// disk cache -> (if built-in & sidecar enabled) sidecar -> anonymous app
-// channel -> Web SSR fallback. Locked previews are not written to disk cache
-// so signing in or enabling a sidecar takes effect immediately.
+// disk cache -> anonymous app channel -> Web SSR fallback. Locked previews are
+// not written to disk cache so signing in takes effect immediately.
 func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, refresh bool) (*ChapterContent, error) {
 	srcID := normalizeSourceID(sourceID)
 	if srcID == BuiltinSourceID {
@@ -1074,22 +994,11 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 			err error
 		)
 		if srcID == BuiltinSourceID {
-			if sc := s.getSidecar(); sc != nil && sc.Enabled() {
-				if sch, serr := sc.FetchChapter(workCtx, bookID, itemID); serr == nil && sch != nil {
-					res = sch
-				}
-			}
-			if res == nil {
-				res, err = s.chapterBuiltin(workCtx, bookID, itemID)
-			}
+			res, err = s.chapterBuiltin(workCtx, bookID, itemID)
 		} else if ext, ok := s.externalSource(srcID); ok {
 			res, err = ext.Chapter(workCtx, bookID, itemID)
 		} else {
-			src, ok := s.sourceStore.Get(srcID)
-			if !ok {
-				return nil, ErrNotFound
-			}
-			res, err = s.sourceClient.Chapter(workCtx, src, bookID, itemID)
+			return nil, ErrNotFound
 		}
 		if err != nil {
 			return nil, err
@@ -1128,45 +1037,6 @@ func (s *Service) chapterBuiltin(ctx context.Context, bookID, itemID string) (*C
 	}
 	// app 读出但锁定、web 失败：把 app 的试读/锁定结果给上层展示。
 	return ch, nil
-}
-
-// FetchFontTTF returns unpacked SFNT (TTF/OTF) bytes for an unmapped font,
-// checking the disk font cache first by fontID and coalescing concurrent loads.
-func (s *Service) FetchFontTTF(ctx context.Context, fontID, fontURL string) ([]byte, error) {
-	fontID = strings.ToLower(strings.TrimSpace(fontID))
-	if fontID != "" {
-		if err := ValidateStrictID(fontID); err != nil {
-			return nil, err
-		}
-		if s.cache != nil {
-			if raw, ok, err := s.cache.GetFont(fontID, "ttf"); err == nil && ok {
-				return raw, nil
-			}
-		}
-	}
-	flightKey := "url:" + fontURL
-	if fontID != "" {
-		flightKey = "id:" + fontID
-	}
-	ttf, err := s.fontFlights.Do(ctx, flightKey, func(workCtx context.Context) ([]byte, error) {
-		if fontID != "" && s.cache != nil {
-			if raw, ok, err := s.cache.GetFont(fontID, "ttf"); err == nil && ok {
-				return raw, nil
-			}
-		}
-		raw, err := s.web.FetchFontTTF(workCtx, fontURL)
-		if err != nil {
-			return nil, err
-		}
-		if fontID != "" && s.cache != nil {
-			_ = s.cache.PutFont(fontID, "ttf", raw)
-		}
-		return raw, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return bytes.Clone(ttf), nil
 }
 
 // SearchCachedBook performs a case-insensitive substring search across all
@@ -1293,10 +1163,6 @@ func (s *Service) ListShelf() []ShelfItem {
 	items := s.store.ListShelf()
 	s.fillShelfScoresFromCache(items)
 	return items
-}
-
-func (s *Service) ListReadOf(sourceID string) []ShelfItem {
-	return s.store.ListReadOf(sourceID)
 }
 
 func (s *Service) ListRecent(limit int) []ShelfItem {
@@ -1548,10 +1414,6 @@ func (s *Service) ExportShelfJSON() ([]byte, error) {
 	return s.store.ExportJSON()
 }
 
-func (s *Service) ImportShelfJSON(data []byte) (importedItems, importedBookmarks int, err error) {
-	return s.store.ImportJSON(data)
-}
-
 func (s *Service) FetchCloudShelf(ctx context.Context) ([]ShelfItem, error) {
 	items, _, _, err := s.web.fetchCloudShelf(ctx)
 	return items, err
@@ -1571,11 +1433,6 @@ func (s *Service) RemoveCloudShelf(ctx context.Context, bookID string) error {
 
 func (s *Service) ListVideoFavorites() []CloudVideoFavorite {
 	return s.store.ListVideoFavorites()
-}
-
-func (s *Service) FetchCloudVideoShelf(ctx context.Context) ([]CloudVideoFavorite, error) {
-	items, _, err := s.web.fetchCloudVideoShelf(ctx)
-	return items, err
 }
 
 func (s *Service) SyncCloudVideoShelf(ctx context.Context) ([]CloudVideoFavorite, error) {
@@ -1654,14 +1511,6 @@ func (s *Service) UploadCloudProgressAsync(req CloudProgressUpload, timeout time
 	}()
 }
 
-func (s *Service) ApplyCloudProgress(bookID string, cp CloudProgress) (ShelfItem, error) {
-	return s.store.ApplyCloudProgress(bookID, cp)
-}
-
-func (s *Service) AutoSyncCloudProgress() bool {
-	return s.store.AutoSyncCloudProgress()
-}
-
 func (s *Service) SetAutoSyncCloudProgress(enabled bool) error {
 	return s.store.SetAutoSyncCloudProgress(enabled)
 }
@@ -1687,10 +1536,6 @@ func (s *Service) ClearAuth() error {
 	err := s.auth.Clear()
 	_ = s.store.ClearCloudVideoFavorites()
 	return err
-}
-
-func (s *Service) MarkAuthExpired() error {
-	return s.auth.MarkExpired()
 }
 
 func (s *Service) VerifyWebSession(ctx context.Context) (AuthStatus, error) {
@@ -1722,73 +1567,6 @@ func (s *Service) SMSCooldownSeconds(rawMobile string) int {
 		return 0
 	}
 	return s.smsAuth.CooldownSeconds(rawMobile)
-}
-
-// --- External HTTP Sidecar ---
-
-func (s *Service) SidecarConfig() SidecarConfig {
-	return s.getSidecar().Config()
-}
-
-func (s *Service) SetSidecarConfig(cfg SidecarConfig) error {
-	next, err := NewSidecarClient(cfg, s.now)
-	if err != nil {
-		return err
-	}
-	s.sidecarMu.Lock()
-	prev := s.sidecar
-	s.sidecar = next
-	s.sidecarMu.Unlock()
-	if prev != nil {
-		prev.CloseIdleConnections()
-	}
-	return nil
-}
-
-func (s *Service) TestSidecar(ctx context.Context) SidecarStatus {
-	return s.getSidecar().Health(ctx)
-}
-
-// --- Custom Book Sources ---
-
-func (s *Service) ListSources() []BookSource {
-	return s.sourceStore.List()
-}
-
-func (s *Service) GetSource(id string) (BookSource, bool) {
-	return s.sourceStore.Get(id)
-}
-
-func (s *Service) SaveSource(src BookSource) error {
-	return s.sourceStore.Upsert(src)
-}
-
-func (s *Service) DeleteSource(id string) error {
-	return s.sourceStore.Delete(id)
-}
-
-func (s *Service) SetSourceEnabled(id string, enabled bool) error {
-	return s.sourceStore.SetEnabled(id, enabled)
-}
-
-func (s *Service) ExportSourcesJSON() ([]byte, error) {
-	return s.sourceStore.ExportJSON()
-}
-
-func (s *Service) ImportSourcesJSON(data []byte) (int, error) {
-	return s.sourceStore.ImportJSON(data)
-}
-
-func (s *Service) FetchSourceJSON(ctx context.Context, rawURL string) ([]byte, error) {
-	return s.sourceClient.FetchSourceJSON(ctx, rawURL)
-}
-
-func (s *Service) ImportSourcesFromURL(ctx context.Context, rawURL string) (int, error) {
-	data, err := s.FetchSourceJSON(ctx, rawURL)
-	if err != nil {
-		return 0, err
-	}
-	return s.sourceStore.ImportJSON(data)
 }
 
 // --- Cache ---

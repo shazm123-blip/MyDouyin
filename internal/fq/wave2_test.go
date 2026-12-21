@@ -13,35 +13,11 @@ import (
 	"time"
 )
 
-func TestSourceRegexCacheBoundedAndReused(t *testing.T) {
-	re1, err := compileOptionalRegex(`title="([^"]+)"`)
-	if err != nil || re1 == nil {
-		t.Fatalf("compileOptionalRegex failed: %v", err)
-	}
-	re2, err := compileOptionalRegex(`title="([^"]+)"`)
-	if err != nil || re2 != re1 {
-		t.Fatalf("expected cached *regexp.Regexp pointer reuse, got %p vs %p (err=%v)", re1, re2, err)
-	}
-
-	// Ensure cache stays bounded when more than maxCompiledRegexCache distinct patterns are compiled.
-	for i := range maxCompiledRegexCache + 32 {
-		if _, err := compileOptionalRegex(fmt.Sprintf(`pattern_%d_([0-9]+)`, i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := sourceRegexCache.Len(); n > maxCompiledRegexCache {
-		t.Fatalf("regex cache unbounded: len=%d limit=%d", n, maxCompiledRegexCache)
-	}
-}
-
-func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
-	var dirHits, chHits, fontHits atomic.Int32
+func TestServiceSingleflightDirectoryAndChapter(t *testing.T) {
+	var dirHits, chHits atomic.Int32
 	gate := make(chan struct{})
 	dirEntered := make(chan struct{}, 8)
 	chEntered := make(chan struct{}, 8)
-	fontEntered := make(chan struct{}, 8)
-
-	ttfBytes := append([]byte{0x00, 0x01, 0x00, 0x00}, bytes.Repeat([]byte("A"), 64)...)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -63,15 +39,6 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 			<-gate
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(`<html><script>window.__INITIAL_STATE__={"reader":{"chapterData":{"bookId":"7001","itemId":"101","title":"第一章","content":"<p>第一段正文</p>"}}};</script></html>`))
-		case "/font/test.ttf":
-			fontHits.Add(1)
-			select {
-			case fontEntered <- struct{}{}:
-			default:
-			}
-			<-gate
-			w.Header().Set("Content-Type", "font/ttf")
-			_, _ = w.Write(ttfBytes)
 		default:
 			http.NotFound(w, r)
 		}
@@ -89,17 +56,15 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	svc.web.allowTestFontOrigin(srv.URL)
 
 	const workers = 5
 	var wg sync.WaitGroup
 	dirs := make([]*Directory, workers)
 	chs := make([]*ChapterContent, workers)
-	fonts := make([][]byte, workers)
-	errs := make([]error, workers*3)
+	errs := make([]error, workers*2)
 
 	for i := range workers {
-		wg.Add(3)
+		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
 			dirs[i], errs[i] = svc.Directory(t.Context(), BuiltinSourceID, "7001", false)
@@ -107,10 +72,6 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			chs[i], errs[workers+i] = svc.Chapter(t.Context(), BuiltinSourceID, "7001", "101", false)
-		}(i)
-		go func(i int) {
-			defer wg.Done()
-			fonts[i], errs[2*workers+i] = svc.FetchFontTTF(t.Context(), "font01", srv.URL+"/font/test.ttf")
 		}(i)
 	}
 
@@ -126,7 +87,6 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 	}
 	waitCh("dir", dirEntered)
 	waitCh("chapter", chEntered)
-	waitCh("font", fontEntered)
 	time.Sleep(30 * time.Millisecond)
 	close(gate)
 	wg.Wait()
@@ -136,8 +96,8 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 			t.Fatalf("worker %d failed: %v", i, err)
 		}
 	}
-	if dirHits.Load() != 1 || chHits.Load() != 1 || fontHits.Load() != 1 {
-		t.Fatalf("singleflight failed to coalesce: dir=%d ch=%d font=%d", dirHits.Load(), chHits.Load(), fontHits.Load())
+	if dirHits.Load() != 1 || chHits.Load() != 1 {
+		t.Fatalf("singleflight failed to coalesce: dir=%d ch=%d", dirHits.Load(), chHits.Load())
 	}
 	// Mutating one caller's result must not affect another caller's clone.
 	dirs[0].Chapters[0].Title = "mutated"
@@ -147,10 +107,6 @@ func TestServiceSingleflightDirectoryChapterAndFont(t *testing.T) {
 	chs[0].Paragraphs[0] = "mutated"
 	if chs[1].Paragraphs[0] == "mutated" {
 		t.Fatal("ChapterContent clones shared slice backing")
-	}
-	fonts[0][0] = 0xFF
-	if fonts[1][0] == 0xFF {
-		t.Fatal("FetchFontTTF clones shared byte slice")
 	}
 }
 
@@ -179,7 +135,6 @@ func TestServiceDirectoryMemLRUAndClearCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	svc.web.allowTestFontOrigin(srv.URL)
 
 	// Fill 8 entries in dirMemCache.
 	for i := range dirMemCacheMax {

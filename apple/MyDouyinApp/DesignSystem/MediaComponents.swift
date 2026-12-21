@@ -685,14 +685,6 @@ public struct StoreToastHost: View {
 }
 
 public extension View {
-    func toastHost(_ message: String?, bottomInset: CGFloat = 0) -> some View {
-        overlay(alignment: .bottom) {
-            ToastOverlay(message: message)
-                .padding(.bottom, bottomInset)
-                .allowsHitTesting(false)
-        }
-    }
-
     func storeToastHost(bottomInset: CGFloat = 0) -> some View {
         overlay(alignment: .bottom) {
             StoreToastHost(bottomInset: bottomInset)

@@ -1028,27 +1028,6 @@ func TestLoopbackLiveFLVMediaRequests(t *testing.T) {
 	}
 }
 
-func TestWinSystemProxyBlocksLoopback(t *testing.T) {
-	for _, tc := range []struct {
-		enabled               uint64
-		server, override, pac string
-		want                  bool
-	}{
-		{1, "127.0.0.1:7890", "", "", true},
-		{1, "proxy:8080", "<local>", "", true}, // <local> covers dotless names only.
-		{1, "proxy:8080", "127.0.0.1;<local>", "", false},
-		{1, "http=proxy:8080;https=proxy:8080", "localhost;127.*", "", false},
-		{1, "proxy:8080", "127.0.0.1", "http://proxy/auto.pac", true},
-		{0, "", "", "http://proxy/auto.pac", true},
-		{0, "proxy:8080", "", "", false},
-		{1, "  ", "", "  ", false},
-	} {
-		if got := winSystemProxyBlocksLoopback(tc.enabled, tc.server, tc.override, tc.pac); got != tc.want {
-			t.Errorf("%+v: got %v", tc, got)
-		}
-	}
-}
-
 func TestMFServerNotFoundLogIncludesURLAndListenAddr(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")

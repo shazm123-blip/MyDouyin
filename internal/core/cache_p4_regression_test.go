@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"douyin/internal/tvbox"
 )
 
 func TestPruneTimeMapAndBoundedModeMaps(t *testing.T) {
@@ -31,23 +34,41 @@ func TestPruneTimeMapAndBoundedModeMaps(t *testing.T) {
 		t.Fatalf("expected full fresh map to clear, got %d entries", len(m))
 	}
 
-	// TVBox timed map evicts expired first, then oldest if still at capacity.
-	tv := map[string]tvboxHome{
-		"expired": {at: now.Add(-20 * time.Minute)},
-		"oldest":  {at: now.Add(-3 * time.Minute)},
-		"newest":  {at: now.Add(-1 * time.Minute)},
-	}
-	pruneTVBoxTimedMap(tv, 3, 10*time.Minute, func(v tvboxHome) time.Time { return v.at }, now)
-	if _, ok := tv["expired"]; ok || len(tv) != 2 {
-		t.Fatalf("expected expired entry removed, got %v", tv)
-	}
-	pruneTVBoxTimedMap(tv, 2, 10*time.Minute, func(v tvboxHome) time.Time { return v.at }, now)
-	if _, hasOldest := tv["oldest"]; hasOldest {
-		t.Fatal("expected oldest entry evicted at capacity")
-	}
-	if _, hasNewest := tv["newest"]; !hasNewest || len(tv) != 1 {
-		t.Fatalf("expected newest entry kept, got %v", tv)
-	}
+	// At capacity, a recently touched but expired home must be removed
+	// before a live one. With no expired entries, recency decides.
+	synctest.Test(t, func(t *testing.T) {
+		tv := newModeCache[*tvbox.HomeResult](3, tvboxCacheTTL)
+		h := &tvbox.HomeResult{}
+		tv.put("expired", h)
+		time.Sleep(tvboxCacheTTL - time.Minute)
+		tv.put("oldest", h)
+		tv.put("newest", h)
+		if v, ok := tv.get("expired"); !ok || v != h {
+			t.Fatal("entry expired too soon")
+		}
+		time.Sleep(time.Minute)
+		tv.put("inserted", h)
+		if tv.store.Len() != 3 {
+			t.Fatalf("unexpected cache size %d", tv.store.Len())
+		}
+		if _, ok := tv.get("expired"); ok || tv.store.Len() != 3 {
+			t.Fatal("insert did not reclaim expired entry first")
+		}
+		tv.put("fourth", h)
+		if _, ok := tv.get("oldest"); ok {
+			t.Fatal("oldest live entry not evicted")
+		}
+		if v, ok := tv.get("newest"); !ok || v != h {
+			t.Fatal("newest live entry lost")
+		}
+		tv.put("fifth", h)
+		if _, ok := tv.get("inserted"); ok {
+			t.Fatal("did not evict least recently used home")
+		}
+		if _, ok := tv.get("newest"); !ok || tv.store.Len() != 3 {
+			t.Fatal("lookup failed to promote home")
+		}
+	})
 
 	// Bili refs stays bounded past 4096 entries.
 	bm := &biliMode{refs: map[int64]biliRef{}}

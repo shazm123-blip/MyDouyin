@@ -68,6 +68,12 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Media3 1.11.1 keeps the reflective DefaultMediaSourceFactory constructors.
+            // TV builds every source directly and uses no extension decoders, downloads
+            // or video effects. Recheck those reflection rules when changing Media3.
+            optimization {
+                keepRules { ignoreFrom("androidx.media3:media3-exoplayer") }
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (localSigning) {
                 signingConfigs.getByName("debug")
@@ -137,6 +143,11 @@ val verifyTvCores by tasks.registering {
 tasks.matching { it.name == "mergeDebugNativeLibs" || it.name == "mergeReleaseNativeLibs" }
     .configureEach { dependsOn(verifyTvCores) }
 
+// All image requests use CoverImages with EXIF disabled. Media3 only renders audio/video.
+configurations.implementation {
+    exclude(group = "androidx.exifinterface", module = "exifinterface")
+}
+
 dependencies {
     val composeBom = "2026.09.00"
     val tvMaterial = "1.1.0"
@@ -150,8 +161,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.tv:tv-material:$tvMaterial")
     implementation("androidx.activity:activity-compose:$activity")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycle")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycle")
+    // Keep the original Lifecycle version for lifecycleScope and AndroidViewModel.
+    implementation("androidx.lifecycle:lifecycle-runtime:$lifecycle")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:$lifecycle")
 
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
@@ -161,7 +173,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("io.coil-kt.coil3:coil-compose:$coil")
+    implementation("io.coil-kt.coil3:coil-compose-core:$coil")
     implementation("io.coil-kt.coil3:coil-network-okhttp:$coil")
     implementation("com.google.zxing:core:3.5.4")
 

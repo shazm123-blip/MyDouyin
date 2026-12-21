@@ -305,7 +305,6 @@ jobs:
             ./internal/tvbox \
             ./internal/core \
             ./internal/companion \
-            ./internal/plugin \
             ./internal/atomicfile \
             ./internal/davsync \
             ./internal/fq/... \

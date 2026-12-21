@@ -442,16 +442,11 @@ func TestTrimCachesEmptiesSABRDASHAndFLV(t *testing.T) {
 	liveSABR.video.liveUntil[11] = time.Now().Add(time.Minute)  // active grace window
 	liveSABR.video.mu.Unlock()
 
-	// 3. DASH plan with audio segCache and video aheadCache.
+	// 3. DASH plan with both tracks populated.
 	dash := &dashPlan{
 		video: &dashTrackState{
-			segCache: make(map[int][]fMP4Sample),
-			ahead: &aheadCache{
-				entries: map[int]*aheadEntry{
-					0: {},
-					1: {},
-				},
-			},
+			segOrder: []int{0, 1},
+			segCache: map[int][]fMP4Sample{0: {{Data: []byte("v0")}}, 1: {{Data: []byte("v1")}}},
 		},
 		audio: &dashTrackState{
 			segOrder: []int{0, 1},
@@ -529,15 +524,17 @@ func TestTrimCachesEmptiesSABRDASHAndFLV(t *testing.T) {
 	}
 	liveSABR.video.mu.Unlock()
 
-	// Verify DASH audio segCache and video aheadCache are emptied.
+	// Verify DASH audio and video segment caches are emptied.
 	dash.audio.segMu.Lock()
 	if len(dash.audio.segCache) != 0 || len(dash.audio.segOrder) != 0 {
 		t.Fatalf("DASH audio segCache not emptied: len=%d order=%d", len(dash.audio.segCache), len(dash.audio.segOrder))
 	}
 	dash.audio.segMu.Unlock()
-	if len(dash.video.ahead.entries) != 0 {
-		t.Fatalf("DASH video aheadCache not emptied: len=%d", len(dash.video.ahead.entries))
+	dash.video.segMu.Lock()
+	if len(dash.video.segCache) != 0 || len(dash.video.segOrder) != 0 {
+		t.Fatalf("DASH video segCache not emptied: len=%d order=%d", len(dash.video.segCache), len(dash.video.segOrder))
 	}
+	dash.video.segMu.Unlock()
 
 	// Verify FLV cache is emptied.
 	flv.mu.Lock()

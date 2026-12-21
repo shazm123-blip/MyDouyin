@@ -1,7 +1,6 @@
 package core
 
 import (
-	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2248,88 +2247,6 @@ func (b *biliMode) invalidatePortBoundCaches() {
 }
 
 // --- helpers the three adapters share ---
-
-// adaptCache is a bounded O(1) LRU of what a mode fetched, for a few minutes.
-type adaptCache[V any] struct {
-	mu  sync.Mutex
-	max int
-	ttl time.Duration
-	ll  *list.List
-	m   map[string]*list.Element
-}
-
-type adaptEntry[V any] struct {
-	k  string
-	v  V
-	at time.Time
-}
-
-const adaptCacheTTL = 5 * time.Minute
-
-func newAdaptCache[V any](n int) *adaptCache[V] {
-	return newAdaptCacheWithTTL[V](n, adaptCacheTTL)
-}
-
-func newAdaptCacheWithTTL[V any](n int, ttl time.Duration) *adaptCache[V] {
-	if ttl <= 0 {
-		ttl = adaptCacheTTL
-	}
-	return &adaptCache[V]{max: n, ttl: ttl, ll: list.New(), m: map[string]*list.Element{}}
-}
-
-func (c *adaptCache[V]) get(k string) (V, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	el, ok := c.m[k]
-	if !ok {
-		var zero V
-		return zero, false
-	}
-	e := el.Value.(adaptEntry[V])
-	ttl := c.ttl
-	if ttl <= 0 {
-		ttl = adaptCacheTTL
-	}
-	if time.Since(e.at) > ttl {
-		c.ll.Remove(el)
-		delete(c.m, k)
-		var zero V
-		return zero, false
-	}
-	c.ll.MoveToFront(el)
-	return e.v, true
-}
-
-func (c *adaptCache[V]) put(k string, v V) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.max <= 0 {
-		return
-	}
-	now := time.Now()
-	if el, ok := c.m[k]; ok {
-		el.Value = adaptEntry[V]{k: k, v: v, at: now}
-		c.ll.MoveToFront(el)
-		return
-	}
-	el := c.ll.PushFront(adaptEntry[V]{k: k, v: v, at: now})
-	c.m[k] = el
-	for c.ll.Len() > c.max {
-		back := c.ll.Back()
-		if back == nil {
-			break
-		}
-		c.ll.Remove(back)
-		delete(c.m, back.Value.(adaptEntry[V]).k)
-	}
-}
-
-func (c *adaptCache[V]) clear() {
-	c.mu.Lock()
-	c.ll.Init()
-	clear(c.m)
-	c.mu.Unlock()
-}
 
 // pruneTimeMap bounds timestamp maps (throttle tables, read watermarks) by
 // removing expired entries first and clearing if still at capacity.

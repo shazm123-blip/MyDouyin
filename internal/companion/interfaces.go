@@ -19,6 +19,9 @@ func RouteIPv4() net.IP {
 	return c.LocalAddr().(*net.UDPAddr).IP.To4()
 }
 
+// Linux registers the ioctl fallback on platforms where the kernel supports it.
+var ifconfIfaces func() ([]LANInterface, error)
+
 // LocalInterfaces lists active IPv4 interfaces for discovery and the phone remote.
 func LocalInterfaces() []LANInterface {
 	return localInterfaces(net.Interfaces, ifconfIfaces, RouteIPv4)
@@ -41,9 +44,11 @@ func localInterfaces(list func() ([]net.Interface, error), ioctl func() ([]LANIn
 		return active
 	}
 	// Android 11+ can deny either the interface list or the address lookup.
-	ifaces, _ = ioctl()
-	if active := activeIPv4(ifaces); len(active) > 0 {
-		return active
+	if ioctl != nil {
+		ifaces, _ = ioctl()
+		if active := activeIPv4(ifaces); len(active) > 0 {
+			return active
+		}
 	}
 	if ip := route(); isLANIPv4(ip) {
 		return []LANInterface{{

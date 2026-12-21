@@ -798,7 +798,7 @@ public final class CoreClient: Sendable {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    public static func encodeFilter(_ filter: [String: String]) -> String {
+    static func encodeFilter(_ filter: [String: String]) -> String {
         let clean = filter.filter { !$0.key.isEmpty && !$0.value.isEmpty }
         guard !clean.isEmpty else { return "" }
         return clean

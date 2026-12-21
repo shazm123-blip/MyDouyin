@@ -97,14 +97,17 @@ func TestValidRasterHeaderParserHandlesJPEG_PNG_WebP(t *testing.T) {
 
 func TestYTModeCloseClearsLocalCaches(t *testing.T) {
 	m := &ytMode{
-		comments: map[string]string{"v1": "tok"},
-		replies:  map[string]string{"c1": "tok"},
 		devCodes: map[string]string{"s1": "code"},
 		windows:  map[string]ytWindowCursor{"w1": {}},
 		sign:     &ytSigner{},
 	}
+	m.noteComments("v1", "tok")
+	m.noteReplyToken("c1", "tok")
+	if m.comments.Len() != 1 || m.replies.Len() != 1 {
+		t.Fatal("missing tokens before Close")
+	}
 	m.Close()
-	if len(m.comments) != 0 || len(m.replies) != 0 || len(m.devCodes) != 0 || len(m.windows) != 0 {
+	if m.comments.Len() != 0 || m.replies.Len() != 0 || len(m.devCodes) != 0 || len(m.windows) != 0 {
 		t.Fatalf("ytMode.Close did not clear internal maps")
 	}
 }

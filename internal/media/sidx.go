@@ -532,7 +532,7 @@ func parseInitStsd(payload []byte, meta *InitTrackMeta) error {
 				}
 			}
 		case fourCC("av01"):
-			// Only the fMP4 muxes carry AV1 (sabrPlan's muxed mode, DownloadSABR):
+			// Only the fMP4 muxes carry AV1 (sabrPlan's muxed mode):
 			// they copy its av1C as it is and need nothing out of it.
 			meta.Codec = "av1"
 			return nil

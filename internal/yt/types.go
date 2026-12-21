@@ -343,7 +343,6 @@ type Service interface {
 	TopicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error)
 	Subscriptions(ctx context.Context, continuation string) (FeedPage, error)
 	LibraryFeed(ctx context.Context, browseID, continuation string) (FeedPage, error)
-	FillOwners(ctx context.Context, items []Video)
 	Search(ctx context.Context, query, continuation string) (FeedPage, error)
 	Suggest(ctx context.Context, query string) ([]string, error)
 	Watch(ctx context.Context, videoID string) (*WatchSession, error)

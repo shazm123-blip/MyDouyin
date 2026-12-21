@@ -570,46 +570,6 @@ func TestMergeSearchHits(t *testing.T) {
 	}
 }
 
-func TestProbeSites(t *testing.T) {
-	t.Parallel()
-	home := `{"class":[{"type_id":"1","type_name":"电影"},{"type_id":"2","type_name":"剧集"}],"list":[{"vod_id":"1","vod_name":"x","vod_pic":"p"}]}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/slow":
-			time.Sleep(150 * time.Millisecond)
-			io.WriteString(w, home)
-		case "/fast":
-			io.WriteString(w, home)
-		default:
-			http.Error(w, "down", http.StatusInternalServerError)
-		}
-	}))
-	defer srv.Close()
-	sites := []Site{
-		{Key: "slow", Name: "慢", Type: SiteCMSJSON, API: srv.URL + "/slow"},
-		{Key: "jar", Name: "JAR", Type: SiteSpider, API: "csp_X"},
-		{Key: "fast", Name: "快", Type: SiteCMSJSON, API: srv.URL + "/fast"},
-		{Key: "fail", Name: "坏", Type: SiteCMSJSON, API: srv.URL + "/fail"},
-	}
-	var done []string
-	probes := newTestClient().ProbeSites(context.Background(), sites, func(p SiteProbe) { done = append(done, p.SiteKey) })
-	if len(probes) != 3 || probes[0].SiteKey != "slow" || probes[1].SiteKey != "fast" || probes[2].SiteKey != "fail" {
-		t.Fatalf("probes = %+v", probes)
-	}
-	if p := probes[0]; !p.OK || p.CategoryCount != 2 || p.LatencyMs < 150 || p.Err != "" {
-		t.Fatalf("slow probe = %+v", p)
-	}
-	if p := probes[1]; !p.OK || p.CategoryCount != 2 {
-		t.Fatalf("fast probe = %+v", p)
-	}
-	if p := probes[2]; p.OK || !strings.Contains(p.Err, "500") {
-		t.Fatalf("fail probe = %+v", p)
-	}
-	if len(done) != 3 || done[2] != "slow" {
-		t.Fatalf("onDone order = %v, want slow last", done)
-	}
-}
-
 func TestParseTextConfig(t *testing.T) {
 	t.Parallel()
 	c := newTestClient()

@@ -12,8 +12,14 @@ import (
 // cursors. Keep them in the bounded session cache only, scoped like the feed.
 func sessionRead[T any](ctx context.Context, e *env, m Mode, a adapter, kind, identity string, ttl time.Duration, force bool,
 	fetch func() (T, error), accept func(T) bool) (T, error) {
+	var result T
+	err := readSession(ctx, e, m, a, kind, identity, ttl, force, &result, bindCatalog(&result, fetch, accept))
+	return result, err
+}
+
+func readSession(ctx context.Context, e *env, m Mode, a adapter, kind, identity string, ttl time.Duration, force bool, dst any, op catalogOp) error {
 	if e == nil || e.catalog == nil || m == ModeTVBox {
-		return fetch()
+		return op.fetch()
 	}
 	home := "home"
 	if m == ModeHongguo || m == ModeFanqie {
@@ -21,23 +27,25 @@ func sessionRead[T any](ctx context.Context, e *env, m Mode, a adapter, kind, id
 	}
 	scope := previewScope(a, home)
 	if scope == "" {
-		return fetch()
+		return op.fetch()
 	}
 	endpoint := e.getAPIBase()
 	key := kind + ":" + string(m) + ":" + catalogKey(scope, endpoint, identity)
 	valid := func() bool { return scope == previewScope(a, home) && endpoint == e.getAPIBase() }
 	refresh, _ := ctx.Value(forceCatalogKey{}).(bool)
-	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return ttl }, force || refresh, valid, fetch, func(v T) bool {
-		if words, ok := any(v).([]string); ok && (kind == "suggest" || kind == "hot") && len(words) == 0 {
+	accept := op.accept
+	op.accept = func() bool {
+		if words, ok := dst.(*[]string); ok && (kind == "suggest" || kind == "hot") && len(*words) == 0 {
 			ttl = min(ttl, 30*time.Second)
 			return true
 		}
-		if p, ok := any(v).(CommentPage); ok && len(p.Items) == 0 && !p.HasMore && p.NextCursor == "" && p.Total == 0 && !assetcache.IsSpeculative(ctx) {
+		if p, ok := dst.(*CommentPage); ok && len(p.Items) == 0 && !p.HasMore && p.NextCursor == "" && p.Total == 0 && !assetcache.IsSpeculative(ctx) {
 			ttl = min(ttl, 30*time.Second)
 			return true
 		}
-		return accept(v)
-	}, nil, nil)
+		return accept()
+	}
+	return loadCatalog(ctx, nil, e.catalog, m, key, func() time.Duration { return ttl }, force || refresh, valid, dst, op)
 }
 
 func (s *catalogCache) invalidatePrefix(prefix string) {
@@ -61,14 +69,20 @@ func (s *catalogCache) invalidatePrefix(prefix string) {
 // Retire the specific first page before spending a service cursor, including
 // a speculative continuation. A later visit must never replay a used cursor.
 func sessionPage[T any](ctx context.Context, e *env, m Mode, a adapter, kind, id, cursor string, ttl time.Duration, fetch func() (T, error), accept func(T) bool) (T, error) {
+	var result T
+	err := readSessionPage(ctx, e, m, a, kind, id, cursor, ttl, &result, bindCatalog(&result, fetch, accept))
+	return result, err
+}
+
+func readSessionPage(ctx context.Context, e *env, m Mode, a adapter, kind, id, cursor string, ttl time.Duration, dst any, op catalogOp) error {
 	family := kind + ":" + catalogKey(id)
 	if cursor != "" {
 		if e != nil {
 			e.catalog.invalidatePrefix(family + ":" + string(m) + ":")
 		}
-		return fetch()
+		return op.fetch()
 	}
-	return sessionRead(ctx, e, m, a, family, "", ttl, false, fetch, accept)
+	return readSession(ctx, e, m, a, family, "", ttl, false, dst, op)
 }
 
 // Keep personal shelves only for a short foreground revisit. Hongguo

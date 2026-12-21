@@ -227,7 +227,8 @@ public struct XimalayaPlayerView: View {
     }
 
     private var transcriptList: some View {
-        List(Array(engine.transcriptCues.enumerated()), id: \.offset) { idx, cue in
+        List(engine.transcriptCues.indices, id: \.self) { idx in
+            let cue = engine.transcriptCues[idx]
             let current = idx == engine.activeCueIndex
             Button {
                 engine.seek(to: cue.startSec)

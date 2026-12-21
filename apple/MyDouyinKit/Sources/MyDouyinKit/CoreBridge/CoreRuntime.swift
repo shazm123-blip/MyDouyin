@@ -210,7 +210,7 @@ public actor CoreRuntime {
 
     /// Application Support (0700 private directory, zero Keychain prompts) + Caches/MyDouyinCore.
     /// On iOS/iPadOS, Go Core's `checkIOSDataDir` requires the sandbox's `Library/Application Support` root itself.
-    public static func directories() throws -> (data: String, cache: String) {
+    static func directories() throws -> (data: String, cache: String) {
         let fm = FileManager.default
         let supportRoot = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         #if os(macOS)
@@ -259,14 +259,14 @@ public actor CoreRuntime {
         )
     }
 
-    public nonisolated static func currentSystemProxyURL() -> String {
+    nonisolated static func currentSystemProxyURL() -> String {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
             return ""
         }
         return proxyURL(fromSystemSettings: settings)
     }
 
-    public nonisolated static func proxyURL(fromSystemSettings settings: [String: Any]) -> String {
+    nonisolated static func proxyURL(fromSystemSettings settings: [String: Any]) -> String {
         let httpEnabled = (settings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber)?.boolValue ?? false
         if httpEnabled,
            let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String, !host.isEmpty,

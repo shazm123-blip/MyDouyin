@@ -1,9 +1,33 @@
 {
   "images" : [
     {
+      "filename" : "AppIcon-iOS-120.jpg",
+      "idiom" : "iphone",
+      "scale" : "2x",
+      "size" : "60x60"
+    },
+    {
+      "filename" : "AppIcon-iOS-180.jpg",
+      "idiom" : "iphone",
+      "scale" : "3x",
+      "size" : "60x60"
+    },
+    {
+      "filename" : "AppIcon-iOS-152.jpg",
+      "idiom" : "ipad",
+      "scale" : "2x",
+      "size" : "76x76"
+    },
+    {
+      "filename" : "AppIcon-iOS-167.jpg",
+      "idiom" : "ipad",
+      "scale" : "2x",
+      "size" : "83.5x83.5"
+    },
+    {
       "filename" : "AppIcon-iOS.png",
-      "idiom" : "universal",
-      "platform" : "ios",
+      "idiom" : "ios-marketing",
+      "scale" : "1x",
       "size" : "1024x1024"
     },
     {
@@ -43,22 +67,10 @@
       "size" : "128x128"
     },
     {
-      "filename" : "AppIcon-mac-256.png",
-      "idiom" : "mac",
-      "scale" : "1x",
-      "size" : "256x256"
-    },
-    {
       "filename" : "AppIcon-mac-512.png",
       "idiom" : "mac",
       "scale" : "2x",
       "size" : "256x256"
-    },
-    {
-      "filename" : "AppIcon-mac-512.png",
-      "idiom" : "mac",
-      "scale" : "1x",
-      "size" : "512x512"
     },
     {
       "filename" : "AppIcon-mac-1024.png",

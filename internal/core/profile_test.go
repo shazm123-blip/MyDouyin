@@ -31,10 +31,6 @@ func TestStartWithTVProfile(t *testing.T) {
 	}
 	defer c.Stop()
 
-	if !testingTVCore && c.Plugins() == nil {
-		t.Fatalf("expected embedded dongpian registry when ModeDongpian is in TVProfileModes")
-	}
-
 	var dpChannels struct {
 		Channels []ChannelTab `json:"channels"`
 	}

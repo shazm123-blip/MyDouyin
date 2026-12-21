@@ -16,6 +16,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -344,18 +347,6 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		// CDNs such as vip.dytt-cinema.com answer 403 to Go's default UA.
 		req = req.Clone(req.Context())
 		req.Header.Set("User-Agent", m.c.ua)
-	}
-	if isLoopbackHost(req.URL.Hostname()) {
-		// Streams proxied by the T3 engine keep it from idling out.
-		if release := m.c.companion().holdForMedia(req.URL.Host); release != nil {
-			resp, err := m.c.directTr.RoundTrip(req)
-			if err != nil {
-				release()
-				return nil, err
-			}
-			resp.Body = &releaseOnClose{ReadCloser: resp.Body, release: release}
-			return resp, nil
-		}
 	}
 	if isDirectHost(req.URL.Hostname()) {
 		return m.c.directTr.RoundTrip(req)
@@ -925,6 +916,48 @@ func isImageMagic(b []byte) bool {
 		return true
 	}
 	return false
+}
+
+// SyncedSubsDir holds, under a profile dir, the configs of another machine's
+// local-file subscriptions that came over with its state (#855).
+const SyncedSubsDir = "synced-subs"
+
+func isSyncedSub(src string) bool {
+	if strings.Contains(src, "\\") {
+		return false
+	}
+	clean := path.Clean(src)
+	return clean == src && path.Dir(clean) == SyncedSubsDir
+}
+
+func localSourcePath(profileDir, src string) (string, error) {
+	if isSyncedSub(src) && profileDir != "" {
+		return filepath.Join(profileDir, filepath.FromSlash(src)), nil
+	}
+	if isUNCPath(src) {
+		return "", fmt.Errorf("tvbox: refusing to open UNC/network path %q", src)
+	}
+	p := localPath(src)
+	if isUNCPath(p) {
+		return "", fmt.Errorf("tvbox: refusing to open UNC/network path %q", src)
+	}
+	return p, nil
+}
+
+func readLocalSource(p string, limit int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, fmt.Errorf("tvbox: open %s: %w", p, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("tvbox: %s exceeds %d bytes", p, limit)
+	}
+	return data, nil
 }
 
 // fetchSource reads an http(s) URL (following redirects; the final URL is

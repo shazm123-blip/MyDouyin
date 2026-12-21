@@ -25,6 +25,7 @@ const (
 	defaultRetryBaseDelay = 250 * time.Millisecond
 	maxRetryAfter         = 10 * time.Second
 	maxLimiterHosts       = 512
+	maxHTTPRedirects      = 5
 )
 
 type tokenBucket struct {

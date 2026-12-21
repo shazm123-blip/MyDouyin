@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -638,33 +637,8 @@ func TestStorePersistence(t *testing.T) {
 	}
 }
 
-func TestExternalPlayers(t *testing.T) {
+func TestSuggestExternalPlayerHint(t *testing.T) {
 	t.Parallel()
-	hdr := map[string]string{"User-Agent": "UA", "Referer": "https://r/", "Cookie": "c=1"}
-	cases := []struct {
-		p    ExternalPlayer
-		bin  string
-		args []string
-	}{
-		{ExternalPlayer{ID: "iina", Path: "/Applications/IINA.app"}, "open", []string{"-a", "/Applications/IINA.app", "https://v/1.mkv"}},
-		{ExternalPlayer{ID: "mpv", Path: "/opt/homebrew/bin/mpv"}, "/opt/homebrew/bin/mpv",
-			[]string{"--force-media-title=片名", "--user-agent=UA", "--referrer=https://r/", "--http-header-fields-append=Cookie: c=1", "--", "https://v/1.mkv"}},
-		{ExternalPlayer{ID: "vlc", Path: `C:\VLC\vlc.exe`}, `C:\VLC\vlc.exe`,
-			[]string{"--meta-title=片名", "--http-user-agent=UA", "--http-referrer=https://r/", "--", "https://v/1.mkv"}},
-		{ExternalPlayer{ID: "potplayer", Path: `C:\PotPlayer\PotPlayerMini64.exe`}, `C:\PotPlayer\PotPlayerMini64.exe`,
-			[]string{"https://v/1.mkv", "/user_agent=UA", "/referer=https://r/"}},
-		{ExternalPlayer{ID: "custom", Path: "/usr/local/bin/myplayer"}, "/usr/local/bin/myplayer", []string{"https://v/1.mkv"}},
-	}
-	for _, tc := range cases {
-		bin, args, err := BuildExternalPlayerArgs(tc.p, "https://v/1.mkv", "片名", hdr)
-		if err != nil || bin != tc.bin || !reflect.DeepEqual(args, tc.args) {
-			t.Errorf("%s: %s %q %v", tc.p.ID, bin, args, err)
-		}
-	}
-	if _, _, err := BuildExternalPlayerArgs(ExternalPlayer{}, "https://v", "", nil); !errors.Is(err, ErrNoExternalPlayer) {
-		t.Errorf("empty player err = %v", err)
-	}
-
 	hints := []struct {
 		url, format, goos string
 		want              bool
@@ -803,9 +777,6 @@ func TestProxyDirectBypassesAllProxiesAndProxyEnabledRoutesTraffic(t *testing.T)
 			t.Fatalf("ProxyDirect mediaProxyFor(%s) = (%v, %v), want (nil, nil)", raw, got, err)
 		}
 	}
-	if got := c.fallbackProxyURL(); got != nil {
-		t.Fatalf("ProxyDirect fallbackProxyURL() = %v, want nil", got)
-	}
 
 	cfg, err := c.LoadConfig(context.Background(), "http://domestic.example/config.json", "")
 	if err != nil || len(cfg.Sites) != 1 || cfg.Sites[0].Key != "cn" {
@@ -869,15 +840,10 @@ func TestProxyDirectBypassesAllProxiesAndProxyEnabledRoutesTraffic(t *testing.T)
 	}
 }
 
-func TestProxyAutoRoutesOverseasMetadataAndMovyViaSystemProxy(t *testing.T) {
-	resetEveryfilmCache(t)
-	resetMovyCaches(t)
-
-	var directHosts, proxyHosts sync.Map
+func TestProxyAutoRoutesOverseasHostsViaSystemProxy(t *testing.T) {
 	var directHits, proxyHits atomic.Int32
 	directSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		directHits.Add(1)
-		directHosts.Store(r.Host, true)
 		if r.URL.Path == "/config.json" {
 			io.WriteString(w, `{"sites":[{"key":"cn","name":"国内源","type":1,"api":"http://domestic.example/api"}]}`)
 			return
@@ -888,20 +854,7 @@ func TestProxyAutoRoutesOverseasMetadataAndMovyViaSystemProxy(t *testing.T) {
 
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHits.Add(1)
-		proxyHosts.Store(r.Host, true)
-		switch {
-		case r.Host == "every.film" && r.URL.Path == "/api/v1/search":
-			io.WriteString(w, `{"results":{"media":[{"id":"ef-dune2","type":"movie","original_title":"Dune: Part Two","display_title":"沙丘2","original_release_date":"2024-02-27"}]}}`)
-		case r.Host == "every.film" && r.URL.Path == "/api/v1/media/ef-dune2":
-			io.WriteString(w, `{"id":"ef-dune2","type":"movie","original_title":"Dune: Part Two","original_release_date":"2024-02-27","mappings":[{"source_platform":"tmdb","external_id":"693134"}]}`)
-		case r.Host == "api.wecollege.net" && r.URL.Path == "/seed":
-			io.WriteString(w, `{"seed":"proxy-seed","ttlMs":30000}`)
-		case r.Host == "api.wecollege.net" && r.URL.Path == "/miami/sources":
-			q := r.URL.Query()
-			io.WriteString(w, mvm1Encrypt([]byte(movyHappyPayload), q.Get("seed"), uint32(atoiSafe(q.Get("tmdbId")))))
-		default:
-			http.NotFound(w, r)
-		}
+		http.NotFound(w, r)
 	}))
 	defer proxySrv.Close()
 
@@ -912,9 +865,6 @@ func TestProxyAutoRoutesOverseasMetadataAndMovyViaSystemProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = netproxy.SetRuntimeSystemProxy("") })
-
-	setBase(t, &everyfilmBase, "http://every.film")
-	setBase(t, &movyUpstreamBase, "http://api.wecollege.net")
 
 	directURL, err := url.Parse(directSrv.URL)
 	if err != nil {
@@ -929,8 +879,8 @@ func TestProxyAutoRoutesOverseasMetadataAndMovyViaSystemProxy(t *testing.T) {
 		return defaultDial(ctx, network, addr)
 	}
 
-	// Overseas metadata, 4K upstream, and online subtitle hosts all route through
-	// the runtime system proxy in ProxyAuto, while domestic CMS stays direct.
+	// Overseas metadata hosts route through the runtime system proxy in
+	// ProxyAuto, while domestic CMS stays direct.
 	for _, raw := range []string{
 		"https://api.themoviedb.org/3/configuration",
 		"https://image.tmdb.org/t/p/w500/x.jpg",
@@ -958,23 +908,6 @@ func TestProxyAutoRoutesOverseasMetadataAndMovyViaSystemProxy(t *testing.T) {
 	}
 	if directHits.Load() != 1 || proxyHits.Load() != 0 {
 		t.Fatalf("after domestic LoadConfig: direct=%d proxy=%d, want direct=1 proxy=0", directHits.Load(), proxyHits.Load())
-	}
-
-	meta, err := c.LookupEveryfilm(ctx, "沙丘2 [4K]", "2024", false)
-	if err != nil || meta.TMDBID != "693134" {
-		t.Fatalf("LookupEveryfilm via system proxy = (%+v, %v), want TMDBID 693134", meta, err)
-	}
-	res, err := c.FetchMovy4K(ctx, 693134, "", "沙丘2", "2024", false, "miami", 1, 1)
-	if err != nil || len(res.Streams) == 0 || res.Streams[0].Height != 2160 {
-		t.Fatalf("FetchMovy4K via system proxy = (%+v, %v), want 2160p stream", res, err)
-	}
-	for _, h := range []string{"every.film", "api.wecollege.net"} {
-		if _, ok := proxyHosts.Load(h); !ok {
-			t.Fatalf("host %s did not traverse system proxy", h)
-		}
-		if _, ok := directHosts.Load(h); ok {
-			t.Fatalf("host %s unexpectedly hit direct server", h)
-		}
 	}
 }
 

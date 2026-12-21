@@ -1,11 +1,7 @@
 package bili
 
 import (
-	"bytes"
 	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -29,35 +25,5 @@ func TestLiveAudioURL(t *testing.T) {
 		} else if err != nil || len(pb.URLs) != 1 || pb.URLs[0] != "https://audio/live.flv?ptype=1" {
 			t.Fatalf("audio-only lines %v, %v", pb.URLs, err)
 		}
-	}
-}
-
-func TestLiveAudioClient(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		flags := byte(4)
-		if r.URL.Path == "/video" {
-			flags = 5
-		}
-		w.Write([]byte{'F', 'L', 'V', 1, flags, 0, 0, 0, 9})
-		for _, payload := range [][]byte{{0xaf, 0, 0x11, 0x90}, {0xaf, 1, 1, 2, 3}} {
-			w.Write([]byte{0, 0, 0, 0, 8, 0, 0, byte(len(payload)), 0, 0, 0, 0, 0, 0, 0})
-			w.Write(payload)
-		}
-	}))
-	defer srv.Close()
-	client := LiveAudioClient(srv.Client())
-	if resp, err := client.Get(srv.URL + "/video"); err == nil {
-		resp.Body.Close()
-		t.Fatal("accepted a video feed")
-	}
-	resp, err := client.Get(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	// AAC-LC, 48 kHz stereo, 7-byte ADTS header and 3 bytes of audio.
-	if err != nil || resp.Header.Get("Content-Type") != "audio/aac" || !bytes.Equal(got, []byte{0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc, 1, 2, 3}) {
-		t.Fatalf("AAC frame %x, %v", got, err)
 	}
 }

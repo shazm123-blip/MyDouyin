@@ -266,31 +266,23 @@ type Stat struct {
 	Share    int64
 }
 
-// DislikeReason is one actionable feedback option from App feed's three_point_v2.
-type DislikeReason struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Toast string `json:"toast,omitempty"`
-}
-
 // Video represents one Bilibili video card or archive metadata.
 type Video struct {
-	AID            int64
-	EPID           int64 // PGC episode from a dynamic card or video detail redirect
-	BVID           string
-	CID            int64
-	Title          string
-	Cover          string
-	Duration       time.Duration
-	PubDate        time.Time
-	PubText        string // optional human time fallback (e.g. "2小时前") when PubDate is zero
-	Owner          Author
-	Stat           Stat
-	Desc           string
-	TID            int
-	TName          string
-	RcmdReason     string
-	DislikeReasons []DislikeReason
+	AID        int64
+	EPID       int64 // PGC episode from a dynamic card or video detail redirect
+	BVID       string
+	CID        int64
+	Title      string
+	Cover      string
+	Duration   time.Duration
+	PubDate    time.Time
+	PubText    string // optional human time fallback (e.g. "2小时前") when PubDate is zero
+	Owner      Author
+	Stat       Stat
+	Desc       string
+	TID        int
+	TName      string
+	RcmdReason string
 	// Link is the web permalink for a non-video dynamic post.
 	Link string
 	// Dynamic holds the full text, images, and optional forwarded post when
@@ -849,7 +841,6 @@ const (
 type Service interface {
 	// Read feeds & metadata
 	Recommend(ctx context.Context, freshIdx int) ([]Video, error)
-	AppRecommend(ctx context.Context, idx int, pull bool) ([]Video, error)
 	RegionFeed(ctx context.Context, tid int, page int) ([]Video, bool, error)
 	Popular(ctx context.Context, page int) ([]Video, bool, error)
 	Ranking(ctx context.Context, rid int) ([]Video, error)
@@ -878,10 +869,9 @@ type Service interface {
 	CheckAndRefreshCookie(ctx context.Context) (bool, error)
 	Logout(ctx context.Context) error
 
-	// Subtitles, chapters & 正在看
+	// Subtitles and chapters
 	PlayerInfo(ctx context.Context, bvid string, cid int64) (PlayerInfo, error)
 	FetchSubtitle(ctx context.Context, rawURL string) ([]SubtitleCue, error)
-	OnlineTotal(ctx context.Context, bvid string, cid int64) (string, error)
 
 	// Interactions & watch history
 	VideoRelation(ctx context.Context, bvid string) (VideoRelation, error)

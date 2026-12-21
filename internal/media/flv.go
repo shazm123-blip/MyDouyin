@@ -876,11 +876,6 @@ func (t *tsCutter) broke() {
 // follow reads a stream on, cut makes it segments. A live stream that
 // breaks is opened again; anything else ends where its body does.
 func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body io.ReadCloser, live bool) {
-	if live {
-		var done func()
-		cut, done = boostLive(p, cut)
-		defer done()
-	}
 	fails := 0
 	var err error
 	feed := func(f flvFrame) bool {

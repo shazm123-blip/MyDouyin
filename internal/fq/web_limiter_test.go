@@ -4,9 +4,7 @@
 package fq
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,14 +162,6 @@ func TestDirectoryParseAnd24hTTLCache(t *testing.T) {
 }
 
 func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
-	headData := make([]byte, 54)
-	binary.BigEndian.PutUint32(headData[0:4], 0x00010000)
-	woffBytes := buildTestWOFF(t, 0x00010000, map[string][]byte{
-		"head": headData,
-		"name": bytes.Repeat([]byte("RotatedFont"), 8),
-	}, true)
-
-	var fontHits atomic.Int32
 	var gotReaderCookie atomic.Value
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,9 +180,6 @@ func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
 		case "/reader/204":
 			// Rotated font ID (must NOT map with dc027189e0ba4cd!).
 			fmt.Fprintf(w, `<html><style>@font-face{src:url("%s/awesome-font/c/aabbccdd11223344.woff") format("woff")}</style><script>window.__INITIAL_STATE__ = {"reader":{"chapterData":{"bookId":"710001","itemId":"204","title":"第四章","order":4,"content":"<p>\uE3E8\uE3E9</p>"}}};</script></html>`, srvURL)
-		case "/awesome-font/c/aabbccdd11223344.woff":
-			fontHits.Add(1)
-			_, _ = w.Write(woffBytes)
 		case "/rank":
 			fmt.Fprintf(w, `<html><style>@font-face{src:url("%s/awesome-font/c/%s.woff")}</style><script>window.__INITIAL_STATE__ = {"rank":{"book_list":[{"book_id":"710001","book_name":"\uE3E9\uE3EC","author":"\uE3E8作者"}],"readRankList":[{"book_id":"710002","book_name":"第二本","author":"乙"}],"newRankList":[],"rankCategoryTypeList":[{"id":"1","name":"男频\uE3E9","type":1}]}};</script></html>`, srvURL, DefaultFontID)
 		case "/api/rank/recommend/list":
@@ -220,7 +207,6 @@ func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	svc.web.allowTestFontOrigin(srv.URL)
 
 	if _, err := svc.SetAuthCookieString("sessionid=abc123; ignored=xyz"); err != nil {
 		t.Fatal(err)
@@ -271,15 +257,6 @@ func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
 	}
 	if !ch4.FontUnmapped || ch4.Paragraphs[0] != "\uE3E8\uE3E9" || !strings.HasSuffix(ch4.RawFontURL, "aabbccdd11223344.woff") {
 		t.Fatalf("unexpected rotated font chapter: %+v", ch4)
-	}
-
-	ttf1, err := svc.FetchFontTTF(context.Background(), ch4.FontID, ch4.RawFontURL)
-	if err != nil || !isRawSFNT(ttf1) {
-		t.Fatalf("FetchFontTTF failed: err=%v len=%d", err, len(ttf1))
-	}
-	ttf2, err := svc.FetchFontTTF(context.Background(), ch4.FontID, ch4.RawFontURL)
-	if err != nil || !bytes.Equal(ttf1, ttf2) || fontHits.Load() != 1 {
-		t.Fatalf("expected cached TTF on second fetch: hits=%d err=%v", fontHits.Load(), err)
 	}
 
 	ranks, err := svc.Ranks(context.Background())
@@ -458,53 +435,6 @@ func TestTopBookListRanksObjectShapeAndCategoryV2(t *testing.T) {
 	}
 	if !det2.FontUnmapped || det2.Category != "分类\uE3E9" {
 		t.Fatalf("expected unmapped flag from categoryV2/lastChapterTitle: %+v", det2)
-	}
-}
-
-func TestFetchFontTTFSSRFGuardAndRedirectBlock(t *testing.T) {
-	var evilHits atomic.Int32
-	evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		evilHits.Add(1)
-		_, _ = w.Write([]byte("secret"))
-	}))
-	defer evilSrv.Close()
-
-	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, evilSrv.URL+"/aabbccdd.woff", http.StatusFound)
-	}))
-	defer redirSrv.Close()
-
-	cfg := DefaultConfig(t.TempDir())
-	cfg.DisableOHG = true
-	svc, err := NewService(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	for _, raw := range []string{
-		evilSrv.URL + "/aabbccdd.woff",
-		"http://127.0.0.1:8080/aabbccdd.woff",
-		"http://10.0.0.1/aabbccdd.woff",
-		"http://169.254.169.254/latest/meta-data/",
-		"https://evil.example/obj/awesome-font/c/aabbccdd.woff",
-		"https://notbytetos.com/aabbccdd.woff",
-	} {
-		if _, err := svc.FetchFontTTF(context.Background(), "aabbccdd", raw); !errors.Is(err, ErrSSRFBlocked) {
-			t.Fatalf("FetchFontTTF(%q): got err=%v, want ErrSSRFBlocked", raw, err)
-		}
-	}
-	if evilHits.Load() != 0 {
-		t.Fatalf("evil loopback server was hit %d times", evilHits.Load())
-	}
-
-	// Allowlisting redirSrv must still block redirects to another loopback port (evilSrv).
-	svc.web.allowTestFontOrigin(redirSrv.URL)
-	if _, err := svc.FetchFontTTF(context.Background(), "aabbccdd", redirSrv.URL+"/aabbccdd.woff"); !errors.Is(err, ErrSSRFBlocked) {
-		t.Fatalf("expected redirect to non-allowlisted loopback port blocked, got %v", err)
-	}
-	if evilHits.Load() != 0 {
-		t.Fatalf("evil loopback server hit via redirect %d times", evilHits.Load())
 	}
 }
 

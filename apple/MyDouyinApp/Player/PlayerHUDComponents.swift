@@ -14,7 +14,6 @@ import UIKit
 public final class PiPControllerCoordinator: NSObject {
     public private(set) var isSupported: Bool = false
     public private(set) var isActive: Bool = false
-    public var onRestoreUI: (() -> Void)?
 
     #if os(iOS)
     private var pipController: AVPictureInPictureController?
@@ -69,9 +68,6 @@ extension PiPControllerCoordinator: AVPictureInPictureControllerDelegate {
         _ pictureInPictureController: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        MainActor.assumeIsolated {
-            self.onRestoreUI?()
-        }
         completionHandler(true)
     }
 }

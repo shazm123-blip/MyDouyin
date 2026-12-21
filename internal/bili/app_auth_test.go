@@ -328,46 +328,11 @@ func TestMultiAccountAccessKeySwitchPersistenceAndCookieRefresh(t *testing.T) {
 	}
 }
 
-func TestAppRecommendSignsAccessKeyAndHandlesExpiredTokenGracefully(t *testing.T) {
+func TestClearAppTokenKeepsWebLogin(t *testing.T) {
 	t.Parallel()
-	var (
-		mu      sync.Mutex
-		queries []string
-		reject  bool
-	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/x/frontend/finger/spi":
-			_, _ = w.Write([]byte(`{"code":0,"data":{"b_3":"B3_FEED","b_4":"B4_FEED"}}`))
-		case "/x/v2/feed/index":
-			mu.Lock()
-			queries = append(queries, r.URL.RawQuery)
-			shouldReject := reject
-			mu.Unlock()
-			if shouldReject && r.URL.Query().Get("access_key") != "" {
-				_, _ = w.Write([]byte(`{"code":-658,"message":"Token 过期"}`))
-				return
-			}
-			title := "游客推荐视频"
-			if r.URL.Query().Get("access_key") == "AK_PERSONAL_1" {
-				title = "个性化已授权视频"
-			}
-			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"card_goto":"av","goto":"av","param":"80433022","title":"` + title + `","args":{"aid":80433022,"up_id":546195,"up_name":"老番茄"},"player_args":{"aid":80433022,"cid":137649199,"duration":180}}]}}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
 	dir := t.TempDir()
 	now := time.Unix(1735689600, 0)
-	c := New(Config{
-		ProfileDir:  dir,
-		BaseURL:     srv.URL,
-		AppBaseURL:  srv.URL,
-		PassportURL: srv.URL,
-		HTTPClient:  srv.Client(),
-	})
+	c := New(Config{ProfileDir: dir})
 	c.nowFn = func() time.Time { return now }
 	c.SetSession(Session{
 		SESSDATA:          "SESS_KEEP",
@@ -379,54 +344,13 @@ func TestAppRecommendSignsAccessKeyAndHandlesExpiredTokenGracefully(t *testing.T
 		Account:           Account{MID: 1001, Name: "测试号"},
 	})
 
-	// 1. Authorized request includes access_key BEFORE signing.
-	videos, err := c.AppRecommend(context.Background(), 1, true)
-	if err != nil {
-		t.Fatalf("AppRecommend(authed): %v", err)
+	c.clearAppToken("another-key")
+	if !c.HasAppAuth() || c.appAccessKey() != "AK_PERSONAL_1" {
+		t.Fatal("a stale rejection cleared a newer token")
 	}
-	if len(videos) != 1 || videos[0].Title != "个性化已授权视频" {
-		t.Fatalf("unexpected videos: %+v", videos)
-	}
-	mu.Lock()
-	q0 := queries[0]
-	mu.Unlock()
-	if !strings.HasPrefix(q0, "access_key=AK_PERSONAL_1&appkey="+appFeedKey) {
-		t.Fatalf("expected access_key sorted first before appkey in %q", q0)
-	}
-	vals0 := verifySignedQuery(t, q0, appFeedKey, appFeedSec)
-	if vals0.Get("access_key") != "AK_PERSONAL_1" {
-		t.Fatalf("access_key = %q", vals0.Get("access_key"))
-	}
-
-	// 2. Server rejects access_key with -658: clears ONLY access_key, keeps Web session, retries once without access_key.
-	mu.Lock()
-	reject = true
-	queries = nil
-	mu.Unlock()
-
-	videos2, err := c.AppRecommend(context.Background(), 2, false)
-	if err != nil {
-		t.Fatalf("AppRecommend(expired fallback): %v", err)
-	}
-	if len(videos2) != 1 || videos2[0].Title != "游客推荐视频" {
-		t.Fatalf("expected seamless fallback video, got %+v", videos2)
-	}
-	mu.Lock()
-	gotQ := append([]string(nil), queries...)
-	mu.Unlock()
-	if len(gotQ) != 2 {
-		t.Fatalf("expected 2 requests (with expired access_key, then retry without), got %d: %v", len(gotQ), gotQ)
-	}
-	if !strings.Contains(gotQ[0], "access_key=AK_PERSONAL_1") {
-		t.Fatalf("first attempt missing access_key: %q", gotQ[0])
-	}
-	if strings.Contains(gotQ[1], "access_key=") {
-		t.Fatalf("retry attempt must omit access_key: %q", gotQ[1])
-	}
-	verifySignedQuery(t, gotQ[1], appFeedKey, appFeedSec)
-
+	c.clearAppToken("AK_PERSONAL_1")
 	if c.HasAppAuth() {
-		t.Fatal("expected expired access_key to be cleared after -658")
+		t.Fatal("expected rejected access_key to be cleared")
 	}
 	if !c.LoggedIn() || c.CurrentAccount().MID != 1001 {
 		t.Fatalf("Web session must remain intact after clearing expired access_key: loggedIn=%v acc=%+v", c.LoggedIn(), c.CurrentAccount())
@@ -441,7 +365,7 @@ func TestAppRecommendSignsAccessKeyAndHandlesExpiredTokenGracefully(t *testing.T
 
 // A Web login from before App auth existed gets its access_key without another
 // QR scan, and keeps its own Web cookies.
-func TestAppRecommendDerivesAccessKeyFromWebLogin(t *testing.T) {
+func TestEnsureAppTokenDerivesAccessKeyFromWebLogin(t *testing.T) {
 	t.Parallel()
 	var authCodes atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -460,12 +384,6 @@ func TestAppRecommendDerivesAccessKeyFromWebLogin(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":0,"message":"OK"}`))
 		case "/x/passport-tv-login/qrcode/poll":
 			_, _ = w.Write([]byte(`{"code":0,"data":{"token_info":{"mid":1001,"access_token":"AK_DERIVED","refresh_token":"RT","expires_in":15552000},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"SESS_TV"},{"name":"bili_jct","value":"CSRF_TV"}]}}}`))
-		case "/x/v2/feed/index":
-			title := "游客推荐视频"
-			if r.URL.Query().Get("access_key") == "AK_DERIVED" {
-				title = "个性化推荐视频"
-			}
-			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"card_goto":"av","goto":"av","title":"` + title + `","args":{"aid":80433022,"up_id":546195,"up_name":"老番茄"},"avatar":{"cover":"https://i0.hdslb.com/bfs/face/a.jpg"}}]}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -476,12 +394,8 @@ func TestAppRecommendDerivesAccessKeyFromWebLogin(t *testing.T) {
 	c.SetSession(Session{SESSDATA: "SESS_WEB", BiliJCT: "CSRF_WEB", DedeUserID: "1001", RefreshToken: "WEB_RT", Account: Account{MID: 1001, Name: "老用户"}})
 
 	for range 2 {
-		videos, err := c.AppRecommend(context.Background(), 0, true)
-		if err != nil {
-			t.Fatalf("AppRecommend: %v", err)
-		}
-		if len(videos) != 1 || videos[0].Title != "个性化推荐视频" || videos[0].Owner.Avatar == "" {
-			t.Fatalf("want a personalized card with an UP avatar, got %+v", videos)
+		if got := c.ensureAppToken(context.Background()); got != "AK_DERIVED" {
+			t.Fatalf("derived token = %q", got)
 		}
 	}
 	if n := authCodes.Load(); n != 1 {

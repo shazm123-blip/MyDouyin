@@ -139,8 +139,8 @@ func TestBiliDanmakuLongPlaybackEvictsAndReloads(t *testing.T) {
 	for i := range 20 {
 		read(i)
 	}
-	if n := len(m.danmaku.m); n > 3 {
-		t.Fatalf("retained %d segments after two hours, want at most 3", n)
+	if n := m.danmaku.store.Len(); n != 3 {
+		t.Fatalf("retained %d segments after two hours, want exactly 3", n)
 	}
 	read(18)
 	read(19)

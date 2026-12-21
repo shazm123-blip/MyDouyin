@@ -2,6 +2,7 @@ package bili
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +29,39 @@ import (
 	"douyin/internal/netproxy"
 )
 
+func signAppParams(params map[string]string, appKey, appSec string) string {
+	keys := make([]string, 0, len(params)+1)
+	cp := make(map[string]string, len(params)+1)
+	for k, v := range params {
+		if k == "sign" {
+			continue
+		}
+		cp[k] = v
+	}
+	if appKey != "" {
+		cp["appkey"] = appKey
+	}
+	for k := range cp {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var sb strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			sb.WriteByte('&')
+		}
+		sb.WriteString(strings.ReplaceAll(url.QueryEscape(k), "+", "%20"))
+		sb.WriteByte('=')
+		sb.WriteString(strings.ReplaceAll(url.QueryEscape(cp[k]), "+", "%20"))
+	}
+	q := sb.String()
+	sum := md5.Sum([]byte(q + appSec))
+	return q + "&sign=" + hex.EncodeToString(sum[:])
+}
+
 const (
+	tvAuthUA           = "Mozilla/5.0 BiliDroid/8.0.0 (bbcallen@gmail.com) os/android model/Pixel 7 mobi_app/android build/8000300 channel/master innerVer/8000310 osVer/14 network/2"
 	defaultPassportURL = "https://passport.bilibili.com"
 	defaultWebURL      = "https://www.bilibili.com"
 
@@ -346,7 +380,7 @@ func (c *Client) AppQRGenerate(ctx context.Context) (QRCode, error) {
 	if err != nil {
 		return QRCode{}, err
 	}
-	req.Header.Set("User-Agent", appFeedUA)
+	req.Header.Set("User-Agent", tvAuthUA)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
@@ -409,7 +443,7 @@ func (c *Client) appQRPoll(ctx context.Context, authCode string, adoptWebCookies
 	if err != nil {
 		return QRPollResult{}, err
 	}
-	req.Header.Set("User-Agent", appFeedUA)
+	req.Header.Set("User-Agent", tvAuthUA)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 

@@ -28,9 +28,34 @@ class AppUpdateRobolectricTest {
     @Before
     fun resetFileProviderCache() {
         // Robolectric creates a new temp cacheDir per test method without resetting FileProvider.sCache.
-        FileProvider::class.java.getDeclaredField("sCache").apply {
-            isAccessible = true
-            (get(null) as? MutableMap<*, *>)?.clear()
+        val base = RuntimeEnvironment.getApplication()
+        val authority = "${base.packageName}.update"
+        // Exercise the real AndroidX path checks with the former cache-path registered only in tests.
+        val type = Class.forName("androidx.core.content.FileProvider\$SimplePathStrategy")
+        val strategy = type.getDeclaredConstructor(String::class.java).apply { isAccessible = true }
+            .newInstance(authority)
+        type.getDeclaredMethod("addRoot", String::class.java, File::class.java).apply { isAccessible = true }
+            .invoke(strategy, "update", File(base.cacheDir, "core/update"))
+        @Suppress("UNCHECKED_CAST")
+        val paths = FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
+            .get(null) as MutableMap<String, Any>
+        paths.clear()
+        paths[authority] = strategy
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun standaloneManifestHasNoUpdaterAndLegacyProviderOnlySharesUpdateFiles() {
+        val base = RuntimeEnvironment.getApplication()
+        val authority = "${base.packageName}.update"
+        val pm = base.packageManager
+        assertEquals(null, pm.resolveContentProvider(authority, 0))
+        val pkg = pm.getPackageInfo(base.packageName, PackageManager.GET_RECEIVERS)
+        assertFalse(pkg.receivers.orEmpty().any { it.name == ApkInstallReceiver::class.java.name })
+        val uri = FileProvider.getUriForFile(base, authority, File(base.cacheDir, "core/update/1/a.apk"))
+        assertEquals("content://$authority/update/1/a.apk", uri.toString())
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            FileProvider.getUriForFile(base, authority, File(base.cacheDir, "core/other.apk"))
         }
     }
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -249,4 +250,42 @@ func pathExt(nameOrURL string) string {
 		return s[i:]
 	}
 	return ""
+}
+
+func subLangRank(lang, name string) int {
+	text := strings.ToLower(lang + " " + name)
+	tok := map[string]bool{}
+	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		tok[f] = true
+	}
+	hasTok := func(ws ...string) bool {
+		for _, w := range ws {
+			if tok[w] {
+				return true
+			}
+		}
+		return false
+	}
+	han := func(ws ...string) bool {
+		for _, w := range ws {
+			if strings.Contains(text, w) {
+				return true
+			}
+		}
+		return false
+	}
+	// Short codes (bg = chinese-bg-code, sc, tc) only count next to a
+	// Chinese marker: alone, bg is Bulgarian.
+	zh := hasTok("zh", "chi", "zho", "chinese") || han("中")
+	switch {
+	case han("简", "簡") || hasTok("chs", "gbk", "hans", "simplified") || (zh && hasTok("cn", "sg", "sc", "gb", "bg")):
+		return 0
+	case han("繁") || hasTok("cht", "big5", "hant", "traditional", "zt") || strings.Contains(text, "big-5") || (zh && hasTok("tw", "hk", "tc")):
+		return 2
+	case zh:
+		return 1
+	case hasTok("en", "eng", "english") || han("英"):
+		return 3
+	}
+	return 4
 }

@@ -308,16 +308,19 @@ func TestYTModeCommentsAndRepliesLRUEviction(t *testing.T) {
 	}
 	// Touch v000 so v001 becomes the LRU victim.
 	m.mu.Lock()
-	m.commentsLRU.touch("v000")
+	firstV, touchedV := m.comments.Get("v000")
 	m.mu.Unlock()
 
 	m.noteComments("v200", "tok200")
 	m.mu.Lock()
-	cLen := len(m.comments)
-	_, hasV0 := m.comments["v000"]
-	_, hasV1 := m.comments["v001"]
-	_, hasV200 := m.comments["v200"]
+	cLen := m.comments.Len()
+	_, hasV0 := m.comments.Get("v000")
+	_, hasV1 := m.comments.Get("v001")
+	_, hasV200 := m.comments.Get("v200")
 	m.mu.Unlock()
+	if !touchedV || firstV != "tok000" {
+		t.Fatalf("comments failed to return the original token: %q", firstV)
+	}
 	if cLen != 200 || !hasV0 || hasV1 || !hasV200 {
 		t.Fatalf("comments LRU failed: len=%d v0=%v v1=%v v200=%v", cLen, hasV0, hasV1, hasV200)
 	}
@@ -326,15 +329,18 @@ func TestYTModeCommentsAndRepliesLRUEviction(t *testing.T) {
 		m.noteReplyToken(fmt.Sprintf("r%03d", i), fmt.Sprintf("rtok%03d", i))
 	}
 	m.mu.Lock()
-	m.repliesLRU.touch("r000")
+	firstR, touchedR := m.replies.Get("r000")
 	m.mu.Unlock()
 	m.noteReplyToken("r500", "rtok500")
 	m.mu.Lock()
-	rLen := len(m.replies)
-	_, hasR0 := m.replies["r000"]
-	_, hasR1 := m.replies["r001"]
-	_, hasR500 := m.replies["r500"]
+	rLen := m.replies.Len()
+	_, hasR0 := m.replies.Get("r000")
+	_, hasR1 := m.replies.Get("r001")
+	_, hasR500 := m.replies.Get("r500")
 	m.mu.Unlock()
+	if !touchedR || firstR != "rtok000" {
+		t.Fatalf("replies failed to return the original token: %q", firstR)
+	}
 	if rLen != 500 || !hasR0 || hasR1 || !hasR500 {
 		t.Fatalf("replies LRU failed: len=%d r0=%v r1=%v r500=%v", rLen, hasR0, hasR1, hasR500)
 	}

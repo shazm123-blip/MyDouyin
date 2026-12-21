@@ -10,45 +10,53 @@ import (
 	"douyin/internal/hg"
 )
 
-type contentRecord[T any] struct {
+type contentRecord struct {
 	Saved time.Time
-	Value T
+	Value any
 }
 
 // Read a projection, not the playback object. A disk hit retains the original
 // expiry and never prolongs the lifetime of an old table of contents.
 func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id string, ttl time.Duration,
 	load func() (T, error), usable func(T) bool, redact func(T) T) (T, error) {
+	var result T
+	op := bindCatalog(&result, load, usable)
+	err := loadContent(ctx, e, a, kind, id, ttl, &result, op, func() any { return redact(result) })
+	return result, err
+}
+
+func loadContent(ctx context.Context, e *env, a adapter, kind, id string, ttl time.Duration, dst any, op catalogOp, redact func() any) error {
 	if e == nil || e.catalog == nil || id == "" {
-		return load()
+		return op.fetch()
 	}
 	scope := previewScope(a, "discover")
 	if scope == "" {
-		return load()
+		return op.fetch()
 	}
 	s := e.catalog
 	key := catalogKey(kind, scope, id)
 	valid := func() bool { return previewScope(a, "discover") == scope }
 	diskHit := false
-	fetch := func() (T, error) {
+	load, usable := op.fetch, op.accept
+	op.fetch = func() error {
 		if raw, err := s.disk.Get(ctx, key, nil); err == nil {
-			var r contentRecord[T]
-			if json.Unmarshal(raw, &r) == nil && usable(r.Value) {
+			r := contentRecord{Value: dst}
+			if json.Unmarshal(raw, &r) == nil && usable() {
 				age := s.now().Sub(r.Saved)
 				if age >= 0 && age < ttl {
 					diskHit = true
 					ttl -= age
-					return r.Value, nil
+					return nil
 				}
 			}
 		}
 		return load()
 	}
-	publish := func(pubCtx context.Context, v T, _ []byte) {
+	op.publish = func(pubCtx context.Context, _ []byte) {
 		if diskHit {
 			return
 		}
-		raw, err := json.Marshal(contentRecord[T]{s.now(), redact(v)})
+		raw, err := json.Marshal(contentRecord{s.now(), redact()})
 		if err == nil && safeCatalogJSON(raw) {
 			s.disk.PutContext(pubCtx, key, raw)
 		}
@@ -60,7 +68,7 @@ func catalogContent[T any](ctx context.Context, e *env, a adapter, kind, id stri
 	case interface{ catalogContentMode() Mode }:
 		mode = v.catalogContentMode()
 	}
-	return catalogLoadModeCtx(ctx, s, mode, key, func() time.Duration { return ttl }, false, valid, fetch, usable, publish, nil)
+	return loadCatalog(ctx, nil, s, mode, key, func() time.Duration { return ttl }, false, valid, dst, op)
 }
 
 type dramaContent struct {

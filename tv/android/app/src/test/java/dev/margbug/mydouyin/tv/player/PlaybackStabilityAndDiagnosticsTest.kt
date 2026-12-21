@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.player
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
@@ -31,7 +32,9 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Size
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.extractor.DefaultExtractorInput
 import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.shouldKeepScreenOnForPlayer
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -634,6 +637,44 @@ class PlaybackStabilityAndDiagnosticsTest {
             episodes = listOf(Episode(0), Episode(1)),
         )
         vm.playback.open(session, PlayRequest(session.source, session.id), startAtSec = 31)
+    }
+
+    @Test fun progressiveInputsHaveIndependentSniffersAndDistinguishMp4Fragments() {
+        val video = tvExtractors.createExtractors()
+        val audio = tvExtractors.createExtractors(Uri.parse("https://example.test/audio"), emptyMap())
+        val expected = listOf("FragmentedMp4Extractor", "Mp4Extractor", "TsExtractor",
+            "MatroskaExtractor", "FlvExtractor", "Mp3Extractor", "AdtsExtractor")
+        assertEquals(expected, video.map { it.javaClass.simpleName })
+        assertEquals(expected, audio.map { it.javaClass.simpleName })
+        video.indices.forEach { assertNotSame(video[it], audio[it]) }
+        fun sniff(box: String): String {
+            val bytes = okio.Buffer().writeInt(16).writeUtf8("ftypisom").writeInt(0)
+                .writeInt(8).writeUtf8(box).readByteArray()
+            val input = DefaultExtractorInput(bytes.inputStream()::read, 0L, bytes.size.toLong())
+            return video.first {
+                input.resetPeekPosition()
+                it.sniff(input)
+            }.javaClass.simpleName
+        }
+        assertEquals("Mp4Extractor", sniff("mdat"))
+        assertEquals("FragmentedMp4Extractor", sniff("moof"))
+    }
+
+    @Test fun dashHandlesAudioVideoAndPlayerLeavesTextAndPicturesToCompose() {
+        fun chunk(mime: String) = tvDashExtractors.createProgressiveMediaExtractor(
+            MimeTypes.getTrackType(mime), Format.Builder().setContainerMimeType(mime).build(),
+            true, emptyList(), null, PlayerId.UNSET,
+        )
+        for (mime in listOf("video/mp4", "audio/mp4", "video/webm", "audio/webm")) {
+            checkNotNull(chunk(mime)).release()
+        }
+        assertNull(chunk("text/vtt"))
+        assertNull(chunk("image/jpeg"))
+        openVod()
+        val player = checkNotNull(vm.playback.player)
+        val tracks = (0 until player.rendererCount).map(player::getRendererType)
+        assertTrue(tracks.containsAll(listOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)))
+        assertFalse(C.TRACK_TYPE_TEXT in tracks || C.TRACK_TYPE_IMAGE in tracks)
     }
 
     @Test fun disabledEarcSpeedAndTrackFailureRejectCompressedFormatsAndOffload() {

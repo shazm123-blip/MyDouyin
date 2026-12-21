@@ -175,7 +175,7 @@ extension AppleMode {
 
     // Match pageTTL in the core. The display snapshot may live for 24 hours
     // even when the online list must be checked much sooner.
-    public func catalogLifetime(_ channel: String, filter: [String: String]) -> TimeInterval {
+    func catalogLifetime(_ channel: String, filter: [String: String]) -> TimeInterval {
         if self == .fanqie && channel == "category" {
             return (filter["category"] ?? "").isEmpty ? 86_400 : 1_800
         }
@@ -188,7 +188,7 @@ extension AppleMode {
 }
 
 extension CoreFeedPage {
-    public func isEmptyCatalog(mode: AppleMode, channel: String, filter: [String: String]) -> Bool {
+    func isEmptyCatalog(mode: AppleMode, channel: String, filter: [String: String]) -> Bool {
         if !items.isEmpty || shelves.contains(where: { !$0.items.isEmpty }) { return false }
         // Directories can consist entirely of navigation controls.
         if mode == .fanqie && channel == "category" && (filter["category"] ?? "").isEmpty {

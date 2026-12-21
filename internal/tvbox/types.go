@@ -21,7 +21,6 @@ var (
 	ErrUnsupportedType3  = errors.New("tvbox: type 3 Android JAR/script spiders are not supported locally")
 	ErrNoPlayableURL     = errors.New("tvbox: no playable stream url returned")
 	ErrNeedWebSniff      = errors.New("tvbox: stream requires web sniffing or external parse")
-	ErrNoExternalPlayer  = errors.New("tvbox: no external player available")
 	// ErrNotSubscription is a document that is none of the formats a
 	// subscription comes in, as a web page pasted for its address.
 	ErrNotSubscription = errors.New("tvbox: no sites found; expected TVBox JSON, a JSON site array, an M3U/TXT playlist, or 名称|接口地址 lines")
@@ -317,39 +316,10 @@ type SubtitleCue struct {
 	Text  string
 }
 
-// ExternalPlayer describes one locally available desktop player for handoff.
-type ExternalPlayer struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"path"`
-	// Args are options the player starts with, ahead of the address, as
-	// mpv's --vf=d3d11vpp=scale=2:scaling-mode=nvidia. A macOS .app opened
-	// with `open -a` takes none.
-	Args []string `json:"args,omitempty"`
-	// Only set for a single mpv launch with an episode queue.
-	MPVPlaylist *MPVPlaylist `json:"-"`
-}
-
-type MPVPlaylist struct {
-	Before, After string
-	Index         int
-	StartSec      int
-}
-
 // SkipRule stores per-title intro/outro skip durations in seconds.
 type SkipRule struct {
 	IntroSec int `json:"introSec,omitempty"`
 	OutroSec int `json:"outroSec,omitempty"`
-}
-
-// CastDevice describes one discovered LAN DLNA MediaRenderer.
-type CastDevice struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Location    string `json:"location"`
-	ControlURL  string `json:"controlUrl"`
-	ServiceType string `json:"serviceType"`
-	Host        string `json:"host"`
 }
 
 // State is the persisted TVBox user configuration in ProfileDir.
@@ -469,16 +439,6 @@ type MergedVod struct {
 	Hits     []Vod
 }
 
-// SiteProbe records reachability and latency for one TVBox site.
-type SiteProbe struct {
-	SiteKey       string
-	SiteName      string
-	OK            bool
-	LatencyMs     int
-	CategoryCount int
-	Err           string
-}
-
 // HistoryEntry records local watch progress for one VOD item.
 type HistoryEntry struct {
 	SiteKey     string        `json:"siteKey"`
@@ -528,61 +488,41 @@ type SubscriptionLoader interface {
 }
 
 // CineService extends Service with metadata discovery (Douban/TMDB), native
-// OpenList/WebDAV media libraries, inline text/CMS config import, and site
-// speed probing.
+// OpenList/WebDAV media libraries, and inline text/CMS config import.
 type CineService interface {
 	Service
 	Discover(ctx context.Context, catID string, page int, tmdbKey string) ([]DiscoverItem, bool, error)
 	SearchDiscover(ctx context.Context, query string, tmdbKey string) ([]DiscoverItem, error)
 	ParseTextConfig(ctx context.Context, rawText string) (*LoadedConfig, error)
-	ProbeSites(ctx context.Context, sites []Site, onDone func(SiteProbe)) []SiteProbe
 	BrowseRemote(ctx context.Context, lib RemoteLibrary, dirPath string) ([]RemoteEntry, error)
 	SearchRemote(ctx context.Context, lib RemoteLibrary, keyword string) ([]RemoteEntry, error)
 	PlayRemote(ctx context.Context, lib RemoteLibrary, filePath string) (*RemotePlayResult, error)
 }
 
-// ExtraCineService extends CineService with every.film / TMDB ID lookup, Movy
-// 4K overseas streaming, online subtitle search, and TMDB credential testing.
-type ExtraCineService interface {
-	LookupEveryfilm(ctx context.Context, title, year string, isTV bool) (*EveryfilmMeta, error)
-	LookupTMDB(ctx context.Context, key, title, year string, isTV bool) (*EveryfilmMeta, error)
-	FetchMovy4K(ctx context.Context, tmdbID int, imdbID, title, year string, isTV bool, provider string, season, episode int) (*MovyResult, error)
-	SearchOnlineSubtitles(ctx context.Context, q OnlineSubQuery) ([]SubtitleTrack, error)
-	TestTMDBKey(ctx context.Context, key string) (string, error)
-}
-
-// CompanionStatus describes the standalone local Android T3 spider engine.
+// CompanionStatus describes the remote Android T3 spider companion.
 type CompanionStatus struct {
-	Installed      bool   // companion-service.jar found on disk or external URL configured
+	Installed      bool   // external companion URL configured
 	Running        bool   // companion HTTP server is currently alive and healthy
-	EngineDir      string // resolved directory containing companion-service.jar
-	JarPath        string // resolved companion-service.jar path
-	JavaPath       string // resolved java executable path (empty when missing)
+	EngineDir      string // unused on TV-only builds; retained for field compatibility
+	JarPath        string // unused on TV-only builds; retained for field compatibility
+	JavaPath       string // unused on TV-only builds; retained for field compatibility
 	JavaVersion    string // java version reported by /health when running
-	BaseURL        string // active http://127.0.0.1:<port> or configured external URL
-	Port           int    // bound local port when running
+	BaseURL        string // configured external companion URL
+	Port           int    // bound remote port when running
 	Version        string // companion server version from /health
-	PackageVersion string // official engine release parsed from SOURCE.txt (e.g. "1.3.3")
-	HasUnidbg      bool   // lib-unidbg/ present for hardened .dex/.so decryption
-	HasPyShell     bool   // pyshell/ present for Python T3 spiders
-	Err            string // human-readable last detection or startup error
+	PackageVersion string // optional engine package version
+	HasUnidbg      bool   // unused on TV-only builds
+	HasPyShell     bool   // unused on TV-only builds
+	Err            string // human-readable last health check error
 }
 
-// CompanionService extends Service with standalone local Android T3 spider
-// engine lifecycle management, configuration, and archive installation.
+// CompanionService extends Service with remote T3 spider companion lifecycle
+// management.
 type CompanionService interface {
 	CompanionStatus() CompanionStatus
 	ConfigureCompanion(engineDir, javaPath, externalURL string) CompanionStatus
 	StartCompanion(ctx context.Context) (CompanionStatus, error)
 	StopCompanion() error
 	ResetCompanion(ctx context.Context) error
-	CompanionDownloadURL(ctx context.Context) (string, error)
-	InstallCompanion(ctx context.Context, source string, onProgress func(done, total int64)) (CompanionStatus, error)
 	Close() error
-}
-
-// CompanionVersionChecker reports the latest official Android T3 engine
-// package version published in the release manifest.
-type CompanionVersionChecker interface {
-	CompanionLatestVersion(ctx context.Context) (string, error)
 }

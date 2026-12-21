@@ -683,7 +683,7 @@ public final class VideoPlaybackEngine {
     }
 
     /// Computes the next valid episode array position, or `nil` at bounds.
-    public nonisolated static func stepEpisodePosition(currentPos: Int, totalCount: Int, delta: Int) -> Int? {
+    nonisolated static func stepEpisodePosition(currentPos: Int, totalCount: Int, delta: Int) -> Int? {
         guard totalCount > 1 else { return nil }
         let next = currentPos + delta
         guard next >= 0 && next < totalCount else { return nil }
@@ -711,7 +711,7 @@ public final class VideoPlaybackEngine {
 
     /// On iPhone, only landscape videos may rotate to landscape fullscreen; portrait videos stay portrait-locked.
     /// iPad always allows all interface orientations.
-    public nonisolated static func allowsLandscapeRotation(isPortraitVideo: Bool, isPhone: Bool) -> Bool {
+    nonisolated static func allowsLandscapeRotation(isPortraitVideo: Bool, isPhone: Bool) -> Bool {
         isPhone ? !isPortraitVideo : true
     }
 
@@ -810,7 +810,7 @@ public final class VideoPlaybackEngine {
         return !otherAppActiveOnSameScreen
     }
 
-    public static func shouldTrimResourcesInBackground(
+    static func shouldTrimResourcesInBackground(
         isPlayingVideo: Bool,
         isPlayingAudio: Bool,
         isSpeakingTTS: Bool,

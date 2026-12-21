@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"douyin/internal/media"
 	"douyin/internal/tvbox"
@@ -27,11 +26,6 @@ type tvboxLive struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	UserAgent string `json:"userAgent,omitempty"`
-}
-
-type tvboxLiveData struct {
-	groups []tvbox.LiveGroup
-	at     time.Time
 }
 
 func readTVBoxLives(file string) []tvboxLive {
@@ -105,10 +99,10 @@ func liveSourceKey(src tvbox.LiveSource) string {
 func (t *tvboxMode) loadLive(ctx context.Context, src tvbox.LiveSource) ([]tvbox.LiveGroup, error) {
 	key := liveSourceKey(src)
 	t.mu.Lock()
-	d, ok := t.liveData[key]
+	cached, ok := t.liveData.get(key)
 	t.mu.Unlock()
-	if ok && time.Since(d.at) < tvboxCacheTTL {
-		return d.groups, nil
+	if ok {
+		return cached, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, tvboxRequestTimeout)
 	defer cancel()
@@ -117,9 +111,7 @@ func (t *tvboxMode) loadLive(ctx context.Context, src tvbox.LiveSource) ([]tvbox
 		return nil, tvboxErr(err)
 	}
 	t.mu.Lock()
-	now := time.Now()
-	pruneTVBoxTimedMap(t.liveData, 64, tvboxCacheTTL, func(v tvboxLiveData) time.Time { return v.at }, now)
-	t.liveData[key] = tvboxLiveData{groups: groups, at: now}
+	t.liveData.put(key, groups)
 	t.mu.Unlock()
 	return groups, nil
 }
@@ -386,7 +378,7 @@ func (t *tvboxMode) AddSource(ctx context.Context, in TVSourceInput) (TVSourceAd
 			return TVSourceAdded{}, err
 		}
 		t.mu.Lock()
-		t.disc = map[string]tvboxDisc{}
+		t.disc.clear()
 		t.mu.Unlock()
 		return TVSourceAdded{ID: "tmdb", Kind: "tmdb", Name: "TMDB"}, nil
 	}
@@ -476,7 +468,7 @@ func (t *tvboxMode) addLive(ctx context.Context, in TVSourceInput) (TVSourceAdde
 		}
 	}
 	for _, k := range prevKeys {
-		delete(t.liveData, k)
+		t.liveData.store.Delete(k)
 	}
 	t.mu.Unlock()
 	if !replaced {
