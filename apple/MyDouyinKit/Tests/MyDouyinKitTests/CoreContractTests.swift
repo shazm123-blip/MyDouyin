@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import MyDouyinKit
@@ -844,6 +845,110 @@ struct CoreContractTests {
         #expect(engine.fallbackNotice == nil)
     }
 
+    @Test @MainActor
+    func backgroundAudioUsesPlayerClockAndPendingSeek() async throws {
+        let file = try Self.makeSilentWAVURL(durationMs: 90_000)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+        let engine = AudioPlaybackEngine()
+        engine.player.isMuted = true
+        defer { engine.stop() }
+        engine.setBackgroundMode(true)
+        var session = CorePlaySession(sessionId: "silent", source: "ximalaya", id: "12", streamUrl: file.absoluteString)
+        session.durationSec = 90
+        for rate in [1.0, 3.0] {
+            await engine.load(session: session, client: client, albumRule: AlbumAudioRule(playbackRate: rate))
+            // Move the media clock without delivering a 15-second progress tick.
+            engine.player.pause()
+            let positioned = await engine.player.seek(to: CMTime(seconds: 12, preferredTimescale: 600),
+                                                       toleranceBefore: .zero, toleranceAfter: .zero)
+            try #require(positioned)
+            var saved = -1.0
+            engine.onPauseProgressFlush = { [weak engine] in saved = engine?.currentTimeSec ?? -1 }
+            engine.pause()
+            #expect(abs(saved - 12) < 0.1)
+            let moved = await engine.player.seek(to: CMTime(seconds: 20, preferredTimescale: 600),
+                                                toleranceBefore: .zero, toleranceAfter: .zero)
+            try #require(moved)
+            engine.skip(by: 30)
+            #expect(abs(engine.currentTimeSec - 50) < 0.1)
+            engine.skip(by: -15)
+            #expect(abs(engine.currentTimeSec - 35) < 0.1)
+            engine.play()
+            engine.pause()
+            #expect(abs(saved - 35) < 0.1)
+        }
+    }
+
+    @Test @MainActor
+    func backgroundOutroRebindsOnTrackAndRuleChange() async throws {
+        let file = try Self.makeSilentWAVURL(durationMs: 60_000)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+        let engine = AudioPlaybackEngine()
+        engine.player.isMuted = true
+        defer { engine.stop() }
+        engine.setBackgroundMode(true)
+        var advances = 0
+        engine.onNextTrackRequested = { advances += 1 }
+        var previous: AVPlayerItem?
+        for index in 1...2 {
+            var session = CorePlaySession(sessionId: "track-\(index)", source: "ximalaya", id: "12", streamUrl: file.absoluteString)
+            session.resumePositionSec = 53
+            let rule = AlbumAudioRule(skipOutroSec: index == 1 ? 10 : 0)
+            await engine.load(session: session, client: client, albumRule: rule)
+            if let previous {
+                NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: previous)
+                #expect(advances == 1)
+                #expect(engine.isPlaying)
+                engine.setSkipOutro(10)
+            }
+            previous = engine.player.currentItem
+            for _ in 0..<100 {
+                if advances >= index { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(advances == index)
+            #expect(!engine.isPlaying)
+        }
+    }
+
+    @Test @MainActor
+    func audioPauseFreezesProgressBeforeSessionIsRemoved() async throws {
+        let file = try Self.makeSilentWAVURL(durationMs: 60_000)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ContractMockURLProtocol.self]
+        let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"), configuration: config)
+        ContractMockURLProtocol.respond(status: 200, body: Data("{}".utf8))
+        defer { ContractMockURLProtocol.reset() }
+        let suite = "audio-progress-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(preferenceDefaults: defaults)
+        store.replaceClient(client)
+        defer { store.replaceClient(nil) }
+        let engine = store.audioEngine
+        engine.player.isMuted = true
+        engine.setBackgroundMode(true)
+        var session = CorePlaySession(sessionId: "retired", source: "ximalaya", id: "123", streamUrl: file.absoluteString)
+        session.durationSec = 60
+        await engine.load(session: session, client: client, albumRule: AlbumAudioRule())
+        engine.seek(to: 23)
+        engine.pause()
+        engine.stop()
+        for _ in 0..<100 {
+            if ContractMockURLProtocol.lastProgress != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let data = try #require(ContractMockURLProtocol.lastProgress)
+        let report = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(report["sessionId"] as? String == "retired")
+        #expect(report["positionSec"] as? Int == 23)
+        #expect(report["durationSec"] as? Int == 60)
+        #expect(report["flush"] as? Bool == true)
+    }
+
     private static func makeSilentWAVURL(durationMs: Int) throws -> URL {
         let sampleRate: UInt32 = 8000
         let sampleCount = max(1, Int(sampleRate) * durationMs / 1000)
@@ -1128,6 +1233,9 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
     private nonisolated(unsafe) static var handler: (@Sendable (URLRequest) -> (Int, Data))?
     private nonisolated(unsafe) static var captured: Captured?
 
+    private nonisolated(unsafe) static var progressBody: Data?
+    static var lastProgress: Data? { lock.withLock { progressBody } }
+
     static var last: Captured? {
         lock.lock()
         defer { lock.unlock() }
@@ -1140,6 +1248,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         responseData = body
         handler = nil
         captured = nil
+        progressBody = nil
         lock.unlock()
     }
 
@@ -1147,6 +1256,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         lock.lock()
         handler = fn
         captured = nil
+        progressBody = nil
         lock.unlock()
     }
 
@@ -1156,6 +1266,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         responseData = Data()
         handler = nil
         captured = nil
+        progressBody = nil
         lock.unlock()
     }
 
@@ -1166,6 +1277,7 @@ private final class ContractMockURLProtocol: URLProtocol, @unchecked Sendable {
         let bodyData = readBody(from: request)
         let (code, payload): (Int, Data) = Self.lock.withLock {
             Self.captured = Captured(request: request, body: bodyData)
+            if request.url?.path == "/api/v1/play/progress" { Self.progressBody = bodyData }
             if let handler = Self.handler {
                 return handler(request)
             }

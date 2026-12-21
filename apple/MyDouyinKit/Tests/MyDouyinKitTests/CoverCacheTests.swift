@@ -1,8 +1,73 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import Testing
 @testable import MyDouyinKit
+
+// CFNetwork can still be writing Cache.db during atexit. Reap only our
+// test directories whose owner has exited, even when suites run in parallel.
+private enum CoverTestFiles {
+    static let root: URL = {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent("MyDouyinCoverTests", isDirectory: true)
+        let previous = (try? files.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
+        for url in previous {
+            let parts = url.lastPathComponent.split(separator: "-", maxSplits: 1)
+            guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, UUID(uuidString: String(parts[1])) != nil,
+                  kill(pid, 0) == -1, errno == ESRCH else { continue }
+            try? files.removeItem(at: url)
+        }
+        return base.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true)
+    }()
+}
+
+func coverTestDirectory() throws -> URL {
+    let dir = CoverTestFiles.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+@Test func equalSizeReplacementAndClearGenerationAreIsolated() throws {
+    func makeCache() throws -> CoverResponseCache {
+        let cache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0, directory: try coverTestDirectory())
+        return CoverResponseCache(urlCache: cache)
+    }
+    let first = try makeCache()
+    let other = try makeCache()
+    let gen = first.generation
+    let key = String(repeating: "f", count: 64)
+    let now = Date()
+    let original = Data("first".utf8)
+    let replacement = Data("other".utf8)
+    first.store(original, key: key, now: now)
+    other.store(original, key: key, now: now)
+    first.store(replacement, key: key, now: now)
+    #expect(first.data(key: key, now: now) == replacement)
+    first.clear(now: now.addingTimeInterval(1))
+    let later = now.addingTimeInterval(2)
+    first.store(original, key: key, now: later, expectedClearGen: gen)
+    #expect(first.data(key: key, now: later) == nil)
+    #expect(other.data(key: key, now: later) == original)
+    #expect(other.generation == gen)
+    first.store(replacement, key: key, now: later, expectedClearGen: first.generation)
+    #expect(first.data(key: key, now: later) == replacement)
+}
+
+@Test func cacheUsageAcceptsOlderAndInstrumentedCores() throws {
+    func usage(_ json: String) throws -> CoreClient.CacheUsage {
+        try JSONDecoder().decode(CoreClient.CacheUsage.self, from: Data(json.utf8))
+    }
+    let legacy = try usage(#"{"usedBytes":28}"#)
+    #expect(legacy.usedBytes == 28)
+    #expect(legacy.thumbnailPrefetchWrites == 0)
+    #expect(legacy.thumbnailPrefetchConsumed == 0)
+    #expect(legacy.thumbnailPrefetchQuotaSkips == 0)
+    let current = try usage(#"{"thumbnailPrefetchWrites":5,"thumbnailPrefetchConsumed":3,"thumbnailPrefetchQuotaSkips":2}"#)
+    #expect(current.thumbnailPrefetchWrites == 5)
+    #expect(current.thumbnailPrefetchConsumed == 3)
+    #expect(current.thumbnailPrefetchQuotaSkips == 2)
+}
 
 @Test func coverCacheSurvivesCoreRestartAndExpires() throws {
     let digest = String(repeating: "b", count: 64)
@@ -12,17 +77,16 @@ import Testing
     #expect(ImagePipeline.coverKey(next) == key)
     #expect(ImagePipeline.coverKey(URL(string: "https://example.com/api/v1/image?ck=\(digest)")!) == nil)
     #expect(ImagePipeline.coverKey(URL(string: "http://127.0.0.1/api/v1/image?ck=secret")!) == nil)
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let cache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 1024 * 1024, directory: dir)
+    let dir = try coverTestDirectory()
+    let cache = CoverResponseCache(urlCache: URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 1024 * 1024, directory: dir))
     let bytes = Data("encoded cover".utf8)
     let now = Date()
-    ImagePipeline.storeCover(bytes, key: key, cache: cache, now: now)
-    #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now) == bytes)
+    cache.store(bytes, key: key, now: now)
+    #expect(cache.data(key: key, now: now) == bytes)
     // A duplicate completion must not move the original expiry.
-    ImagePipeline.storeCover(bytes, key: key, cache: cache, now: now.addingTimeInterval(10))
-    #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now.addingTimeInterval(86_401)) == nil)
-    #expect(ImagePipeline.cachedCover(key: key, cache: cache, now: now) == nil)
+    cache.store(bytes, key: key, now: now.addingTimeInterval(10))
+    #expect(cache.data(key: key, now: now.addingTimeInterval(86_401)) == nil)
+    #expect(cache.data(key: key, now: now) == nil)
 }
 
 @Test func sharedThumbnailsHaveOneDiskOwnerAndLocalOnlyPreview() throws {
@@ -42,8 +106,7 @@ import Testing
 }
 
 @Test func prefetchedPostersSurvivePipelineReplacementWithoutDisplay() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let key = String(repeating: "e", count: 64)
     let first = ImagePipeline(cacheDirectory: dir)
     await first.storeEncodedCover(try makeSamplePNG(), key: key)
@@ -87,8 +150,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func cachedCoverPopulatesMemoryCacheAndSharesPixelBucket() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let pipeline = ImagePipeline(cacheDirectory: dir)
     let key = String(repeating: "c", count: 64)
     let png = try makeSamplePNG()
@@ -137,8 +199,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func dramaPosterAtThirdAndTenthUsesSameImage() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let key = String(repeating: "f", count: 64)
     let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42101")
@@ -170,8 +231,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func clearMemoryCancelsPrefetchWithoutKillingActiveForegroundLoad() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let key = String(repeating: "e", count: 64)
     await images.storeEncodedCover(try makeSamplePNG(), key: key)
@@ -195,8 +255,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func imagePipelineClearDiskCacheRemovesBothMemoryAndURLCache() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let key = String(repeating: "d", count: 64)
     await images.storeEncodedCover(try makeSamplePNG(), key: key)
@@ -208,8 +267,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func nonEmbeddedLoopbackCoverAlignsMemoryKeyAndSharesBuckets() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42109", token: "secret-tok")
     await images.configure(endpoint: endpoint, embedded: false)
@@ -230,8 +288,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func clearDiskCacheBlocksStalePreClearStoreAndAllowsFreshSameURL() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let png = try makeSamplePNG(width: 32, height: 32)
     let key = String(repeating: "f", count: 64)
@@ -248,8 +305,7 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
 }
 
 @Test func resolveURLPreservesCoverDigestAcrossStaleLoopbackPort() async throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
+    let dir = try coverTestDirectory()
     let images = ImagePipeline(cacheDirectory: dir)
     let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:42111", token: "fresh-tok")
     await images.configure(endpoint: endpoint, embedded: false)

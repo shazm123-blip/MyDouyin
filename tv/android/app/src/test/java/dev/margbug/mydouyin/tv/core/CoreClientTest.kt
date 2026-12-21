@@ -38,6 +38,51 @@ class CoreClientTest {
         )
     }
 
+    @Test fun posterWarmupRequiresAnExactStorageReceipt() = runBlocking {
+        val url = server.url("/api/v1/image?source=hongguo&cover=42&cache=thumb-v1&ck=abc&preview=1&url=x")
+        val card = MediaCard(Mode.HONGGUO, "42", cover = url.toString())
+        for ((code, body, expected) in listOf(
+            Triple(200, "ok", PosterWarmResult.STORED),
+            Triple(200, "other", PosterWarmResult.FAILED),
+            Triple(202, "refreshing", PosterWarmResult.REFRESHING),
+            Triple(202, "ok", PosterWarmResult.FAILED),
+            Triple(429, "quota", PosterWarmResult.QUOTA),
+            Triple(409, "not-stored", PosterWarmResult.FAILED),
+        )) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody(body))
+            assertEquals(expected, client.warmDramaPoster(card))
+            val req = server.takeRequest()
+            assertEquals("Bearer t0k3n", req.getHeader("Authorization"))
+            val target = requireNotNull(req.requestUrl)
+            assertEquals("1", target.queryParameter("warm"))
+            assertEquals("1", target.queryParameter("prefetch"))
+            assertEquals(null, target.queryParameter("preview"))
+            assertEquals(null, target.queryParameter("url"))
+        }
+        assertEquals(PosterWarmResult.FAILED, client.warmDramaPoster(card.copy(id = "43")))
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun videoThumbnailUsesTheBoundKeyWithoutRepairingLocalPreviews() = runBlocking {
+        val upstream = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+        val url = server.url("/api/v1/image").newBuilder().addQueryParameter("url", upstream)
+            .addQueryParameter("ck", "b".repeat(64)).addQueryParameter("cache", "thumb-v1")
+            .addQueryParameter("cover", "abcdefghijk").addQueryParameter("source", "youtube").build()
+        val card = MediaCard(Mode.YOUTUBE, "abcdefghijk", cover = url.toString())
+        for (bad in listOf(card.copy(id = "x"), card.copy(isLive = true), card.copy(source = Mode.BILI),
+            card.copy(cover = "$url&preview=1"), card.copy(cover = "$url&repair=1"),
+            card.copy(cover = url.newBuilder().host("example.org").build().toString()))) {
+            assertEquals(PosterWarmResult.FAILED, client.warmVideoThumbnail(bad))
+        }
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setBody("ok"))
+        assertEquals(PosterWarmResult.STORED, client.warmVideoThumbnail(card))
+        val req = requireNotNull(server.takeRequest().requestUrl)
+        assertEquals("1", req.queryParameter("warm"))
+        assertEquals("1", req.queryParameter("prefetch"))
+        assertEquals(upstream, req.queryParameter("url"))
+    }
+
     @Test fun cacheUsageSupportsMoreThanTwoGiB() = runBlocking {
         server.enqueue(json("""{"usedBytes":4294967296}"""))
         assertEquals(4294967296L, client.cacheUsageBytes())

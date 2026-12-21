@@ -35,20 +35,30 @@ struct CatalogWindow {
     }
 
     static func cards(_ page: CoreFeedPage, count: Int, anchor: Int = 0) -> [CoreMediaCard] {
-        var seen = Set<String>()
+        guard count > 0 else { return [] }
+        let items = page.items.dropFirst(max(0, anchor))
+        // Bound both allocations by the actual page, even for a 300-card target.
+        let capacity = min(count, items.count)
+        var seen = Set<String>(minimumCapacity: capacity)
         var result: [CoreMediaCard] = []
+        result.reserveCapacity(capacity)
         func append(_ card: CoreMediaCard) {
             guard result.count < count, !card.isLive, !card.cover.isEmpty,
                   seen.insert(card.cover).inserted else { return }
             result.append(card)
         }
         if let hero = page.hero { append(hero) }
-        let shelves = page.shelves.filter { !$0.items.isEmpty }
-        // Take visible columns across rows before filling a long horizontal shelf.
-        for column in 0..<count where result.count < count {
-            for shelf in shelves.prefix(6) where column < shelf.items.count { append(shelf.items[column]) }
+        // Visit at most six visible rows, one column at a time.
+        if result.count == count { return result }
+        let shelves = Array(page.shelves.lazy.filter { !$0.items.isEmpty }.prefix(6))
+        let columns = shelves.reduce(0) { max($0, $1.items.count) }
+        for column in 0..<min(count, columns) {
+            for shelf in shelves where column < shelf.items.count {
+                append(shelf.items[column])
+                if result.count == count { return result }
+            }
         }
-        for item in page.items.dropFirst(max(0, anchor)) {
+        for item in items {
             if result.count == count { break }
             append(item)
         }

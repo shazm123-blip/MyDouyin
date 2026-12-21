@@ -1,0 +1,296 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"douyin/internal/assetcache"
+)
+
+// Single foreground request joins a speculative cover already waiting on warmSlot.
+// No network or credentials. Hold the gate until either promotion or client timeout.
+func TestR5Gate(t *testing.T) {
+	e := catalogEnv(t, t.TempDir())
+	release, err := e.warmSlot(t.Context(), ModeBili)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	s := newThumbnailStore(t.TempDir(), 512)
+	defer s.Close()
+	key := catalogKey("r5-gate")
+	entered := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Get(assetcache.Speculative(t.Context()), key, func(ctx context.Context) ([]byte, bool, error) {
+			close(entered)
+			ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+			defer cancel()
+			if assetcache.IsSpeculative(ctx) {
+				free, err := e.warmSlot(ctx, ModeBili)
+				if err != nil {
+					return nil, false, err
+				}
+				defer free()
+			}
+			return []byte("warm"), true, nil
+		})
+		done <- err
+	}()
+	<-entered
+	started := time.Now()
+	ran := false
+	b, fgErr := s.Get(t.Context(), key, func(context.Context) ([]byte, bool, error) { ran = true; return []byte("visible"), true, nil })
+	t.Logf("visible=%q visibleFetch=%v fgErr=%v elapsed=%v warmErr=%v joined=%d", b, ran, fgErr, time.Since(started), <-done, s.Stats().Joined)
+}
+
+func r5Page(n int) FeedPage {
+	p := FeedPage{}
+	for i := range 200 {
+		p.Items = append(p.Items, MediaCard{Source: ModeBili, ID: strconv.Itoa(100000 + n*200 + i), Title: "item", Extra: map[string]any{"part": i}})
+	}
+	return p
+}
+
+// Same 90 pages, three admission policies. Raw uses the existing catalogEntry.decode branch.
+func TestR5Heap(t *testing.T) {
+	for _, distinct := range []bool{true, false} {
+		for _, hot := range []int{90, 12, 0} {
+			t.Run(fmt.Sprintf("distinct-%t/hot-%d", distinct, hot), func(t *testing.T) {
+				s := catalogEnv(t, t.TempDir()).catalog
+				s.limit = 8 << 20
+				var a, b runtime.MemStats
+				runtime.GC()
+				runtime.GC()
+				runtime.ReadMemStats(&a)
+				for i := range 90 {
+					n := i
+					if !distinct {
+						n = 0
+					}
+					p := r5Page(n)
+					raw, err := json.Marshal(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var shared *sharedFeed
+					if i < hot {
+						shared = shareFeed(fmt.Sprint("r5/", hot), p)
+					}
+					s.putModeLocked(ModeBili, strconv.Itoa(i), raw, time.Hour, shared)
+				}
+				runtime.GC()
+				runtime.GC()
+				runtime.ReadMemStats(&b)
+				if len(s.entries) != 90 {
+					t.Fatal(len(s.entries))
+				}
+				t.Logf("distinct=%t hot=%d charge=%d retainedDelta=%d", distinct, hot, s.stats.Bytes, int64(b.HeapAlloc)-int64(a.HeapAlloc))
+				for i := range 90 {
+					var got FeedPage
+					if err := s.entries[strconv.Itoa(i)].decode(&got); err != nil || len(got.Items) != 200 {
+						t.Fatal(i, err)
+					}
+				}
+				runtime.KeepAlive(s)
+			})
+		}
+	}
+}
+
+func BenchmarkR5Read(b *testing.B) {
+	p := r5Page(1)
+	raw, _ := json.Marshal(p)
+	for _, hot := range []bool{true, false} {
+		b.Run(fmt.Sprintf("shared=%t", hot), func(b *testing.B) {
+			e := catalogEntry{data: raw}
+			if hot {
+				e = catalogEntry{page: shareFeed("r5", p)}
+			}
+			b.ResetTimer()
+			for range b.N {
+				var out FeedPage
+				if e.decode(&out) != nil || len(out.Items) != 200 {
+					b.Fatal("decode")
+				}
+			}
+		})
+	}
+}
+
+// All slots for speculative pages are occupied. Supplying nil pack simulates
+// the skip; the same fetch and JSON encoding run on both sides. No disk I/O.
+func BenchmarkR5Full(b *testing.B) {
+	for _, build := range []bool{true, false} {
+		b.Run(fmt.Sprintf("pack=%t", build), func(b *testing.B) {
+			s := newCatalogCache(b.TempDir(), 512)
+			defer s.disk.Close()
+			for i := range 90 {
+				s.putLocked(strconv.Itoa(i), []byte("{}"), time.Hour, nil)
+			}
+			ctx := assetcache.Speculative(b.Context())
+			p := r5Page(1)
+			var pack func(FeedPage) *sharedFeed
+			if build {
+				pack = func(p FeedPage) *sharedFeed { return shareFeed("r5", p) }
+			}
+			b.ResetTimer()
+			for range b.N {
+				_, err := catalogLoadModeCtx(ctx, s, ModeBili, "next", func() time.Duration { return time.Hour }, false, func() bool { return true }, func() (FeedPage, error) { return p, nil }, func(FeedPage) bool { return true }, nil, pack)
+				if err != nil || len(s.entries) != 90 {
+					b.Fatal(err, len(s.entries))
+				}
+			}
+		})
+	}
+}
+
+func r5TV() *catalogFixture {
+	a := &catalogFixture{mode: ModeTVBox}
+	p := FeedPage{}
+	for i := range 5 {
+		sh := Shelf{ID: fmt.Sprintf("disc-%d", i)}
+		for j := range 40 {
+			sh.Items = append(sh.Items, MediaCard{Source: ModeTVBox, ID: strconv.Itoa(1000 + i*40 + j), Title: "TV"})
+		}
+		p.Shelves = append(p.Shelves, sh)
+	}
+	a.load = func(int, FeedQuery) (FeedPage, error) { return p, nil }
+	return a
+}
+
+func BenchmarkR5TV(b *testing.B) {
+	for _, tick := range []bool{true, false} {
+		b.Run(fmt.Sprintf("advance=%t", tick), func(b *testing.B) {
+			a := r5TV()
+			s := newCatalogCache(b.TempDir(), 512)
+			defer s.disk.Close()
+			e := &env{catalog: s, apiBase: "http://127.0.0.1:8123"}
+			now := time.Now()
+			s.now = func() time.Time { return now }
+			load := func() {
+				p, err := e.cachedFeed(b.Context(), a.mode, a, FeedQuery{Channel: "discover"}, "save", "prefer")
+				if err != nil || len(p.Shelves) != 5 {
+					b.Fatal(err, len(p.Shelves))
+				}
+			}
+			load()
+			before := s.disk.Stats()
+			if before.Writes < 2 {
+				b.Fatal(before)
+			}
+			b.ResetTimer()
+			for range b.N {
+				if tick {
+					now = now.Add(time.Second)
+				}
+				load()
+			}
+			b.StopTimer()
+			after := s.disk.Stats()
+			b.ReportMetric(float64(after.Hits-before.Hits)/float64(b.N), "internalHits/op")
+			b.ReportMetric(float64(after.Writes-before.Writes)/float64(b.N), "writes/op")
+			if int(a.feeds.Load()) != b.N+1 {
+				b.Fatal("private feed skipped")
+			}
+		})
+	}
+}
+
+// First visit, repeat, process restart. Old pages are read for display only.
+func TestR5Trace(t *testing.T) {
+	dir := t.TempDir()
+	a := &catalogFixture{mode: ModeBili, account: "test"}
+	a.load = func(i int, q FeedQuery) (FeedPage, error) {
+		return FeedPage{Items: []MediaCard{{Source: a.mode, ID: "1", Title: "same"}}}, nil
+	}
+	q := FeedQuery{Channel: "rank"}
+	e := catalogEnv(t, dir)
+	for _, step := range []string{"cold", "repeat", "restart"} {
+		if step == "restart" {
+			e.catalog.disk.Close()
+			e = catalogEnv(t, dir)
+		}
+		old := e.catalog.disk.Stats()
+		start := a.feeds.Load()
+		m := e.catalog.metrics()
+		local := 0
+		for i := range 10 {
+			q.Filter = map[string][]string{"kind": {strconv.Itoa(i)}}
+			p, err := e.cachedFeed(t.Context(), a.mode, a, q, "read", "display")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.WarmFresh && len(p.Items) > 0 {
+				local++
+				continue
+			}
+			if _, err := e.cachedFeed(t.Context(), a.mode, a, q, "save", "prefer"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := e.catalog.disk.Stats()
+		t.Logf("%s freshDisplay=%d/10 providerCalls=%d memHits=%d fileHits=%d fileMisses=%d writes=%d writtenBytes=%d", step, local, a.feeds.Load()-start, e.catalog.metrics().Hits-m.Hits, end.Hits-old.Hits, end.Misses-old.Misses, end.Writes-old.Writes, end.WrittenBytes-old.WrittenBytes)
+	}
+}
+
+// A deliberately small pool allows exactly two new unclaimed posters.
+// The fake provider always supplies a valid JPEG, including for repeated misses.
+func TestR5Warm(t *testing.T) {
+	fakeImageDNS(t, "203.0.113.5")
+	src := &repairSource{raw: "https://p3-sign.byteimg.com/first.jpg"}
+	src.data = sampleThumb(t, 320, 480)
+	old := constructors[ModeHongguo]
+	constructors[ModeHongguo] = func(*env) (adapter, error) { return src, nil }
+	t.Cleanup(func() { constructors[ModeHongguo] = old })
+	c := startCore(t, Config{DisablePlugins: true, EnabledModes: []Mode{ModeHongguo}})
+	s := c.env.thumbnails
+	size := int64((len(src.data) + 32 + 4095) &^ 4095)
+	s.Resize(15 * size)
+	// Emulate a receipt based on actual admission with the existing three-failure queue rule.
+	checkAdmission := os.Getenv("R5_RECEIPT") == "1"
+	for round := range 2 {
+		before := s.Stats()
+		receipts, fresh, failures := 0, 0, 0
+		for i := range 12 {
+			id := strconv.Itoa(7000 + i)
+			live := c.env.coverURL(ModeHongguo, id, src.raw)
+			r, data := coverBytes(t, c, live+"&prefetch=1&warm=1", "image/jpeg")
+			if r.StatusCode == 200 && string(data) == "ok" {
+				receipts++
+			}
+			if s.Fresh(publicPosterKey(ModeHongguo, id)) {
+				fresh++
+				failures = 0
+			} else if checkAdmission {
+				failures++
+				if failures >= 3 {
+					break
+				}
+			}
+		}
+		st := s.Stats()
+		t.Logf("pass=%d JPEG=%d budget=%d ok=%d fresh=%d writes=%d skipped=%d fetches=%d", round, len(src.data), st.Limit, receipts, fresh, st.Writes-before.Writes, st.Skipped-before.Skipped, st.Fetches-before.Fetches)
+	}
+	before := s.Stats()
+	for i := range 12 {
+		live := c.env.coverURL(ModeHongguo, strconv.Itoa(7000+i), src.raw)
+		r, data := coverBytes(t, c, live, "image/jpeg")
+		if r.StatusCode != 200 || len(data) != len(src.data) {
+			t.Fatal(i, r.StatusCode)
+		}
+	}
+	st := s.Stats()
+	t.Logf("demandHits=%d/12 fetches=%d writes=%d promoted=%d", st.Hits-before.Hits, st.Fetches-before.Fetches, st.Writes-before.Writes, st.Promoted-before.Promoted)
+}
+
+func TestR5Plan(t *testing.T) {
+	modes := []Mode{ModeBili, ModeYouTube, ModeHongguo, ModeFanqie, ModeXimalaya}
+	t.Logf("Apple, preferred=Bili, jobs full=%d light=%d", len(warmPlan(modes, nil, ModeBili, false)), len(warmPlan(modes, nil, ModeBili, true)))
+}

@@ -18,21 +18,25 @@ import (
 func (e *env) warmSlot(ctx context.Context, m Mode) (func(), error) {
 	value, _ := e.warmSlots.LoadOrStore(m, make(chan struct{}, 1))
 	slot := value.(chan struct{})
+	release := func() {}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-assetcache.Promotion(ctx):
+		// The visible reader now owns this fetch. Do not take or release
+		// the slot held by an unrelated prefetch.
 	case slot <- struct{}{}:
-		release := func() { <-slot }
-		if err := ctx.Err(); err != nil {
-			release()
-			return nil, err
-		}
-		if e.settings != nil && slices.Contains(e.settings.Get().HiddenModes, m) {
-			release()
-			return nil, context.Canceled
-		}
-		return release, nil
+		release = func() { <-slot }
 	}
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	if e.settings != nil && slices.Contains(e.settings.Get().HiddenModes, m) {
+		release()
+		return nil, context.Canceled
+	}
+	return release, nil
 }
 
 // Keep parallel foreground aggregation but do not fan out background lists.

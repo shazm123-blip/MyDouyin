@@ -192,6 +192,66 @@ func (s *catalogCache) readSnapshot(ctx context.Context, m Mode, key, scope stri
 // A publication can reuse the packs already verified for its comparison.
 // Scope this evidence to one call so later reads still detect file loss.
 func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope string, verified map[string]bool, allowPartial bool) (feedPreview, error) {
+	return s.readSnapshotFor(ctx, m, key, scope, verified, allowPartial, nil)
+}
+
+// A publication can compare its projected cards with a previously indexed
+// pack. IDs are immutable once published, even if the reverse index evicts
+// the entry. The caller must verify the file, scope and freshness first.
+type packComparison struct {
+	incoming []MediaCard
+	order    [][32]byte // Also used if a late mismatch requires repacking.
+	reused   *diskPage
+}
+
+func packedCardID(c MediaCard) ([32]byte, error) {
+	c.Badge, c.Subtitle = "", ""
+	raw, err := json.Marshal((*packedCard)(&c))
+	return sha256.Sum256(raw), err
+}
+
+func (s *catalogCache) matchesPack(m Mode, page *diskPage, compare *packComparison) bool {
+	rows := compare.incoming
+	if len(page.Batches) != 1 || len(page.Shelves) != 0 || page.Header.Extended ||
+		len(rows) == 0 || len(rows) != len(page.Items) {
+		return false
+	}
+	v, ok := s.cardIndex.Load(m)
+	if !ok || v.(*batchIndex).scope != page.Header.Scope {
+		return false
+	}
+	b := v.(*batchIndex)
+	var ids [][32]byte
+	b.mu.Lock()
+	for _, pack := range b.batches {
+		if pack.Key == page.Batches[0] {
+			ids = pack.IDs
+			break
+		}
+	}
+	b.mu.Unlock()
+	if len(ids) == 0 {
+		return false
+	}
+	compare.order = make([][32]byte, 0, len(rows))
+	for i, ref := range page.Items {
+		c := rows[i]
+		if ref.Batch != 0 || ref.Slot < 0 || ref.Slot >= len(ids) || c.Source != m || c.ID == "" {
+			return false
+		}
+		id, err := packedCardID(c)
+		if err != nil {
+			return false
+		}
+		compare.order = append(compare.order, id)
+		if id != ids[ref.Slot] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *catalogCache) readSnapshotFor(ctx context.Context, m Mode, key, scope string, verified map[string]bool, allowPartial bool, compare *packComparison) (feedPreview, error) {
 	raw, err := s.disk.Get(ctx, key, nil)
 	if err != nil {
 		return feedPreview{}, err
@@ -224,7 +284,22 @@ func (s *catalogCache) readSnapshotPacks(ctx context.Context, m Mode, key, scope
 	var lost [maxCatalogPacks]bool
 	for i, id := range page.Batches {
 		b, err := s.disk.Get(ctx, id, nil)
-		if err != nil || catalogKeyBytes([]string{"cards-v1", string(m), scope}, b) != id || decodeCatalog(b, &batches[i]) != nil {
+		valid := err == nil && catalogKeyBytes([]string{"cards-v1", string(m), scope}, b) == id
+		if valid && i == 0 && compare != nil && s.matchesPack(m, &page, compare) && s.disk.Fresh(id) {
+			// Only page-local fields differ. Keep the caller's cards untouched
+			// and retain the old header for the normal TTL/equality checks.
+			h.Items = slices.Clone(compare.incoming)
+			for j, ref := range page.Items {
+				h.Items[j].Badge, h.Items[j].Subtitle = ref.Badge, ref.Subtitle
+			}
+			normalizeDramaRanks(m, &h)
+			if verified != nil {
+				verified[id] = true
+			}
+			compare.reused = &page
+			return h, nil
+		}
+		if !valid || decodeCatalog(b, &batches[i]) != nil {
 			if !allowPartial || ctx.Err() != nil {
 				return feedPreview{}, errIncompleteSnapshot
 			}
@@ -301,6 +376,33 @@ func (s *catalogCache) publishSnapshot(ctx context.Context, m Mode, key string, 
 // Continuations already read and verified their parent under the publication
 // lock. Reuse that evidence instead of rereading every file a second time.
 func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration, parent *feedPreview, available map[string]bool) bool {
+	return s.commitSnapshot(ctx, m, key, h, verifyTTL, parent, available, nil)
+}
+
+// A short-lived publication shortcut must expire with the original manifest,
+// including when the comparison reuses a previous process's snapshot.
+type snapshotReceipt struct {
+	saved   time.Time
+	batches []string
+}
+
+// Labels live in the manifest. A mismatch is enough to avoid encoding
+// hundreds of old cards just to discover that the page changed.
+func sameProjection(old, next feedPreview, encoded []byte) bool {
+	if len(old.Items) != len(next.Items) {
+		return false
+	}
+	for i := range old.Items {
+		if old.Items[i].Badge != next.Items[i].Badge || old.Items[i].Subtitle != next.Items[i].Subtitle {
+			return false
+		}
+	}
+	old.Saved, old.Validated = next.Saved, next.Validated
+	previous, err := json.Marshal(old)
+	return err == nil && bytes.Equal(previous, encoded)
+}
+
+func (s *catalogCache) commitSnapshot(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration, parent *feedPreview, available map[string]bool, receipt *snapshotReceipt) bool {
 	plain, err := json.Marshal(h)
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
 		return false
@@ -313,10 +415,14 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 	// Comparing bytes for publication is not a user visit.
 	inspect := assetcache.Speculative(ctx)
 	var old feedPreview
+	var comparison packComparison
 	if parent != nil {
 		old = *parent
 	} else {
-		old, err = s.readSnapshotPacks(inspect, m, key, h.Scope, available, false)
+		if len(h.Shelves) == 0 {
+			comparison.incoming = h.Items
+		}
+		old, err = s.readSnapshotFor(inspect, m, key, h.Scope, available, false, &comparison)
 		if _, indexed := s.cardIndex.Load(m); err != nil && !indexed {
 			// A different page may be the first request after restart. Seed
 			// the in-memory lookup from the last foreground manifest without
@@ -357,10 +463,15 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 				}
 			}
 		}
-		prior := old
-		old.Saved, old.Validated = h.Saved, h.Validated
-		if previous, err := json.Marshal(old); err == nil && bytes.Equal(previous, plain) {
+		if sameProjection(old, h, plain) {
+			prior := old
 			promoteIfForeground := func() {
+				if receipt != nil {
+					receipt.saved = prior.Saved
+					for id := range available {
+						receipt.batches = append(receipt.batches, id)
+					}
+				}
 				if !assetcache.IsSpeculative(ctx) {
 					// Promote a previously speculative manifest AND its referenced
 					// batch packs out of the 15% unused pool without reading payloads
@@ -389,6 +500,14 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 			}
 		}
 	}
+	if page := comparison.reused; page != nil {
+		page.Header = h
+		page.Header.Items = nil
+		for i, c := range h.Items {
+			page.Items[i].Badge, page.Items[i].Subtitle = c.Badge, c.Subtitle
+		}
+		return s.writeManifest(ctx, key, page, receipt)
+	}
 	index := s.batchesFor(m, h.Scope)
 	type address struct {
 		key  string
@@ -402,19 +521,30 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		count += len(sh.Items)
 	}
 	wanted := make(map[[32]byte]address, count)
-	order := make([][32]byte, 0, count)
-	collect := func(rows []MediaCard) {
+	order := comparison.order
+	if order == nil {
+		order = make([][32]byte, 0, count)
+	}
+	collect := func(rows []MediaCard) bool {
 		for _, c := range rows {
-			c.Badge, c.Subtitle = "", ""
-			raw, _ := json.Marshal(packedCard(c))
-			id := sha256.Sum256(raw)
+			id, err := packedCardID(c)
+			if err != nil {
+				return false
+			}
 			order = append(order, id)
-			wanted[id] = address{slot: -1}
+		}
+		return true
+	}
+	if !collect(h.Items[len(order):]) {
+		return false
+	}
+	for _, sh := range h.Shelves {
+		if !collect(sh.Items) {
+			return false
 		}
 	}
-	collect(h.Items)
-	for _, sh := range h.Shelves {
-		collect(sh.Items)
+	for _, id := range order {
+		wanted[id] = address{slot: -1}
 	}
 	index.mu.Lock()
 	for _, entry := range index.batches {
@@ -501,6 +631,10 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		page.Batches[batches[""]] = id
 		index.remember(id, nil, ids)
 	}
+	return s.writeManifest(ctx, key, &page, receipt)
+}
+
+func (s *catalogCache) writeManifest(ctx context.Context, key string, page *diskPage, receipt *snapshotReceipt) bool {
 	if !assetcache.IsSpeculative(ctx) {
 		for _, packKey := range page.Batches {
 			if packKey != "" {
@@ -509,5 +643,11 @@ func (s *catalogCache) publishCompared(ctx context.Context, m Mode, key string, 
 		}
 	}
 	data, err := json.Marshal(page)
-	return err == nil && s.disk.PutManifestContext(ctx, key, encodeManifest(data), page.Batches)
+	if err != nil || !s.disk.PutManifestContext(ctx, key, encodeManifest(data), page.Batches) {
+		return false
+	}
+	if receipt != nil {
+		receipt.saved, receipt.batches = page.Header.Saved, page.Batches
+	}
+	return true
 }

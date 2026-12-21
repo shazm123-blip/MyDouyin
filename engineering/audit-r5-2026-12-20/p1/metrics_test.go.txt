@@ -1,0 +1,78 @@
+package core
+
+import (
+	"bytes"
+	"os"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// Run unchanged against both source trees. coverBytes uses the loopback API.
+// The provider uses a synthetic JPEG and never contacts a real image host.
+func TestP1PosterMetrics(t *testing.T) {
+	fakeImageDNS(t, "203.0.113.5")
+	src := &repairSource{raw: "https://p3-sign.byteimg.com/first.jpg"}
+	src.data = sampleThumb(t, 320, 480)
+	old := constructors[ModeHongguo]
+	constructors[ModeHongguo] = func(*env) (adapter, error) { return src, nil }
+	t.Cleanup(func() { constructors[ModeHongguo] = old })
+	c := startCore(t, Config{DisablePlugins: true, EnabledModes: []Mode{ModeHongguo}})
+	s := c.env.thumbnails
+	size := int64((len(src.data) + 32 + 4095) &^ 4095)
+	s.Resize(15 * size)
+	var urls [12]string
+	for i := range urls {
+		urls[i] = c.env.coverURL(ModeHongguo, strconv.Itoa(7000+i), src.raw)
+	}
+	warm := func() {
+		for _, url := range urls {
+			r, b := coverBytes(t, c, url+"&prefetch=1&warm=1", "image/jpeg")
+			if r.StatusCode == 429 && string(b) == "quota" {
+				return
+			}
+			if r.StatusCode != 200 || string(b) != "ok" {
+				t.Fatalf("unexpected receipt %d", r.StatusCode)
+			}
+		}
+	}
+	visible := func() {
+		for _, url := range urls {
+			r, b := coverBytes(t, c, url, "image/jpeg")
+			if r.StatusCode != 200 || !bytes.Equal(b, src.data) {
+				t.Fatal("unexpected foreground miss")
+			}
+		}
+	}
+	warm()
+	first := s.Stats()
+	warm()
+	second := s.Stats()
+	t.Logf("twoPasses first=%d second=%d writes=%d JPEG=%d", first.Fetches, second.Fetches-first.Fetches, second.Writes, len(src.data))
+	sweep := warm
+	if os.Getenv("P1_CASE") == "hot" {
+		visible()
+		sweep = visible
+	}
+	runtime.GC()
+	before := s.Stats()
+	var start, end runtime.MemStats
+	runtime.ReadMemStats(&start)
+	then := time.Now()
+	const n = 100
+	for range n {
+		sweep()
+	}
+	duration := time.Since(then)
+	runtime.ReadMemStats(&end)
+	after := s.Stats()
+	t.Logf("MEASURE us=%.2f bytes=%.2f allocs=%.2f fetches=%d hits=%d writes=%d",
+		float64(duration.Nanoseconds())/n/1000, float64(end.TotalAlloc-start.TotalAlloc)/n,
+		float64(end.Mallocs-start.Mallocs)/n, after.Fetches-before.Fetches, after.Hits-before.Hits, after.Writes-before.Writes)
+	if os.Getenv("P1_CASE") != "hot" {
+		visible()
+		last := s.Stats()
+		t.Logf("demand hits=%d fetches=%d writes=%d promoted=%d", last.Hits-after.Hits, last.Fetches-after.Fetches, last.Writes-after.Writes, last.Promoted-after.Promoted)
+	}
+}

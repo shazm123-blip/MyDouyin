@@ -1,0 +1,74 @@
+import MyDouyinKit
+import MediaPlayer
+import SwiftUI
+
+// A simulator-only host for the application's own views, with no core bootstrap,
+// account, external URL, playback or changes to the installed app's preferences.
+@main @MainActor struct LayoutPreview: App {
+    @State private var store = AppStore()
+    private let args = ProcessInfo.processInfo.arguments
+    private let title = "海上日出与山间来信：一段漫长旅程的开端"
+    private let subtitle = "第十二章 远方的灯塔与一封信"
+    private var width: CGFloat? { args.contains("narrow") ? 320 : (args.contains("split") ? 507 : nil) }
+    private var height: CGFloat? { args.contains("short") ? 260 : nil }
+
+    private var session: CorePlaySession {
+        var s = try! JSONDecoder().decode(CorePlaySession.self, from: Data(#"{"sessionId":"qa","source":"bili","id":"1","actions":{},"danmaku":{}}"#.utf8))
+        if args.contains("audio") { s.source = "ximalaya" }
+        s.title = title
+        s.subtitle = subtitle
+        s.author = "旅人"
+        s.aspectRatio = 16.0 / 9
+        s.durationSec = 10800
+        s.episodes = [0, 1, 2].map { CoreEpisode(index: $0, title: "第\($0 + 1)集") }
+        s.currentEpisodeIndex = args.contains("last") ? 2 : 0
+        return s
+    }
+
+    // Run in this process only. Unit tests share the command center across suites.
+    private func checkRemoteQueue() async {
+        let center = MPRemoteCommandCenter.shared()
+        var track = session
+        for index in [0, 1, 2, session.currentEpisodeIndex] {
+            track.currentEpisodeIndex = index
+            store.audioEngine.previewTrack(track)
+            func matches() -> Bool {
+                center.previousTrackCommand.isEnabled == (index > 0)
+                    && center.nextTrackCommand.isEnabled == (index < 2)
+            }
+            for _ in 0..<50 {
+                if matches() { break }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(matches(), "System track availability differs at \(index)")
+        }
+        NSLog("LayoutPreview remote queue checked")
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if args.contains("reader") {
+                    FanqieReaderView(book: CoreMediaCard(source: "fanqie", id: "1", title: title), onClose: {})
+                } else if args.contains("audio") {
+                    XimalayaPlayerView(onClose: {})
+                } else {
+                    VideoPlayerView(session: session, onClose: {})
+                }
+            }
+            .environment(store)
+            .environment(\.dynamicTypeSize, args.contains("large") ? .accessibility5 : .large)
+            .frame(width: width, height: height)
+            .background(Color(uiColor: .systemBackground))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.gray.opacity(0.3))
+            .task {
+                if args.contains("audio") {
+                    await checkRemoteQueue()
+                } else if !args.contains("reader") {
+                    store.videoEngine.previewTrack(session)
+                }
+            }
+        }
+    }
+}

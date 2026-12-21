@@ -138,9 +138,9 @@ class LivePlaybackRecoveryTest {
     }
 
     @Test
-    fun targetBufferBytesGives32MiBToNormalDevicesAnd16MiBToLowRamDevices() {
-        assertEquals(32 * 1024 * 1024, PlaybackController.targetBufferBytes(isLowRamDevice = false))
-        assertEquals(16 * 1024 * 1024, PlaybackController.targetBufferBytes(isLowRamDevice = true))
+    fun unknownRamRespectsThePlatformLowMemoryFlag() {
+        assertEquals(32 * 1024 * 1024, PlaybackController.bufferBudgetFor(isLowRamDevice = false, totalMemBytes = 0L, is64Bit = true).first)
+        assertEquals(16 * 1024 * 1024, PlaybackController.bufferBudgetFor(isLowRamDevice = true, totalMemBytes = 0L, is64Bit = true).first)
     }
 
     @Test

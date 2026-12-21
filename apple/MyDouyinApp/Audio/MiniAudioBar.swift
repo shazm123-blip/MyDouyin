@@ -216,14 +216,13 @@ public struct MenuBarAudioPopover: View {
                             get: { store.audioEngine.playbackRate },
                             set: { store.audioEngine.setRate($0) }
                         )) {
-                            ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
-                                Text(String(format: "%.2gx", rate)).tag(rate)
-                            }
+                            PlaybackSpeed.options(PlaybackSpeed.audio)
                         }
                     } label: {
-                        Text(String(format: "%.2gx", store.audioEngine.playbackRate))
+                        Text(PlaybackSpeed.label(store.audioEngine.playbackRate))
                     }
                     .accessibilityLabel("播放倍速")
+                    .accessibilityValue(PlaybackSpeed.label(store.audioEngine.playbackRate, spoken: true))
                     .fixedSize()
                 }
                 .buttonStyle(.plain)

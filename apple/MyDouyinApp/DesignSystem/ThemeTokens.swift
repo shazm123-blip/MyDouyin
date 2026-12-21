@@ -66,7 +66,7 @@ public extension Color {
     /// Luminous cyan-azure drawn from the MyMedia glass icon rim (11.9:1 on pure black).
     static let badgeTechBlue = Color(hex: 0x38D4F5)
 
-    /// WCAG AA (>= 6.1:1) foreground ink for filled `Color.accentColor` pills in light, dark, and high-contrast modes.
+    /// The bundled opaque accent swatches reach at least 5.55:1 with this foreground.
     static func accentPillForeground(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0x121214) : Color.white
     }

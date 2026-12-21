@@ -599,9 +599,7 @@ public struct MediaDetailView: View {
                         get: { current.playbackRate },
                         set: { store.updateXimalayaAlbumRule(albumID: card.id, rule: AlbumAudioRule(skipIntroSec: current.skipIntroSec, skipOutroSec: current.skipOutroSec, playbackRate: $0)) }
                     )) {
-                        ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
-                            Text(String(format: "%.2gx", rate)).tag(rate)
-                        }
+                        PlaybackSpeed.options(PlaybackSpeed.audio)
                     }
                 }
             }

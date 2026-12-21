@@ -6,6 +6,7 @@ public struct XimalayaPlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @ScaledMetric(relativeTo: .largeTitle) private var playIconSize: CGFloat = 56
 
     public let onClose: () -> Void
@@ -26,6 +27,7 @@ public struct XimalayaPlayerView: View {
         NavigationStack {
             GeometryReader { geo in
                 let artSize = min(240, max(140, min(geo.size.width - 72, geo.size.height * 0.34)))
+                let splitControls = geo.size.width < 360 || dynamicType >= .xxLarge
                 ScrollView {
                     VStack(spacing: 20) {
                         if let session {
@@ -42,11 +44,12 @@ public struct XimalayaPlayerView: View {
                                 Text(session.subtitle.isEmpty ? session.title : session.subtitle)
                                     .font(.title3.weight(.bold))
                                     .multilineTextAlignment(.center)
-                                    .lineLimit(2)
+                                    .lineLimit(dynamicType.isAccessibilitySize ? nil : 2)
                                 Text([session.title, session.author].filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(dynamicType.isAccessibilitySize ? nil : 2)
                                 if let errMsg = engine.errorMessage, !errMsg.isEmpty {
                                     Label(errMsg, systemImage: "exclamationmark.triangle.fill")
                                         .font(.caption)
@@ -57,142 +60,24 @@ public struct XimalayaPlayerView: View {
                             }
                             .padding(.horizontal, 24)
 
-                    // Scrubber
-                    XimalayaTimelineBar(
-                        engine: engine,
-                        tint: AppleMode.ximalaya.accentColor(for: scheme),
-                        isScrubbing: $isScrubbing,
-                        scrubTime: $scrubTime
-                    )
-                    .padding(.horizontal, 28)
+                            XimalayaTimelineBar(
+                                engine: engine,
+                                tint: AppleMode.ximalaya.accentColor(for: scheme),
+                                isScrubbing: $isScrubbing,
+                                scrubTime: $scrubTime
+                            )
+                            .padding(.horizontal, splitControls ? 16 : 28)
 
-                    // Transport controls (44x44pt minimum touch targets + VoiceOver labels)
-                    HStack(spacing: 16) {
-                        Button { engine.skip(by: -15) } label: {
-                            Image(systemName: "gobackward.15")
-                                .font(.title2)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
+                            transport(session, split: splitControls)
+                            utilities(session, split: splitControls)
+                                .padding(.top, 4)
+                            Spacer(minLength: 12)
+                        } else {
+                            ContentUnavailableView("当前没有正在收听的有声书", systemImage: "headphones")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("后退 15 秒")
-
-                        Button { engine.onPreviousTrackRequested?() } label: {
-                            Image(systemName: "backward.end.fill")
-                                .font(.title2)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("上一集")
-
-                        Button { engine.togglePlayPause() } label: {
-                            Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: min(playIconSize, 80)))
-                                .foregroundStyle(AppleMode.ximalaya.accentColor(for: scheme))
-                                .frame(minWidth: 60, minHeight: 60)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(engine.isPlaying ? "暂停" : "播放")
-
-                        Button { engine.onNextTrackRequested?() } label: {
-                            Image(systemName: "forward.end.fill")
-                                .font(.title2)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("下一集")
-
-                        Button { engine.skip(by: 30) } label: {
-                            Image(systemName: "goforward.30")
-                                .font(.title2)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("前进 30 秒")
                     }
-
-                    // Bottom utility bar: Speed, Sleep Timer, Transcript, Episodes, AirPlay 2
-                    HStack(spacing: 12) {
-                        Menu {
-                            Picker("播放倍速", selection: Binding(
-                                get: { engine.playbackRate },
-                                set: { rate in
-                                    engine.setRate(rate)
-                                    var rule = store.preferences.ximalayaAlbumRules[session.id] ?? AlbumAudioRule()
-                                    rule.playbackRate = rate
-                                    store.updateXimalayaAlbumRule(albumID: session.id, rule: rule)
-                                }
-                            )) {
-                                ForEach([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { rate in
-                                    Text(String(format: "%.2gx", rate)).tag(rate)
-                                }
-                            }
-                        } label: {
-                            Text(String(format: "%.2gx", engine.playbackRate))
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("播放倍速 \(String(format: "%.2gx", engine.playbackRate))")
-
-                        let sleepActive = engine.sleepTimerMode != 0
-                        Menu {
-                            Picker("定时关闭", selection: Binding(
-                                get: { engine.sleepTimerMode },
-                                set: { engine.setSleepTimer(minutes: $0) }
-                            )) {
-                                Text("关闭定时").tag(0)
-                                Text("15 分钟后停止").tag(15)
-                                Text("30 分钟后停止").tag(30)
-                                Text("60 分钟后停止").tag(60)
-                                Text("播完本集后停止").tag(-1)
-                            }
-                        } label: {
-                            Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
-                                .font(.title3)
-                                .foregroundStyle(sleepActive ? AppleMode.ximalaya.accentColor(for: scheme) : .primary)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("定时关闭")
-                        .accessibilityValue(sleepActive ? (engine.sleepTimerMode == -1 ? "播完本集后停止" : "\(engine.sleepTimerMode) 分钟后停止") : "已关闭")
-
-                        Button { showTranscript = true } label: {
-                            Image(systemName: "quote.bubble")
-                                .font(.title3)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(engine.transcriptCues.isEmpty)
-                        .accessibilityLabel("音频文稿")
-
-                        Button { showEpisodes = true } label: {
-                            Image(systemName: "list.bullet")
-                                .font(.title3)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("专辑选集")
-
-                        AirPlayRouteButton()
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("隔空播放")
-                    }
-                    .padding(.top, 4)
-
-                    Spacer(minLength: 12)
-                } else {
-                    ContentUnavailableView("当前没有正在收听的有声书", systemImage: "headphones")
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
             }
             .navigationTitle("正在收听")
             .toolbar {
@@ -211,6 +96,134 @@ public struct XimalayaPlayerView: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)
         #endif
+    }
+
+    private func transport(_ session: CorePlaySession, split: Bool) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: split ? 24 : 16) {
+                if !split { skipButton(forward: false) }
+                Button { engine.onPreviousTrackRequested?() } label: {
+                    transportIcon("backward.end.fill")
+                }
+                .disabled(session.previousEpisode == nil)
+                .accessibilityLabel("上一集")
+
+                Button { engine.togglePlayPause() } label: {
+                    Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: min(playIconSize, 80)))
+                        .foregroundStyle(AppleMode.ximalaya.accentColor(for: scheme))
+                        .frame(minWidth: 60, minHeight: 60)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel(engine.isPlaying ? "暂停" : "播放")
+
+                Button { engine.onNextTrackRequested?() } label: {
+                    transportIcon("forward.end.fill")
+                }
+                .disabled(session.nextEpisode == nil)
+                .accessibilityLabel("下一集")
+                if !split { skipButton(forward: true) }
+            }
+            if split {
+                HStack(spacing: 56) {
+                    skipButton(forward: false)
+                    skipButton(forward: true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func transportIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.title2)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func skipButton(forward: Bool) -> some View {
+        Button { engine.skip(by: forward ? 30 : -15) } label: {
+            transportIcon(forward ? "goforward.30" : "gobackward.15")
+        }
+        .accessibilityLabel(forward ? "前进 30 秒" : "后退 15 秒")
+    }
+
+    private func utilities(_ session: CorePlaySession, split: Bool) -> some View {
+        let layout = split ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
+                Menu {
+                    Picker("播放倍速", selection: Binding(
+                        get: { engine.playbackRate },
+                        set: { rate in
+                            engine.setRate(rate)
+                            var rule = store.preferences.ximalayaAlbumRules[session.id] ?? AlbumAudioRule()
+                            rule.playbackRate = rate
+                            store.updateXimalayaAlbumRule(albumID: session.id, rule: rule)
+                        }
+                    )) {
+                        PlaybackSpeed.options(PlaybackSpeed.audio)
+                    }
+                } label: {
+                    Text(PlaybackSpeed.label(engine.playbackRate))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("播放倍速")
+                .accessibilityValue(PlaybackSpeed.label(engine.playbackRate, spoken: true))
+
+                let sleepActive = engine.sleepTimerMode != 0
+                Menu {
+                    Picker("定时关闭", selection: Binding(
+                        get: { engine.sleepTimerMode },
+                        set: { engine.setSleepTimer(minutes: $0) }
+                    )) {
+                        Text("关闭定时").tag(0)
+                        Text("15 分钟后停止").tag(15)
+                        Text("30 分钟后停止").tag(30)
+                        Text("60 分钟后停止").tag(60)
+                        Text("播完本集后停止").tag(-1)
+                    }
+                } label: {
+                    Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
+                        .font(.title3)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .foregroundStyle(sleepActive ? AppleMode.ximalaya.accentColor(for: scheme) : .primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("定时关闭")
+                .accessibilityValue(sleepActive ? (engine.sleepTimerMode == -1 ? "播完本集后停止" : "\(engine.sleepTimerMode) 分钟后停止") : "已关闭")
+            }
+            HStack(spacing: 12) {
+                Button { showTranscript = true } label: {
+                    Image(systemName: "quote.bubble")
+                        .font(.title3)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(engine.transcriptCues.isEmpty)
+                .accessibilityLabel("音频文稿")
+
+                Button { showEpisodes = true } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.title3)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("专辑选集")
+
+                AirPlayRouteButton()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("隔空播放")
+            }
+        }
     }
 
     private var transcriptList: some View {
@@ -298,21 +311,33 @@ private struct XimalayaTimelineBar: View {
             .tint(tint)
             .accessibilityLabel("播放进度")
 
-            HStack {
-                Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let rem = engine.sleepTimerRemainingSec {
-                    Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.semanticWarning(for: scheme))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    elapsed.fixedSize()
+                    Spacer(minLength: 8)
+                    remaining.fixedSize()
                 }
-                Spacer()
-                Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")
+                VStack(alignment: .leading, spacing: 4) {
+                    elapsed
+                    remaining
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            if let rem = engine.sleepTimerRemainingSec {
+                Label(rem < 0 ? "播完本集停" : "定时 \(MediaFormatting.duration(rem))", systemImage: "moon.zzz.fill")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.semanticWarning(for: scheme))
             }
         }
+    }
+
+    private var elapsed: Text {
+        Text(MediaFormatting.duration(Int(isScrubbing ? scrubTime : engine.currentTimeSec)))
+    }
+
+    private var remaining: Text {
+        Text("-\(MediaFormatting.duration(max(0, Int(engine.durationSec - engine.currentTimeSec))))")
     }
 }

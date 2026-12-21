@@ -557,144 +557,183 @@ public struct FanqieReaderView: View {
     }
 
     private var readerHUDOverlay: some View {
-        let compact = containerSize.width < 500
-        return VStack {
-            // Top bar
-            HStack(spacing: compact ? 3 : 12) {
-                Button {
-                    onClose()
-                } label: {
-                    Label("返回", systemImage: "chevron.backward")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
-                .fixedSize(horizontal: true, vertical: false)
+        let short = containerSize.height < 400
+        let compact = containerSize.width < 540 || dynamicType >= .xxLarge || short
+        let stacked = !short && (containerSize.width < 360 || dynamicType >= .xxLarge)
+        let iconsOnly = short || dynamicType.isAccessibilitySize
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: compact ? 6 : 12) {
+                    Button(action: onClose) {
+                        if compact {
+                            readerIcon("返回", "chevron.backward")
+                        } else {
+                            Label("返回", systemImage: "chevron.backward")
+                                .font(.subheadline.weight(.medium))
+                                .frame(minHeight: PlatformMetrics.minTouchTarget)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(book.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(compact ? 2 : 1)
-                    if let ch = chapter {
-                        Text(ch.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    if stacked {
+                        Spacer(minLength: 0)
+                    } else {
+                        readerTitle(short: short)
+                    }
+                    Button {
+                        Task { await toggleMark() }
+                    } label: {
+                        readerIcon(currentMark == nil ? "添加书签" : "移除书签",
+                                   currentMark == nil ? "bookmark" : "bookmark.fill")
+                    }
+                    .disabled(savingMark || chapter?.paragraphs.isEmpty != false)
+
+                    if compact {
+                        Menu {
+                            Button(action: toggleNight) {
+                                Label(theme.isDark ? "日间模式" : "夜间模式", systemImage: nightIcon)
+                            }
+                            cacheMenu
+                            commentActions
+                        } label: {
+                            readerIcon("更多阅读操作", "ellipsis.circle")
+                        }
+                        .menuIndicator(.hidden)
+                    } else {
+                        Button(action: toggleNight) {
+                            readerIcon(theme.isDark ? "日间模式" : "夜间模式", nightIcon)
+                        }
+                        cacheMenu
+                            .labelStyle(.iconOnly)
+                            .menuIndicator(.hidden)
+                            .frame(minWidth: 44, minHeight: 44)
+                        Menu { commentActions } label: { readerIcon("评论", "text.bubble") }
+                            .menuIndicator(.hidden)
                     }
                 }
-
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    Task { await toggleMark() }
-                } label: {
-                    Label(currentMark == nil ? "添加书签" : "移除书签",
-                          systemImage: currentMark == nil ? "bookmark" : "bookmark.fill")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }.disabled(savingMark || chapter?.paragraphs.isEmpty != false)
-                Button(action: toggleNight) {
-                    Label(theme.isDark ? "日间模式" : "夜间模式", systemImage: theme.isDark ? "sun.max" : "moon")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }
-                Menu {
-                    Button("缓存后 10 章") { startBatchCache(count: 10) }
-                    Button("缓存后 50 章") { startBatchCache(count: 50) }
-                    Button("缓存后 100 章") { startBatchCache(count: 100) }
-                    Button("缓存全本") { startBatchCache(count: nil) }
-                } label: {
-                    Label("缓存章节", systemImage: isBatchCaching ? "arrow.down.circle.fill" : "arrow.down.circle")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }
-                .disabled(isBatchCaching || toc.isEmpty)
-                Menu {
-                    Button("查看章评") { commentParagraph = nil; showCommentsSheet = true }
-                    Toggle("滚动模式显示段评", isOn: Bindable(store).preferences.reader.showParagraphCommentBadges)
-                } label: {
-                    Label("评论", systemImage: "text.bubble").labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }
+                if stacked { readerTitle(short: false) }
             }
-            .padding(.horizontal, compact ? 10 : 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, compact ? 12 : 20)
+            .padding(.vertical, short ? 4 : 10)
             .adaptiveChrome(.regularMaterial)
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            // Bottom reader toolbar
-            VStack(spacing: 12) {
+            VStack(spacing: short ? 0 : 8) {
                 if let ch = chapter {
-                    HStack {
-                        Button("上一章") { Task { await loadChapter(itemID: ch.prevId) } }
-                            .frame(minHeight: PlatformMetrics.minTouchTarget)
-                            .contentShape(Rectangle())
-                            .disabled(ch.prevId.isEmpty)
-                        Spacer()
-                        Text("第 \(ch.index + 1) / \(max(ch.total, 1)) 章")
+                    HStack(spacing: 8) {
+                        chapterButton("上一章", icon: "chevron.backward", item: ch.prevId, compact: iconsOnly)
+                        Spacer(minLength: 0)
+                        let position = "第 \(ch.index + 1) / \(max(ch.total, 1)) 章"
+                        Text(iconsOnly ? "\(ch.index + 1)/\(max(ch.total, 1))" : position)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("下一章") { Task { await loadChapter(itemID: ch.nextId) } }
-                            .frame(minHeight: PlatformMetrics.minTouchTarget)
-                            .contentShape(Rectangle())
-                            .disabled(ch.nextId.isEmpty)
+                            .lineLimit(1)
+                            .accessibilityLabel(position)
+                        Spacer(minLength: 0)
+                        chapterButton("下一章", icon: "chevron.forward", item: ch.nextId, compact: iconsOnly)
                     }
                 }
 
                 HStack(spacing: 4) {
                     Button { showTOCSheet = true } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: "list.bullet")
-                            Text("目录").font(.caption2)
-                        }
-                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                        .contentShape(Rectangle())
+                        readerAction("目录", icon: "list.bullet", iconsOnly: iconsOnly)
                     }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
+                    Spacer(minLength: 0)
                     Button { toggleTTS() } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: store.ttsEngine.isSpeaking ? "stop.circle.fill" : "headphones")
-                                .foregroundStyle(store.ttsEngine.isSpeaking ? theme.ttsAccentColor : .primary)
-                            Text(store.ttsEngine.isSpeaking ? "停听书" : "听书").font(.caption2)
-                        }
-                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                        .contentShape(Rectangle())
+                        let speaking = store.ttsEngine.isSpeaking
+                        readerAction(speaking ? "停听书" : "听书", icon: speaking ? "stop.circle.fill" : "headphones",
+                                     iconsOnly: iconsOnly, tint: speaking ? theme.ttsAccentColor : .primary)
                     }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
+                    Spacer(minLength: 0)
                     Button { toggleAutoRead(); showHUD = false } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
-                                .foregroundStyle(isAutoReading ? Color.accentColor : .primary)
-                            Text(isAutoReading ? "暂停" : "自动").font(.caption2)
-                        }
-                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                        .contentShape(Rectangle())
+                        readerAction(isAutoReading ? "暂停" : "自动", icon: isAutoReading ? "pause.circle.fill" : "play.circle",
+                                     iconsOnly: iconsOnly, tint: isAutoReading ? .accentColor : .primary)
                     }
-                    .buttonStyle(.plain)
+                    .accessibilityLabel(isAutoReading ? "暂停自动翻页" : "自动翻页")
                     .disabled(settings.pageTurnMode == .verticalScroll)
-
-                    Spacer()
-
+                    Spacer(minLength: 0)
                     Button { showTypographySheet = true } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: "textformat.size")
-                            Text("排版").font(.caption2)
-                        }
-                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                        .contentShape(Rectangle())
+                        readerAction("排版", icon: "textformat.size", iconsOnly: iconsOnly)
                     }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 12)
+                .buttonStyle(.plain)
+                .padding(.horizontal, compact ? 4 : 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, compact ? 12 : 20)
+            .padding(.vertical, short ? 4 : 12)
             .adaptiveChrome(.regularMaterial)
         }
+    }
+
+    private func readerTitle(short: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(book.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(short ? 1 : 2)
+            if !short, let chapter {
+                Text(chapter.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([book.title, chapter?.title ?? ""].filter { !$0.isEmpty }.joined(separator: "，"))
+    }
+
+    private func readerIcon(_ title: String, _ icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .labelStyle(.iconOnly)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func readerAction(_ title: String, icon: String, iconsOnly: Bool, tint: Color = .primary) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(tint)
+            if !iconsOnly { Text(title).font(.caption2) }
+        }
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityLabel(title)
+    }
+
+    private func chapterButton(_ title: String, icon: String, item: String, compact: Bool) -> some View {
+        Button {
+            Task { await loadChapter(itemID: item) }
+        } label: {
+            if compact {
+                readerIcon(title, icon)
+            } else {
+                Text(title).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+        }
+        .disabled(item.isEmpty)
+    }
+
+    private var nightIcon: String { theme.isDark ? "sun.max" : "moon" }
+
+    private var cacheMenu: some View {
+        Menu {
+            Button("缓存后 10 章") { startBatchCache(count: 10) }
+            Button("缓存后 50 章") { startBatchCache(count: 50) }
+            Button("缓存后 100 章") { startBatchCache(count: 100) }
+            Button("缓存全本") { startBatchCache(count: nil) }
+        } label: {
+            Label("缓存章节", systemImage: isBatchCaching ? "arrow.down.circle.fill" : "arrow.down.circle")
+        }
+        .disabled(isBatchCaching || toc.isEmpty)
+    }
+
+    @ViewBuilder private var commentActions: some View {
+        Button("查看章评") { commentParagraph = nil; showCommentsSheet = true }
+        Toggle("滚动模式显示段评", isOn: Bindable(store).preferences.reader.showParagraphCommentBadges)
     }
 
     private var typographySheet: some View {
@@ -823,7 +862,8 @@ public struct FanqieReaderView: View {
                             HStack {
                                 Text("朗读倍速")
                                 Spacer()
-                                Text(String(format: "%.2fx", settings.fanqiePlaybackRate))
+                                Text(PlaybackSpeed.label(settings.fanqiePlaybackRate))
+                                    .accessibilityLabel(PlaybackSpeed.label(settings.fanqiePlaybackRate, spoken: true))
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
@@ -834,8 +874,9 @@ public struct FanqieReaderView: View {
                                     store.ttsEngine.updatePlaybackRate($0)
                                 }
                             ), in: 0.75...2.5, step: 0.05) {
-                                Text("朗读倍速 \(String(format: "%.2fx", settings.fanqiePlaybackRate))")
+                                Text("朗读倍速")
                             }
+                            .accessibilityValue(PlaybackSpeed.label(settings.fanqiePlaybackRate, spoken: true))
                         }
                     }
 

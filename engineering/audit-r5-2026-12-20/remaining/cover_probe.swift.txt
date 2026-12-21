@@ -1,0 +1,44 @@
+import Foundation
+import SwiftUI
+
+// Simulator-only process lifecycle check. No app account, network or shared container.
+@main struct CoverProbe: App {
+    @State private var status = "Checking"
+    var body: some Scene {
+        WindowGroup { Text(status).task { status = await check() } }
+    }
+
+    private func check() async -> String {
+        let url = URL.cachesDirectory.appendingPathComponent("Covers", isDirectory: true)
+        let responses = URLCache(memoryCapacity: 0, diskCapacity: 50 * 1024 * 1024, directory: url)
+        let cache = CoverResponseCache(urlCache: responses, persistClearFloor: true)
+        let key = String(repeating: "e", count: 64)
+        let fresh = String(repeating: "f", count: 64)
+        let a = Data(repeating: 65, count: 8192)
+        let b = Data(repeating: 66, count: 8192)
+        func visible(_ value: Data, key: String) async -> Bool {
+            for _ in 0..<100 {
+                if cache.data(key: key) == value { return true }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return false
+        }
+        if CommandLine.arguments.contains("reopen") {
+            guard await visible(b, key: key) else { return "FAIL reopen" }
+            let generation = cache.generation
+            cache.clear()
+            cache.store(a, key: key, expectedClearGen: generation)
+            guard cache.data(key: key) == nil else { return "FAIL stale write" }
+            cache.store(a, key: fresh, expectedClearGen: cache.generation)
+            return await visible(a, key: fresh) ? "PASS reopen and clear" : "FAIL fresh"
+        }
+        if CommandLine.arguments.contains("verify") {
+            guard await visible(a, key: fresh), cache.data(key: key) == nil else { return "FAIL persisted clear" }
+            return "PASS persisted clear"
+        }
+        cache.store(a, key: key)
+        guard await visible(a, key: key) else { return "FAIL seed" }
+        cache.store(b, key: key)
+        return await visible(b, key: key) ? "PASS replace" : "FAIL replace"
+    }
+}

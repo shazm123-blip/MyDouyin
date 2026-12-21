@@ -1,0 +1,35 @@
+package subutil
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"math/rand"
+	"strings"
+	"testing"
+)
+
+// Ordered, reproducible mixed documents. Hash the entire output including
+// nil slices, the order of overlapping captions, and nanosecond timestamps.
+func TestWebVTTCorpus(t *testing.T) {
+	r := rand.New(rand.NewSource(27))
+	pick := func(items []string) string { return items[r.Intn(len(items))] }
+	times := []string{"00:00", "00:00.005", "00:01.5", "01:02:03,40", "00:00:32.000", "00:12.0156", "1:30", "1:2:3:4", "notime", "00:-1", "", "3:09.1"}
+	lines := []string{"", "   ", "Hello", "你好", "🎬", "<i>ABC</i> &amp; B", "<c.yellow> x &nbsp; \t y </c>", "a\tb", "one\ntwo", "  <v Mary> hi ", "1 < 2", "<b></b>", "0", "&#35; &lt;tag&gt;"}
+	out := sha256.New()
+	enc := json.NewEncoder(out)
+	total := 0
+	for range 10000 {
+		var b strings.Builder
+		b.WriteString(pick([]string{"WEBVTT\n\n", "\uFEFFWEBVTT\n\n", "", "NOTE comment\n00:00 --> 01:30\nskip\n\n", "STYLE\nx\n\nREGION\ny\n\n"}))
+		for range 12 {
+			b.WriteString(pick([]string{"id\n", "1\n", "", " "}) + pick(times) + " --> " + pick(times) + pick([]string{"", "\tline:10%", " align:start"}) + "\n" + pick(lines) + "\n\n")
+		}
+		raw := strings.ReplaceAll(b.String(), "\n", pick([]string{"\n", "\r", "\r\n"}))
+		cues := ParseWebVTT(raw)
+		total += len(cues)
+		if err := enc.Encode(cues); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("CORPUS documents=10000 blocks=120000 cues=%d sha256=%x", total, out.Sum(nil))
+}

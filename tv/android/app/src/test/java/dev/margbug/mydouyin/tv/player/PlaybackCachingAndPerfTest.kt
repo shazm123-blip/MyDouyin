@@ -34,8 +34,15 @@ import org.robolectric.annotation.Config
 class PlaybackCachingAndPerfTest {
     @Test
     fun liveAndVodShareStartupAndRebufferThresholdsButNotBackBuffer() {
-        for (live in listOf(true, false)) {
-            val load = PlaybackController.createLoadControl(isLive = live, lowRamBudget = false)
+        val tiers = listOf(
+            Triple(true, false, 2_000_000L),
+            Triple(false, false, 4_000_000L),
+            Triple(false, true, 10_000_000L),
+        )
+        for ((lowRam, is64Bit, backBufferUs) in tiers) for (live in listOf(true, false)) {
+            val load = PlaybackController.createLoadControl(
+                isLive = live, isLowRamDevice = lowRam, totalMemBytes = 4_000L * 1024 * 1024, is64Bit = is64Bit,
+            )
             val item = MediaItem.fromUri("https://example.test/stream")
             val timeline = SinglePeriodTimeline(60_000_000L, true, live, live, null, item)
             val period = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
@@ -52,7 +59,7 @@ class PlaybackCachingAndPerfTest {
                 assertTrue(starts(500, false))
                 assertFalse(starts(1_499, true))
                 assertTrue(starts(1_500, true))
-                assertEquals(if (live) 0L else 10_000_000L, load.getBackBufferDurationUs(id))
+                assertEquals(if (live) 0L else backBufferUs, load.getBackBufferDurationUs(id))
             } finally {
                 load.onReleased(id)
             }
@@ -62,10 +69,14 @@ class PlaybackCachingAndPerfTest {
     @Test
     fun lowRamBudgetUsesTotalMemWhenFlagIsUnset() {
         val mib = 1024L * 1024L
-        assertTrue(PlaybackController.isLowRamBudget(isLowRamDevice = false, totalMemBytes = 2_000L * mib))
-        assertFalse(PlaybackController.isLowRamBudget(isLowRamDevice = false, totalMemBytes = 4_000L * mib))
-        assertTrue(PlaybackController.isLowRamBudget(isLowRamDevice = true, totalMemBytes = 4_000L * mib))
-        assertFalse(PlaybackController.isLowRamBudget(isLowRamDevice = false, totalMemBytes = 0L))
+        fun targetMiB(ram: Long, is64Bit: Boolean, lowRam: Boolean = false) =
+            PlaybackController.bufferBudgetFor(lowRam, ram * mib, is64Bit).first / mib
+        for (is64Bit in listOf(false, true)) {
+            assertEquals(16L, targetMiB(2_200, is64Bit))
+            assertEquals(16L, targetMiB(4_000, is64Bit, lowRam = true))
+            assertEquals(if (is64Bit) 32L else 24L, targetMiB(2_201, is64Bit))
+            assertEquals(if (is64Bit) 32L else 24L, targetMiB(0, is64Bit))
+        }
     }
 
     @Test

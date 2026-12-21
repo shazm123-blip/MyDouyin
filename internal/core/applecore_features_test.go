@@ -3,3 +3,4 @@
 package core
 
 const testingAppleCore = true
+const testingTVCore = false

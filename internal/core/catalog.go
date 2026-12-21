@@ -36,8 +36,7 @@ type catalogCache struct {
 	revision            uint64
 	stats               catalogStats
 	hgLastPlayed        hgPlayed
-	tvPublished         [32]byte
-	tvPublishedAt       time.Time
+	tvPublished         tvPublication
 }
 type catalogEntry struct {
 	mode        Mode
@@ -47,10 +46,15 @@ type catalogEntry struct {
 	revision    uint64
 	until, used time.Time
 	reused      bool
+	promoting   bool
+	oversize    bool
+	numbers     extraNumbers
 }
 type catalogStats struct {
-	Hits, Misses, Joined, Evicted, Bypassed int64
-	Bytes                                   int
+	Responses                                                            catalogResponses
+	NewTemplates, SharedTemplates, CompactHits, TemplateHits, RepeatHits int64
+	Hits, Misses, Joined, Evicted, Bypassed                              int64
+	Bytes                                                                int
 }
 type promoteCatalogKey struct{}
 
@@ -63,6 +67,7 @@ type catalogFlight struct {
 	superseded bool
 	predicted  bool
 	promoted   bool
+	joined     bool
 }
 
 func newCatalogCache(dir string, size int) *catalogCache {
@@ -233,6 +238,7 @@ func (s *catalogCache) expireLocked(now time.Time) {
 	for k, e := range s.entries {
 		if !now.Before(e.until) {
 			s.stats.Bytes -= e.cost
+			e.dropPage()
 			delete(s.entries, k)
 			s.stats.Evicted++
 		} else if s.nextExpiry.IsZero() || e.until.Before(s.nextExpiry) {
@@ -242,7 +248,9 @@ func (s *catalogCache) expireLocked(now time.Time) {
 }
 
 func (s *catalogCache) forgetLocked(key string) {
-	s.stats.Bytes -= s.entries[key].cost
+	e := s.entries[key]
+	e.dropPage()
+	s.stats.Bytes -= e.cost
 	delete(s.entries, key)
 	delete(s.loading, key)
 }
@@ -277,10 +285,8 @@ func (s *catalogCache) trim() {
 	s.cardIndex.Clear()
 	s.windows.Clear()
 	s.hgLastPlayed = hgPlayed{}
-	s.tvPublishedAt = time.Time{}
-	clear(s.entries)
-	s.nextExpiry = time.Time{}
-	s.stats.Bytes = 0
+	s.tvPublished = tvPublication{}
+	s.clearEntriesLocked()
 }
 
 func (s *catalogCache) reset() {
@@ -312,11 +318,9 @@ func (s *catalogCache) resetLocked() {
 	s.cardIndex.Clear()
 	s.windows.Clear()
 	s.hgLastPlayed = hgPlayed{}
-	s.tvPublishedAt = time.Time{}
-	clear(s.entries)
-	s.nextExpiry = time.Time{}
+	s.tvPublished = tvPublication{}
+	s.clearEntriesLocked()
 	clear(s.loading)
-	s.stats.Bytes = 0
 }
 
 // resetMode drops in-memory entries and flights belonging to mode m on
@@ -343,7 +347,7 @@ func (s *catalogCache) resetMode(m Mode) {
 		s.hgLastPlayed = hgPlayed{}
 	}
 	if m == ModeTVBox {
-		s.tvPublishedAt = time.Time{}
+		s.tvPublished = tvPublication{}
 	}
 	for k, e := range s.entries {
 		if e.mode == "" || e.mode == m {
@@ -417,14 +421,13 @@ func (s *catalogCache) putModeLocked(mode Mode, key string, b []byte, ttl time.D
 	s.revision++
 	// Charge the unshared representation conservatively.
 	cost := len(b)
-	if page != nil {
-		b = nil
-	}
 	until := now.Add(ttl)
 	if s.nextExpiry.IsZero() || until.Before(s.nextExpiry) {
 		s.nextExpiry = until
 	}
-	s.entries[key] = catalogEntry{mode: mode, page: page, cost: cost, data: b, revision: s.revision, until: until, used: now}
+	e := catalogEntry{mode: mode, cost: cost, data: b, revision: s.revision, until: until, used: now}
+	s.retainPageLocked(&e, page, false)
+	s.entries[key] = e
 	s.stats.Bytes += cost
 }
 
@@ -447,6 +450,11 @@ func catalogLoadMode[T any](ctx context.Context, s *catalogCache, mode Mode, key
 
 func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
 	fetch func() (T, error), accept func(T) bool, publish func(context.Context, T, []byte), pack func(T) *sharedFeed) (T, error) {
+	return catalogLoadWithOrigin(ctx, nil, s, mode, key, ttl, force, valid, fetch, accept, publish, pack)
+}
+
+func catalogLoadWithOrigin[T any](ctx context.Context, origin *catalogOrigin, s *catalogCache, mode Mode, key string, ttl func() time.Duration, force bool, valid func() bool,
+	fetch func() (T, error), accept func(T) bool, publish func(context.Context, T, []byte), pack func(T) *sharedFeed) (T, error) {
 	var zero T
 	for {
 		if err := ctx.Err(); err != nil {
@@ -464,17 +472,42 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 		s.expireLocked(now)
 		if e, ok := s.entries[key]; ok {
 			if now.Before(e.until) {
-				if !assetcache.IsSpeculative(ctx) {
+				foreground := !assetcache.IsSpeculative(ctx)
+				promote := foreground && pack != nil && e.page == nil && e.reused && !e.promoting && !e.oversize
+				if foreground {
+					if e.reused {
+						s.stats.RepeatHits++
+					}
+					e.promoting = e.promoting || promote
 					s.touchLocked(key, e, now)
+				}
+				if e.page != nil {
+					s.stats.TemplateHits++
+				} else if pack != nil {
+					s.stats.CompactHits++
 				}
 				s.stats.Hits++
 				s.mu.Unlock()
 				var hit T
-				if err := e.decode(&hit); err != nil {
+				err := e.decode(&hit)
+				if err == nil && (!valid() || ctx.Err() != nil) {
+					err = context.Canceled
+				}
+				if promote {
+					var page *sharedFeed
+					if err == nil {
+						page = pack(hit)
+						if !valid() || ctx.Err() != nil {
+							err, page = context.Canceled, nil
+						}
+					}
+					s.finishPromotion(key, e.revision, page)
+				}
+				if err != nil {
 					return zero, err
 				}
-				if !valid() {
-					return zero, context.Canceled
+				if origin != nil {
+					*origin = catalogMemory
 				}
 				return hit, nil
 			}
@@ -482,6 +515,7 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 		}
 		if pending := s.loading[key]; pending != nil {
 			s.stats.Joined++
+			pending.joined = true
 			if !assetcache.IsSpeculative(ctx) {
 				pending.promoted = true
 				if pending.promote != nil {
@@ -510,6 +544,9 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 			if err := decodeCatalog(pending.data, &hit); err != nil {
 				return zero, err
 			}
+			if origin != nil {
+				*origin = catalogJoined
+			}
 			return hit, nil
 		}
 		f := &catalogFlight{mode: mode, done: make(chan struct{}), predicted: assetcache.IsSpeculative(ctx)}
@@ -524,26 +561,45 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 		if !valid() {
 			err = context.Canceled
 		}
+		// A live TVBox page is never retained, and its publisher only needs
+		// the redacted projection. Encode private rows only for actual waiters.
+		liveFeed := err == nil && mode == ModeTVBox && pack != nil && ttl() == 0
 		var encoded []byte
-		if err == nil {
+		if err == nil && !liveFeed {
 			encoded, err = json.Marshal(result)
 		}
 		var page *sharedFeed
 		shouldSave := err == nil && accept(result)
-		if shouldSave && pack != nil && ttl() > 0 && len(encoded) <= 2<<20 {
-			page = pack(result)
+		if shouldSave && pack != nil && !liveFeed {
+			s.mu.Lock()
+			admit := s.loading[key] == f && s.admitsLocked(f, len(encoded), ttl())
+			s.mu.Unlock()
+			if admit {
+				page = pack(result)
+			}
 		}
 		// Wait for older writes before checking ownership. A forced reload
 		// or reset while queued must fence this completion, too.
 		if shouldSave && publish != nil {
 			end := s.beginPublication(mode)
 			defer end()
-			if !valid() || ctx.Err() != nil {
-				err = context.Canceled
-				shouldSave = false
-			}
+		}
+		if shouldSave && (!valid() || ctx.Err() != nil) {
+			err = context.Canceled
+			shouldSave = false
 		}
 		s.mu.Lock()
+		// With no joiners the flight is closed in this same critical section.
+		// Otherwise a single immutable buffer serves existing and late waiters.
+		if liveFeed && err == nil && f.joined && s.loading[key] == f {
+			s.mu.Unlock()
+			encoded, err = json.Marshal(result)
+			if err == nil && (!valid() || ctx.Err() != nil) {
+				err = context.Canceled
+			}
+			shouldSave = shouldSave && err == nil
+			s.mu.Lock()
+		}
 		speculativeOnly := f.predicted && !f.promoted
 		if s.loading[key] != f {
 			f.superseded = true
@@ -551,13 +607,9 @@ func catalogLoadModeCtx[T any](ctx context.Context, s *catalogCache, mode Mode, 
 		} else {
 			delete(s.loading, key)
 			if shouldSave {
-				// Bulk sweeps can exceed the memory LRU. Keep six foreground slots
-				// free and publish remaining pages to disk only.
-				if speculativeOnly {
-					s.expireLocked(s.now())
-				}
-				if !speculativeOnly || (len(s.entries) < 90 && (s.stats.Bytes+len(encoded))*5 <= s.limit*4) {
-					s.putModeLocked(mode, key, encoded, ttl(), page)
+				lifetime := ttl()
+				if s.admitsLocked(f, len(encoded), lifetime) {
+					s.putModeLocked(mode, key, encoded, lifetime, page)
 				}
 			}
 		}

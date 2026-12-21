@@ -1,0 +1,420 @@
+MyDouyin · P1 · 2026-12-20 · f508d022 vs 工作区
+
+## 受限批次 quota 和热读 hot，7 组交错运行。MEDIAN 各列依次为进程 CPU ms、每批 μs、每批临时分配 B、每批分配次数、100 批 fetches/hits/writes
+baseline.test quota cpu_ms=160.07 us=750.35 bytes=245123.92 allocs=2470.87 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=78.39 us=228.52 bytes=50865.68 allocs=487.76 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=48.01 us=180.39 bytes=50806.96 allocs=487.54 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=124.60 us=616.54 bytes=245383.68 allocs=2471.50 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=121.67 us=596.21 bytes=245172.56 allocs=2470.48 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=44.48 us=134.96 bytes=51152.00 allocs=488.34 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=43.56 us=130.47 bytes=50842.56 allocs=487.53 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=127.99 us=616.79 bytes=245670.08 allocs=2471.87 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=119.27 us=595.62 bytes=244987.04 allocs=2470.60 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=45.28 us=136.37 bytes=50906.24 allocs=487.76 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=45.83 us=134.00 bytes=50840.16 allocs=487.60 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=129.47 us=613.27 bytes=244752.40 allocs=2470.16 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+baseline.test quota cpu_ms=123.38 us=600.10 bytes=244934.08 allocs=2469.86 fetches=1000 hits=0 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+current.test quota cpu_ms=42.56 us=128.97 bytes=50908.32 allocs=487.72 fetches=0 hits=0 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+demand hits=2 fetches=10 writes=10 promoted=2
+MEDIAN quota baseline.test 124.6 613.27 245123.92 2470.6 1000.0 0.0 0.0
+MEDIAN quota current.test 45.28 134.96 50865.68 487.72 0.0 0.0 0.0
+baseline.test hot cpu_ms=402.32 us=1695.87 bytes=2872141.36 allocs=2262.41 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+current.test hot cpu_ms=384.64 us=1703.18 bytes=2871326.24 allocs=2259.42 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+current.test hot cpu_ms=365.28 us=1671.86 bytes=2869599.68 allocs=2256.14 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+baseline.test hot cpu_ms=381.92 us=1729.21 bytes=2870715.92 allocs=2257.51 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+baseline.test hot cpu_ms=384.23 us=1685.26 bytes=2871346.64 allocs=2259.47 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+current.test hot cpu_ms=391.01 us=1733.29 bytes=2872655.36 allocs=2262.12 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+current.test hot cpu_ms=403.87 us=1796.96 bytes=2871686.72 allocs=2259.29 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+baseline.test hot cpu_ms=396.56 us=1777.13 bytes=2871941.92 allocs=2259.87 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+baseline.test hot cpu_ms=379.32 us=1704.66 bytes=2872730.72 allocs=2261.97 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+current.test hot cpu_ms=373.69 us=1697.43 bytes=2871177.44 allocs=2258.38 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+current.test hot cpu_ms=405.38 us=1765.09 bytes=2872648.56 allocs=2262.90 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+baseline.test hot cpu_ms=413.45 us=1747.26 bytes=2872541.60 allocs=2263.05 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+baseline.test hot cpu_ms=370.67 us=1677.24 bytes=2869194.48 allocs=2254.77 fetches=0 hits=1200 writes=0
+twoPasses first=12 second=10 writes=2 JPEG=67093
+current.test hot cpu_ms=374.05 us=1693.92 bytes=2869756.08 allocs=2255.46 fetches=0 hits=1200 writes=0
+twoPasses first=2 second=0 writes=2 JPEG=67093
+MEDIAN hot baseline.test 384.23 1704.66 2871941.92 2259.87 0.0 1200.0 0.0
+MEDIAN hot current.test 384.64 1703.18 2871326.24 2259.29 0.0 1200.0 0.0
+
+## 静音播放器原始测量
+R5 silent wav, t0=0.715710291 actual=4.809530791 pauseCallback=4.809442333 gap=8.845800000045756e-05
+R5 skip expected=34.809530791 requested=34.809530791
+
+## 复跑原报告的缓存探针与堆采样
+=== RUN   TestR5Gate
+    r5_probe_test.go:50: visible="warm" visibleFetch=false fgErr=<nil> elapsed=621.834µs warmErr=<nil> joined=1
+--- PASS: TestR5Gate (0.01s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:239: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4264
+    r5_probe_test.go:239: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:239: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.01s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:295: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+=== RUN   TestR5Gate
+    r5_probe_test.go:50: visible="warm" visibleFetch=false fgErr=<nil> elapsed=391.792µs warmErr=<nil> joined=1
+--- PASS: TestR5Gate (0.01s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:239: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4263
+    r5_probe_test.go:239: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:239: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.02s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:295: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+=== RUN   TestR5Gate
+    r5_probe_test.go:50: visible="warm" visibleFetch=false fgErr=<nil> elapsed=658.292µs warmErr=<nil> joined=1
+--- PASS: TestR5Gate (0.01s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:239: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4265
+    r5_probe_test.go:239: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:239: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.01s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:295: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+PASS
+Emulated admission check + three-failure cutoff. ok still counts original HTTP responses.
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.03s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.05s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=2 skipped=0 fetches=2
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=2 fresh=2 writes=0 skipped=0 fetches=0
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:94: distinct=true hot=90 charge=5235750 retainedDelta=16358120
+--- PASS: TestR5Heap (0.10s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.10s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:94: distinct=true hot=90 charge=5235750 retainedDelta=16362288
+--- PASS: TestR5Heap (0.09s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.09s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:94: distinct=true hot=90 charge=5235750 retainedDelta=16377200
+--- PASS: TestR5Heap (0.08s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.08s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:94: distinct=true hot=12 charge=5235750 retainedDelta=7404488
+--- PASS: TestR5Heap (0.06s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.06s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:94: distinct=true hot=12 charge=5235750 retainedDelta=7399248
+--- PASS: TestR5Heap (0.07s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.07s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:94: distinct=true hot=12 charge=5235750 retainedDelta=7401968
+--- PASS: TestR5Heap (0.06s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.06s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:94: distinct=true hot=0 charge=5235750 retainedDelta=6043376
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:94: distinct=true hot=0 charge=5235750 retainedDelta=6037192
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:94: distinct=true hot=0 charge=5235750 retainedDelta=6043312
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:94: distinct=false hot=90 charge=5235750 retainedDelta=2694872
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:94: distinct=false hot=90 charge=5235750 retainedDelta=2694376
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:94: distinct=false hot=90 charge=5235750 retainedDelta=2705720
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:94: distinct=false hot=12 charge=5235750 retainedDelta=5734200
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:94: distinct=false hot=12 charge=5235750 retainedDelta=5728992
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:94: distinct=false hot=12 charge=5235750 retainedDelta=5745720
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:94: distinct=false hot=0 charge=5235750 retainedDelta=6042944
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:94: distinct=false hot=0 charge=5235750 retainedDelta=6048568
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:94: distinct=false hot=0 charge=5235750 retainedDelta=6042944
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.05s)
+PASS
+
+## 原代码失败选段
+--- FAIL: TestPublicPosterQuotaStopsBeforeRepeatedFetch (0.01s)
+    poster_priority_test.go:42: poster 2: got 200, 2 bytes, want 429 "quota"
+--- FAIL: TestPublicPosterWarmReceiptRequiresStorage (0.00s)
+    poster_priority_test.go:74: warm=true, HTTP 200, len=2
+--- FAIL: TestPublicPosterWarmRejectsUncacheableAndLocalMiss (0.00s)
+    poster_priority_test.go:89: reported unusable data as stored: 200
+--- FAIL: TestThumbnailForegroundTakesOverQueuedPrefetch (1.00s)
+    poster_priority_test.go:131: foreground="", context deadline exceeded warm=context deadline exceeded calls=0
+FAIL
+FAIL	douyin/internal/core	1.924s
+FAIL
+--- FAIL: TestPromotedPrefetchSharesResultAndBoundsRetries (0.02s)
+    --- FAIL: TestPromotedPrefetchSharesResultAndBoundsRetries/retry (0.00s)
+        promotion_test.go:89: foreground error context deadline exceeded want <nil>
+        promotion_test.go:89: foreground error context deadline exceeded want <nil>
+        promotion_test.go:93: shared error context deadline exceeded want <nil>
+        promotion_test.go:101: 0 retries, want 1
+        promotion_test.go:104: unexpected cache contents
+    --- FAIL: TestPromotedPrefetchSharesResultAndBoundsRetries/failure (0.00s)
+        promotion_test.go:89: foreground error context deadline exceeded want asset cache miss
+        promotion_test.go:89: foreground error context deadline exceeded want asset cache miss
+        promotion_test.go:93: shared error context deadline exceeded want asset cache miss
+        promotion_test.go:101: 0 retries, want 1
+FAIL
+FAIL	douyin/internal/assetcache	0.568s
+FAIL
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:869:13: Expectation failed: abs(saved - 12) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:874:13: Expectation failed: abs(engine.currentTimeSec - 50) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:876:13: Expectation failed: abs(engine.currentTimeSec - 35) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:879:13: Expectation failed: abs(saved - 35) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:869:13: Expectation failed: abs(saved - 12) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:874:13: Expectation failed: abs(engine.currentTimeSec - 50) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:876:13: Expectation failed: abs(engine.currentTimeSec - 35) < 0.1
+✘ Test backgroundAudioUsesPlayerClockAndPendingSeek() recorded an issue at CoreContractTests.swift:879:13: Expectation failed: abs(saved - 35) < 0.1
+✘ Test audioPauseFreezesProgressBeforeSessionIsRemoved() recorded an issue at CoreContractTests.swift:908:24: Expectation failed: ContractMockURLProtocol.lastProgress
+
+## Go 无测试缓存复跑
+ok  	douyin	3.326s
+ok  	douyin/internal/assetcache	5.979s
+ok  	douyin/internal/atomicfile	3.105s
+ok  	douyin/internal/bili	9.229s
+ok  	douyin/internal/companion	4.849s
+ok  	douyin/internal/core	51.337s
+ok  	douyin/internal/davsync	3.656s
+?   	douyin/internal/davsync/davtest	[no test files]
+ok  	douyin/internal/dy	9.621s
+ok  	douyin/internal/fq	8.122s
+ok  	douyin/internal/fq/tts	3.683s
+ok  	douyin/internal/hg	6.265s
+ok  	douyin/internal/hg/hgsign	3.062s
+ok  	douyin/internal/httpbody	3.057s
+ok  	douyin/internal/hub	3.364s
+ok  	douyin/internal/live	3.113s
+ok  	douyin/internal/live/douyu	3.656s
+ok  	douyin/internal/live/huya	3.138s
+ok  	douyin/internal/live/livehub	3.495s
+ok  	douyin/internal/live/twitch	0.064s
+ok  	douyin/internal/media	21.081s
+ok  	douyin/internal/netproxy	0.329s
+ok  	douyin/internal/plugin	2.829s
+?   	douyin/internal/privacy	[no test files]
+ok  	douyin/internal/rr	0.241s
+ok  	douyin/internal/sign	0.041s
+ok  	douyin/internal/sign/fq	0.037s
+ok  	douyin/internal/sign/tiktok	0.034s
+?   	douyin/internal/subutil	[no test files]
+ok  	douyin/internal/tiktok	0.813s
+ok  	douyin/internal/tvbox	3.328s
+ok  	douyin/internal/xm	0.967s
+ok  	douyin/internal/yt	1.091s
+
+## Go 竞态检测三轮
+ok  	douyin/internal/core	2.212s
+ok  	douyin/internal/assetcache	1.226s
+
+## Apple 标签
+ok  	douyin/internal/core	0.977s
+ok  	douyin/cmd/ioscore	0.376s
+
+## Swift 与临时 Cache.db 警告
+◇ Test expirationWhileClearingImagesStopsTrimAndSuspend() started.
+◇ Test backgroundEligibilityRejectsEachActiveWorkload() started.
+◇ Test posterWarmupRequiresAnExactStorageReceipt() started.
+◇ Test cancelledVisitsNeverTrimAfterUploadOrCancelProgress() started.
+◇ Test activityIsRecheckedBetweenEveryStep() started.
+✔ Test backgroundEligibilityRejectsEachActiveWorkload() passed after 0.026 seconds.
+✔ Test posterWarmupRequiresAnExactStorageReceipt() passed after 0.026 seconds.
+✔ Test expirationWhileClearingImagesStopsTrimAndSuspend() passed after 0.029 seconds.
+Cache.db pragma auto vacuum - disk I/O error. ErrCode: 10.
+Cache.db pragma auto vacuum - disk I/O error. ErrCode: 10.
+Cache.db pragma auto vacuum - disk I/O error. ErrCode: 10.
+✔ Test activityIsRecheckedBetweenEveryStep() passed after 0.067 seconds.
+✔ Test cancelledVisitsNeverTrimAfterUploadOrCancelProgress() passed after 0.079 seconds.
+◇ Test backgroundAudioUsesPlayerClockAndPendingSeek() started.
+✔ Test backgroundAudioUsesPlayerClockAndPendingSeek() passed after 0.003 seconds.
+◇ Test backgroundOutroRebindsOnTrackAndRuleChange() started.
+✔ Test backgroundOutroRebindsOnTrackAndRuleChange() passed after 0.352 seconds.
+◇ Test audioPauseFreezesProgressBeforeSessionIsRemoved() started.
+✔ Test audioPauseFreezesProgressBeforeSessionIsRemoved() passed after 0.013 seconds.
+✔ Test run with 190 tests in 18 suites passed after 19.141 seconds.
+
+## Android
+BUILD SUCCESSFUL in 1m 26s
+TV XML reports 85 {'tests': 517, 'failures': 0, 'errors': 0, 'skipped': 0}
+
+## 未签名 Release 构建
+iOS OK
+macOS OK
+BUILD SUCCESSFUL in 33s
+
+## TV Go 完整测试包阻断
+# douyin/internal/core [douyin/internal/core.test]
+internal/core/author_comments_nonapple_test.go:49:38: undefined: ttAPI
+internal/core/author_comments_nonapple_test.go:49:46: undefined: ttMode
+internal/core/author_comments_nonapple_test.go:66:10: undefined: ttMode
+internal/core/author_comments_nonapple_test.go:68:10: undefined: newCursorPages
+internal/core/author_comments_nonapple_test.go:68:83: undefined: newVideoCache
+internal/core/mode_douyin_test.go:437:38: undefined: dyAPI
+internal/core/mode_douyin_test.go:437:61: undefined: dyMode
+internal/core/audit_r3_batch2_test.go:35:27: undefined: ximalayaMode
+internal/core/audit_r3_batch2_test.go:38:27: undefined: fanqieMode
+internal/core/cache_p2_regression_test.go:145:12: undefined: newFanqieMode
+internal/core/cache_p2_regression_test.go:145:12: too many errors
+FAIL	douyin/internal/core [build failed]
+ok  	douyin/internal/assetcache	0.332s
+FAIL
+
+## TV Go 生产源文件独立回归
+TV Go files: 59 tags: coreheadless,tvcore
+=== RUN   TestPublicPosterQuotaStopsBeforeRepeatedFetch
+--- PASS: TestPublicPosterQuotaStopsBeforeRepeatedFetch (0.05s)
+=== RUN   TestPublicPosterWarmReceiptRequiresStorage
+--- PASS: TestPublicPosterWarmReceiptRequiresStorage (0.03s)
+=== RUN   TestPublicPosterWarmRejectsUncacheableAndLocalMiss
+--- PASS: TestPublicPosterWarmRejectsUncacheableAndLocalMiss (0.03s)
+=== RUN   TestThumbnailForegroundTakesOverQueuedPrefetch
+--- PASS: TestThumbnailForegroundTakesOverQueuedPrefetch (0.02s)
+=== RUN   TestPublicPosterStaleRefreshIsNotAStorageReceipt
+--- PASS: TestPublicPosterStaleRefreshIsNotAStorageReceipt (0.03s)
+=== RUN   TestPublicPosterQuotaStopsBeforeRepeatedFetch
+--- PASS: TestPublicPosterQuotaStopsBeforeRepeatedFetch (0.05s)
+=== RUN   TestPublicPosterWarmReceiptRequiresStorage
+--- PASS: TestPublicPosterWarmReceiptRequiresStorage (0.03s)
+=== RUN   TestPublicPosterWarmRejectsUncacheableAndLocalMiss
+--- PASS: TestPublicPosterWarmRejectsUncacheableAndLocalMiss (0.03s)
+=== RUN   TestThumbnailForegroundTakesOverQueuedPrefetch
+--- PASS: TestThumbnailForegroundTakesOverQueuedPrefetch (0.02s)
+=== RUN   TestPublicPosterStaleRefreshIsNotAStorageReceipt
+--- PASS: TestPublicPosterStaleRefreshIsNotAStorageReceipt (0.03s)
+=== RUN   TestPublicPosterQuotaStopsBeforeRepeatedFetch
+--- PASS: TestPublicPosterQuotaStopsBeforeRepeatedFetch (0.05s)
+=== RUN   TestPublicPosterWarmReceiptRequiresStorage
+--- PASS: TestPublicPosterWarmReceiptRequiresStorage (0.03s)
+=== RUN   TestPublicPosterWarmRejectsUncacheableAndLocalMiss
+--- PASS: TestPublicPosterWarmRejectsUncacheableAndLocalMiss (0.03s)
+=== RUN   TestThumbnailForegroundTakesOverQueuedPrefetch
+--- PASS: TestThumbnailForegroundTakesOverQueuedPrefetch (0.02s)
+=== RUN   TestPublicPosterStaleRefreshIsNotAStorageReceipt
+--- PASS: TestPublicPosterStaleRefreshIsNotAStorageReceipt (0.03s)
+PASS
+ok  	douyin/internal/p1tv-k4o5ed2h	3.627s

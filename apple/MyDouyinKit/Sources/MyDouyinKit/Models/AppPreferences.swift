@@ -269,6 +269,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var hongguoLandscapeLayout: HongguoLandscapeLayout = .splitPane
     public var menuBarVisibility: MenuBarExtraVisibility = .whenPlaying
     public var warmCatalogsOnLaunch: Bool = true
+    public var pauseCatalogsOnLowData: Bool = false
     public var wifiOnlyDownloads: Bool = true
     public var preferredBiliDownloadQuality: String = ""
     public var danmaku: DanmakuPreferences = DanmakuPreferences()
@@ -286,6 +287,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
         hongguoLandscapeLayout = try c.decodeIfPresent(HongguoLandscapeLayout.self, forKey: .hongguoLandscapeLayout) ?? .splitPane
         menuBarVisibility = try c.decodeIfPresent(MenuBarExtraVisibility.self, forKey: .menuBarVisibility) ?? .whenPlaying
         warmCatalogsOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .warmCatalogsOnLaunch) ?? true
+        pauseCatalogsOnLowData = try c.decodeIfPresent(Bool.self, forKey: .pauseCatalogsOnLowData) ?? false
         wifiOnlyDownloads = try c.decodeIfPresent(Bool.self, forKey: .wifiOnlyDownloads) ?? true
         preferredBiliDownloadQuality = try c.decodeIfPresent(String.self, forKey: .preferredBiliDownloadQuality) ?? ""
         danmaku = try c.decodeIfPresent(DanmakuPreferences.self, forKey: .danmaku) ?? DanmakuPreferences()

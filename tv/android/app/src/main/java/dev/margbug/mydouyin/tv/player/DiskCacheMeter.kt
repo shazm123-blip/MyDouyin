@@ -11,7 +11,17 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-internal data class DiskCacheStats(val sameSession: Long, val otherSession: Long, val written: Long)
+internal data class DiskCacheStats(
+    val sameSession: Long = 0,
+    val otherSession: Long = 0,
+    val written: Long = 0,
+    val playbackUpstream: Long = 0,
+    val prefetchUpstream: Long = 0,
+) {
+    val playbackBytes: Long get() = sameSession + otherSession + playbackUpstream
+    val hitPercent: Double?
+        get() = if (playbackBytes == 0L) null else (sameSession + otherSession) * 100.0 / playbackBytes
+}
 
 /** Attribute actual file reads by span, including mixed hits after a partial prefetch. */
 @OptIn(UnstableApi::class)
@@ -19,10 +29,30 @@ internal class DiskCacheMeter(private val lru: CacheEvictor) : CacheEvictor by l
     private val same = AtomicLong()
     private val other = AtomicLong()
     private val written = AtomicLong()
+    private val playbackUpstream = AtomicLong()
+    private val prefetchUpstream = AtomicLong()
     private val owners = ConcurrentHashMap<Pair<String, Long>, String>()
     private val committing = ThreadLocal<String>()
 
-    fun snapshot() = DiskCacheStats(same.get(), other.get(), written.get())
+    fun snapshot() = DiskCacheStats(
+        same.get(), other.get(), written.get(), playbackUpstream.get(), prefetchUpstream.get(),
+    )
+
+    // Measure bytes returned by the loopback data source, independent of
+    // whether a span can be written. Core's own cache is a separate layer.
+    fun upstream(factory: DataSource.Factory, prefetch: Boolean): DataSource.Factory {
+        val counter = if (prefetch) prefetchUpstream else playbackUpstream
+        return DataSource.Factory {
+            val source = factory.createDataSource()
+            object : DataSource by source {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val n = source.read(buffer, offset, length)
+                    if (n > 0) counter.addAndGet(n.toLong())
+                    return n
+                }
+            }
+        }
+    }
 
     // SimpleCache notifies its evictor synchronously inside commitFile. Spans loaded
     // during initialization have no writer in this process and count as older hits.

@@ -297,12 +297,32 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			writeError(w, asError(errBadRequest("缩略图地址无效")))
 			return
 		}
+		warm := assetcache.IsSpeculative(r.Context()) && q.Get("warm") == "1"
+		if warm {
+			if q.Get("ck") != key {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if c.env.thumbnails.FreshFile(key) {
+				_, _ = w.Write([]byte("ok"))
+				return
+			}
+			if !c.env.thumbnails.CanPrefetch(key, 0) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte("quota"))
+				return
+			}
+		}
 		start := time.Now()
 		data, hit, err := c.env.thumbnails.GetHit(r.Context(), key, func(work context.Context) ([]byte, bool, error) {
 			return c.fetchThumbnail(work, m, id, raw)
 		})
 		if err != nil {
 			writeError(w, asError(err))
+			return
+		}
+		if warm {
+			c.writeWarmReceipt(w, key, len(data), hit, true)
 			return
 		}
 		if repairedPair != "" && c.env.posterURLs != nil && c.env.thumbnails.Contains(key) {

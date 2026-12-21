@@ -43,6 +43,7 @@ public struct NativeSettingsView: View {
         settingsContent
             .task(id: store.client.map(ObjectIdentifier.init)) { await refreshCacheUsage() }
             .onChange(of: store.preferences.warmCatalogsOnLaunch) { _, _ in preloadStatus = store.catalogPreloadStatus }
+            .onChange(of: store.preferences.pauseCatalogsOnLowData) { _, _ in preloadStatus = store.catalogPreloadStatus }
             .onChange(of: store.coreSettings.cacheMiB) { _, _ in
                 Task { await refreshCacheUsage() }
             }
@@ -173,9 +174,7 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.defaultPlaybackSpeed },
                 set: { store.preferences.defaultPlaybackSpeed = $0 }
             )) {
-                ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                    Text(String(format: "%.2gx", rate)).tag(rate)
-                }
+                PlaybackSpeed.options(PlaybackSpeed.defaults)
             }
             Picker("方向键快进/快退步长", selection: Binding(
                 get: { store.preferences.seekStepSeconds },
@@ -411,7 +410,13 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.warmCatalogsOnLaunch },
                 set: { store.preferences.warmCatalogsOnLaunch = $0 }
             ))
-            Text("启动和浏览时会提前加载其他平台的推荐、分类和前方两到三屏内容。蜂窝网络和低数据模式下也会使用流量，低电量模式下暂停。关闭后仍可正常打开页面和翻页。")
+            if store.preferences.warmCatalogsOnLaunch {
+                Toggle("低数据模式下暂停预加载", isOn: Binding(
+                    get: { store.preferences.pauseCatalogsOnLowData },
+                    set: { store.preferences.pauseCatalogsOnLowData = $0 }
+                ))
+            }
+            Text("自动预加载会使用网络流量。低电量模式下会自动暂停。暂停或关闭后，仍可正常打开页面和翻页。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("自动分配封面与页面缓存", isOn: Binding(
                 get: { store.coreSettings.adaptiveCache },

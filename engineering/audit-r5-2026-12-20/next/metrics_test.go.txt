@@ -1,0 +1,150 @@
+package core
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Compare the actual loopback handler and store. Only the external provider
+// is replaced. Both runs use the same URLs, JPEG and foreground reads.
+func TestNextCovers(t *testing.T) {
+	receipt := os.Getenv("BENCH_RECEIPT") == "1"
+	fakeImageDNS(t, "203.0.113.5")
+	src := &thumbnailSource{data: sampleThumb(t, 640, 360)}
+	prev := constructors[ModeYouTube]
+	constructors[ModeYouTube] = func(*env) (adapter, error) { return src, nil }
+	t.Cleanup(func() { constructors[ModeYouTube] = prev })
+	c := startCore(t, Config{DisablePlugins: true, EnabledModes: []Mode{ModeYouTube}})
+	store := c.env.thumbnails
+	quota := os.Getenv("BENCH_QUOTA") == "1"
+	if quota {
+		block := int64((len(src.data) + 32 + 4095) &^ 4095)
+		store.Resize(15 * block)
+	}
+	var urls [12]string
+	for i := range urls {
+		id := fmt.Sprintf("a%010d", i)
+		urls[i] = c.env.coverURL(ModeYouTube, id, "https://i.ytimg.com/vi/"+id+"/hqdefault.jpg")
+	}
+	warm := func() (n, size int) {
+		suffix := "&prefetch=1"
+		want := src.data
+		if receipt {
+			suffix += "&warm=1"
+			want = []byte("ok")
+		}
+		for _, raw := range urls {
+			res, data := coverBytes(t, c, raw+suffix, "image/jpeg")
+			n++
+			size += len(data)
+			if quota && receipt && res.StatusCode == http.StatusTooManyRequests && string(data) == "quota" {
+				break
+			}
+			if res.StatusCode != 200 || !bytes.Equal(data, want) {
+				t.Fatalf("unexpected warm reply: status=%d size=%d", res.StatusCode, len(data))
+			}
+		}
+		return
+	}
+	cpu := func() int64 {
+		var r syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.Utime.Nano() + r.Stime.Nano()
+	}
+	coldStart := cpu()
+	issued, cold := warm()
+	coldCPU := cpu() - coldStart
+	start := store.Stats()
+	waves := 20
+	if quota {
+		waves = 1
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	begin := cpu()
+	at := time.Now()
+	body := 0
+	for range waves {
+		n, b := warm()
+		if n != issued {
+			t.Fatalf("unstable warm request count %d -> %d", issued, n)
+		}
+		body += b
+	}
+	elapsed, spent := time.Since(at), cpu()-begin
+	runtime.ReadMemStats(&after)
+	end := store.Stats()
+	var peak syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &peak); err != nil {
+		t.Fatal(err)
+	}
+	peakBytes := peak.Maxrss
+	if runtime.GOOS == "linux" {
+		peakBytes *= 1024
+	}
+	for _, raw := range urls {
+		res, data := coverBytes(t, c, raw, "image/jpeg")
+		if res.StatusCode != 200 || !bytes.Equal(data, src.data) {
+			t.Fatal("bad foreground image")
+		}
+	}
+	final := store.Stats()
+	if !quota && (start.Writes != 12 || end.Fetches != 12 || final.Hits-end.Hits != 12 || final.Promoted != 12) {
+		t.Fatalf("unexpected cache behavior: %+v", final)
+	}
+	if quota && receipt && (issued != 3 || end.Fetches != 2 || final.Promoted != 2) {
+		t.Fatalf("bad admission: issued=%d %+v", issued, final)
+	}
+	t.Logf("NEXT cpu_ms=%.3f wall_ms=%.3f cold_cpu_ms=%.3f peakRSS_B=%d alloc_B=%d allocs=%d cold_B=%d repeat_B=%d waves=%d issued=%d repeat_reads=%d warm_fetches=%d repeat_fetches=%d warm_writes=%d warm_written_B=%d visible_hits=%d promoted=%d all_fetches=%d all_writes=%d provider=%d",
+		float64(spent)/1e6, float64(elapsed.Microseconds())/1e3, float64(coldCPU)/1e6, peakBytes, after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs, cold, body, waves, issued, end.Hits-start.Hits, end.Fetches, end.Fetches-start.Fetches, end.Writes, end.WrittenBytes, final.Hits-end.Hits, final.Promoted, final.Fetches, final.Writes, src.hits.Load())
+}
+
+// Compare a single observation at a time, without the decay of prior demand.
+// A normal access costs 1 + elapsed/2s. A reuse earns an additional 0.75.
+func TestNextAttribution(t *testing.T) {
+	a := &catalogFixture{mode: ModeBili}
+	e := catalogEnv(t, t.TempDir())
+	e.settings = &settingsStore{s: Settings{AdaptiveCache: true}}
+	e.thumbnails = newThumbnailStore(t.TempDir(), defaultSettings.CacheMiB)
+	t.Cleanup(e.thumbnails.Close)
+	c := &Core{env: e, modes: map[Mode]*lazyMode{ModeBili: {mode: ModeBili, a: a}}}
+	now := time.Now()
+	e.catalog.now = func() time.Time { return now }
+	trace := func(kind, params string, n int) {
+		samples, reused := 0, 0
+		start := a.feeds.Load()
+		for range n {
+			e.learning = cacheLearning{}
+			r := httptest.NewRequest("GET", "/feed?channel=rank&"+params, nil)
+			r.SetPathValue("mode", string(ModeBili))
+			begin := time.Now()
+			result, err := c.feed(r)
+			if err != nil || len(result.(FeedPage).Items) == 0 || time.Since(begin) >= 1500*time.Millisecond {
+				t.Fatal("empty response, error or ambiguous weight", err)
+			}
+			samples += e.learning.samples
+			if e.learning.demand[1] >= 1.75 {
+				reused++
+			}
+		}
+		t.Logf("CREDIT %s requests=%d samples=%d reused=%d provider=%d", kind, n, samples, reused, a.feeds.Load()-start)
+	}
+	const prefer = "preview=save&cache=prefer"
+	const display = "preview=read&cache=display"
+	trace("cold", prefer, 1)
+	trace("memory", prefer, 10)
+	trace("fresh", display, 10)
+	now = now.Add(16 * time.Minute)
+	trace("stale", display, 10)
+	trace("manual", "preview=save&cache=refresh", 1)
+}

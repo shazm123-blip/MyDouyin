@@ -26,6 +26,14 @@ type Policy struct {
 }
 
 type preloadKey struct{}
+type promotionKey struct{}
+
+// Promotion is closed when a foreground reader needs a queued speculative
+// fetch. A nil signal leaves independent background slots unchanged.
+func Promotion(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(promotionKey{}).(chan struct{})
+	return ch
+}
 
 // Speculative reads do not promote unused objects, even after a process restart.
 func Speculative(ctx context.Context) context.Context {
@@ -41,6 +49,9 @@ func Foreground(ctx context.Context) context.Context {
 func IsSpeculative(ctx context.Context) bool { return ctx.Value(preloadKey{}) == true }
 
 type Stats struct {
+	// Store-lifetime cohort. Count a committed speculative object once, then
+	// its first actual foreground read. Older on-disk objects are excluded.
+	PrefetchWrites, PrefetchConsumed, AdmissionSkips                     int64
 	WrittenBytes                                                         int64 // successful file payloads including the checksum, excluding filesystem metadata
 	Unused, Promoted, Skipped                                            int64
 	Preloaded, WarmHits                                                  int64
@@ -49,17 +60,19 @@ type Stats struct {
 }
 
 type entryNode struct {
-	digest    [32]byte
-	size      int64
-	saved     int64 // UnixNano
-	used      int64 // UnixNano
-	touchSent int64 // last persisted used UnixNano
-	seq       uint64
-	unused    bool
-	hot       bool
-	flat      bool
-	busy      bool
-	reading   *diskRead
+	digest     [32]byte
+	size       int64
+	saved      int64 // UnixNano
+	used       int64 // UnixNano
+	touchSent  int64 // last persisted used UnixNano
+	seq        uint64
+	unused     bool
+	unconsumed bool // not persisted, tracks this process only
+	hot        bool
+	flat       bool
+	busy       bool
+	lastBlock  uint16 // 1..4096 bytes, zero until an older index entry is read
+	reading    *diskRead
 
 	lruPrev, lruNext     *entryNode
 	savedPrev, savedNext *entryNode
@@ -182,6 +195,11 @@ type evictTarget struct {
 }
 
 type flight struct {
+	// Only speculative flights need promotion. The first waiting foreground
+	// reader supplies the single fallback, shared by all readers.
+	promote chan struct{}
+	retry   Fetch
+	visible int
 	unused  bool
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -258,8 +276,65 @@ func New(dir string, policy Policy) *Store {
 	}
 }
 
+// CanPrefetch estimates admission before a receipt-only fetch. A zero
+// payload uses the latest unused object's charge, capped to avoid a large
+// outlier stalling the queue. Commit always checks the actual byte count.
+func (s *Store) CanPrefetch(key string, payload int) bool {
+	digest, ok := parseKey(key)
+	if !ok {
+		return false
+	}
+	s.files.RLock()
+	defer s.files.RUnlock()
+	s.ensureSnapshotIndex()
+	s.pruneExpired()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.pending[digest] != nil {
+		return true
+	}
+	prior := s.index[digest]
+	size := charge(int64(payload) + sha256.Size)
+	if payload == 0 {
+		if prior != nil {
+			size = prior.size
+		} else if recent := s.unusedLRU.head; recent != nil {
+			size = min(recent.size, 64<<10)
+		}
+	}
+	allowed := s.fitsPrefetchLocked(prior, size)
+	// The positive-size recheck only classifies the receipt after a write.
+	if !allowed && payload == 0 {
+		s.stats.AdmissionSkips++
+	}
+	return allowed
+}
+
+func (s *Store) fitsPrefetchLocked(prior *entryNode, size int64) bool {
+	if s.stats.Used+s.reserved+size > s.policy.Limit*9/10 {
+		return false
+	}
+	unused := s.stats.Unused + size
+	if prior != nil {
+		if !prior.unused {
+			return true
+		}
+		unused -= prior.size
+	}
+	return unused <= s.policy.Limit*15/100
+}
+
 // Reserve at least one filesystem block per item, including the checksum.
-func charge(n int64) int64 { return (n + 4095) &^ 4095 }
+const blockBytes = 4096
+
+func charge(n int64) int64 { return (n + blockBytes - 1) &^ (blockBytes - 1) }
+
+// Keep the exact size of verified files in the node's alignment padding.
+// The persistent index still stores the original block-rounded charge.
+func lastBlockBytes(n int64) uint16 { return uint16((n-1)%blockBytes + 1) }
 
 func checksum(key string, data []byte) []byte {
 	h := sha256.New()
@@ -869,12 +944,12 @@ func (s *Store) warmLocked(req *preloadRequest, digest [32]byte, data []byte) {
 	s.stats.Preloaded++
 }
 
-func (s *Store) read(key string, digest [32]byte, speculative bool, preload *preloadRequest) (data []byte, stale bool) {
+func (s *Store) read(key string, digest [32]byte, speculative bool, preload *preloadRequest) (data []byte, stale bool, source *entryNode) {
 	consumeWarm := preload == nil
 	s.files.RLock()
 	defer s.files.RUnlock()
 	if s.dir == "" {
-		return nil, false
+		return nil, false, nil
 	}
 	b := digest[0]
 	s.bucketMu[b].RLock()
@@ -882,7 +957,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 	if s.closed || s.policy.Limit <= 0 || (preload != nil && s.generation != preload.generation) {
 		s.mu.Unlock()
 		s.bucketMu[b].RUnlock()
-		return nil, false
+		return nil, false, nil
 	}
 	limit := s.policy.Limit
 	n := s.index[digest]
@@ -894,12 +969,12 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 			s.mu.Unlock()
 			s.bucketMu[b].RUnlock()
 			s.removeExpiredOrCorrupt(digest, seq, 0, "")
-			return nil, false
+			return nil, false, nil
 		}
 		if preload != nil && (age >= s.policy.Fresh || n.size > charge(int64(preload.budget)+sha256.Size)) {
 			s.mu.Unlock()
 			s.bucketMu[b].RUnlock()
-			return nil, false
+			return nil, false, nil
 		}
 		if warm := s.warm[digest]; warm != nil {
 			if consumeWarm {
@@ -917,7 +992,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 			if needPromote {
 				s.promote(key, digest)
 			}
-			return warm, age >= s.policy.Fresh
+			return warm, age >= s.policy.Fresh, n
 		}
 		r := n.reading
 		if r == nil {
@@ -928,6 +1003,9 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 			s.mu.Unlock()
 			r.data, r.invalid = s.readFile(key, s.pathFor(key, digest, unused, flat), nil)
 			s.mu.Lock()
+			if r.data != nil && n.lastBlock == 0 {
+				n.lastBlock = lastBlockBytes(int64(len(r.data)) + sha256.Size)
+			}
 			n.reading = nil
 			r.done.Done()
 		} else {
@@ -955,13 +1033,13 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		} else if needPromote {
 			s.promote(key, digest)
 		}
-		return r.data, stale
+		return r.data, stale, n
 	}
 
 	if s.indexed {
 		s.mu.Unlock()
 		s.bucketMu[b].RUnlock()
-		return nil, false
+		return nil, false, nil
 	}
 	s.mu.Unlock()
 
@@ -978,7 +1056,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 	}
 	if fi == nil || !fi.Mode().IsRegular() || fi.Size() > s.policy.MaxEntry+sha256.Size || charge(fi.Size()) > limit {
 		s.bucketMu[b].RUnlock()
-		return nil, false
+		return nil, false, nil
 	}
 
 	nowNano := s.now().UnixNano()
@@ -987,11 +1065,11 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 	if age < 0 || age >= s.policy.Retain {
 		s.bucketMu[b].RUnlock()
 		s.removeExpiredOrCorrupt(digest, 0, savedNano, found.path)
-		return nil, false
+		return nil, false, nil
 	}
 	if preload != nil && (age >= s.policy.Fresh || fi.Size()-sha256.Size > int64(preload.budget)) {
 		s.bucketMu[b].RUnlock()
-		return nil, false
+		return nil, false, nil
 	}
 	payload, invalid := s.readFile(key, found.path, fi)
 	if payload == nil {
@@ -999,7 +1077,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		if invalid {
 			s.removeExpiredOrCorrupt(digest, 0, savedNano, found.path)
 		}
-		return nil, false
+		return nil, false, nil
 	}
 
 	s.mu.Lock()
@@ -1013,6 +1091,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 				n := &entryNode{
 					digest:    digest,
 					size:      charge(fi.Size()),
+					lastBlock: lastBlockBytes(fi.Size()),
 					saved:     savedNano,
 					used:      savedNano,
 					touchSent: savedNano,
@@ -1041,7 +1120,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 	if needPromote {
 		s.promote(key, digest)
 	}
-	return payload, age >= s.policy.Fresh
+	return payload, age >= s.policy.Fresh, nil
 }
 
 // writeObject performs checksum computation and temporary file I/O off-lock,
@@ -1093,20 +1172,10 @@ func (s *Store) writeObject(
 			return false, false
 		}
 	}
-	if speculative {
-		prior := s.index[digest]
-		var priorSize int64
-		priorUnused := true
-		if prior != nil {
-			priorSize = prior.size
-			priorUnused = prior.unused
-		}
-		unused := priorUnused
-		if s.stats.Used+size > s.policy.Limit*9/10 || (unused && s.stats.Unused+size-priorSize > s.policy.Limit*15/100) {
-			s.stats.Skipped++
-			s.mu.Unlock()
-			return false, false
-		}
+	if speculative && !s.fitsPrefetchLocked(s.index[digest], size) {
+		s.stats.Skipped++
+		s.mu.Unlock()
+		return false, false
 	}
 	s.mu.Unlock()
 
@@ -1201,7 +1270,7 @@ func (s *Store) writeObject(
 		}
 	}
 	unused := speculative && (prior == nil || prior.unused)
-	if speculative && (s.stats.Used+s.reserved+size > s.policy.Limit*9/10 || (unused && s.stats.Unused+size-priorSize > s.policy.Limit*15/100)) {
+	if speculative && !s.fitsPrefetchLocked(prior, size) {
 		s.stats.Skipped++
 		s.mu.Unlock()
 		s.bucketMu[b].Unlock()
@@ -1306,12 +1375,17 @@ func (s *Store) writeObject(
 	n := &entryNode{
 		digest:    digest,
 		size:      size,
+		lastBlock: lastBlockBytes(int64(len(data)) + sha256.Size),
 		saved:     nowNano,
 		used:      nowNano,
 		touchSent: nowNano,
 		seq:       s.nextSeq,
 		unused:    unused,
 		flat:      targetFlat,
+	}
+	if speculative {
+		n.unconsumed = true
+		s.stats.PrefetchWrites++
 	}
 	s.insertNodeLocked(n)
 	delete(s.warm, digest)
@@ -1373,7 +1447,7 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	s.mu.Unlock()
 
 	speculative := IsSpeculative(ctx)
-	data, stale := s.read(key, digest, speculative, nil)
+	data, stale, source := s.read(key, digest, speculative, nil)
 
 	s.mu.Lock()
 	if s.closed || ctx.Err() != nil || epoch != s.clearEpoch {
@@ -1382,6 +1456,12 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	}
 	if data != nil {
 		s.stats.Hits++
+		// Use the exact version that supplied the bytes. A concurrent
+		// replacement must not receive credit for a read of the old file.
+		if !speculative && source != nil && source.unconsumed {
+			source.unconsumed = false
+			s.stats.PrefetchConsumed++
+		}
 	} else {
 		s.stats.Misses++
 	}
@@ -1399,6 +1479,10 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	if f == nil {
 		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		f = &flight{unused: speculative, done: make(chan struct{}), cancel: cancel}
+		if speculative {
+			f.promote = make(chan struct{})
+			work = context.WithValue(work, promotionKey{}, f.promote)
+		}
 		s.pending[digest] = f
 		s.stats.Fetches++
 		s.wg.Add(1)
@@ -1406,6 +1490,13 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	} else {
 		if !speculative {
 			f.unused = false
+			if f.promote != nil && data == nil {
+				if f.retry == nil {
+					f.retry = fetch
+					close(f.promote)
+				}
+				f.visible++
+			}
 		}
 		s.stats.Joined++
 	}
@@ -1421,6 +1512,9 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	case <-ctx.Done():
 		s.mu.Lock()
 		f.waiters--
+		if !speculative && f.promote != nil {
+			f.visible--
+		}
 		if f.waiters == 0 && s.pending[digest] == f {
 			delete(s.pending, digest)
 			f.cancel()
@@ -1434,32 +1528,38 @@ func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight,
 	defer s.wg.Done()
 	defer f.cancel()
 	data, ok, err := fetch(ctx)
-	if err == nil && ok {
-		written, fenced := s.writeObject(ctx, key, digest, data, false, nil, false, f)
+	// Never start competing transfers. A failed speculative request can
+	// use the foreground fetch once, still fenced by the original flight.
+	if err != nil && f.promote != nil {
 		s.mu.Lock()
-		if fenced {
-			data, err = nil, context.Canceled
-		} else if !written {
-			if s.pending[digest] == f {
-				delete(s.pending, digest)
-			} else {
-				data, err = nil, context.Canceled
-			}
+		if f.visible == 0 || s.pending[digest] != f || ctx.Err() != nil {
+			s.finishLocked(digest, f, data, err, false, false)
+			s.mu.Unlock()
+			return
 		}
-		f.data, f.err = data, err
-		close(f.done)
+		retry := f.retry
+		s.stats.Fetches++
 		s.mu.Unlock()
-		return
+		data, ok, err = retry(Foreground(ctx))
+	}
+	var written, fenced bool
+	if err == nil && ok {
+		written, fenced = s.writeObject(ctx, key, digest, data, false, nil, false, f)
 	}
 	s.mu.Lock()
-	if s.pending[digest] == f {
-		delete(s.pending, digest)
-	} else {
+	s.finishLocked(digest, f, data, err, written, fenced)
+	s.mu.Unlock()
+}
+
+func (s *Store) finishLocked(digest [32]byte, f *flight, data []byte, err error, written, fenced bool) {
+	// A successful write already detached this flight at commit.
+	if fenced || (!written && s.pending[digest] != f) {
 		data, err = nil, context.Canceled
+	} else if !written {
+		delete(s.pending, digest)
 	}
 	f.data, f.err = data, err
 	close(f.done)
-	s.mu.Unlock()
 }
 
 func (s *Store) Stats() Stats {
@@ -1664,7 +1764,7 @@ func (s *Store) PreloadGroup(pointers []string, budget int, dependencies func([]
 				return nil
 			}
 			remaining := req.budget
-			data, old := s.read(key, digest, true, req)
+			data, old, _ := s.read(key, digest, true, req)
 			if old || len(data) > remaining {
 				return nil
 			}
@@ -1685,7 +1785,7 @@ func (s *Store) PreloadGroup(pointers []string, budget int, dependencies func([]
 			}
 			s.mu.Unlock()
 
-			address, stale := s.read(pointer, pDigest, true, ptr)
+			address, stale, _ := s.read(pointer, pDigest, true, ptr)
 			var raw []byte
 			if !stale {
 				raw = warm(string(address))

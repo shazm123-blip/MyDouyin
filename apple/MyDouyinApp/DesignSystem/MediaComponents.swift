@@ -2,6 +2,16 @@ import CoreGraphics
 import MyDouyinKit
 import SwiftUI
 
+extension PlaybackSpeed {
+    @MainActor static func options(_ rates: [Double]) -> some View {
+        ForEach(rates, id: \.self) { rate in
+            Text(label(rate))
+                .accessibilityLabel(label(rate, spoken: true))
+                .tag(rate)
+        }
+    }
+}
+
 /// Attach to the last card or the bottom of a grid. Visibility follows the
 /// actual scroll viewport, even when SwiftUI has laid out offscreen rows.
 struct PageBoundary: View {

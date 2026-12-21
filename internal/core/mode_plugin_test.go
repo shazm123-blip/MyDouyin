@@ -784,14 +784,18 @@ export async function resolvePlayable(token: string, _preferredProviderId: strin
 		t.Fatalf("POST /api/v1/plugins: st=%d resp=%+v", st, installResp)
 	}
 
-	// 2. GET /api/v1/modes immediately lists 12 modes including novavod.
+	// TV ships only the Dongpian bundle, without WeRead.
+	builtins := 12
+	if testingTVCore {
+		builtins = 11
+	}
 	var ms struct {
 		Modes []ModeInfo `json:"modes"`
 	}
-	if st := call(t, c, "GET", "/api/v1/modes", nil, &ms); st != http.StatusOK || len(ms.Modes) != 13 {
-		t.Fatalf("GET /api/v1/modes len=%d (want 13): %+v", len(ms.Modes), ms.Modes)
+	if st := call(t, c, "GET", "/api/v1/modes", nil, &ms); st != http.StatusOK || len(ms.Modes) != builtins+1 {
+		t.Fatalf("GET /api/v1/modes len=%d (want %d): %+v", len(ms.Modes), builtins+1, ms.Modes)
 	}
-	novaInfo := ms.Modes[12]
+	novaInfo := ms.Modes[builtins]
 	if novaInfo.ID != "novavod" || novaInfo.Label != "新影视" || !novaInfo.IsPlugin || novaInfo.Group != "vod_drama" || novaInfo.IconURL != "/api/v1/modes/novavod/icon" {
 		t.Fatalf("unexpected novavod ModeInfo: %+v", novaInfo)
 	}
@@ -857,8 +861,8 @@ export async function resolvePlayable(token: string, _preferredProviderId: strin
 	if st := call(t, c, "DELETE", "/api/v1/plugins/novavod", nil, nil); st != http.StatusOK {
 		t.Fatalf("DELETE /api/v1/plugins/novavod status = %d", st)
 	}
-	if st := call(t, c, "GET", "/api/v1/modes", nil, &ms); st != http.StatusOK || len(ms.Modes) != 12 {
-		t.Fatalf("modes after uninstall len=%d, want 12", len(ms.Modes))
+	if st := call(t, c, "GET", "/api/v1/modes", nil, &ms); st != http.StatusOK || len(ms.Modes) != builtins {
+		t.Fatalf("modes after uninstall len=%d, want %d", len(ms.Modes), builtins)
 	}
 	if slices.Contains(hub.Sources(), hub.Source("novavod")) {
 		t.Fatalf("hub still contains novavod after uninstall: %v", hub.Sources())

@@ -1,6 +1,5 @@
 package dev.margbug.mydouyin.tv.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,9 +47,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -64,7 +66,7 @@ import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 internal val LocalRailDrawerDismiss = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
- * The ultra-clean collapsible left rail: 64dp of icons that widens to 210dp with labels while it holds focus.
+ * A collapsible left rail that shows labels while it holds focus.
  * Top: Continue Watching (Hub). Middle: 6 TV platforms. Bottom: global search, phone helper, settings.
  * Secondary channels live in the top horizontal capsule bar inside the content area.
  */
@@ -136,35 +138,42 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
             .fillMaxHeight()
             .width(overscanH + width + featherTail)
             .background(if (expanded) expandedBrush else collapsedBrush)
-            .padding(start = overscanH, top = overscanV, bottom = overscanV)
-            .then(interaction),
+            .padding(start = overscanH, top = overscanV, bottom = overscanV),
     ) {
-        val scrollWholeRail = !isTv && !inDrawer
-        val scroll = if (scrollWholeRail) Modifier.verticalScroll(rememberScrollState()) else Modifier
-        Column(Modifier.width(width).fillMaxHeight().then(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Keep all focus targets composed. The scroll container follows focused
+        // children on short screens and leaves the weighted spacer intact when tall.
+        val scroll = if (!inDrawer) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        // Restore the item inside the scrolling focus group, not the viewport.
+        Column(
+            Modifier.width(width).fillMaxHeight().then(scroll).then(interaction),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HUB,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.HISTORY) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HUB) }
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
             // Flat 6-platform pure Android TV navigation (secondary channels live in the top horizontal bar).
             val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
-            val visibleModes = remember(vm.hiddenModes) { Mode.TV_PROFILE_MODES.filter { it !in vm.hiddenModes } }
+            val hidden = vm.settings.hiddenModes
+            val visibleModes = remember(hidden) { Mode.TV_PROFILE_MODES.filterNot { it in hidden } }
             visibleModes.forEach { m ->
-                val info = vm.modeInfo(m)
-                RailItem(
-                    icon = null,
-                    modeForIcon = m,
-                    modeInfoForIcon = info,
-                    apiBaseUrl = apiBaseUrl,
-                    label = info.label,
-                    expanded = expanded,
-                    selected = vm.page == Page.FEED && vm.mode == m,
-                    dot = if (vm.isSignedIn(m)) TvColors.ok else null,
-                    onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
-                    afterPointerClick = ::leaveRailAfterPointerClick,
-                ) {
-                    vm.chooseMode(m)
-                    enterContent()
+                key(m.id) {
+                    val info = vm.modeInfo(m)
+                    RailItem(
+                        icon = null,
+                        modeForIcon = m,
+                        modeInfoForIcon = info,
+                        apiBaseUrl = apiBaseUrl,
+                        label = info.label,
+                        expanded = expanded,
+                        selected = vm.page == Page.FEED && vm.mode == m,
+                        signedIn = if (modeSupportsAccount(m, info)) vm.isSignedIn(m) else null,
+                        onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.MODE) },
+                        afterPointerClick = ::leaveRailAfterPointerClick,
+                    ) {
+                        vm.chooseMode(m)
+                        enterContent()
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -187,9 +196,7 @@ private fun RailItem(
     label: String,
     expanded: Boolean,
     selected: Boolean = false,
-    dot: Color? = null,
-    glyph: String? = null,
-    @DrawableRes iconRes: Int? = null,
+    signedIn: Boolean? = null,
     modeForIcon: Mode? = null,
     modeInfoForIcon: ModeInfo? = null,
     apiBaseUrl: String? = null,
@@ -201,7 +208,12 @@ private fun RailItem(
     val isTv = LocalIsTv.current
     var focused by remember { mutableStateOf(false) }
     val dismissDrawer = LocalRailDrawerDismiss.current
-    val touchLabel = if (!isTv || !expanded) Modifier.semantics { contentDescription = label } else Modifier
+    val itemSemantics = Modifier.semantics {
+        // The expanded TV label already supplies the name through merged text.
+        if (!isTv || !expanded) contentDescription = label
+        this.selected = selected
+        if (signedIn != null) stateDescription = if (signedIn) "已登录" else "未登录"
+    }
     val itemInk = when {
         focused -> TvColors.focusPillText
         selected -> accent
@@ -222,16 +234,23 @@ private fun RailItem(
                 afterClick()
             }
         },
-        modifier = Modifier.fillMaxWidth().height(if (isTv) 40.dp else 46.dp).then(touchLabel),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (isTv) 40.dp else 46.dp).then(itemSemantics),
         shape = RoundedCornerShape(12.dp),
         container = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
         focusedContainer = TvColors.focusPillFill,
         focusScale = 1.0f,
     ) {
+        if (selected) {
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 5.dp)
+                    .size(width = 3.dp, height = 18.dp).background(itemInk, CircleShape),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight()
+                .align(Alignment.Center)
+                .padding(vertical = 4.dp)
                 .padding(horizontal = if (!isTv) 20.dp else if (expanded) 12.dp else 0.dp),
             horizontalArrangement = if (expanded || !isTv) Arrangement.Start else Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
@@ -244,15 +263,9 @@ private fun RailItem(
                         apiBaseUrl = apiBaseUrl,
                         modifier = Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
                     )
-                    iconRes != null && iconRes != 0 -> Image(
-                        painterResource(iconRes),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
-                    )
-                    glyph != null -> Text(glyph, style = MaterialTheme.typography.labelLarge, color = itemInk, maxLines = 1, softWrap = false)
                     icon != null -> Image(icon, null, colorFilter = ColorFilter.tint(itemInk), modifier = Modifier.size(22.dp))
                 }
-                if (dot != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(dot, CircleShape))
+                if (signedIn == true) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(TvColors.ok, CircleShape))
             }
             if (expanded) {
                 Spacer(Modifier.width(12.dp))
@@ -260,8 +273,7 @@ private fun RailItem(
                     label,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (focused) TvColors.focusPillText else TvColors.text,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )

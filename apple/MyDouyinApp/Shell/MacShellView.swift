@@ -384,14 +384,17 @@ private struct AuxiliaryVideoSurface: View {
                             Spacer()
 
                             Menu {
-                                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
-                                    Button(String(format: "%.2gx", rate)) {
+                                Picker("播放倍速", selection: Binding(
+                                    get: { engine.playbackRate },
+                                    set: { rate in
                                         engine.setRate(rate)
                                         scheduleHUDAutoHide()
                                     }
+                                )) {
+                                    PlaybackSpeed.options(PlaybackSpeed.video)
                                 }
                             } label: {
-                                Text(String(format: "%.2gx", engine.playbackRate))
+                                Text(PlaybackSpeed.label(engine.playbackRate))
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 10)
@@ -399,6 +402,7 @@ private struct AuxiliaryVideoSurface: View {
                                     .background(.white.opacity(0.14), in: Capsule())
                             }
                             .accessibilityLabel("播放倍速")
+                            .accessibilityValue(PlaybackSpeed.label(engine.playbackRate, spoken: true))
                             MacVideoScreenButton()
                         }
                     }

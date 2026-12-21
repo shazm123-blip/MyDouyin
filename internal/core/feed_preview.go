@@ -188,19 +188,35 @@ func (e *env) recommendationFeed(ctx context.Context, m Mode, a adapter, q FeedQ
 }
 
 func previewCards(m Mode, items []MediaCard, limit int) []MediaCard {
+	out := publicCards(m, items, limit)
+	if m == ModeTVBox {
+		addTVQueries(out)
+	}
+	return out
+}
+
+func addTVQueries(cards []MediaCard) {
+	for i := range cards {
+		cards[i].Extra = map[string]any{"query": cards[i].Title}
+	}
+}
+
+// TVBox query extras are derived solely from the public title. Defer their
+// allocation until a publisher knows the projection needs to be written.
+func publicCards(m Mode, items []MediaCard, limit int) []MediaCard {
 	var out []MediaCard
 	for _, card := range items {
 		if card.Source != m || card.ID == "" || card.IsLive || card.Extra["token"] != nil || strings.Contains(card.ID, "://") {
 			continue
 		}
-		cover, _ := url.Parse(card.Cover)
+		var cover *url.URL
+		if card.Cover != "" {
+			cover, _ = url.Parse(card.Cover)
+		}
 		card.Cover = ""
 		card.Extra = nil
 		card.WatchedAt = nil
 		card.ProgressSec = 0
-		if m == ModeTVBox {
-			card.Extra = map[string]any{"query": card.Title}
-		}
 		if cover != nil {
 			values := cover.Query()
 			key := values.Get("ck")
@@ -216,6 +232,9 @@ func previewCards(m Mode, items []MediaCard, limit int) []MediaCard {
 					card.Cover = thumbnailStore + ":" + key
 				}
 			}
+		}
+		if out == nil {
+			out = make([]MediaCard, 0, min(limit, len(items)))
 		}
 		out = append(out, card)
 		if len(out) == limit {

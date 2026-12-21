@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"douyin/internal/fq"
 	"douyin/internal/hg"
 )
 
@@ -242,40 +241,22 @@ func TestCatalogDetailIsolation(t *testing.T) {
 	}
 }
 
-func TestCatalogBookAndDramaRedaction(t *testing.T) {
+func TestCatalogDramaRedaction(t *testing.T) {
 	dir := t.TempDir()
 	e := catalogEnv(t, dir)
-	svc, err := fq.NewService(fq.DefaultConfig(t.TempDir()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-	book := &fanqieMode{e: e, svc: svc, books: newAdaptCache[fq.BookDetail](2), dirs: newAdaptCache[fq.Directory](2)}
 	id := "7200000000000000101"
 	uri := "https://p3-sign.byteimg.com/cover.jpg?x-signature=secret"
-	book.books.put(id, fq.BookDetail{BookSummary: fq.BookSummary{Title: "测试书", BookID: id, CoverURL: uri}})
-	book.dirs.put(id, fq.Directory{BookID: id, Chapters: []fq.ChapterMeta{{Title: "第一章", ItemID: "2", URL: uri, Locked: true}}})
-	if _, err = book.Detail(t.Context(), DetailQuery{ID: id}); err != nil {
-		t.Fatal(err)
-	}
 	h := &hongguoMode{e: e, series: newAdaptCache[hg.Series](2), episodes: newAdaptCache[[]hg.Episode](2)}
 	h.series.put(id, hg.Series{ID: id, Title: "测试剧", CoverURL: uri, RelatedNovel: &hg.RelatedNovel{CoverURL: uri}})
 	h.episodes.put(id, []hg.Episode{{ID: "3", CoverURL: uri}})
-	if _, err = h.detailContent(t.Context(), id); err != nil {
+	if _, err := h.detailContent(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	e.catalog.disk.Close()
 	e = catalogEnv(t, dir)
 	h.e = e
-	book.e = e
-	book.books.clear()
-	book.dirs.clear()
 	h.series.clear()
 	h.episodes.clear()
-	d, err := book.Detail(t.Context(), DetailQuery{ID: id})
-	if err != nil || d.Card.Title != "测试书" || !strings.Contains(d.Card.Cover, "ck=") || strings.Contains(d.Card.Cover, "secret") || d.Routes[0].Episodes[0].Title != "第一章 🔒" {
-		t.Fatal("book restart", err)
-	}
 	v, err := h.detailContent(t.Context(), id)
 	if err != nil || v.Series.CoverURL != "" || v.Series.RelatedNovel.CoverURL != "" || v.Episodes[0].CoverURL != "" || v.CoverKey == "" {
 		t.Fatal("series restart", err)

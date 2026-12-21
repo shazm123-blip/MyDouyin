@@ -5,29 +5,45 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"weak"
 )
 
 // Only pages own templates. The index cannot keep a card (or its private
 // fields) alive after eviction. A late cleanup cannot delete a replacement.
-var cardTemplates sync.Map // version digest -> weak.Pointer[MediaCard]
+var cardTemplates sync.Map // version digest -> weak.Pointer[cardTemplate]
 
-func sharedCard(version string, card MediaCard) *MediaCard {
+type cardTemplate struct {
+	// Keep one copy of the digest across all list references, too.
+	version string
+	card    MediaCard
+	// Charge an unclaimed template again if a discarded pack is still
+	// reachable through the weak index before GC. Never retain its page.
+	owner atomic.Pointer[atomic.Bool]
+}
+
+func (f *sharedFeed) sharedCard(version string, card MediaCard) (*cardTemplate, bool) {
 	for {
 		if old, ok := cardTemplates.Load(version); ok {
-			if c := old.(weak.Pointer[MediaCard]).Value(); c != nil {
-				return c
+			if c := old.(weak.Pointer[cardTemplate]).Value(); c != nil {
+				owner := c.owner.Load()
+				if owner == f.resident || owner.Load() {
+					return c, false
+				}
+				c.owner.CompareAndSwap(owner, f.resident)
+				return c, true
 			}
 			cardTemplates.CompareAndDelete(version, old)
 			continue
 		}
-		c := cloneCard(card)
-		ref := weak.Make(&c)
+		c := &cardTemplate{version: version, card: cloneCard(card)}
+		c.owner.Store(f.resident)
+		ref := weak.Make(c)
 		if _, loaded := cardTemplates.LoadOrStore(version, ref); !loaded {
-			runtime.AddCleanup(&c, func(key string) {
+			runtime.AddCleanup(c, func(key string) {
 				cardTemplates.CompareAndDelete(key, ref)
 			}, version)
-			return &c
+			return c, true
 		}
 	}
 }
@@ -39,9 +55,13 @@ type pageCard struct {
 	progress        int
 }
 type sharedFeed struct {
-	header  FeedPage // immutable header without Items/Shelf.Items
-	items   []pageCard
-	shelves [][]pageCard
+	resident        *atomic.Bool
+	created, shared int
+	compactable     bool
+	numbers         extraNumbers
+	header          FeedPage // immutable header without Items/Shelf.Items
+	items           []pageCard
+	shelves         [][]pageCard
 }
 
 func cloneAny(v any) any {
@@ -112,7 +132,7 @@ func cloneFilters(groups []FilterGroup) []FilterGroup {
 	return out
 }
 
-func shareCards(namespace string, rows []MediaCard) []pageCard {
+func (f *sharedFeed) shareCards(namespace string, rows []MediaCard) []pageCard {
 	if rows == nil {
 		return nil
 	}
@@ -123,24 +143,32 @@ func shareCards(namespace string, rows []MediaCard) []pageCard {
 		card.Badge, card.Subtitle, card.ProgressSec = "", "", 0
 		// The complete page has already passed JSON encoding.
 		b, _ := json.Marshal(card)
-		ref.version = catalogHashBytes(namespace, b)
-		ref.card = sharedCard(ref.version, card)
+		template, created := f.sharedCard(catalogHashBytes(namespace, b), card)
+		ref.version, ref.card = template.version, &template.card
+		if created {
+			f.created++
+		} else {
+			f.shared++
+		}
+		f.observeExtra(card.Extra)
 	}
 	return refs
 }
 
 func shareFeed(namespace string, p FeedPage) *sharedFeed {
-	f := &sharedFeed{items: shareCards(namespace, p.Items), shelves: make([][]pageCard, len(p.Shelves))}
+	f := &sharedFeed{resident: new(atomic.Bool), compactable: true, shelves: make([][]pageCard, len(p.Shelves))}
+	f.items = f.shareCards(namespace, p.Items)
 	hdr := p
 	hdr.Items = nil
 	if hdr.Hero != nil {
+		f.observeExtra(hdr.Hero.Extra)
 		hero := cloneCard(*hdr.Hero)
 		hdr.Hero = &hero
 	}
 	hdr.Filters = cloneFilters(hdr.Filters)
 	hdr.Shelves = slices.Clone(p.Shelves)
 	for i := range p.Shelves {
-		f.shelves[i] = shareCards(namespace, p.Shelves[i].Items)
+		f.shelves[i] = f.shareCards(namespace, p.Shelves[i].Items)
 		hdr.Shelves[i].Items = nil
 	}
 	f.header = hdr
@@ -163,7 +191,13 @@ func restoreCards(refs []pageCard, rows *[]MediaCard) {
 
 func (e catalogEntry) decode(dst any) error {
 	if e.page == nil {
-		return decodeCatalog(e.data, dst)
+		if err := decodeCatalog(e.data, dst); err != nil {
+			return err
+		}
+		if len(e.numbers) != 0 {
+			e.numbers.restore(dst.(*FeedPage))
+		}
+		return nil
 	}
 	p := dst.(*FeedPage)
 	hdr := e.page.header

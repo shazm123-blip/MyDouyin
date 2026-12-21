@@ -106,7 +106,7 @@ public actor CoreRuntime {
 
     /// Triggers Go Core cache eviction & OS memory release (called on background / memory warning).
     public func trim(level: Int = 15) {
-        guard case .running = state, externalEndpoint == nil else { return }
+        guard !Task.isCancelled, case .running = state, externalEndpoint == nil else { return }
         #if canImport(MyDouyinCore)
         MyDouyinCoreTrim(Int32(clamping: level))
         #endif
@@ -114,7 +114,7 @@ public actor CoreRuntime {
 
     /// Drops idle loopback and upstream sockets before OS background suspension.
     public func suspend() {
-        guard case .running = state, externalEndpoint == nil else { return }
+        guard !Task.isCancelled, case .running = state, externalEndpoint == nil else { return }
         #if canImport(MyDouyinCore)
         MyDouyinCoreSuspend()
         #endif

@@ -130,31 +130,3 @@ func TestAdaptiveCacheSplitPersistsAcrossRestartsAndResetsOnResize(t *testing.T)
 		t.Fatalf("cache-split.json should be removed on reset, err=%v", err)
 	}
 }
-
-func TestFanqieModeUsesCacheDirAndCleansLegacyProfileCache(t *testing.T) {
-	profileDir := t.TempDir()
-	cacheDir := t.TempDir()
-	legacyFile := filepath.Join(profileDir, "fanqie", "cache", "legacy", "ch.json")
-	if err := os.MkdirAll(filepath.Dir(legacyFile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacyFile, []byte(`{"old":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e := &env{profileDir: profileDir, cacheDir: cacheDir}
-	a, err := newFanqieMode(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := a.(*fanqieMode)
-
-	if _, err := os.Stat(filepath.Join(profileDir, "fanqie", "cache")); !os.IsNotExist(err) {
-		t.Fatalf("legacy profileDir fanqie/cache was not removed: %v", err)
-	}
-	if err := f.clearDiskCache(); err != nil {
-		t.Fatal(err)
-	}
-	if f.diskCacheBytes() != 0 {
-		t.Fatalf("expected 0 book cache bytes after clear, got %d", f.diskCacheBytes())
-	}
-}

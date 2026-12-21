@@ -49,6 +49,8 @@ internal val legacyAmlogic: Boolean
 class CoreException(val status: Int, val detail: ErrorDetail) :
     IOException(detail.message.ifEmpty { "HTTP $status" })
 
+internal enum class PosterWarmResult { STORED, REFRESHING, QUOTA, FAILED }
+
 @Serializable
 internal class WebAuthCookie(val name: String, val value: String, val localWeb: Boolean? = null)
 
@@ -130,13 +132,41 @@ class CoreClient(
 
     // An explicit warm request commits only missing bytes in the shared
     // store. Never ask Coil to decode or persist the entire directory.
-    internal suspend fun warmDramaPoster(card: MediaCard): Boolean {
-        val url = card.cover.toHttpUrlOrNullSafe() ?: return false
+    internal suspend fun warmDramaPoster(card: MediaCard): PosterWarmResult {
+        val url = card.cover.toHttpUrlOrNullSafe() ?: return PosterWarmResult.FAILED
         if (!isCoreUrl(url) || url.encodedPath != "/api/v1/image" || card.source != Mode.HONGGUO ||
             url.queryParameter("source") != card.source.id || url.queryParameter("cover") != card.id ||
-            url.queryParameter("cache") != "thumb-v1" || card.isLive) return false
-        return text(url.newBuilder().removeAllQueryParameters("preview").removeAllQueryParameters("url")
-            .setQueryParameter("prefetch", "1").setQueryParameter("warm", "1").build()) == "ok"
+            url.queryParameter("cache") != "thumb-v1" || card.isLive) return PosterWarmResult.FAILED
+        return warmReceipt(url.newBuilder().removeAllQueryParameters("preview").removeAllQueryParameters("url"))
+    }
+
+    // Only public Bili/YouTube variants are eligible. The core validates the
+    // upstream URL against the digest. Never turn a preview into a fetch.
+    internal suspend fun warmVideoThumbnail(card: MediaCard): PosterWarmResult {
+        val url = card.cover.toHttpUrlOrNullSafe() ?: return PosterWarmResult.FAILED
+        val key = url.queryParameter("ck").orEmpty()
+        if (!isCoreUrl(url) || url.encodedPath != "/api/v1/image" || card.isLive ||
+            (card.source != Mode.BILI && card.source != Mode.YOUTUBE) ||
+            url.queryParameter("source") != card.source.id || url.queryParameter("cover") != card.id ||
+            url.queryParameter("cache") != "thumb-v1" || url.queryParameter("url").isNullOrEmpty() ||
+            "preview" in url.queryParameterNames || "repair" in url.queryParameterNames ||
+            key.length != 64 || !key.all { it in '0'..'9' || it in 'a'..'f' }) return PosterWarmResult.FAILED
+        return warmReceipt(url.newBuilder())
+    }
+
+    private suspend fun warmReceipt(builder: HttpUrl.Builder): PosterWarmResult {
+        val target = builder.setQueryParameter("prefetch", "1").setQueryParameter("warm", "1").build()
+        return withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url(target).build()).await().use { response ->
+                val body = response.peekBody(16).string()
+                when {
+                    response.code == 200 && body == "ok" -> PosterWarmResult.STORED
+                    response.code == 202 && body == "refreshing" -> PosterWarmResult.REFRESHING
+                    response.code == 429 && body == "quota" -> PosterWarmResult.QUOTA
+                    else -> PosterWarmResult.FAILED
+                }
+            }
+        }
     }
 
     // --- modes & browsing ---

@@ -1,0 +1,92 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"douyin/internal/assetcache"
+)
+
+// This overlay uses only the public shape of the pre-P2 in-process loader.
+// Do not hand-select which pages get packed.
+func TestP2Tier(t *testing.T) {
+	for _, kind := range []string{"distinct", "same", "overlap95", "distinct32"} {
+		t.Run(kind, func(t *testing.T) {
+			s := catalogEnv(t, t.TempDir()).catalog
+			s.limit = 8 << 20
+			if kind == "distinct32" {
+				s.limit = 32 << 20
+			}
+			pre := assetcache.Speculative(t.Context())
+			var before, filled, after runtime.MemStats
+			runtime.GC()
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			load := func(ctx context.Context, i int) {
+				p, err := catalogLoadModeCtx(ctx, s, ModeBili, strconv.Itoa(i), func() time.Duration { return time.Hour },
+					false, func() bool { return true }, func() (FeedPage, error) {
+						n := i
+						if kind == "same" || kind == "overlap95" {
+							n = 0
+						}
+						p := r5Page(n)
+						if kind == "overlap95" {
+							for j := range 10 {
+								p.Items[j].ID = strconv.Itoa(200000 + 10*i + j)
+							}
+						}
+						return p, nil
+					}, func(FeedPage) bool { return true }, nil,
+					func(p FeedPage) *sharedFeed { return shareFeed("r5/"+kind, p) })
+				if err != nil || len(p.Items) != 200 || fmt.Sprint(p.Items[199].Extra["part"]) != "199" {
+					t.Fatal(i, err)
+				}
+			}
+			start := time.Now()
+			for i := range 90 {
+				load(pre, i)
+			}
+			fillTime := time.Since(start)
+			runtime.ReadMemStats(&filled)
+			runtime.GC()
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			var templates int
+			for _, e := range s.entries {
+				if e.page != nil {
+					templates++
+				}
+			}
+			if len(s.entries) != 90 {
+				t.Fatal(len(s.entries))
+			}
+			hits := s.metrics().Hits
+			read := func(from, n, window int) (int64, int64) {
+				samples := make([]int64, n)
+				for i := range n {
+					now := time.Now()
+					load(t.Context(), from+i%window)
+					samples[i] = time.Since(now).Nanoseconds()
+				}
+				slices.Sort(samples)
+				return samples[n/2], samples[(n*95+99)/100-1]
+			}
+			first, first95 := read(0, 90, 90)
+			warm := s.metrics()
+			read(85, 5, 5)
+			hot, hot95 := read(85, 200, 5)
+			end := s.metrics()
+			if warm.Hits-hits != 90 || end.Misses != 90 || end.Hits-hits != 295 {
+				t.Fatalf("lost entries %+v", end)
+			}
+			t.Logf("TIER heap_B=%d templates=%d encoded=%d charged_B=%d fill_ms=%.3f alloc_B=%d first_ns=%d firstP95_ns=%d hot_ns=%d hotP95_ns=%d hits=%d", int64(after.HeapAlloc)-int64(before.HeapAlloc), templates, 90-templates, end.Bytes, float64(fillTime.Microseconds())/1000, filled.TotalAlloc-before.TotalAlloc, first, first95, hot, hot95, end.Hits-hits)
+			t.Logf("DETAIL %+v", end)
+			runtime.KeepAlive(s)
+		})
+	}
+}

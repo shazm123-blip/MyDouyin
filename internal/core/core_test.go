@@ -114,8 +114,23 @@ func TestAPIRequiresTheTokenAndAnswersTheEnvelope(t *testing.T) {
 	}
 	var ms struct{ Modes []ModeInfo }
 	call(t, c, "GET", "/api/v1/modes", nil, &ms)
-	if len(ms.Modes) != 12 || ms.Modes[0].ID != ModeTVBox || ms.Modes[0].AccentColor != "#0EA5E9" || ms.Modes[7].ID != ModeLive || ms.Modes[8].ID != ModeFanqie || ms.Modes[9].ID != ModeXimalaya || ms.Modes[10].ID != ModeDongpian || ms.Modes[11].ID != ModeWeread || ms.Modes[11].AccentColor != "#1B6FF2" {
+	want := []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
+	if !testingAppleCore {
+		want = append(want, ModeDongpian)
+		if !testingTVCore {
+			want = append(want, ModeWeread)
+		}
+	}
+	if len(ms.Modes) != len(want) {
 		t.Fatalf("modes = %+v", ms.Modes)
+	}
+	for i, mode := range want {
+		if ms.Modes[i].ID != mode {
+			t.Fatalf("mode %d = %s, want %s", i, ms.Modes[i].ID, mode)
+		}
+		if (mode == ModeTVBox && ms.Modes[i].AccentColor != "#0EA5E9") || (mode == ModeWeread && ms.Modes[i].AccentColor != "#1B6FF2") {
+			t.Fatalf("unexpected accent %+v", ms.Modes[i])
+		}
 	}
 	if st := call(t, c, "GET", "/api/v1/modes/nope/feed", nil, &env); st != 404 || env.Error.Code != "not_found" {
 		t.Fatalf("unknown mode: %d %+v", st, env.Error)
@@ -136,13 +151,13 @@ func TestSavedLoginShowsBeforeModeIsOpened(t *testing.T) {
 	var ms struct{ Modes []ModeInfo }
 	call(t, c, "GET", "/api/v1/modes", nil, &ms)
 	for _, m := range ms.Modes {
-		if m.SignedIn != (!testingAppleCore && m.ID == ModeDouyin) {
+		if m.SignedIn != (!testingAppleCore && !testingTVCore && m.ID == ModeDouyin) {
 			t.Fatalf("%s signedIn = %v", m.ID, m.SignedIn)
 		}
 	}
 	var auth struct{ Modes map[Mode]AuthState }
 	call(t, c, "GET", "/api/v1/auth/status", nil, &auth)
-	if auth.Modes[ModeDouyin].SignedIn == testingAppleCore || auth.Modes[ModeBili].SignedIn {
+	if auth.Modes[ModeDouyin].SignedIn == (testingAppleCore || testingTVCore) || auth.Modes[ModeBili].SignedIn {
 		t.Fatalf("auth = %+v", auth.Modes)
 	}
 	if c.modes[ModeBili].loaded() != nil {

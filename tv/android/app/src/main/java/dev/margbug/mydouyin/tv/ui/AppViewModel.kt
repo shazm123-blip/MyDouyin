@@ -31,6 +31,7 @@ import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.CompanionStatus
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.PosterWarmResult
 import dev.margbug.mydouyin.tv.core.CoreEvent
 import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
@@ -1821,8 +1822,22 @@ class AppViewModel internal constructor(
             while (pendingPosters.isNotEmpty() && client === c && canPrepareCatalog(Mode.HONGGUO)) {
                 ensureActive()
                 val card = pendingPosters.removeFirst()
-                if (runCatching { c.warmDramaPoster(card) }.getOrDefault(false)) failures = 0
-                else if (++failures >= 3) break
+                val result = try {
+                    c.warmDramaPoster(card)
+                } catch (e: java.io.IOException) {
+                    PosterWarmResult.FAILED
+                }
+                ensureActive()
+                if (client !== c) return@launch
+                when (result) {
+                    PosterWarmResult.STORED -> failures = 0
+                    PosterWarmResult.REFRESHING -> continue
+                    PosterWarmResult.FAILED -> if (++failures >= 3) break
+                    PosterWarmResult.QUOTA -> {
+                        pendingPosters.clear()
+                        break
+                    }
+                }
             }
         }
     }
@@ -1938,8 +1953,11 @@ class AppViewModel internal constructor(
                         }
                     }
                 }.getOrNull() ?: return
-                if (!light && job.mode == Mode.HONGGUO) fillDramaPosters(page.items, background = true)
-                if (light || job.filter.isNotEmpty()) return
+                if (light) return
+                if (job.filter.isNotEmpty()) {
+                    if (job.mode == Mode.HONGGUO) fillDramaPosters(page.items, background = true)
+                    return
+                }
                 val config = app.resources.configuration
                 val columns = when {
                     job.mode == Mode.YOUTUBE && youtubeList -> 1
@@ -1952,10 +1970,17 @@ class AppViewModel internal constructor(
                 val firstIndex = if (page.shelves.isNotEmpty()) 0 else anchor.index
                 val isPrimary = job.mode.id == preferred || job.mode == mode
                 val coverLimit = if (isPrimary) minOf(columns * rows * 2, 16) else minOf(columns * rows, 12)
-                page.warmCards(coverLimit, firstIndex).warmParallel(1) cover@{ card ->
-                    if (!idle() || job.mode in hiddenModes || claimed()) return@cover
-                    runCatching { prepareCover(app, loader, c, card, memoryWrite = isPrimary) }
+                val cards = page.warmCards(coverLimit, firstIndex)
+                if (job.mode == Mode.HONGGUO) {
+                    // Include hero and shelf posters in the same ID-deduplicated queue.
+                    fillDramaPosters(if (isPrimary) page.items else cards + page.items, background = true)
                 }
+                warmLaunchCovers(
+                    cards, primary = isPrimary,
+                    ready = { idle() && job.mode !in hiddenModes && !claimed() },
+                    store = c::warmVideoThumbnail,
+                    decode = { card -> runCatching { prepareCover(app, loader, c, card, memoryWrite = isPrimary) } },
+                )
             }
             val lanes = jobs.groupBy { it.mode }.values.toList()
             val maxLanes = when {

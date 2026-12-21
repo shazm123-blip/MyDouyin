@@ -1,0 +1,31 @@
+import Foundation
+import Testing
+@testable import MyDouyinKit
+
+@Test func measureLaunchWindow() {
+    func card(_ id: String) -> CoreMediaCard {
+        CoreMediaCard(source: "bili", id: id, title: id, cover: "cached-cover:" + String(repeating: "a", count: 59) + id)
+    }
+    let loops = 10_000
+    for (name, shelves, columns, target) in [("list", 0, 0, 18), ("home", 6, 8, 18), ("many", 24, 8, 18), ("short", 6, 2, 60)] {
+        var page = CoreFeedPage()
+        page.items = (0..<80).map { card("list\($0)") }
+        for row in 0..<shelves {
+            var shelf = CoreShelf()
+            shelf.items = (0..<columns).map { card("s\(row)-\($0)") }
+            page.shelves.append(shelf)
+        }
+        let initial = CatalogWindow.cards(page, count: target)
+        #expect(initial.count == target)
+        #expect(initial.first?.id == (shelves > 0 ? "s0-0" : "list0"))
+        var total = 0
+        let start = DispatchTime.now().uptimeNanoseconds
+        for i in 0..<loops {
+            let cards = CatalogWindow.cards(page, count: target, anchor: i % 3)
+            total += cards.count
+        }
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
+        #expect(total == loops * target)
+        print("WINDOW \(name) \(Double(elapsed) / Double(loops) / 1000)")
+    }
+}

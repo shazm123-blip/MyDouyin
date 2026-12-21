@@ -12,6 +12,7 @@ import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.PosterWarmResult
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -59,6 +60,44 @@ internal fun FeedPage.warmCards(limit: Int, first: Int): List<MediaCard> {
         }
         yieldAll(items.asSequence().drop(first.coerceAtLeast(0)))
     }.filter { !it.isLive && it.cover.isNotBlank() && seen.add(it.cover) }.take(limit).toList()
+}
+
+// Secondary warmups have no memory consumer. Use the core receipt for
+// eligible public images and keep the normal Coil path for other disk keys.
+internal suspend fun warmLaunchCovers(
+    cards: List<MediaCard>,
+    primary: Boolean,
+    ready: suspend () -> Boolean,
+    store: suspend (MediaCard) -> PosterWarmResult,
+    decode: suspend (MediaCard) -> Unit,
+) {
+    var failures = 0
+    for (card in cards) {
+        if (!ready()) return
+        if (card.isLive) continue
+        if (!primary) {
+            when (coreThumbnailMode(card.cover)) {
+                "preview" -> continue
+                "live" -> {
+                    // Hongguo's background poster queue already owns its items.
+                    if (card.source == Mode.HONGGUO) continue
+                    val result = try {
+                        store(card)
+                    } catch (_: java.io.IOException) {
+                        PosterWarmResult.FAILED
+                    }
+                    when (result) {
+                        PosterWarmResult.STORED -> failures = 0
+                        PosterWarmResult.REFRESHING -> Unit
+                        PosterWarmResult.QUOTA -> return
+                        PosterWarmResult.FAILED -> if (++failures >= 3) return
+                    }
+                    continue
+                }
+            }
+        }
+        decode(card)
+    }
 }
 
 internal suspend fun prepareCover(context: Context, loader: ImageLoader, client: CoreClient, card: MediaCard,

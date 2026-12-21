@@ -202,7 +202,8 @@ struct FeedFilterTests {
         }
     }
 
-    @Test func shelfOptOutCancelsOnlyUnclaimedPages() async throws {
+    @Test(arguments: [false, true])
+    func shelfOptOutCancelsOnlyUnclaimedPages(lowData: Bool) async throws {
         for adopt in [false, true] {
             let suite = "ShelfOptOut-" + UUID().uuidString
             let defaults = try #require(UserDefaults(suiteName: suite))
@@ -214,7 +215,13 @@ struct FeedFilterTests {
             let first = try #require(buffer.load(f.store, prefetch: true))
             try await f.waitForRequest()
             if adopt { buffer.expand(f.store) }
-            f.store.preferences.warmCatalogsOnLaunch = false
+            if lowData {
+                f.store.updateCatalogNetwork(.paused)
+            } else {
+                f.store.preferences.warmCatalogsOnLaunch = false
+            }
+            #expect(!f.store.allowsWindowPrefetch)
+            #expect(first.isCancelled == !adopt)
             f.held?.finish(payload: #"{"items":[{"source":"youtube","id":"2"}],"hasMore":false}"#)
             await first.value
             #expect(!buffer.failed && !buffer.loading)
@@ -222,6 +229,7 @@ struct FeedFilterTests {
             #expect(buffer.shown == buffer.items.count)
             #expect(f.requests.count == 1)
             if !adopt {
+                if lowData { f.store.updateCatalogNetwork(.paused) }
                 #expect(buffer.load(f.store, prefetch: true) == nil)
                 buffer.expand(f.store)
                 await buffer.load(f.store, prefetch: false)?.value
@@ -439,6 +447,53 @@ struct FeedFilterTests {
         #expect(CatalogWindow.cards(page, count: 2, anchor: 1).map(\.id) == ["hero", "b"])
     }
 
+    @Test func launchWindowStopsAtVisibleRowsAndRespectsFirstScreenOrder() {
+        func card(_ id: String) -> CoreMediaCard { CoreMediaCard(source: "bili", id: id, title: "", cover: id) }
+        var page = CoreFeedPage()
+        page.hero = card("hero")
+        page.shelves = [CoreShelf()]
+        for i in 1...7 {
+            var shelf = CoreShelf()
+            shelf.items = [card("row\(i)"), card("hero"), card("next\(i)")]
+            page.shelves.append(shelf)
+        }
+        page.items = [card("tail")]
+        #expect(CatalogWindow.cards(page, count: 0).isEmpty)
+        #expect(CatalogWindow.cards(page, count: 4).map(\.id) == ["hero", "row1", "row2", "row3"])
+        let expected = ["hero"] + (1...6).map { "row\($0)" } + (1...6).map { "next\($0)" } + ["tail"]
+        #expect(CatalogWindow.cards(page, count: 300).map(\.id) == expected)
+    }
+
+    @Test func reopeningFeedWarmsNewFirstScreenWithoutFollowingOldTail() async throws {
+        let f = try Fixture()
+        let size = CGSize(width: 390, height: 844)
+        f.store.updateCatalogSize(size)
+        let key = f.store.feedKey(mode: .hongguo, channel: "recommend")
+        let count = CatalogWindow.launchTarget(mode: .hongguo, size: size, screens: 1)
+        defer { FeedProtocol.handle = nil }
+        for prefix in ["old", "new"] {
+            let client = try Fixture.client()
+            f.store.replaceClient(client)
+            #expect(f.store.launchFallback(for: .hongguo, key: "scope") == nil)
+            var cursors = [String]()
+            let digest = String(repeating: "a", count: 63)
+            FeedProtocol.handle = { r in
+                if r.query("preview") == "read" { r.finish(payload: "{}"); return }
+                cursors.append(r.query("cursor"))
+                let cards = (0..<count).map { i in
+                    #"{"source":"hongguo","id":"\#(prefix)\#(i)","cover":"cached-cover:\#(digest)\#(i)"}"#
+                }.joined(separator: ",")
+                r.finish(payload: #"{"positionKey":"scope","items":[\#(cards)],"hasMore":true,"nextCursor":"more"}"#)
+            }
+            await f.store.beginLaunchFeed(.hongguo, channel: "recommend")?.value
+            await f.store.fillLaunchWindow(client, mode: .hongguo, channel: "recommend", screens: 1)
+            let page = try #require(f.store.feedByModeChannel[key])
+            #expect(CatalogWindow.cards(page, count: count).map(\.id) == (0..<count).map { prefix + String($0) })
+            #expect(f.store.launchFallback(for: .hongguo, key: "scope") == count - 1)
+            #expect(cursors == [""])
+        }
+    }
+
     @Test func catalogLanesPreservePriorityAndKeepEachPlatformTogether() {
         let first = CatalogJob(mode: .youtube, channel: "home", secondary: false, filter: nil)
         let second = CatalogJob(mode: .bili, channel: "home", secondary: false, filter: nil)
@@ -491,8 +546,7 @@ struct FeedFilterTests {
     }
 
     @Test func dramaRefreshReusesDiskThenKeepsAllPagesAndCursor() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try coverTestDirectory()
         let images = ImagePipeline(cacheDirectory: dir)
         let digest = String(repeating: "a", count: 64)
         let missing = String(repeating: "b", count: 64)

@@ -19,7 +19,7 @@ public enum AppDestination: Hashable, Sendable {
 /// 1. Hub content loads locally. Optional catalog warmup never blocks bootstrap.
 /// 2. Starting video playback automatically pauses Ximalaya audio & Fanqie TTS (zero mixed audio).
 /// 3. Entering Fanqie reader or Ximalaya audio immediately tears down the video decoder pipeline.
-/// 4. Backgrounding with no active audio/downloads trims Go Core & image caches after 10s.
+/// 4. Background memory cleanup is limited to the same idle background visit.
 @Observable
 @MainActor
 public final class AppStore {
@@ -84,6 +84,9 @@ public final class AppStore {
     public var preferences: AppLocalPreferences {
         didSet {
             savePreferences()
+            if oldValue.pauseCatalogsOnLowData != preferences.pauseCatalogsOnLowData {
+                updateCatalogNetwork(currentNetworkPolicy)
+            }
             if !preferences.warmCatalogsOnLaunch { stopLaunchWarmup() }
             else if !oldValue.warmCatalogsOnLaunch { scheduleLaunchWarmup() }
         }
@@ -99,7 +102,7 @@ public final class AppStore {
     public private(set) var isAutoAdvancingVideo: Bool = false
     public private(set) var lastAutoAdvancedSessionID: String = ""
     @ObservationIgnored private var playbackRequestID = UUID()
-    @ObservationIgnored private var progressWrites: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var progressWrites: [String: (ticket: UUID, write: Task<Void, Never>)] = [:]
 
     private func invalidatePlaybackRequests() {
         playbackRequestID = UUID()
@@ -124,7 +127,7 @@ public final class AppStore {
     public var toastMessage: String?
 
     private var eventTask: Task<Void, Never>?
-    private var backgroundTrimTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundTrimTask: Task<Void, Never>?
     private var fanqiePrefetchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var pendingDeepLinkURL: URL?
@@ -136,7 +139,7 @@ public final class AppStore {
     private var reusedFeeds: [String] = []
     @ObservationIgnored private var lastPageSizes: [String: Int] = [:]
     @ObservationIgnored private let browsingNetwork = NWPathMonitor()
-    @ObservationIgnored private var lastNetworkPolicy: CatalogNetworkPolicy?
+    private var lastNetworkPolicy: CatalogNetworkPolicy?
     @ObservationIgnored private var runningLaunchBatch = false
     private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
@@ -166,15 +169,10 @@ public final class AppStore {
             self.preferences = AppLocalPreferences()
         }
         wireEngineCallbacks()
-        browsingNetwork.pathUpdateHandler = { [weak self] path in
-            let policy = CatalogNetworkPolicy(path)
+        browsingNetwork.pathUpdateHandler = { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.lastNetworkPolicy != policy else { return }
-                self.lastNetworkPolicy = policy
-                self.idleGate.wake()
-                guard self.launchWarmup != nil else { return }
-                self.stopLaunchWarmup()
-                self.scheduleLaunchWarmup()
+                guard let self else { return }
+                self.updateCatalogNetwork(self.currentNetworkPolicy)
             }
         }
         browsingNetwork.start(queue: DispatchQueue.global(qos: .utility))
@@ -247,23 +245,51 @@ public final class AppStore {
         }
     }
 
-    // The user controls catalog preloading in the app. Neither the
-    // interface type nor Low Data Mode changes the browsing window.
     enum CatalogNetworkPolicy: Equatable {
-        case offline, ready
+        case offline, paused, ready
 
-        init(connected: Bool, constrained _: Bool) {
-            self = connected ? .ready : .offline
+        init(connected: Bool, constrained: Bool, pauseOnLowData: Bool = false) {
+            if !connected { self = .offline }
+            else if constrained && pauseOnLowData { self = .paused }
+            else { self = .ready }
         }
 
-        init(_ path: NWPath) {
-            self.init(connected: path.status == .satisfied, constrained: path.isConstrained)
+        init(_ path: NWPath, pauseOnLowData: Bool) {
+            self.init(connected: path.status == .satisfied, constrained: path.isConstrained,
+                      pauseOnLowData: pauseOnLowData)
         }
     }
 
-    private var allowsCatalogPrefetch: Bool {
+    private var currentNetworkPolicy: CatalogNetworkPolicy {
+        CatalogNetworkPolicy(browsingNetwork.currentPath, pauseOnLowData: preferences.pauseCatalogsOnLowData)
+    }
+
+    private var catalogNetworkPolicy: CatalogNetworkPolicy {
+        lastNetworkPolicy ?? currentNetworkPolicy
+    }
+
+    func updateCatalogNetwork(_ policy: CatalogNetworkPolicy) {
+        guard lastNetworkPolicy != policy else { return }
+        let previous = lastNetworkPolicy
+        lastNetworkPolicy = policy
+        idleGate.wake()
+        // An idle launch batch can still have an auxiliary cover or page request.
+        if policy != .ready {
+            stopLaunchWarmup()
+        } else if previous != nil {
+            scheduleLaunchWarmup()
+        }
+    }
+
+    // Visible windows can read local pages before NWPathMonitor has produced
+    // its first path. Preserve that behavior unless the user opted out.
+    var allowsWindowPrefetch: Bool {
+        preferences.warmCatalogsOnLaunch && !inBackground && catalogNetworkPolicy != .paused
+    }
+
+    var allowsCatalogPrefetch: Bool {
         preferences.warmCatalogsOnLaunch && !inBackground &&
-            CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            catalogNetworkPolicy == .ready && !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
     private var allowsDramaPrefetch: Bool {
@@ -324,7 +350,8 @@ public final class AppStore {
     private var catalogPauseReason: String? {
         if !preferences.warmCatalogsOnLaunch { return "已关闭" }
         if inBackground { return "后台暂停" }
-        if CatalogNetworkPolicy(browsingNetwork.currentPath) == .offline { return "网络不可用" }
+        if catalogNetworkPolicy == .offline { return "网络不可用" }
+        if catalogNetworkPolicy == .paused { return "低数据模式下暂停" }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return "低电量模式下暂停" }
         if activeReaderCard != nil { return "阅读时暂停" }
         if activeVideoSession != nil || audioEngine.isPlaying || ttsEngine.isSpeaking { return "播放时暂停" }
@@ -350,7 +377,7 @@ public final class AppStore {
     private func waitForIdle() async -> Bool {
         await idleGate.wait {
             guard !inBackground, preferences.warmCatalogsOnLaunch,
-                  CatalogNetworkPolicy(browsingNetwork.currentPath) == .ready else { return .stop }
+                  catalogNetworkPolicy == .ready else { return .stop }
             guard catalogPauseReason == nil, activeForegroundRPCs == 0,
                   !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) else { return .blocked }
             return .readyAfter(quietUntil)
@@ -364,7 +391,8 @@ public final class AppStore {
         if let completedAt = lastWarmupCompletedAt, feedNow().timeIntervalSince(completedAt) < 300 {
             return
         }
-        lastNetworkPolicy = CatalogNetworkPolicy(browsingNetwork.currentPath)
+        lastNetworkPolicy = catalogNetworkPolicy
+        guard catalogNetworkPolicy == .ready else { return }
         finishedCatalogBatch = false
         warmBookCount = 0
         runningLaunchBatch = true
@@ -494,8 +522,8 @@ public final class AppStore {
         }
     }
 
-    // If the saved card disappeared, the screen must use the same fallback
-    // as the preloader. Appending rows must not move it to the new tail.
+    // Preserve the original page tail for clients of launchFallback(for:key:).
+    // The built-in browse views always reopen at the top.
     @ObservationIgnored private var launchFallbacks: [AppleMode: (key: String, index: Int)] = [:]
 
     public func launchFallback(for mode: AppleMode, key: String) -> Int? {
@@ -503,14 +531,6 @@ public final class AppStore {
         return fallback.index
     }
 
-    private func launchAnchor(_ page: CoreFeedPage) -> Int {
-        // Browse views open at the top (restoreSaved == false), so warmup must
-        // always cover the visible viewport starting at index 0.
-        0
-    }
-
-    // Freeze the restored index before appending. Recomputing a missing
-    // anchor on every short response could chase the tail indefinitely.
     func fillLaunchWindow(_ client: CoreClient, mode: AppleMode, channel: String, screens: Int) async {
         let key = feedKey(mode: mode, channel: channel)
         let revision = recommendationRevision[mode]
@@ -519,12 +539,12 @@ public final class AppStore {
                 recommendationRevision[mode] == revision && (activeFiltersByFeed[key] ?? [:]).isEmpty
         }
         guard let initial = feedByModeChannel[key] else { return }
-        let anchor = launchAnchor(initial)
         if unclaimed() {
-            launchFallbacks[mode] = initial.items.isEmpty ? nil : (initial.positionKey, initial.items.count - 1)
+            launchFallbacks[mode] = initial.positionKey.isEmpty || initial.items.isEmpty
+                ? nil : (initial.positionKey, initial.items.count - 1)
         }
         while unclaimed(), canPrepare(), await waitForIdle(), unclaimed() {
-            let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens, anchor: anchor)
+            let target = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: screens)
             guard !hasFeedRequest(key), let page = feedByModeChannel[key],
                   page.hasMore, !page.nextCursor.isEmpty, !page.items.isEmpty, page.items.count < target,
                   let task = startFeedRequest(mode: mode, channel: channel, appendingTo: page, prefetch: true)
@@ -533,7 +553,7 @@ public final class AppStore {
             await task.value
             guard !Task.isCancelled, unclaimed(), let updated = feedByModeChannel[key],
                   updated.items.count > page.items.count, updated.nextCursor != page.nextCursor else { return }
-            let limit = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3, anchor: anchor)
+            let limit = CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
             let added = updated.items.prefix(limit).dropFirst(page.items.count)
             await prepareImages(Array(added), mode: mode)
         }
@@ -651,8 +671,17 @@ public final class AppStore {
             var failures = 0
             while let self, self.client === client, await self.waitForIdle(), !self.posterQueue.isEmpty {
                 let card = self.posterQueue.removeFirst()
-                if await self.catalogImages.warmPublicPoster(card) { failures = 0 }
-                else { failures += 1 }
+                let result = await self.catalogImages.warmPublicPoster(card)
+                guard !Task.isCancelled, self.client === client else { return }
+                switch result {
+                case .stored: failures = 0
+                case .refreshing: continue
+                case .failed: failures += 1
+                case .quota:
+                    // A future viewport rebuilds the batch after demand has freed capacity.
+                    self.posterQueue.removeAll()
+                    return
+                }
                 if failures >= 3 { break }
             }
         }
@@ -660,10 +689,9 @@ public final class AppStore {
 
     private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, home: Bool) async {
         fillPosters(page, background: true)
-        let anchor = launchAnchor(page)
         let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
             : CatalogWindow.count(mode: mode, size: catalogSize)
-        await prepareImages(CatalogWindow.cards(page, count: count, anchor: anchor), mode: mode)
+        await prepareImages(CatalogWindow.cards(page, count: count), mode: mode)
     }
 
     private func prepareImages(_ cards: [CoreMediaCard], mode: AppleMode,
@@ -812,7 +840,7 @@ public final class AppStore {
             feedPreviews[key] = nil
         }
         launchRequests.removeAll()
-        if !preferences.warmCatalogsOnLaunch {
+        if !preferences.warmCatalogsOnLaunch || catalogNetworkPolicy == .paused {
             preparedModes.removeAll()
             for (key, request) in feedRequests where request.speculative {
                 feedRequests.removeValue(forKey: key)?.task.cancel()
@@ -836,6 +864,8 @@ public final class AppStore {
 
     func replaceClient(_ newClient: CoreClient?) {
         guard client !== newClient else { return }
+        backgroundTrimTask?.cancel()
+        backgroundTrimTask = nil
         let oldClient = client
         stopLaunchWarmup()
         preparedModes.removeAll()
@@ -907,14 +937,17 @@ public final class AppStore {
     }
 
     public func shutdown() async {
+        backgroundTrimTask?.cancel()
+        backgroundTrimTask = nil
         stopLaunchWarmup()
         invalidatePlaybackRequests()
         fanqiePrefetchTask?.cancel()
         fanqiePrefetchTask = nil
         eventTask?.cancel()
         eventTask = nil
+        let audioWrite = enqueueAudioProgress(flush: true, closeSession: true)
         await reportVideoProgress(flush: true, closeSession: true)
-        await reportAudioProgress(flush: true, closeSession: true)
+        await audioWrite?.value
         videoEngine.teardown()
         audioEngine.stop()
         ttsEngine.stop()
@@ -923,82 +956,90 @@ public final class AppStore {
         await CoreRuntime.shared.stop()
     }
 
-    /// Called when the app moves to background: trims memory aggressively when idle.
+    private var canTrimInBackground: Bool {
+        inBackground && VideoPlaybackEngine.shouldTrimResourcesInBackground(
+            isPlayingVideo: videoEngine.isPlaying,
+            isPlayingAudio: audioEngine.isPlaying,
+            isSpeakingTTS: ttsEngine.isSpeaking,
+            hasActiveDownloads: downloads.contains { $0.phase == .active }
+        )
+    }
+
+    // Each visit owns one cancellable task. Even if the app has entered
+    // background again, a cancelled visit cannot resume at the next step.
+    static func scheduleBackgroundTrim(
+        after wait: @escaping @MainActor () async -> Void,
+        whileIdle: @escaping @MainActor () -> Bool,
+        steps: [@MainActor () async -> Void]
+    ) -> Task<Void, Never> {
+        Task {
+            await wait()
+            for step in steps {
+                guard !Task.isCancelled, whileIdle() else { return }
+                await step()
+            }
+        }
+    }
+
     public func handleEnterBackground() {
         inBackground = true
+        backgroundTrimTask?.cancel()
+        backgroundTrimTask = nil
         flushPreferences()
         audioEngine.setBackgroundMode(true)
         ttsEngine.setBackgroundMode(true)
         stopLaunchWarmup()
-        backgroundTrimTask?.cancel()
-        let hasActiveVideo = activeVideoSession != nil && videoEngine.isPlaying
-        let hasActiveDownloads = downloads.contains { $0.phase == .active }
-        let shouldSuspendCore = VideoPlaybackEngine.shouldTrimResourcesInBackground(
-            isPlayingVideo: hasActiveVideo,
-            isPlayingAudio: audioEngine.isPlaying,
-            isSpeakingTTS: ttsEngine.isSpeaking,
-            hasActiveDownloads: hasActiveDownloads
-        )
+
+        // Cancelling cleanup must never cancel progress writes or the upload.
+        let audioWrite = enqueueAudioProgress(flush: true, closeSession: false)
+        let sync = Task { [weak self] in
+            await self?.reportVideoProgress(flush: true, closeSession: false)
+            await audioWrite?.value
+            await self?.silentWebDAVUploadIfConfigured()
+        }
+        if !downloads.contains(where: { $0.phase == .active }) {
+            eventTask?.cancel()
+            eventTask = nil
+        }
+        if canTrimInBackground {
+            var steps: [@MainActor () async -> Void] = [
+                { [weak self] in await self?.catalogImages.clearMemory() },
+                { await FanqieAlignmentCache.shared.clearMemory() },
+                { [weak self] in
+                    guard let self else { return }
+                    if self.activeVideoSession == nil { self.videoEngine.teardown() }
+                    self.evictInactiveFeeds()
+                },
+                { await CoreRuntime.shared.trim(level: 15) }
+            ]
+            #if os(iOS)
+            steps.append { await CoreRuntime.shared.suspend() }
+            let wait: @MainActor () async -> Void = { await sync.value }
+            #else
+            let wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(10)) }
+            #endif
+            backgroundTrimTask = Self.scheduleBackgroundTrim(
+                after: wait, whileIdle: { [weak self] in self?.canTrimInBackground == true }, steps: steps
+            )
+        }
 
         #if os(iOS)
+        // The expiration handler only ever cancels its own visit.
+        let trim = backgroundTrimTask
         var bgTaskID: UIBackgroundTaskIdentifier = .invalid
         bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "MyDouyin.WebDAVUpload") {
+            trim?.cancel()
             if bgTaskID != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskID)
                 bgTaskID = .invalid
             }
         }
-        Task { [weak self] in
-            defer {
-                if bgTaskID != .invalid {
-                    UIApplication.shared.endBackgroundTask(bgTaskID)
-                    bgTaskID = .invalid
-                }
-            }
-            await self?.reportVideoProgress(flush: true, closeSession: false)
-            await self?.reportAudioProgress(flush: true, closeSession: false)
-            await self?.silentWebDAVUploadIfConfigured()
-            if shouldSuspendCore {
-                await self?.catalogImages.clearMemory()
-                await FanqieAlignmentCache.shared.clearMemory()
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if self.activeVideoSession == nil {
-                        self.videoEngine.teardown()
-                    }
-                    self.evictInactiveFeeds()
-                }
-                await CoreRuntime.shared.trim(level: 15)
-                await CoreRuntime.shared.suspend()
-            }
-        }
-        #else
-        Task { [weak self] in
-            await self?.reportVideoProgress(flush: true, closeSession: false)
-            await self?.reportAudioProgress(flush: true, closeSession: false)
-            await self?.silentWebDAVUploadIfConfigured()
-        }
-        #endif
-
-        if !hasActiveDownloads {
-            eventTask?.cancel()
-            eventTask = nil
-        }
-        guard shouldSuspendCore else { return }
-
-        #if !os(iOS)
-        backgroundTrimTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            guard !Task.isCancelled else { return }
-            await self?.catalogImages.clearMemory()
-            await FanqieAlignmentCache.shared.clearMemory()
-            await CoreRuntime.shared.trim(level: 15)
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                if self.activeVideoSession == nil {
-                    self.videoEngine.teardown()
-                }
-                self.evictInactiveFeeds()
+        Task {
+            await sync.value
+            await trim?.value
+            if bgTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskID)
+                bgTaskID = .invalid
             }
         }
         #endif
@@ -1014,8 +1055,9 @@ public final class AppStore {
     }
 
     private func resumeFromBackground() async {
-        guard !starting, client != nil else { return }
+        guard !inBackground, !starting, client != nil else { return }
         let state = await CoreRuntime.shared.resume()
+        guard !inBackground else { return }
         if case .running(let endpoint) = state {
             runtimeState = state
             if client?.endpoint != endpoint {
@@ -1105,6 +1147,7 @@ public final class AppStore {
             .union(feedPreviews.keys)
             .union(browseErrors.keys)
         for key in allKeys { evictFeed(key) }
+        launchFallbacks.removeAll()
         heads.removeAll()
         protectedRequests.removeAll()
         feedVisits.removeAll()
@@ -1154,7 +1197,6 @@ public final class AppStore {
             clearFeedCache(bumpAccountEpoch: false)
             FeedPositionStore(defaults: .standard).clear()
             preparedModes.removeAll()
-            launchFallbacks.removeAll()
             browseErrors.removeAll()
             cacheClearedNonce &+= 1
         }
@@ -1430,7 +1472,7 @@ public final class AppStore {
     ) -> Task<Void, Never>? {
         guard let client else { return nil }
         let key = feedKey(mode: mode, channel: channel)
-        guard !prefetch || (preferences.warmCatalogsOnLaunch && !inBackground) else { return nil }
+        guard !prefetch || allowsWindowPrefetch else { return nil }
         let filters = activeFiltersByFeed[key] ?? [:]
         let recommendations = current == nil && (mode.supportsPreview(channel) || mode.usesAccountSnapshot(channel))
         let dramaHome = mode == .hongguo && (channel == "recommend" || channel == "discover") && filters.isEmpty
@@ -2030,8 +2072,8 @@ public final class AppStore {
     }
 
     public func stepVideoEpisode(delta: Int) async {
-        guard let session = videoEngine.session, session.episodes.count > 1 else { return }
-        let currentPos = session.episodes.firstIndex(where: { $0.index == session.currentEpisodeIndex }) ?? 0
+        guard let session = videoEngine.session, session.episodes.count > 1,
+              let currentPos = session.episodePosition else { return }
         guard let nextPos = VideoPlaybackEngine.stepEpisodePosition(
             currentPos: currentPos,
             totalCount: session.episodes.count,
@@ -2115,11 +2157,7 @@ public final class AppStore {
                 return
             }
             if previousSession?.sessionId != session.sessionId {
-                let previousPos = Int(audioEngine.currentTimeSec)
-                let previousDur = Int(audioEngine.durationSec)
-                Task { [weak self] in
-                    await self?.flushAndCloseSession(previousSession, pos: previousPos, dur: previousDur, closeSession: true)
-                }
+                _ = enqueueAudioProgress(flush: true, closeSession: true)
             }
             let rule = preferences.ximalayaAlbumRules[card.id] ?? AlbumAudioRule()
             await audioEngine.load(session: session, client: client, albumRule: rule)
@@ -2149,26 +2187,27 @@ public final class AppStore {
 
     public func closeAudioPlayer() {
         invalidatePlaybackRequests()
-        // stop() clears the session and time. Capture both before dismissing the bar.
-        guard let session = audioEngine.session else { return }
-        let position = Int(audioEngine.currentTimeSec)
-        let duration = Int(audioEngine.durationSec)
+        guard audioEngine.session != nil else { return }
+        let write = enqueueAudioProgress(flush: true, closeSession: true)
         audioEngine.stop()
         scheduleLaunchWarmup()
         Task {
-            await flushAndCloseSession(session, pos: position, dur: duration, closeSession: true)
+            await write?.value
             await refreshHistory()
         }
     }
 
     public func reportAudioProgress(flush: Bool, closeSession: Bool) async {
-        await flushAndCloseSession(
-            audioEngine.session,
-            pos: Int(audioEngine.currentTimeSec),
-            dur: Int(audioEngine.durationSec),
-            closeSession: closeSession,
-            flush: flush
-        )
+        await enqueueAudioProgress(flush: flush, closeSession: closeSession)?.value
+    }
+
+    // Snapshot the player and enqueue synchronously on the main actor. An
+    // immediate stop or track change must not replace a pending pause report.
+    private func enqueueAudioProgress(flush: Bool, closeSession: Bool) -> Task<Void, Never>? {
+        guard let session = audioEngine.session else { return nil }
+        let position = audioEngine.samplePosition()
+        return enqueueProgress(session, pos: Int(position), dur: Int(audioEngine.durationSec),
+                               closeSession: closeSession, flush: flush)
     }
 
     private func flushAndCloseSession(
@@ -2178,10 +2217,16 @@ public final class AppStore {
         closeSession: Bool,
         flush: Bool = true
     ) async {
-        guard let client, let session, !session.sessionId.isEmpty else { return }
+        await enqueueProgress(session, pos: pos, dur: dur, closeSession: closeSession, flush: flush)?.value
+    }
+
+    private func enqueueProgress(
+        _ session: CorePlaySession?, pos: Int, dur: Int, closeSession: Bool, flush: Bool
+    ) -> Task<Void, Never>? {
+        guard let client, let session, !session.sessionId.isEmpty else { return nil }
         let offline = session.sessionId.hasPrefix("offline-")
         if offline {
-            guard pos > 0 else { return }
+            guard pos > 0 else { return nil }
             OfflineProgress.save(session, position: pos, duration: dur)
         }
         let currentEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
@@ -2202,23 +2247,25 @@ public final class AppStore {
         if offline { report.localOnly = true }
         // A slow periodic write must not overtake the final position or close.
         let id = session.sessionId
-        let previous = progressWrites[id]
-        let write = Task {
+        let previous = progressWrites[id]?.write
+        let ticket = UUID()
+        let write = Task { [weak self] in
             await previous?.value
             try? await client.reportProgress(report)
             if closeSession && !offline {
                 try? await client.closePlay(sessionId: id)
             }
+            if self?.progressWrites[id]?.ticket == ticket { self?.progressWrites[id] = nil }
         }
-        progressWrites[id] = write
-        await write.value
-        if progressWrites[id] == write { progressWrites[id] = nil }
+        progressWrites[id] = (ticket, write)
+        return write
     }
 
     public func updateXimalayaAlbumRule(albumID: String, rule: AlbumAudioRule) {
         preferences.ximalayaAlbumRules[albumID] = rule
         if audioEngine.session?.id == albumID {
             audioEngine.setRate(rule.playbackRate)
+            audioEngine.setSkipOutro(rule.skipOutroSec)
         }
     }
 
@@ -2472,7 +2519,6 @@ public final class AppStore {
                 clearFeedCache()
                 channelsByMode.removeAll()
                 preparedModes.removeAll()
-                launchFallbacks.removeAll()
                 browseErrors.removeAll()
                 await catalogImages.clearMemory()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
@@ -2493,7 +2539,6 @@ public final class AppStore {
             clearFeedCache()
             channelsByMode.removeAll()
             preparedModes.removeAll()
-            launchFallbacks.removeAll()
             browseErrors.removeAll()
             await catalogImages.clearMemory()
             lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
@@ -2751,7 +2796,6 @@ public final class AppStore {
                 clearFeedCache()
                 channelsByMode.removeAll()
                 preparedModes.removeAll()
-                launchFallbacks.removeAll()
                 browseErrors.removeAll()
             }
             await catalogImages.clearMemory()
@@ -2768,10 +2812,8 @@ public final class AppStore {
     private func wireEngineCallbacks() {
         videoEngine.onEpisodeFinished = { [weak self] in
             guard let self, let session = self.videoEngine.session else { return }
-            let nextIdx = session.currentEpisodeIndex + 1
-            if nextIdx < session.episodes.count {
+            if let nextEp = session.nextEpisode {
                 self.isAutoAdvancingVideo = true
-                let nextEp = session.episodes[nextIdx]
                 Task {
                     await self.playVideo(
                         card: session.asCard,
@@ -2791,25 +2833,10 @@ public final class AppStore {
         }
 
         audioEngine.onNextTrackRequested = { [weak self] in
-            guard let self, let session = self.audioEngine.session else { return }
-            let nextIdx = session.currentEpisodeIndex + 1
-            if nextIdx < session.episodes.count {
-                let nextEp = session.episodes[nextIdx]
-                Task {
-                    await self.playXimalaya(card: session.asCard, episodeIndex: nextEp.index, episodeId: nextEp.id)
-                }
-            }
+            self?.stepAudioEpisode(\.nextEpisode)
         }
-
         audioEngine.onPreviousTrackRequested = { [weak self] in
-            guard let self, let session = self.audioEngine.session else { return }
-            let prevIdx = session.currentEpisodeIndex - 1
-            if prevIdx >= 0 && prevIdx < session.episodes.count {
-                let prevEp = session.episodes[prevIdx]
-                Task {
-                    await self.playXimalaya(card: session.asCard, episodeIndex: prevEp.index, episodeId: prevEp.id)
-                }
-            }
+            self?.stepAudioEpisode(\.previousEpisode)
         }
 
         videoEngine.onPeriodicProgress = { [weak self] in
@@ -2820,16 +2847,13 @@ public final class AppStore {
         }
 
         audioEngine.onPeriodicProgress = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                await self?.reportAudioProgress(flush: false, closeSession: false)
-            }
+            _ = self?.enqueueAudioProgress(flush: false, closeSession: false)
         }
 
         audioEngine.onPauseProgressFlush = { [weak self] in
-            guard let self else { return }
+            guard let write = self?.enqueueAudioProgress(flush: true, closeSession: false) else { return }
             Task { @MainActor [weak self] in
-                await self?.reportAudioProgress(flush: true, closeSession: false)
+                await write.value
                 await self?.refreshHistory()
             }
         }
@@ -2860,6 +2884,41 @@ public final class AppStore {
         }
 
         installUnifiedRemoteCommands()
+    }
+
+    private func stepAudioEpisode(_ target: KeyPath<CorePlaySession, CoreEpisode?>) {
+        guard let session = audioEngine.session, let episode = session[keyPath: target] else { return }
+        Task {
+            guard audioEngine.session?.sessionId == session.sessionId else { return }
+            await playXimalaya(card: session.asCard, episodeIndex: episode.index, episodeId: episode.id)
+        }
+    }
+
+    var remoteTrackControls: RemoteTrackControls {
+        if let video = activeVideoSession {
+            return .init(source: .video, previous: video.previousEpisode != nil,
+                         next: video.nextEpisode != nil || video.nextCard != nil)
+        }
+        if ttsEngine.isSpeaking && (!ttsEngine.isPaused || !audioEngine.hasActiveSession) {
+            return .init(source: .reading, previous: false, next: activeTTSChapter?.nextId.isEmpty == false)
+        }
+        if let audio = audioEngine.session {
+            return .init(source: .audio, previous: audio.previousEpisode != nil, next: audio.nextEpisode != nil)
+        }
+        return .init(source: .none, previous: false, next: false)
+    }
+
+    // Session and reading transitions only. Playback position updates shouldn't
+    // touch the system command center or wake a polling timer.
+    private func observeRemoteTracks() {
+        let controls = withObservationTracking {
+            remoteTrackControls
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeRemoteTracks() }
+        }
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = controls.next
+        center.previousTrackCommand.isEnabled = controls.previous
     }
 
     private func installUnifiedRemoteCommands() {
@@ -2935,28 +2994,36 @@ public final class AppStore {
             }
             return .success
         }
-        bind(center.nextTrackCommand) { [weak self] _ in
+        bind(center.nextTrackCommand) { [weak self] event in
+            guard event.command.isEnabled else { return .noSuchContent }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.activeVideoSession != nil {
-                    self.videoEngine.onEpisodeFinished?()
-                } else if self.audioEngine.hasActiveSession {
-                    self.audioEngine.onNextTrackRequested?()
-                } else if self.ttsEngine.isSpeaking {
-                    await self.advanceFanqieTTSChapter()
+                let controls = self.remoteTrackControls
+                guard controls.next else { return }
+                switch controls.source {
+                case .video: self.videoEngine.onEpisodeFinished?()
+                case .audio: self.audioEngine.onNextTrackRequested?()
+                case .reading: await self.advanceFanqieTTSChapter()
+                case .none: break
                 }
             }
             return .success
         }
-        bind(center.previousTrackCommand) { [weak self] _ in
+        bind(center.previousTrackCommand) { [weak self] event in
+            guard event.command.isEnabled else { return .noSuchContent }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.audioEngine.hasActiveSession {
-                    self.audioEngine.onPreviousTrackRequested?()
+                let controls = self.remoteTrackControls
+                guard controls.previous else { return }
+                switch controls.source {
+                case .video: await self.stepVideoEpisode(delta: -1)
+                case .audio: self.audioEngine.onPreviousTrackRequested?()
+                case .reading, .none: break
                 }
             }
             return .success
         }
+        observeRemoteTracks()
     }
 }
 

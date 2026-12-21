@@ -1,0 +1,363 @@
+2026-12-21   Apple M5 Pro   darwin/arm64   P2 vs current working copy
+
+## default
+ok  	douyin	0.584s
+ok  	douyin/internal/assetcache	(cached)
+ok  	douyin/internal/atomicfile	(cached)
+ok  	douyin/internal/bili	(cached)
+ok  	douyin/internal/companion	(cached)
+ok  	douyin/internal/core	44.360s
+ok  	douyin/internal/davsync	(cached)
+?   	douyin/internal/davsync/davtest	[no test files]
+ok  	douyin/internal/dy	(cached)
+ok  	douyin/internal/fq	(cached)
+ok  	douyin/internal/fq/tts	(cached)
+ok  	douyin/internal/hg	(cached)
+ok  	douyin/internal/hg/hgsign	(cached)
+ok  	douyin/internal/httpbody	(cached)
+ok  	douyin/internal/hub	(cached)
+ok  	douyin/internal/live	(cached)
+ok  	douyin/internal/live/douyu	(cached)
+ok  	douyin/internal/live/huya	(cached)
+ok  	douyin/internal/live/livehub	(cached)
+ok  	douyin/internal/live/twitch	(cached)
+ok  	douyin/internal/media	(cached)
+ok  	douyin/internal/netproxy	(cached)
+ok  	douyin/internal/plugin	(cached)
+?   	douyin/internal/privacy	[no test files]
+ok  	douyin/internal/rr	(cached)
+ok  	douyin/internal/sign	(cached)
+ok  	douyin/internal/sign/fq	(cached)
+ok  	douyin/internal/sign/tiktok	(cached)
+?   	douyin/internal/subutil	[no test files]
+ok  	douyin/internal/tiktok	(cached)
+ok  	douyin/internal/tvbox	(cached)
+ok  	douyin/internal/xm	(cached)
+ok  	douyin/internal/yt	(cached)
+
+## apple-final
+ok  	douyin/internal/core	12.021s
+ok  	douyin/cmd/ioscore	0.972s
+
+## tv-final
+ok  	douyin/internal/core	29.093s
+
+## race
+ok  	douyin/internal/core	72.019s
+ok  	douyin/internal/assetcache	(cached)
+
+## vet
+go vet . ./internal/... (exit 0)
+
+## added
+ok  	douyin/internal/core	2.146s
+
+## swift-final
+Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+✔ Test run with 193 tests in 19 suites passed after 18.833 seconds.
+
+## android-final
+BUILD SUCCESSFUL in 1m 20s
+suites 86 {'tests': 521, 'failures': 0, 'errors': 0, 'skipped': 0}
+
+## ui
+Rate format 0 occurrences []
+
+## Unsigned .app and TV APK sizes
+before
+Release-iphoneos 9 20821516 9012611 19.86 8.6 [(19749352, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20168310 8666640 19.23 8.27 [(19587624, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12043729 11.49 27902722 [(9271738, 'lib/arm64-v8a/libmydouyin_core.so', 22685096), (2689198, 'classes.dex', 5119712), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12873481 12.28 29563630 [(10101805, 'lib/armeabi-v7a/libmydouyin_core.so', 24348848), (2689198, 'classes.dex', 5119712), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22149908 21.12 52258822 [(10101805, 'lib/armeabi-v7a/libmydouyin_core.so', 24348848), (9271738, 'lib/arm64-v8a/libmydouyin_core.so', 22685096), (2689198, 'classes.dex', 5119712)]
+after
+Release-iphoneos 9 20856620 9018918 19.89 8.6 [(19784456, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20187174 8679443 19.25 8.28 [(19606488, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12046797 11.49 27916058 [(9273568, 'lib/arm64-v8a/libmydouyin_core.so', 22696552), (2690392, 'classes.dex', 5121548), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12877457 12.28 29574822 [(10104542, 'lib/armeabi-v7a/libmydouyin_core.so', 24358160), (2690392, 'classes.dex', 5121548), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22155712 21.13 52281470 [(10104542, 'lib/armeabi-v7a/libmydouyin_core.so', 24358160), (9273568, 'lib/arm64-v8a/libmydouyin_core.so', 22696552), (2690392, 'classes.dex', 5121548)]
+
+## Cover and learning comparison
+go version go1.27.4 darwin/arm64 rounds 7
+before CREDIT cold requests=1 samples=1 reused=0 provider=1
+before CREDIT memory requests=10 samples=10 reused=0 provider=0
+before CREDIT fresh requests=10 samples=10 reused=10 provider=0
+before CREDIT stale requests=10 samples=10 reused=10 provider=0
+before CREDIT manual requests=1 samples=1 reused=0 provider=1
+after CREDIT cold requests=1 samples=1 reused=0 provider=1
+after CREDIT memory requests=10 samples=10 reused=10 provider=0
+after CREDIT fresh requests=10 samples=10 reused=10 provider=0
+after CREDIT stale requests=10 samples=10 reused=0 provider=0
+after CREDIT manual requests=1 samples=0 reused=0 provider=1
+before quota 0 cpu_ms=104.983 wall_ms=52.833 cold_cpu_ms=8.965 peakRSS_B=34734080 alloc_B=103890472 allocs=36628 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.688 wall_ms=11.012 cold_cpu_ms=4.738 peakRSS_B=32227328 alloc_B=2457632 allocs=27492 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.251 wall_ms=10.089 cold_cpu_ms=4.604 peakRSS_B=32210944 alloc_B=2471032 allocs=27530 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=110.927 wall_ms=47.275 cold_cpu_ms=8.608 peakRSS_B=35700736 alloc_B=103945680 allocs=36803 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=108.418 wall_ms=46.603 cold_cpu_ms=8.178 peakRSS_B=35454976 alloc_B=103890592 allocs=36660 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.585 wall_ms=10.951 cold_cpu_ms=4.573 peakRSS_B=32260096 alloc_B=2466472 allocs=27544 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.468 wall_ms=11.247 cold_cpu_ms=4.616 peakRSS_B=32866304 alloc_B=2463608 allocs=27521 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=106.572 wall_ms=47.938 cold_cpu_ms=8.297 peakRSS_B=34586624 alloc_B=103903664 allocs=36747 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=106.664 wall_ms=48.939 cold_cpu_ms=8.374 peakRSS_B=34144256 alloc_B=103934544 allocs=36805 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.057 wall_ms=10.732 cold_cpu_ms=5.144 peakRSS_B=32309248 alloc_B=2455288 allocs=27511 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=15.295 wall_ms=10.133 cold_cpu_ms=4.637 peakRSS_B=32227328 alloc_B=2451232 allocs=27489 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=98.703 wall_ms=45.215 cold_cpu_ms=7.773 peakRSS_B=33914880 alloc_B=103933080 allocs=36830 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 0 cpu_ms=97.212 wall_ms=45.431 cold_cpu_ms=8.319 peakRSS_B=34652160 alloc_B=103892720 allocs=36636 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after quota 0 cpu_ms=16.157 wall_ms=10.495 cold_cpu_ms=4.519 peakRSS_B=32407552 alloc_B=2463848 allocs=27543 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+MEDIAN before quota 0 cpu_ms=106.572 wall_ms=47.275 cold_cpu_ms=8.319 peakRSS_B=34652160 alloc_B=103903664 allocs=36747 cold_B=1378092 repeat_B=27561840 waves=20 issued=12 repeat_reads=240 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+MEDIAN after quota 0 cpu_ms=16.251 wall_ms=10.732 cold_cpu_ms=4.616 peakRSS_B=32260096 alloc_B=2463608 allocs=27521 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before quota 1 cpu_ms=4.090 wall_ms=1.677 cold_cpu_ms=5.069 peakRSS_B=33734656 alloc_B=3978240 allocs=2060 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+after quota 1 cpu_ms=0.193 wall_ms=0.158 cold_cpu_ms=1.434 peakRSS_B=30687232 alloc_B=48448 allocs=366 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after quota 1 cpu_ms=0.216 wall_ms=0.174 cold_cpu_ms=1.093 peakRSS_B=30638080 alloc_B=46824 allocs=366 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before quota 1 cpu_ms=3.378 wall_ms=1.557 cold_cpu_ms=5.230 peakRSS_B=33751040 alloc_B=3975376 allocs=2043 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+before quota 1 cpu_ms=3.519 wall_ms=1.558 cold_cpu_ms=4.749 peakRSS_B=33800192 alloc_B=3980704 allocs=2064 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+after quota 1 cpu_ms=0.218 wall_ms=0.192 cold_cpu_ms=1.174 peakRSS_B=30867456 alloc_B=52152 allocs=387 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after quota 1 cpu_ms=0.212 wall_ms=0.168 cold_cpu_ms=1.161 peakRSS_B=30654464 alloc_B=55056 allocs=396 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before quota 1 cpu_ms=3.818 wall_ms=1.696 cold_cpu_ms=5.188 peakRSS_B=33390592 alloc_B=3972312 allocs=2039 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+before quota 1 cpu_ms=4.038 wall_ms=1.869 cold_cpu_ms=5.193 peakRSS_B=34095104 alloc_B=3992544 allocs=2093 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+after quota 1 cpu_ms=0.286 wall_ms=0.238 cold_cpu_ms=1.194 peakRSS_B=30998528 alloc_B=45832 allocs=361 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after quota 1 cpu_ms=0.245 wall_ms=0.193 cold_cpu_ms=1.187 peakRSS_B=30867456 alloc_B=45904 allocs=372 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before quota 1 cpu_ms=3.580 wall_ms=1.782 cold_cpu_ms=6.487 peakRSS_B=33505280 alloc_B=3977312 allocs=2053 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+before quota 1 cpu_ms=3.918 wall_ms=1.927 cold_cpu_ms=5.705 peakRSS_B=33947648 alloc_B=3964704 allocs=2021 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+after quota 1 cpu_ms=0.279 wall_ms=0.217 cold_cpu_ms=1.182 peakRSS_B=30556160 alloc_B=49944 allocs=378 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+MEDIAN before quota 1 cpu_ms=3.818 wall_ms=1.696 cold_cpu_ms=5.193 peakRSS_B=33751040 alloc_B=3977312 allocs=2053 cold_B=1378092 repeat_B=1378092 waves=1 issued=12 repeat_reads=2 warm_fetches=22 repeat_fetches=10 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=32 all_writes=12 provider=32
+MEDIAN after quota 1 cpu_ms=0.218 wall_ms=0.192 cold_cpu_ms=1.182 peakRSS_B=30687232 alloc_B=48448 allocs=372 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+
+## Catalog controls, 200 iterations
+go version go1.27.4 darwin/arm64 rounds 7
+before.test TestR5Trace cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4263
+before.test TestR5Trace repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+before.test TestR5Trace restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+after.test TestR5Trace cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4265
+after.test TestR5Trace repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+after.test TestR5Trace restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+before.test BenchmarkR5TV/advance=true ns/op=58646.000 internalHits/op=0.000 writes/op=0.000 B/op=58578.000 allocs/op=65.000 cpu_ms=35.692
+after.test BenchmarkR5TV/advance=true ns/op=58529.000 internalHits/op=0.000 writes/op=0.000 B/op=58591.000 allocs/op=65.000 cpu_ms=35.820
+after.test BenchmarkR5TV/advance=true ns/op=57300.000 internalHits/op=0.000 writes/op=0.000 B/op=58606.000 allocs/op=65.000 cpu_ms=34.427
+before.test BenchmarkR5TV/advance=true ns/op=67124.000 internalHits/op=0.000 writes/op=0.000 B/op=58491.000 allocs/op=65.000 cpu_ms=39.489
+before.test BenchmarkR5TV/advance=true ns/op=54705.000 internalHits/op=0.000 writes/op=0.000 B/op=58662.000 allocs/op=65.000 cpu_ms=35.220
+after.test BenchmarkR5TV/advance=true ns/op=55682.000 internalHits/op=0.000 writes/op=0.000 B/op=58547.000 allocs/op=65.000 cpu_ms=34.058
+after.test BenchmarkR5TV/advance=true ns/op=56411.000 internalHits/op=0.000 writes/op=0.000 B/op=58578.000 allocs/op=65.000 cpu_ms=33.499
+before.test BenchmarkR5TV/advance=true ns/op=57440.000 internalHits/op=0.000 writes/op=0.000 B/op=58575.000 allocs/op=65.000 cpu_ms=32.981
+before.test BenchmarkR5TV/advance=true ns/op=52938.000 internalHits/op=0.000 writes/op=0.000 B/op=58550.000 allocs/op=65.000 cpu_ms=30.416
+after.test BenchmarkR5TV/advance=true ns/op=52128.000 internalHits/op=0.000 writes/op=0.000 B/op=58605.000 allocs/op=65.000 cpu_ms=31.679
+after.test BenchmarkR5TV/advance=true ns/op=52128.000 internalHits/op=0.000 writes/op=0.000 B/op=58576.000 allocs/op=65.000 cpu_ms=30.951
+before.test BenchmarkR5TV/advance=true ns/op=53089.000 internalHits/op=0.000 writes/op=0.000 B/op=58616.000 allocs/op=65.000 cpu_ms=30.706
+before.test BenchmarkR5TV/advance=true ns/op=52916.000 internalHits/op=0.000 writes/op=0.000 B/op=58519.000 allocs/op=65.000 cpu_ms=30.681
+after.test BenchmarkR5TV/advance=true ns/op=53119.000 internalHits/op=0.000 writes/op=0.000 B/op=58588.000 allocs/op=65.000 cpu_ms=30.990
+MEDIAN before.test BenchmarkR5TV/advance=true ns/op=54705.000 internalHits/op=0.000 writes/op=0.000 B/op=58575.000 allocs/op=65.000 cpu_ms=32.981
+MEDIAN after.test BenchmarkR5TV/advance=true ns/op=55682.000 internalHits/op=0.000 writes/op=0.000 B/op=58588.000 allocs/op=65.000 cpu_ms=33.499
+before.test BenchmarkR5TV/advance=false ns/op=51621.000 internalHits/op=0.000 writes/op=0.000 B/op=58520.000 allocs/op=65.000 cpu_ms=29.623
+after.test BenchmarkR5TV/advance=false ns/op=58379.000 internalHits/op=0.000 writes/op=0.000 B/op=58520.000 allocs/op=65.000 cpu_ms=35.208
+after.test BenchmarkR5TV/advance=false ns/op=60023.000 internalHits/op=0.000 writes/op=0.000 B/op=58704.000 allocs/op=65.000 cpu_ms=35.046
+before.test BenchmarkR5TV/advance=false ns/op=57918.000 internalHits/op=0.000 writes/op=0.000 B/op=58576.000 allocs/op=65.000 cpu_ms=33.255
+before.test BenchmarkR5TV/advance=false ns/op=54745.000 internalHits/op=0.000 writes/op=0.000 B/op=58521.000 allocs/op=65.000 cpu_ms=34.577
+after.test BenchmarkR5TV/advance=false ns/op=58980.000 internalHits/op=0.000 writes/op=0.000 B/op=58647.000 allocs/op=65.000 cpu_ms=34.896
+after.test BenchmarkR5TV/advance=false ns/op=57348.000 internalHits/op=0.000 writes/op=0.000 B/op=58691.000 allocs/op=65.000 cpu_ms=33.533
+before.test BenchmarkR5TV/advance=false ns/op=54703.000 internalHits/op=0.000 writes/op=0.000 B/op=58578.000 allocs/op=65.000 cpu_ms=32.686
+before.test BenchmarkR5TV/advance=false ns/op=56918.000 internalHits/op=0.000 writes/op=0.000 B/op=58591.000 allocs/op=65.000 cpu_ms=34.061
+after.test BenchmarkR5TV/advance=false ns/op=59609.000 internalHits/op=0.000 writes/op=0.000 B/op=58577.000 allocs/op=65.000 cpu_ms=34.714
+after.test BenchmarkR5TV/advance=false ns/op=57844.000 internalHits/op=0.000 writes/op=0.000 B/op=58548.000 allocs/op=65.000 cpu_ms=33.512
+before.test BenchmarkR5TV/advance=false ns/op=57049.000 internalHits/op=0.000 writes/op=0.000 B/op=58520.000 allocs/op=65.000 cpu_ms=33.159
+before.test BenchmarkR5TV/advance=false ns/op=54807.000 internalHits/op=0.000 writes/op=0.000 B/op=58577.000 allocs/op=65.000 cpu_ms=31.345
+after.test BenchmarkR5TV/advance=false ns/op=56337.000 internalHits/op=0.000 writes/op=0.000 B/op=58606.000 allocs/op=65.000 cpu_ms=33.741
+MEDIAN before.test BenchmarkR5TV/advance=false ns/op=54807.000 internalHits/op=0.000 writes/op=0.000 B/op=58576.000 allocs/op=65.000 cpu_ms=33.159
+MEDIAN after.test BenchmarkR5TV/advance=false ns/op=58379.000 internalHits/op=0.000 writes/op=0.000 B/op=58606.000 allocs/op=65.000 cpu_ms=34.714
+before.test BenchmarkR5Full/pack=true ns/op=119823.000 B/op=78638.000 allocs/op=805.000 cpu_ms=42.062
+after.test BenchmarkR5Full/pack=true ns/op=116382.000 B/op=78583.000 allocs/op=805.000 cpu_ms=42.230
+after.test BenchmarkR5Full/pack=true ns/op=116996.000 B/op=75767.000 allocs/op=805.000 cpu_ms=41.504
+before.test BenchmarkR5Full/pack=true ns/op=118070.000 B/op=78612.000 allocs/op=805.000 cpu_ms=43.091
+before.test BenchmarkR5Full/pack=true ns/op=116361.000 B/op=77140.000 allocs/op=805.000 cpu_ms=41.984
+after.test BenchmarkR5Full/pack=true ns/op=114389.000 B/op=77196.000 allocs/op=805.000 cpu_ms=41.015
+after.test BenchmarkR5Full/pack=true ns/op=114341.000 B/op=77169.000 allocs/op=805.000 cpu_ms=40.011
+before.test BenchmarkR5Full/pack=true ns/op=114311.000 B/op=78611.000 allocs/op=805.000 cpu_ms=41.845
+before.test BenchmarkR5Full/pack=true ns/op=116498.000 B/op=80095.000 allocs/op=805.000 cpu_ms=41.247
+after.test BenchmarkR5Full/pack=true ns/op=114523.000 B/op=78625.000 allocs/op=805.000 cpu_ms=40.879
+after.test BenchmarkR5Full/pack=true ns/op=115174.000 B/op=77196.000 allocs/op=805.000 cpu_ms=40.293
+before.test BenchmarkR5Full/pack=true ns/op=119090.000 B/op=77196.000 allocs/op=805.000 cpu_ms=44.026
+before.test BenchmarkR5Full/pack=true ns/op=128417.000 B/op=77168.000 allocs/op=805.000 cpu_ms=47.161
+after.test BenchmarkR5Full/pack=true ns/op=131117.000 B/op=78598.000 allocs/op=805.000 cpu_ms=46.539
+MEDIAN before.test BenchmarkR5Full/pack=true ns/op=118070.000 B/op=78611.000 allocs/op=805.000 cpu_ms=42.062
+MEDIAN after.test BenchmarkR5Full/pack=true ns/op=115174.000 B/op=77196.000 allocs/op=805.000 cpu_ms=41.015
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8027752.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.693 alloc_B=83668272.000 first_ns=294333.000 firstP95_ns=345666.000 hot_ns=24125.000 hotP95_ns=60416.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8048216.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.875 alloc_B=83689408.000 first_ns=306250.000 firstP95_ns=381584.000 hot_ns=23334.000 hotP95_ns=50125.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8049672.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.934 alloc_B=83695216.000 first_ns=304167.000 firstP95_ns=383041.000 hot_ns=25208.000 hotP95_ns=45833.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8014176.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.004 alloc_B=83651768.000 first_ns=297375.000 firstP95_ns=391708.000 hot_ns=25333.000 hotP95_ns=45208.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8038216.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=45.003 alloc_B=83685760.000 first_ns=303250.000 firstP95_ns=456667.000 hot_ns=23917.000 hotP95_ns=47500.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8032560.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.089 alloc_B=83674872.000 first_ns=298167.000 firstP95_ns=365208.000 hot_ns=24708.000 hotP95_ns=51167.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8043056.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.398 alloc_B=83664216.000 first_ns=306042.000 firstP95_ns=364750.000 hot_ns=23666.000 hotP95_ns=41500.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8036376.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.374 alloc_B=83672024.000 first_ns=302334.000 firstP95_ns=408833.000 hot_ns=23042.000 hotP95_ns=58958.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8042576.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.034 alloc_B=83682024.000 first_ns=297167.000 firstP95_ns=403042.000 hot_ns=22167.000 hotP95_ns=38708.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8054504.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.506 alloc_B=83692160.000 first_ns=295458.000 firstP95_ns=413209.000 hot_ns=23500.000 hotP95_ns=44792.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8045120.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=42.012 alloc_B=83673200.000 first_ns=292042.000 firstP95_ns=348791.000 hot_ns=22208.000 hotP95_ns=50625.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8049296.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=41.577 alloc_B=83703736.000 first_ns=354916.000 firstP95_ns=594667.000 hot_ns=30416.000 hotP95_ns=68667.000 hits=295.000
+before.test TestP2Tier/distinct {NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct heap_B=8047152.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.465 alloc_B=83684744.000 first_ns=291041.000 firstP95_ns=420666.000 hot_ns=24875.000 hotP95_ns=65833.000 hits=295.000
+after.test TestP2Tier/distinct {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:86 TemplateHits:209 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct heap_B=8045608.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.267 alloc_B=83688592.000 first_ns=290792.000 firstP95_ns=440750.000 hot_ns=22833.000 hotP95_ns=52458.000 hits=295.000
+MEDIAN before.test TestP2Tier/distinct heap_B=8038216.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=43.693 alloc_B=83682024.000 first_ns=297375.000 firstP95_ns=408833.000 hot_ns=24125.000 hotP95_ns=58958.000 hits=295.000
+MEDIAN after.test TestP2Tier/distinct heap_B=8045608.000 templates=9.000 encoded=81.000 charged_B=5235750.000 fill_ms=44.089 alloc_B=83688592.000 first_ns=298167.000 firstP95_ns=381584.000 hot_ns=23500.000 hotP95_ns=50125.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1664720.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.661 alloc_B=69749224.000 first_ns=25167.000 firstP95_ns=107792.000 hot_ns=22750.000 hotP95_ns=105917.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1670632.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.553 alloc_B=69738648.000 first_ns=24125.000 firstP95_ns=87375.000 hot_ns=22125.000 hotP95_ns=104667.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1674912.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.932 alloc_B=69752744.000 first_ns=23166.000 firstP95_ns=82916.000 hot_ns=22625.000 hotP95_ns=88584.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1669048.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.515 alloc_B=69459384.000 first_ns=23333.000 firstP95_ns=104125.000 hot_ns=22875.000 hotP95_ns=93875.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1671352.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.970 alloc_B=69744088.000 first_ns=24416.000 firstP95_ns=109541.000 hot_ns=23167.000 hotP95_ns=96458.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1669384.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.016 alloc_B=69741576.000 first_ns=23833.000 firstP95_ns=127208.000 hot_ns=23583.000 hotP95_ns=108708.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1669688.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.187 alloc_B=69741968.000 first_ns=23375.000 firstP95_ns=103916.000 hot_ns=22250.000 hotP95_ns=82750.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1658744.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=35.834 alloc_B=69717192.000 first_ns=23417.000 firstP95_ns=116000.000 hot_ns=20666.000 hotP95_ns=86334.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1663264.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=35.515 alloc_B=69451944.000 first_ns=24000.000 firstP95_ns=85584.000 hot_ns=22166.000 hotP95_ns=95875.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1675376.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=35.661 alloc_B=69743680.000 first_ns=24667.000 firstP95_ns=73125.000 hot_ns=23417.000 hotP95_ns=99084.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1668952.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.332 alloc_B=69746000.000 first_ns=25125.000 firstP95_ns=94792.000 hot_ns=21334.000 hotP95_ns=87834.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1675408.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.780 alloc_B=69756680.000 first_ns=23792.000 firstP95_ns=115083.000 hot_ns=23166.000 hotP95_ns=107834.000 hits=295.000
+before.test TestP2Tier/same {NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/same heap_B=1675232.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.173 alloc_B=69741064.000 first_ns=26250.000 firstP95_ns=115417.000 hot_ns=21458.000 hotP95_ns=104583.000 hits=295.000
+after.test TestP2Tier/same {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:200 SharedTemplates:17800 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/same heap_B=1663632.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.120 alloc_B=69722912.000 first_ns=23750.000 firstP95_ns=110250.000 hot_ns=22583.000 hotP95_ns=95458.000 hits=295.000
+MEDIAN before.test TestP2Tier/same heap_B=1669048.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.515 alloc_B=69741064.000 first_ns=24000.000 firstP95_ns=109541.000 hot_ns=22750.000 hotP95_ns=96458.000 hits=295.000
+MEDIAN after.test TestP2Tier/same heap_B=1669688.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.016 alloc_B=69741968.000 first_ns=23833.000 firstP95_ns=94792.000 hot_ns=22583.000 hotP95_ns=95458.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2460256.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.056 alloc_B=70465608.000 first_ns=27000.000 firstP95_ns=112083.000 hot_ns=21625.000 hotP95_ns=102333.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2456848.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.618 alloc_B=70468584.000 first_ns=25041.000 firstP95_ns=130000.000 hot_ns=22792.000 hotP95_ns=113666.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2458576.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.979 alloc_B=70469672.000 first_ns=27000.000 firstP95_ns=79833.000 hot_ns=22584.000 hotP95_ns=89000.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2458144.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.988 alloc_B=70453264.000 first_ns=25042.000 firstP95_ns=72959.000 hot_ns=23459.000 hotP95_ns=83959.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2461696.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=37.009 alloc_B=70467768.000 first_ns=22750.000 firstP95_ns=91708.000 hot_ns=22250.000 hotP95_ns=78625.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2457104.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.482 alloc_B=70451232.000 first_ns=25542.000 firstP95_ns=114625.000 hot_ns=22250.000 hotP95_ns=81625.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2459712.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.863 alloc_B=70462104.000 first_ns=24250.000 firstP95_ns=94333.000 hot_ns=23416.000 hotP95_ns=83833.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2457456.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.764 alloc_B=70461232.000 first_ns=25333.000 firstP95_ns=89417.000 hot_ns=23500.000 hotP95_ns=109708.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2449328.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.624 alloc_B=70448256.000 first_ns=24792.000 firstP95_ns=68667.000 hot_ns=24041.000 hotP95_ns=108417.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2464504.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.595 alloc_B=70456928.000 first_ns=24709.000 firstP95_ns=103125.000 hot_ns=23083.000 hotP95_ns=107459.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2447264.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.178 alloc_B=70440408.000 first_ns=25041.000 firstP95_ns=114666.000 hot_ns=22875.000 hotP95_ns=103334.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2462368.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.257 alloc_B=70470544.000 first_ns=26000.000 firstP95_ns=105709.000 hot_ns=23125.000 hotP95_ns=91958.000 hits=295.000
+before.test TestP2Tier/overlap95 {NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/overlap95 heap_B=2474096.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.247 alloc_B=70468544.000 first_ns=23208.000 firstP95_ns=95375.000 hot_ns=23833.000 hotP95_ns=85541.000 hits=295.000
+after.test TestP2Tier/overlap95 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:1090 SharedTemplates:16910 CompactHits:0 TemplateHits:295 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/overlap95 heap_B=2464232.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.478 alloc_B=70469048.000 first_ns=24166.000 firstP95_ns=52500.000 hot_ns=21833.000 hotP95_ns=93209.000 hits=295.000
+MEDIAN before.test TestP2Tier/overlap95 heap_B=2460256.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.764 alloc_B=70465608.000 first_ns=25042.000 firstP95_ns=91708.000 hot_ns=23459.000 hotP95_ns=91958.000 hits=295.000
+MEDIAN after.test TestP2Tier/overlap95 heap_B=2458576.000 templates=90.000 encoded=0.000 charged_B=5235750.000 fill_ms=36.595 alloc_B=70462104.000 first_ns=25041.000 firstP95_ns=103125.000 hot_ns=22792.000 hotP95_ns=93209.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13526304.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.052 alloc_B=83937056.000 first_ns=285209.000 firstP95_ns=351125.000 hot_ns=24500.000 hotP95_ns=71750.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13540600.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=46.276 alloc_B=83960872.000 first_ns=282792.000 firstP95_ns=328958.000 hot_ns=23750.000 hotP95_ns=90000.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13503976.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=44.921 alloc_B=83923688.000 first_ns=298750.000 firstP95_ns=526417.000 hot_ns=24208.000 hotP95_ns=84916.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13532320.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=44.637 alloc_B=83956864.000 first_ns=282250.000 firstP95_ns=355459.000 hot_ns=24291.000 hotP95_ns=71083.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13544736.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.441 alloc_B=83965888.000 first_ns=288709.000 firstP95_ns=327542.000 hot_ns=24958.000 hotP95_ns=71541.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13527112.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.249 alloc_B=83941888.000 first_ns=281209.000 firstP95_ns=348958.000 hot_ns=24000.000 hotP95_ns=76541.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13541536.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.066 alloc_B=83940224.000 first_ns=284083.000 firstP95_ns=320458.000 hot_ns=24417.000 hotP95_ns=78500.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13523480.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.855 alloc_B=83935104.000 first_ns=288084.000 firstP95_ns=358083.000 hot_ns=24000.000 hotP95_ns=63209.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13529800.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=44.504 alloc_B=83948536.000 first_ns=285000.000 firstP95_ns=326667.000 hot_ns=24917.000 hotP95_ns=88584.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13518048.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=45.288 alloc_B=83930872.000 first_ns=280667.000 firstP95_ns=318167.000 hot_ns=23333.000 hotP95_ns=90250.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13517584.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.405 alloc_B=83921072.000 first_ns=284958.000 firstP95_ns=327167.000 hot_ns=23292.000 hotP95_ns=89375.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13528040.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=42.746 alloc_B=83931632.000 first_ns=283791.000 firstP95_ns=324792.000 hot_ns=24959.000 hotP95_ns=81500.000 hits=295.000
+before.test TestP2Tier/distinct32 {NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+before.test TestP2Tier/distinct32 heap_B=13539728.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=45.144 alloc_B=83958576.000 first_ns=285208.000 firstP95_ns=336916.000 hot_ns=24958.000 hotP95_ns=70667.000 hits=295.000
+after.test TestP2Tier/distinct32 {Responses:{Upstream:0 Memory:0 FreshDisk:0 Stale:0 Partial:0 Joined:0} NewTemplates:19000 SharedTemplates:0 CompactHits:58 TemplateHits:237 RepeatHits:205 Hits:295 Misses:90 Joined:0 Evicted:0 Bypassed:0 Bytes:5235750}
+after.test TestP2Tier/distinct32 heap_B=13528432.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=42.491 alloc_B=83958208.000 first_ns=278917.000 firstP95_ns=320042.000 hot_ns=23459.000 hotP95_ns=67167.000 hits=295.000
+MEDIAN before.test TestP2Tier/distinct32 heap_B=13529800.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.855 alloc_B=83948536.000 first_ns=285208.000 firstP95_ns=336916.000 hot_ns=24917.000 hotP95_ns=71541.000 hits=295.000
+MEDIAN after.test TestP2Tier/distinct32 heap_B=13527112.000 templates=37.000 encoded=53.000 charged_B=5235750.000 fill_ms=43.405 alloc_B=83940224.000 first_ns=282792.000 firstP95_ns=327167.000 hot_ns=23750.000 hotP95_ns=84916.000 hits=295.000
+
+## TVBox controls, 2000 iterations
+go version go1.27.4 darwin/arm64 rounds 14 iterations 2000
+before.test BenchmarkR5TV/advance=true ns/op=58755.000 internalHits/op=0.009 writes/op=0.000 B/op=61752.000 allocs/op=75.000 cpu_ms=196.758
+after.test BenchmarkR5TV/advance=true ns/op=61820.000 internalHits/op=0.009 writes/op=0.000 B/op=61489.000 allocs/op=75.000 cpu_ms=213.311
+after.test BenchmarkR5TV/advance=true ns/op=56646.000 internalHits/op=0.009 writes/op=0.000 B/op=61456.000 allocs/op=75.000 cpu_ms=178.519
+before.test BenchmarkR5TV/advance=true ns/op=53868.000 internalHits/op=0.009 writes/op=0.000 B/op=61304.000 allocs/op=75.000 cpu_ms=165.817
+before.test BenchmarkR5TV/advance=true ns/op=54921.000 internalHits/op=0.009 writes/op=0.000 B/op=61631.000 allocs/op=75.000 cpu_ms=173.411
+after.test BenchmarkR5TV/advance=true ns/op=61963.000 internalHits/op=0.009 writes/op=0.000 B/op=61609.000 allocs/op=75.000 cpu_ms=202.730
+after.test BenchmarkR5TV/advance=true ns/op=61990.000 internalHits/op=0.009 writes/op=0.000 B/op=61463.000 allocs/op=75.000 cpu_ms=204.126
+before.test BenchmarkR5TV/advance=true ns/op=61810.000 internalHits/op=0.009 writes/op=0.000 B/op=61436.000 allocs/op=75.000 cpu_ms=202.257
+before.test BenchmarkR5TV/advance=true ns/op=61010.000 internalHits/op=0.009 writes/op=0.000 B/op=61469.000 allocs/op=75.000 cpu_ms=198.910
+after.test BenchmarkR5TV/advance=true ns/op=64618.000 internalHits/op=0.009 writes/op=0.000 B/op=61775.000 allocs/op=75.000 cpu_ms=214.165
+after.test BenchmarkR5TV/advance=true ns/op=61306.000 internalHits/op=0.009 writes/op=0.000 B/op=61602.000 allocs/op=75.000 cpu_ms=198.052
+before.test BenchmarkR5TV/advance=true ns/op=60571.000 internalHits/op=0.009 writes/op=0.000 B/op=61784.000 allocs/op=75.000 cpu_ms=195.913
+before.test BenchmarkR5TV/advance=true ns/op=63117.000 internalHits/op=0.009 writes/op=0.000 B/op=61304.000 allocs/op=75.000 cpu_ms=201.854
+after.test BenchmarkR5TV/advance=true ns/op=59408.000 internalHits/op=0.009 writes/op=0.000 B/op=61324.000 allocs/op=75.000 cpu_ms=192.985
+after.test BenchmarkR5TV/advance=true ns/op=59060.000 internalHits/op=0.009 writes/op=0.000 B/op=61444.000 allocs/op=75.000 cpu_ms=186.933
+before.test BenchmarkR5TV/advance=true ns/op=60362.000 internalHits/op=0.009 writes/op=0.000 B/op=61631.000 allocs/op=75.000 cpu_ms=193.900
+before.test BenchmarkR5TV/advance=true ns/op=61052.000 internalHits/op=0.009 writes/op=0.000 B/op=61895.000 allocs/op=75.000 cpu_ms=199.771
+after.test BenchmarkR5TV/advance=true ns/op=59291.000 internalHits/op=0.009 writes/op=0.000 B/op=61913.000 allocs/op=75.000 cpu_ms=190.143
+after.test BenchmarkR5TV/advance=true ns/op=64831.000 internalHits/op=0.009 writes/op=0.000 B/op=61623.000 allocs/op=75.000 cpu_ms=203.604
+before.test BenchmarkR5TV/advance=true ns/op=64004.000 internalHits/op=0.009 writes/op=0.000 B/op=61491.000 allocs/op=75.000 cpu_ms=202.652
+before.test BenchmarkR5TV/advance=true ns/op=64324.000 internalHits/op=0.009 writes/op=0.000 B/op=61764.000 allocs/op=75.000 cpu_ms=207.622
+after.test BenchmarkR5TV/advance=true ns/op=64103.000 internalHits/op=0.009 writes/op=0.000 B/op=61630.000 allocs/op=75.000 cpu_ms=214.533
+after.test BenchmarkR5TV/advance=true ns/op=64220.000 internalHits/op=0.009 writes/op=0.000 B/op=61608.000 allocs/op=75.000 cpu_ms=215.406
+before.test BenchmarkR5TV/advance=true ns/op=61059.000 internalHits/op=0.009 writes/op=0.000 B/op=61466.000 allocs/op=75.000 cpu_ms=205.636
+before.test BenchmarkR5TV/advance=true ns/op=63143.000 internalHits/op=0.009 writes/op=0.000 B/op=61467.000 allocs/op=75.000 cpu_ms=210.747
+after.test BenchmarkR5TV/advance=true ns/op=79917.000 internalHits/op=0.009 writes/op=0.000 B/op=61622.000 allocs/op=75.000 cpu_ms=237.308
+after.test BenchmarkR5TV/advance=true ns/op=62890.000 internalHits/op=0.009 writes/op=0.000 B/op=61773.000 allocs/op=75.000 cpu_ms=207.845
+before.test BenchmarkR5TV/advance=true ns/op=68845.000 internalHits/op=0.009 writes/op=0.000 B/op=61488.000 allocs/op=75.000 cpu_ms=221.739
+MEDIAN before.test BenchmarkR5TV/advance=true ns/op=61055.500 internalHits/op=0.009 writes/op=0.000 B/op=61489.500 allocs/op=75.000 cpu_ms=200.813
+MEDIAN after.test BenchmarkR5TV/advance=true ns/op=61976.500 internalHits/op=0.009 writes/op=0.000 B/op=61608.500 allocs/op=75.000 cpu_ms=203.865
+before.test BenchmarkR5TV/advance=false ns/op=62970.000 internalHits/op=0.000 writes/op=0.000 B/op=58536.000 allocs/op=65.000 cpu_ms=208.078
+after.test BenchmarkR5TV/advance=false ns/op=58608.000 internalHits/op=0.000 writes/op=0.000 B/op=58553.000 allocs/op=65.000 cpu_ms=197.753
+after.test BenchmarkR5TV/advance=false ns/op=55272.000 internalHits/op=0.000 writes/op=0.000 B/op=58547.000 allocs/op=65.000 cpu_ms=180.472
+before.test BenchmarkR5TV/advance=false ns/op=56426.000 internalHits/op=0.000 writes/op=0.000 B/op=58570.000 allocs/op=65.000 cpu_ms=182.372
+before.test BenchmarkR5TV/advance=false ns/op=54185.000 internalHits/op=0.000 writes/op=0.000 B/op=58561.000 allocs/op=65.000 cpu_ms=171.152
+after.test BenchmarkR5TV/advance=false ns/op=54532.000 internalHits/op=0.000 writes/op=0.000 B/op=58570.000 allocs/op=65.000 cpu_ms=176.514
+after.test BenchmarkR5TV/advance=false ns/op=54392.000 internalHits/op=0.000 writes/op=0.000 B/op=58597.000 allocs/op=65.000 cpu_ms=171.212
+before.test BenchmarkR5TV/advance=false ns/op=56128.000 internalHits/op=0.000 writes/op=0.000 B/op=58577.000 allocs/op=65.000 cpu_ms=175.681
+before.test BenchmarkR5TV/advance=false ns/op=56204.000 internalHits/op=0.000 writes/op=0.000 B/op=58546.000 allocs/op=65.000 cpu_ms=175.935
+after.test BenchmarkR5TV/advance=false ns/op=54806.000 internalHits/op=0.000 writes/op=0.000 B/op=58562.000 allocs/op=65.000 cpu_ms=174.244
+after.test BenchmarkR5TV/advance=false ns/op=55433.000 internalHits/op=0.000 writes/op=0.000 B/op=58539.000 allocs/op=65.000 cpu_ms=174.973
+before.test BenchmarkR5TV/advance=false ns/op=54025.000 internalHits/op=0.000 writes/op=0.000 B/op=58531.000 allocs/op=65.000 cpu_ms=170.103
+before.test BenchmarkR5TV/advance=false ns/op=55149.000 internalHits/op=0.000 writes/op=0.000 B/op=58562.000 allocs/op=65.000 cpu_ms=172.069
+after.test BenchmarkR5TV/advance=false ns/op=56697.000 internalHits/op=0.000 writes/op=0.000 B/op=58532.000 allocs/op=65.000 cpu_ms=184.583
+after.test BenchmarkR5TV/advance=false ns/op=55782.000 internalHits/op=0.000 writes/op=0.000 B/op=58532.000 allocs/op=65.000 cpu_ms=184.251
+before.test BenchmarkR5TV/advance=false ns/op=56813.000 internalHits/op=0.000 writes/op=0.000 B/op=58522.000 allocs/op=65.000 cpu_ms=187.864
+before.test BenchmarkR5TV/advance=false ns/op=54077.000 internalHits/op=0.000 writes/op=0.000 B/op=58590.000 allocs/op=65.000 cpu_ms=172.241
+after.test BenchmarkR5TV/advance=false ns/op=54981.000 internalHits/op=0.000 writes/op=0.000 B/op=58519.000 allocs/op=65.000 cpu_ms=176.489
+after.test BenchmarkR5TV/advance=false ns/op=56853.000 internalHits/op=0.000 writes/op=0.000 B/op=58520.000 allocs/op=65.000 cpu_ms=186.677
+before.test BenchmarkR5TV/advance=false ns/op=66851.000 internalHits/op=0.000 writes/op=0.000 B/op=58530.000 allocs/op=65.000 cpu_ms=200.574
+before.test BenchmarkR5TV/advance=false ns/op=65652.000 internalHits/op=0.000 writes/op=0.000 B/op=58590.000 allocs/op=65.000 cpu_ms=207.131
+after.test BenchmarkR5TV/advance=false ns/op=65339.000 internalHits/op=0.000 writes/op=0.000 B/op=58545.000 allocs/op=65.000 cpu_ms=208.301
+after.test BenchmarkR5TV/advance=false ns/op=61374.000 internalHits/op=0.000 writes/op=0.000 B/op=58562.000 allocs/op=65.000 cpu_ms=201.189
+before.test BenchmarkR5TV/advance=false ns/op=60052.000 internalHits/op=0.000 writes/op=0.000 B/op=58551.000 allocs/op=65.000 cpu_ms=200.800
+before.test BenchmarkR5TV/advance=false ns/op=62886.000 internalHits/op=0.000 writes/op=0.000 B/op=58569.000 allocs/op=65.000 cpu_ms=209.389
+after.test BenchmarkR5TV/advance=false ns/op=58572.000 internalHits/op=0.000 writes/op=0.000 B/op=58551.000 allocs/op=65.000 cpu_ms=199.331
+after.test BenchmarkR5TV/advance=false ns/op=59433.000 internalHits/op=0.000 writes/op=0.000 B/op=58535.000 allocs/op=65.000 cpu_ms=194.740
+before.test BenchmarkR5TV/advance=false ns/op=57822.000 internalHits/op=0.000 writes/op=0.000 B/op=58522.000 allocs/op=65.000 cpu_ms=194.185
+MEDIAN before.test BenchmarkR5TV/advance=false ns/op=56619.500 internalHits/op=0.000 writes/op=0.000 B/op=58556.000 allocs/op=65.000 cpu_ms=185.118
+MEDIAN after.test BenchmarkR5TV/advance=false ns/op=56239.500 internalHits/op=0.000 writes/op=0.000 B/op=58546.000 allocs/op=65.000 cpu_ms=184.417

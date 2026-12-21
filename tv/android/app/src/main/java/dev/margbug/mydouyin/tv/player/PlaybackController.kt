@@ -1435,16 +1435,6 @@ class PlaybackController(
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         private const val WATCH_NEXT_SYNC_INTERVAL_MS = 180_000L
 
-        internal fun isLowRamBudget(
-            isLowRamDevice: Boolean,
-            totalMemBytes: Long,
-            is64Bit: Boolean = true,
-        ): Boolean =
-            !is64Bit || isLowRamDevice || totalMemBytes in 1L..LOW_RAM_TOTAL_MEM_BYTES
-
-        internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =
-            if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
-
         internal fun bufferBudgetFor(
             isLowRamDevice: Boolean,
             totalMemBytes: Long,
@@ -1457,13 +1447,6 @@ class PlaybackController(
                 else -> DEFAULT_TARGET_BUFFER_BYTES to VOD_BACK_BUFFER_MS
             }
         }
-
-        internal fun createLoadControl(isLive: Boolean, lowRamBudget: Boolean): DefaultLoadControl =
-            createLoadControl(
-                isLive = isLive,
-                targetBytes = targetBufferBytes(lowRamBudget),
-                vodBackBufferMs = if (lowRamBudget) LOW_RAM_VOD_BACK_BUFFER_MS else VOD_BACK_BUFFER_MS,
-            )
 
         internal fun createLoadControl(
             isLive: Boolean,

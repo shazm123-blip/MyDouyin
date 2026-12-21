@@ -109,6 +109,7 @@ class MediaDiskCacheTest {
         assertTrue(MediaDiskCache.initialize(app) != null)
     }
 
+    @Config(sdk = [28, 35])
     @Test fun prefetchPlaybackAndReopenReuseOnlyVerifiedRanges() = runBlocking {
         val a = session("first")
         val b = session("second")
@@ -116,21 +117,57 @@ class MediaDiskCacheTest {
         MediaDiskCache.prefetchProgressiveHead(app, upstream, a, 16_384)
         val cold = MediaDiskCache.stats()
         assertEquals(16_384L, cold.written - before.written)
+        assertEquals(16_384L, cold.prefetchUpstream)
+        assertEquals(0L, cold.playbackBytes)
+        assertEquals(null, cold.hitPercent)
+        MediaDiskCache.prefetchProgressiveHead(app, upstream, a, 16_384)
+        assertEquals("already cached ranges are not playback", cold, MediaDiskCache.stats())
         assertArrayEquals(data.copyOfRange(0, 16_384), read(a, size = 16_384))
         val same = MediaDiskCache.stats()
         assertEquals(16_384L, same.sameSession - cold.sameSession)
+        assertEquals(100.0, same.hitPercent!!, 0.0)
         assertArrayEquals(data, read(b))
         val second = MediaDiskCache.stats()
         assertEquals(16_384L, second.otherSession - same.otherSession)
         assertEquals(49_152L, second.written - same.written)
+        assertEquals(49_152L, second.playbackUpstream)
+        assertEquals(81_920L, second.playbackBytes)
+        assertEquals(40.0, second.hitPercent!!, 0.0)
         assertArrayEquals(data, read(b))
         val mixed = MediaDiskCache.stats()
         assertEquals(16_384L, mixed.otherSession - second.otherSession)
         assertEquals(49_152L, mixed.sameSession - second.sameSession)
         assertEquals(second.written, mixed.written)
+        assertEquals(147_456L, mixed.playbackBytes)
+        assertEquals(100.0 * 2 / 3, mixed.hitPercent!!, 0.0001)
+        assertEquals(16_384L, mixed.prefetchUpstream)
         assertArrayEquals(data, read(b.copy(diskCacheKey = "b".repeat(64))))
         assertEquals(data.size.toLong(), MediaDiskCache.stats().written - mixed.written)
         assertFalse(MediaDiskCache.initialize(app)!!.keys.any { "127.0.0.1" in it || "first" in it })
+    }
+
+    @Config(sdk = [28, 35])
+    @Test fun actualReadsExcludeFailedOpensAndBypassedStreams() = runBlocking {
+        checkNotNull(MediaDiskCache.initialize(app))
+        val s = session("a").copy(audioUrl = "https://cdn/audio", audioDiskCacheKey = "b".repeat(64))
+        val broken = DataSource.Factory {
+            object : DataSource by ByteArrayDataSource(data) {
+                override fun open(dataSpec: DataSpec): Long = throw IOException("offline")
+            }
+        }
+        assertThrows(IOException::class.java) { read(s, upstream = broken) }
+        assertArrayEquals(data, read(s.copy(diskCacheKey = "")))
+        assertEquals(DiskCacheStats(), MediaDiskCache.stats())
+        assertArrayEquals(data, read(s, audio = true))
+        val cold = MediaDiskCache.stats()
+        assertEquals(0.0, cold.hitPercent!!, 0.0)
+        assertEquals(data.size.toLong(), cold.playbackUpstream)
+        assertArrayEquals(data.copyOfRange(10, 42), read(s, start = 10, size = 32, audio = true, upstream = broken))
+        val hit = MediaDiskCache.stats()
+        assertEquals(32L, hit.sameSession)
+        assertEquals(65_568L, hit.playbackBytes)
+        assertEquals(0L, hit.prefetchUpstream)
+        assertEquals(cold.written, hit.written)
     }
 
     @Test fun reopeningDiskIndexCountsPersistedBytesAsOlderHits() = runBlocking {
@@ -144,6 +181,9 @@ class MediaDiskCacheTest {
         val after = MediaDiskCache.stats()
         assertEquals(data.size.toLong(), after.otherSession - before.otherSession)
         assertEquals(before.written, after.written)
+        assertEquals(0L, after.playbackUpstream)
+        assertEquals(0L, after.prefetchUpstream)
+        assertEquals(100.0, after.hitPercent!!, 0.0)
     }
 
     @Test fun offlineRewindAfterReopenDoesNotServeAnotherQuality() = runBlocking {

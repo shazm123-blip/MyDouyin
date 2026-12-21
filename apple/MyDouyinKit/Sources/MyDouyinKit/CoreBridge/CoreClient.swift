@@ -366,9 +366,13 @@ public final class CoreClient: Sendable {
         public let thumbnailBytes: Int64
         public let bookCacheBytes: Int64
         public let unusedPrefetchBytes: Int64
+        public let thumbnailPrefetchWrites: UInt64
+        public let thumbnailPrefetchConsumed: UInt64
+        public let thumbnailPrefetchQuotaSkips: UInt64
 
         enum CodingKeys: String, CodingKey {
             case usedBytes, pageBytes, thumbnailBytes, bookCacheBytes, unusedPrefetchBytes
+            case thumbnailPrefetchWrites, thumbnailPrefetchConsumed, thumbnailPrefetchQuotaSkips
         }
 
         public init(from decoder: Decoder) throws {
@@ -378,6 +382,9 @@ public final class CoreClient: Sendable {
             thumbnailBytes = try c.decodeIfPresent(Int64.self, forKey: .thumbnailBytes) ?? 0
             bookCacheBytes = try c.decodeIfPresent(Int64.self, forKey: .bookCacheBytes) ?? 0
             unusedPrefetchBytes = try c.decodeIfPresent(Int64.self, forKey: .unusedPrefetchBytes) ?? 0
+            thumbnailPrefetchWrites = try c.decodeIfPresent(UInt64.self, forKey: .thumbnailPrefetchWrites) ?? 0
+            thumbnailPrefetchConsumed = try c.decodeIfPresent(UInt64.self, forKey: .thumbnailPrefetchConsumed) ?? 0
+            thumbnailPrefetchQuotaSkips = try c.decodeIfPresent(UInt64.self, forKey: .thumbnailPrefetchQuotaSkips) ?? 0
         }
     }
 

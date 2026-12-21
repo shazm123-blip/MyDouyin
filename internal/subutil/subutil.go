@@ -3,12 +3,13 @@
 package subutil
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,9 +24,8 @@ type SubtitleCue struct {
 }
 
 var (
-	vttTagRe     = regexp.MustCompile(`<[^>]+>`)
-	vttSpaceRe   = regexp.MustCompile(`[ \t]+`)
-	vttTimeArrow = "-->"
+	vttTagRe   = regexp.MustCompile(`<[^>]+>`)
+	vttSpaceRe = regexp.MustCompile(`[ \t]+`)
 )
 
 // ParseWebVTT parses a WebVTT (or SRT-like) subtitle document into sorted cues.
@@ -34,73 +34,73 @@ func ParseWebVTT(raw string) []SubtitleCue {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	raw = strings.ReplaceAll(raw, "\r", "\n")
 
-	lines := strings.Split(raw, "\n")
+	// Consume lines as needed so a large track doesn't require a second
+	// array containing a string header for every line.
 	var cues []SubtitleCue
-	i := 0
-	for i < len(lines) {
-		line := strings.TrimSpace(lines[i])
+	for raw != "" {
+		line, rest, _ := strings.Cut(raw, "\n")
+		raw = rest
+		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "WEBVTT") {
-			i++
 			continue
 		}
 		if strings.HasPrefix(line, "NOTE") || strings.HasPrefix(line, "STYLE") || strings.HasPrefix(line, "REGION") {
-			i++
-			for i < len(lines) && strings.TrimSpace(lines[i]) != "" {
-				i++
+			for raw != "" {
+				line, raw, _ = strings.Cut(raw, "\n")
+				if strings.TrimSpace(line) == "" {
+					break
+				}
 			}
 			continue
 		}
-		if !strings.Contains(line, vttTimeArrow) {
-			if i+1 < len(lines) && strings.Contains(lines[i+1], vttTimeArrow) {
-				i++
-				line = strings.TrimSpace(lines[i])
-			} else {
-				i++
-				continue
-			}
-		}
+		// Cue identifiers have no arrow. Read their timestamp on the next pass.
 		start, end, ok := parseVTTTimeRange(line)
-		i++
 		if !ok {
 			continue
 		}
-		var textLines []string
-		for i < len(lines) {
-			tl := strings.TrimSpace(lines[i])
-			if tl == "" {
+		var text strings.Builder
+		for raw != "" {
+			line, raw, _ = strings.Cut(raw, "\n")
+			line = strings.TrimSpace(line)
+			if line == "" {
 				break
 			}
-			cleaned := cleanVTTText(tl)
-			if cleaned != "" {
-				textLines = append(textLines, cleaned)
+			if end <= start {
+				continue
 			}
-			i++
+			clean := cleanVTTText(line)
+			if clean == "" {
+				continue
+			}
+			// Own the text even when no substitutions were needed. A single
+			// retained cue must not keep the entire subtitle document alive.
+			if text.Len() == 0 {
+				text.Grow(len(clean))
+			} else {
+				text.WriteByte('\n')
+			}
+			text.WriteString(clean)
 		}
-		if len(textLines) == 0 || end <= start {
-			continue
+		if text.Len() > 0 {
+			cues = append(cues, SubtitleCue{Start: start, End: end, Text: text.String()})
 		}
-		cues = append(cues, SubtitleCue{
-			Start: start,
-			End:   end,
-			Text:  strings.Join(textLines, "\n"),
-		})
 	}
-	sort.SliceStable(cues, func(a, b int) bool {
-		if cues[a].Start != cues[b].Start {
-			return cues[a].Start < cues[b].Start
+	slices.SortStableFunc(cues, func(a, b SubtitleCue) int {
+		if a.Start != b.Start {
+			return cmp.Compare(a.Start, b.Start)
 		}
-		return cues[a].End < cues[b].End
+		return cmp.Compare(a.End, b.End)
 	})
 	return cues
 }
 
 func parseVTTTimeRange(line string) (time.Duration, time.Duration, bool) {
-	idx := strings.Index(line, vttTimeArrow)
-	if idx < 0 {
+	left, right, found := strings.Cut(line, "-->")
+	if !found {
 		return 0, 0, false
 	}
-	left := strings.TrimSpace(line[:idx])
-	right := strings.TrimSpace(line[idx+len(vttTimeArrow):])
+	right = strings.TrimSpace(right)
+	// Ignore cue settings after the end timestamp.
 	if sp := strings.IndexAny(right, " \t"); sp > 0 {
 		right = right[:sp]
 	}
@@ -110,28 +110,25 @@ func parseVTTTimeRange(line string) (time.Duration, time.Duration, bool) {
 }
 
 func parseVTTTimestamp(s string) (time.Duration, bool) {
-	s = strings.TrimSpace(strings.ReplaceAll(s, ",", "."))
-	parts := strings.Split(s, ":")
-	if len(parts) != 2 && len(parts) != 3 {
+	first, rest, ok := strings.Cut(strings.TrimSpace(s), ":")
+	if !ok {
 		return 0, false
 	}
-	var hours, mins int
-	var secPart string
+	var hours int
 	var err error
-	if len(parts) == 3 {
-		if hours, err = strconv.Atoi(parts[0]); err != nil || hours < 0 {
+	secPart := rest
+	if middle, last, hasHours := strings.Cut(rest, ":"); hasHours {
+		hours, err = strconv.Atoi(first)
+		if err != nil || hours < 0 || strings.Contains(last, ":") {
 			return 0, false
 		}
-		if mins, err = strconv.Atoi(parts[1]); err != nil || mins < 0 {
-			return 0, false
-		}
-		secPart = parts[2]
-	} else {
-		if mins, err = strconv.Atoi(parts[0]); err != nil || mins < 0 {
-			return 0, false
-		}
-		secPart = parts[1]
+		first, secPart = middle, last
 	}
+	mins, err := strconv.Atoi(first)
+	if err != nil || mins < 0 {
+		return 0, false
+	}
+	secPart = strings.ReplaceAll(secPart, ",", ".")
 	secStr, msStr, hasMS := strings.Cut(secPart, ".")
 	secs, err := strconv.Atoi(secStr)
 	if err != nil || secs < 0 {
@@ -156,10 +153,14 @@ func parseVTTTimestamp(s string) (time.Duration, bool) {
 }
 
 func cleanVTTText(s string) string {
-	s = vttTagRe.ReplaceAllString(s, "")
+	if strings.Contains(s, "<") {
+		s = vttTagRe.ReplaceAllString(s, "")
+	}
 	s = html.UnescapeString(s)
 	s = strings.ReplaceAll(s, "\u00A0", " ")
-	s = vttSpaceRe.ReplaceAllString(s, " ")
+	if strings.Contains(s, "\t") || strings.Contains(s, "  ") {
+		s = vttSpaceRe.ReplaceAllString(s, " ")
+	}
 	return strings.TrimSpace(s)
 }
 

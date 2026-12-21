@@ -282,6 +282,11 @@ jobs:
       - name: Run short unit tests across workspace
         run: go test -short . ./internal/...
 
+      - name: Test Apple and TV core configurations
+        run: |
+          go test -short -tags coreheadless,applecore ./internal/core ./cmd/ioscore
+          go test -short -tags coreheadless,tvcore ./internal/core
+
   race:
     name: Race detector on core & protocol packages
     runs-on: macos-15

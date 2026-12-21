@@ -1,0 +1,230 @@
+# Subtitle compatibility + seven rounds including test-process CPU
+go version go1.27.4 darwin/arm64 rounds 7
+before documents=10000 blocks=120000 cues=18562 sha256=563bba3a2a92402a259bca91c326673f5003eba4433daa00a0787d791ef67d92
+after documents=10000 blocks=120000 cues=18562 sha256=563bba3a2a92402a259bca91c326673f5003eba4433daa00a0787d791ef67d92
+before test_process_cpu_seconds 0.574178
+before BenchmarkWebVTT/plain         	     250	    537063 ns/op	  85.45 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1026258 ns/op	  79.69 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    727994 ns/op	  72.65 MB/s	  521396 B/op	   19014 allocs/op
+after test_process_cpu_seconds 0.297538
+after BenchmarkWebVTT/plain         	     250	    153551 ns/op	 298.86 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    688086 ns/op	 118.85 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    334544 ns/op	 158.10 MB/s	  159392 B/op	    4012 allocs/op
+after test_process_cpu_seconds 0.303713
+after BenchmarkWebVTT/plain         	     250	    161700 ns/op	 283.80 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    710180 ns/op	 115.15 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    333671 ns/op	 158.51 MB/s	  159392 B/op	    4012 allocs/op
+before test_process_cpu_seconds 0.57955
+before BenchmarkWebVTT/plain         	     250	    542879 ns/op	  84.53 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1053860 ns/op	  77.60 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    723492 ns/op	  73.10 MB/s	  521396 B/op	   19014 allocs/op
+before test_process_cpu_seconds 0.571335
+before BenchmarkWebVTT/plain         	     250	    527296 ns/op	  87.03 MB/s	  352445 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1010134 ns/op	  80.96 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    741416 ns/op	  71.34 MB/s	  521396 B/op	   19014 allocs/op
+after test_process_cpu_seconds 0.29825
+after BenchmarkWebVTT/plain         	     250	    154497 ns/op	 297.03 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    692408 ns/op	 118.11 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    332493 ns/op	 159.07 MB/s	  159392 B/op	    4012 allocs/op
+after test_process_cpu_seconds 0.294944
+after BenchmarkWebVTT/plain         	     250	    155181 ns/op	 295.72 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    680725 ns/op	 120.14 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    324064 ns/op	 163.21 MB/s	  159392 B/op	    4012 allocs/op
+before test_process_cpu_seconds 0.578464
+before BenchmarkWebVTT/plain         	     250	    531063 ns/op	  86.41 MB/s	  352445 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1037352 ns/op	  78.84 MB/s	  544844 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    741720 ns/op	  71.31 MB/s	  521396 B/op	   19014 allocs/op
+before test_process_cpu_seconds 0.601026
+before BenchmarkWebVTT/plain         	     250	    542910 ns/op	  84.53 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1083843 ns/op	  75.45 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    790582 ns/op	  66.90 MB/s	  521396 B/op	   19014 allocs/op
+after test_process_cpu_seconds 0.330701
+after BenchmarkWebVTT/plain         	     250	    192413 ns/op	 238.50 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    759910 ns/op	 107.62 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    380863 ns/op	 138.87 MB/s	  159392 B/op	    4012 allocs/op
+after test_process_cpu_seconds 0.309601
+after BenchmarkWebVTT/plain         	     250	    161733 ns/op	 283.74 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    721047 ns/op	 113.42 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    357073 ns/op	 148.12 MB/s	  159392 B/op	    4012 allocs/op
+before test_process_cpu_seconds 0.636687
+before BenchmarkWebVTT/plain         	     250	    580712 ns/op	  79.02 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1167920 ns/op	  70.02 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    844630 ns/op	  62.62 MB/s	  521395 B/op	   19014 allocs/op
+before test_process_cpu_seconds 0.621715
+before BenchmarkWebVTT/plain         	     250	    576101 ns/op	  79.66 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1137775 ns/op	  71.88 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    793663 ns/op	  66.64 MB/s	  521395 B/op	   19014 allocs/op
+after test_process_cpu_seconds 0.309497
+after BenchmarkWebVTT/plain         	     250	    164906 ns/op	 278.28 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    720900 ns/op	 113.44 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    349907 ns/op	 151.15 MB/s	  159392 B/op	    4012 allocs/op
+MEDIAN before test_process_cpu_seconds 0.57955
+MEDIAN after test_process_cpu_seconds 0.303713
+MEDIAN before BenchmarkWebVTT/plain ns/op=542879.0 B/op=352446.0 allocs/op=10114.0
+MEDIAN before BenchmarkWebVTT/markup ns/op=1053860.0 B/op=544696.0 allocs/op=21013.0
+MEDIAN before BenchmarkWebVTT/srt ns/op=741720.0 B/op=521396.0 allocs/op=19014.0
+MEDIAN after BenchmarkWebVTT/plain ns/op=161700.0 B/op=94240.0 allocs/op=1011.0
+MEDIAN after BenchmarkWebVTT/markup ns/op=710180.0 B/op=254853.0 allocs/op=11011.0
+MEDIAN after BenchmarkWebVTT/srt ns/op=334544.0 B/op=159392.0 allocs/op=4012.0
+
+# First independent run (timings and allocations only)
+go version go1.27.4 darwin/arm64 rounds 7
+before documents=10000 blocks=120000 cues=18562 sha256=563bba3a2a92402a259bca91c326673f5003eba4433daa00a0787d791ef67d92
+after documents=10000 blocks=120000 cues=18562 sha256=563bba3a2a92402a259bca91c326673f5003eba4433daa00a0787d791ef67d92
+before BenchmarkWebVTT/plain         	     250	    531537 ns/op	  86.33 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1037606 ns/op	  78.82 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    724344 ns/op	  73.02 MB/s	  521396 B/op	   19014 allocs/op
+after BenchmarkWebVTT/plain         	     250	    155049 ns/op	 295.97 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    679132 ns/op	 120.42 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    327068 ns/op	 161.71 MB/s	  159392 B/op	    4012 allocs/op
+after BenchmarkWebVTT/plain         	     250	    157882 ns/op	 290.66 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    679372 ns/op	 120.38 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    325813 ns/op	 162.33 MB/s	  159392 B/op	    4012 allocs/op
+before BenchmarkWebVTT/plain         	     250	    529376 ns/op	  86.69 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1024684 ns/op	  79.81 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    743410 ns/op	  71.15 MB/s	  521396 B/op	   19014 allocs/op
+before BenchmarkWebVTT/plain         	     250	    526828 ns/op	  87.11 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1019550 ns/op	  80.21 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    734160 ns/op	  72.04 MB/s	  521396 B/op	   19014 allocs/op
+after BenchmarkWebVTT/plain         	     250	    156552 ns/op	 293.13 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    682744 ns/op	 119.78 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    322321 ns/op	 164.09 MB/s	  159392 B/op	    4012 allocs/op
+after BenchmarkWebVTT/plain         	     250	    154470 ns/op	 297.08 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    683352 ns/op	 119.67 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    324956 ns/op	 162.76 MB/s	  159392 B/op	    4012 allocs/op
+before BenchmarkWebVTT/plain         	     250	    522358 ns/op	  87.85 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1005117 ns/op	  81.36 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    726421 ns/op	  72.81 MB/s	  521396 B/op	   19014 allocs/op
+before BenchmarkWebVTT/plain         	     250	    527571 ns/op	  86.98 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1017860 ns/op	  80.35 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    735743 ns/op	  71.89 MB/s	  521396 B/op	   19014 allocs/op
+after BenchmarkWebVTT/plain         	     250	    157198 ns/op	 291.92 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    721576 ns/op	 113.34 MB/s	  254849 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    324237 ns/op	 163.12 MB/s	  159392 B/op	    4012 allocs/op
+after BenchmarkWebVTT/plain         	     250	    156145 ns/op	 293.89 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    680796 ns/op	 120.12 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    322103 ns/op	 164.20 MB/s	  159392 B/op	    4012 allocs/op
+before BenchmarkWebVTT/plain         	     250	    525314 ns/op	  87.36 MB/s	  352445 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1017225 ns/op	  80.40 MB/s	  544696 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    724614 ns/op	  72.99 MB/s	  521396 B/op	   19014 allocs/op
+before BenchmarkWebVTT/plain         	     250	    528044 ns/op	  86.91 MB/s	  352446 B/op	   10114 allocs/op
+before BenchmarkWebVTT/markup        	     250	   1043628 ns/op	  78.36 MB/s	  544692 B/op	   21013 allocs/op
+before BenchmarkWebVTT/srt           	     250	    735820 ns/op	  71.88 MB/s	  521396 B/op	   19014 allocs/op
+after BenchmarkWebVTT/plain         	     250	    159809 ns/op	 287.16 MB/s	   94240 B/op	    1011 allocs/op
+after BenchmarkWebVTT/markup        	     250	    678776 ns/op	 120.48 MB/s	  254853 B/op	   11011 allocs/op
+after BenchmarkWebVTT/srt           	     250	    323984 ns/op	 163.25 MB/s	  159392 B/op	    4012 allocs/op
+MEDIAN before BenchmarkWebVTT/plain ns/op=527571.0 B/op=352446.0 allocs/op=10114.0
+MEDIAN before BenchmarkWebVTT/markup ns/op=1019550.0 B/op=544696.0 allocs/op=21013.0
+MEDIAN before BenchmarkWebVTT/srt ns/op=734160.0 B/op=521396.0 allocs/op=19014.0
+MEDIAN after BenchmarkWebVTT/plain ns/op=156552.0 B/op=94240.0 allocs/op=1011.0
+MEDIAN after BenchmarkWebVTT/markup ns/op=680796.0 B/op=254853.0 allocs/op=11011.0
+MEDIAN after BenchmarkWebVTT/srt ns/op=324237.0 B/op=159392.0 allocs/op=4012.0
+
+# Short D-pad rail, 760 x 300 dp, 2x font
+before RAIL sdk=28 visible=5/10 [继续观看, 哔哩哔哩, YouTube, 影视, 人人视频]
+before RAIL sdk=35 visible=5/10 [继续观看, 哔哩哔哩, YouTube, 影视, 人人视频]
+after RAIL sdk=28 visible=10/10 [继续观看, 哔哩哔哩, YouTube, 影视, 人人视频, 懂片帝, 红果短剧, 全局搜索, 手机扫码助手, 设置]
+after RAIL sdk=35 visible=10/10 [继续观看, 哔哩哔哩, YouTube, 影视, 人人视频, 懂片帝, 红果短剧, 全局搜索, 手机扫码助手, 设置]
+
+# Apple simulator frame checks
+reader narrow large 9 buttons passed
+reader narrow short large 9 buttons passed
+audio narrow large 10 buttons passed
+audio narrow last 10 buttons passed
+video narrow 9 buttons passed
+video narrow short large 5 buttons passed
+video split large 5 buttons passed
+
+# Opaque palette contrasts
+Apple default ffffff 6.17
+Apple high ffffff 9.04
+Apple dark 121214 5.55
+Apple dark high 121214 8.32
+TV EEF4FC 070C16 17.69
+TV 0E1525 F4F7FC 16.97
+Rate format 0 occurrences []
+
+# Go default / tvcore / applecore / race
+ok  	douyin	0.808s
+ok  	douyin/internal/assetcache	(cached)
+ok  	douyin/internal/atomicfile	(cached)
+ok  	douyin/internal/bili	(cached)
+ok  	douyin/internal/companion	(cached)
+ok  	douyin/internal/core	40.940s
+ok  	douyin/internal/davsync	(cached)
+?   	douyin/internal/davsync/davtest	[no test files]
+ok  	douyin/internal/dy	6.192s
+ok  	douyin/internal/fq	(cached)
+ok  	douyin/internal/fq/tts	(cached)
+ok  	douyin/internal/hg	(cached)
+ok  	douyin/internal/hg/hgsign	(cached)
+ok  	douyin/internal/httpbody	(cached)
+ok  	douyin/internal/hub	(cached)
+ok  	douyin/internal/live	(cached)
+ok  	douyin/internal/live/douyu	(cached)
+ok  	douyin/internal/live/huya	(cached)
+ok  	douyin/internal/live/livehub	(cached)
+ok  	douyin/internal/live/twitch	(cached)
+ok  	douyin/internal/media	20.317s
+ok  	douyin/internal/netproxy	(cached)
+ok  	douyin/internal/plugin	(cached)
+?   	douyin/internal/privacy	[no test files]
+ok  	douyin/internal/rr	(cached)
+ok  	douyin/internal/sign	(cached)
+ok  	douyin/internal/sign/fq	(cached)
+ok  	douyin/internal/sign/tiktok	(cached)
+ok  	douyin/internal/subutil	(cached)
+ok  	douyin/internal/tiktok	(cached)
+ok  	douyin/internal/tvbox	4.985s
+ok  	douyin/internal/xm	(cached)
+ok  	douyin/internal/yt	(cached)
+ok  	douyin/internal/core	28.811s
+ok  	douyin/internal/core	14.928s
+ok  	douyin/cmd/ioscore	0.382s
+ok  	douyin/internal/core	77.745s
+ok  	douyin/internal/assetcache	(cached)
+ok  	douyin/internal/subutil	1.312s
+ok  	douyin/internal/tiktok	1.647s
+ok  	douyin/internal/yt	1.874s
+
+# Swift full run 1, focused rerun, full reruns 2 + 3
+✘ Test "DualEngineTTS does not auto-finish while paused when stream poll errors" recorded an issue at CoreContractTests.swift:724:13: Expectation failed: gate.hasEntered() && engine.waitingForNextSegment
+✘ Test run with 195 tests in 20 suites failed after 21.980 seconds with 1 issue.
+✔ Test run with 1 test in 1 suite passed after 1.140 seconds.
+Executed 2 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+✔ Test run with 195 tests in 20 suites passed after 19.242 seconds.
+Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+✔ Test run with 195 tests in 20 suites passed after 18.821 seconds.
+
+# Android TV test XML
+86 suites {'tests': 525, 'failures': 0, 'skipped': 0, 'errors': 0}
+BUILD SUCCESSFUL in 1m 32s
+
+# Unsigned sizes before (previous audit batch)
+Release-iphoneos 9 20856620 9018918 19.89 8.6 [(19784456, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20187174 8679443 19.25 8.28 [(19606488, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12046797 11.49 27916058 [(9273568, 'lib/arm64-v8a/libmydouyin_core.so', 22696552), (2690392, 'classes.dex', 5121548), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12877457 12.28 29574822 [(10104542, 'lib/armeabi-v7a/libmydouyin_core.so', 24358160), (2690392, 'classes.dex', 5121548), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22155712 21.13 52281470 [(10104542, 'lib/armeabi-v7a/libmydouyin_core.so', 24358160), (9273568, 'lib/arm64-v8a/libmydouyin_core.so', 22696552), (2690392, 'classes.dex', 5121548)]
+
+# Unsigned sizes after
+Release-iphoneos 9 20941308 9055320 19.97 8.64 [(19869144, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20273062 8714963 19.33 8.31 [(19692376, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12047621 11.49 27921841 [(9274535, 'lib/arm64-v8a/libmydouyin_core.so', 22701672), (2690214, 'classes.dex', 5122176), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12878781 12.28 29581029 [(10106009, 'lib/armeabi-v7a/libmydouyin_core.so', 24363704), (2690214, 'classes.dex', 5122176), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22158004 21.13 52292797 [(10106009, 'lib/armeabi-v7a/libmydouyin_core.so', 24363704), (9274535, 'lib/arm64-v8a/libmydouyin_core.so', 22701672), (2690214, 'classes.dex', 5122176)]
+
+# SHA256 for the sources changed in this batch
+537cbf1ae13671bca52099bfc3027c8c047b8bdf70ddc85be1a08cf6f8079007  apple/MyDouyinApp/Audio/XimalayaPlayerView.swift
+901889896e2d2a96933b570a444da808d98cb10a508a9f270a132d94eb5f4871  apple/MyDouyinApp/DesignSystem/ThemeTokens.swift
+b0f1622be5a0e331c54d30e9ca5a87a3e85b687f74a5bbfa08c1ed2f5f3cdd0a  apple/MyDouyinApp/Player/VideoPlayerView.swift
+a41281b2eb622cfd2a4ac5c0ccd2976b8cb74968eb0ac99dde5027a195fc7b61  apple/MyDouyinApp/Reader/FanqieReaderView.swift
+7d84c55d94ad875b456474ba98f6300c337b20a26df1367e70407817b0a0ae28  apple/MyDouyinKit/Sources/MyDouyinKit/Models/EpisodeNavigation.swift
+c40242112122421005f4e59b2f3a12e7dda8b8dd0ad5f9486310f4b4b84ad6b1  apple/MyDouyinKit/Sources/MyDouyinKit/Stores/AppStore.swift
+35c5f7c245d97e1a2ff0c1d65de401874d14053562dfc2d1087f3c8ce232fd3c  apple/MyDouyinKit/Tests/MyDouyinKitTests/EpisodeNavigationTests.swift
+f28632a273b85472bac1e1c769927f9d52bdeeee3be31132e4e8a7d099eb17a8  internal/subutil/subtitle_test.go
+6235a3b6ebd20455399f9423e0e3fbed5db1a2c0a6e6596eabf615e8fce21af8  internal/subutil/subutil.go
+cee5c9cae54f8dc4f955e69b8560d321bf174e0d132e0249d1236316f527f78b  internal/tiktok/vtt.go
+69ff783305817e868579f548f875458ac46f4c8bcfa8a4ea767efd04d0496b09  internal/tiktok/vtt_compat_test.go
+0a1dad2096593e357be2fa2b260d523935d5b4466c6428c619dafa197bd6d282  tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/Rail.kt
+a39c4d164d5c9eebade49081ed04dc823749f950bc7980be6273421dd57981fe  tv/android/app/src/test/java/dev/margbug/mydouyin/tv/ui/TvNavigationAndModalTest.kt

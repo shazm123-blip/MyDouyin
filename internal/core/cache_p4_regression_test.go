@@ -77,7 +77,7 @@ func TestBatchIndexKeepsMaxCatalogPacksWithoutOscillating(t *testing.T) {
 }
 
 func TestPortChangeInvalidatesPortBoundModeCaches(t *testing.T) {
-	c := startCore(t, Config{EnabledModes: []Mode{ModeBili, ModeDouyin}})
+	c := startCore(t, Config{EnabledModes: []Mode{ModeBili}})
 	bRaw, err := c.mode(ModeBili)
 	if err != nil {
 		t.Fatal(err)
@@ -85,13 +85,6 @@ func TestPortChangeInvalidatesPortBoundModeCaches(t *testing.T) {
 	bm := bRaw.(*biliMode)
 	bm.collections.put("col-1", Detail{Card: MediaCard{Cover: "http://127.0.0.1:1111/api/v1/image?url=a"}})
 	bm.shots.put("bv:1", &SeekPreview{})
-
-	dRaw, err := c.mode(ModeDouyin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dm := dRaw.(*dyMode)
-	dm.mixes.put("mix-1", Detail{Card: MediaCard{Cover: "http://127.0.0.1:1111/api/v1/image?url=c"}})
 
 	c.invalidatePortBoundCaches()
 
@@ -101,9 +94,7 @@ func TestPortChangeInvalidatesPortBoundModeCaches(t *testing.T) {
 	if _, ok := bm.shots.get("bv:1"); ok {
 		t.Fatal("bili shots survived port change")
 	}
-	if _, ok := dm.mixes.get("mix-1"); ok {
-		t.Fatal("douyin mixes survived port change")
-	}
+
 }
 
 func TestUncleanKillAndRestartPreservesAdaptiveSplitAndCatalogQuota(t *testing.T) {

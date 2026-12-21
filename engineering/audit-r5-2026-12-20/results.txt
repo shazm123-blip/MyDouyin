@@ -1,0 +1,469 @@
+MyDouyin f508d022 | 2026-12-20 | 本机测试摘要与原始输出选段
+
+## 模拟队列按落盘状态停止，HTTP ok 仍为原响应
+Emulated admission check + three-failure cutoff. ok still counts original HTTP responses.
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=2 skipped=3 fetches=5
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=0 skipped=3 fetches=3
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=2 skipped=3 fetches=5
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=0 skipped=3 fetches=3
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:279: pass=0 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=2 skipped=3 fetches=5
+    r5_probe_test.go:279: pass=1 JPEG=67093 budget=1044480 ok=5 fresh=2 writes=0 skipped=3 fetches=3
+    r5_probe_test.go:290: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+PASS
+
+## AVPlayer 静音 WAV 基线与临时副本
+R5 silent wav, t0=0.710361834 actual=4.897968167 pauseCallback=0.500040459 gap=4.397927708
+R5 skip expected=34.897968167 requested=30.500040459
+R5 silent wav, t0=0.70977 actual=4.734617667 pauseCallback=4.734548084 gap=6.958300000015072e-05
+R5 skip expected=34.734617667 requested=34.734617667
+
+## 目录 CPU 与分配对照，MEDIAN 各列为 ns/op, B/op, allocs/op, 200 次所在进程 CPU ms
+base.test BenchmarkR5TV/advance=true-18         	     200	    963285 ns/op	         3.000 internalHits/op	         0 writes/op	 1007625 B/op	    3807 allocs/op cpu_ms=305.0
+trial.test BenchmarkR5TV/advance=true-18         	     200	    206590 ns/op	         0 internalHits/op	         0 writes/op	  190396 B/op	      41 allocs/op cpu_ms=88.9
+trial.test BenchmarkR5TV/advance=true-18         	     200	    211084 ns/op	         0 internalHits/op	         0 writes/op	  186167 B/op	      41 allocs/op cpu_ms=83.8
+base.test BenchmarkR5TV/advance=true-18         	     200	   1051436 ns/op	         3.000 internalHits/op	         0 writes/op	 1014562 B/op	    3806 allocs/op cpu_ms=351.2
+base.test BenchmarkR5TV/advance=true-18         	     200	   1055537 ns/op	         3.000 internalHits/op	         0 writes/op	  998880 B/op	    3806 allocs/op cpu_ms=334.8
+trial.test BenchmarkR5TV/advance=true-18         	     200	    200341 ns/op	         0 internalHits/op	         0 writes/op	  188289 B/op	      41 allocs/op cpu_ms=73.9
+trial.test BenchmarkR5TV/advance=true-18         	     200	    197170 ns/op	         0 internalHits/op	         0 writes/op	  182916 B/op	      40 allocs/op cpu_ms=73.1
+base.test BenchmarkR5TV/advance=true-18         	     200	   1013109 ns/op	         3.000 internalHits/op	         0 writes/op	 1010112 B/op	    3806 allocs/op cpu_ms=339.2
+base.test BenchmarkR5TV/advance=true-18         	     200	   1009844 ns/op	         3.000 internalHits/op	         0 writes/op	 1010257 B/op	    3805 allocs/op cpu_ms=331.4
+trial.test BenchmarkR5TV/advance=true-18         	     200	    194193 ns/op	         0 internalHits/op	         0 writes/op	  182942 B/op	      40 allocs/op cpu_ms=72.0
+trial.test BenchmarkR5TV/advance=true-18         	     200	    197466 ns/op	         0 internalHits/op	         0 writes/op	  182930 B/op	      40 allocs/op cpu_ms=73.5
+base.test BenchmarkR5TV/advance=true-18         	     200	    958296 ns/op	         3.000 internalHits/op	         0 writes/op	  993316 B/op	    3807 allocs/op cpu_ms=301.6
+base.test BenchmarkR5TV/advance=true-18         	     200	   1051004 ns/op	         3.000 internalHits/op	         0 writes/op	 1010481 B/op	    3807 allocs/op cpu_ms=356.0
+trial.test BenchmarkR5TV/advance=true-18         	     200	    209037 ns/op	         0 internalHits/op	         0 writes/op	  186153 B/op	      41 allocs/op cpu_ms=85.4
+MEDIAN BenchmarkR5TV/advance=true base.test 1013109.0 1010112.0 3806.0 334.78200000000106
+MEDIAN BenchmarkR5TV/advance=true trial.test 200341.0 186153.0 41.0 73.90300000000207
+base.test BenchmarkR5Full/pack=true-18         	     200	    402979 ns/op	  594203 B/op	    2924 allocs/op cpu_ms=161.1
+trial.test BenchmarkR5Full/pack=true-18         	     200	    126757 ns/op	   77196 B/op	     805 allocs/op cpu_ms=47.8
+trial.test BenchmarkR5Full/pack=true-18         	     200	    124608 ns/op	   77197 B/op	     805 allocs/op cpu_ms=46.4
+base.test BenchmarkR5Full/pack=true-18         	     200	    481660 ns/op	  595735 B/op	    2945 allocs/op cpu_ms=177.6
+base.test BenchmarkR5Full/pack=true-18         	     200	    530699 ns/op	  599007 B/op	    2987 allocs/op cpu_ms=177.0
+trial.test BenchmarkR5Full/pack=true-18         	     200	    134160 ns/op	   78643 B/op	     805 allocs/op cpu_ms=50.2
+trial.test BenchmarkR5Full/pack=true-18         	     200	    134001 ns/op	   77225 B/op	     805 allocs/op cpu_ms=50.4
+base.test BenchmarkR5Full/pack=true-18         	     200	    488721 ns/op	  596460 B/op	    2954 allocs/op cpu_ms=171.0
+base.test BenchmarkR5Full/pack=true-18         	     200	    472154 ns/op	  597387 B/op	    2963 allocs/op cpu_ms=182.8
+trial.test BenchmarkR5Full/pack=true-18         	     200	    140317 ns/op	   77140 B/op	     805 allocs/op cpu_ms=51.9
+trial.test BenchmarkR5Full/pack=true-18         	     200	    135637 ns/op	   77196 B/op	     805 allocs/op cpu_ms=52.6
+base.test BenchmarkR5Full/pack=true-18         	     200	    501961 ns/op	  598024 B/op	    2973 allocs/op cpu_ms=166.7
+base.test BenchmarkR5Full/pack=true-18         	     200	    584819 ns/op	  595241 B/op	    2940 allocs/op cpu_ms=192.9
+trial.test BenchmarkR5Full/pack=true-18         	     200	    132825 ns/op	   77196 B/op	     805 allocs/op cpu_ms=49.3
+MEDIAN BenchmarkR5Full/pack=true base.test 488721.0 596460.0 2954.0 177.0189999999984
+MEDIAN BenchmarkR5Full/pack=true trial.test 134001.0 77196.0 805.0 50.19600000000173
+
+## 第五轮探针基线，运行时尚未加入队列模拟分支，行号有偏移
+=== RUN   TestR5Gate
+    r5_probe_test.go:49: visible="" visibleFetch=false fgErr=context deadline exceeded elapsed=251.054458ms warmErr=context deadline exceeded joined=1
+--- PASS: TestR5Gate (0.25s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:238: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4264
+    r5_probe_test.go:238: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:238: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.01s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:270: pass=0 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=2 skipped=10 fetches=12
+    r5_probe_test.go:270: pass=1 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=0 skipped=10 fetches=10
+    r5_probe_test.go:281: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:286: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+=== RUN   TestR5Gate
+    r5_probe_test.go:49: visible="" visibleFetch=false fgErr=context deadline exceeded elapsed=251.084291ms warmErr=context deadline exceeded joined=1
+--- PASS: TestR5Gate (0.25s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:238: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4265
+    r5_probe_test.go:238: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:238: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.01s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:270: pass=0 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=2 skipped=10 fetches=12
+    r5_probe_test.go:270: pass=1 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=0 skipped=10 fetches=10
+    r5_probe_test.go:281: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:286: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+=== RUN   TestR5Gate
+    r5_probe_test.go:49: visible="" visibleFetch=false fgErr=context deadline exceeded elapsed=251.0265ms warmErr=context deadline exceeded joined=1
+--- PASS: TestR5Gate (0.25s)
+=== RUN   TestR5Trace
+    r5_probe_test.go:238: cold freshDisplay=0/10 providerCalls=10 memHits=0 fileHits=18 fileMisses=22 writes=21 writtenBytes=4265
+    r5_probe_test.go:238: repeat freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+    r5_probe_test.go:238: restart freshDisplay=10/10 providerCalls=0 memHits=0 fileHits=20 fileMisses=0 writes=0 writtenBytes=0
+--- PASS: TestR5Trace (0.01s)
+=== RUN   TestR5Warm
+    r5_probe_test.go:270: pass=0 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=2 skipped=10 fetches=12
+    r5_probe_test.go:270: pass=1 JPEG=67093 budget=1044480 ok=12 fresh=2 writes=0 skipped=10 fetches=10
+    r5_probe_test.go:281: demandHits=2/12 fetches=10 writes=10 promoted=2
+--- PASS: TestR5Warm (0.02s)
+=== RUN   TestR5Plan
+    r5_probe_test.go:286: Apple, preferred=Bili, jobs full=21 light=2
+--- PASS: TestR5Plan (0.00s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:93: distinct=true hot=90 charge=5235750 retainedDelta=16409432
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:93: distinct=true hot=90 charge=5235750 retainedDelta=16411552
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-90
+    r5_probe_test.go:93: distinct=true hot=90 charge=5235750 retainedDelta=16414096
+--- PASS: TestR5Heap (0.05s)
+    --- PASS: TestR5Heap/distinct-true/hot-90 (0.05s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:93: distinct=true hot=12 charge=5235750 retainedDelta=7416728
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:93: distinct=true hot=12 charge=5235750 retainedDelta=7425320
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-12
+    r5_probe_test.go:93: distinct=true hot=12 charge=5235750 retainedDelta=7417720
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:93: distinct=true hot=0 charge=5235750 retainedDelta=6048184
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:93: distinct=true hot=0 charge=5235750 retainedDelta=6037672
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-true/hot-0
+    r5_probe_test.go:93: distinct=true hot=0 charge=5235750 retainedDelta=6037576
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-true/hot-0 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:93: distinct=false hot=90 charge=5235750 retainedDelta=2705416
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:93: distinct=false hot=90 charge=5235750 retainedDelta=2698064
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-90
+    r5_probe_test.go:93: distinct=false hot=90 charge=5235750 retainedDelta=2715736
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-90 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:93: distinct=false hot=12 charge=5235750 retainedDelta=5723256
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:93: distinct=false hot=12 charge=5235750 retainedDelta=5733816
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-12
+    r5_probe_test.go:93: distinct=false hot=12 charge=5235750 retainedDelta=5721640
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-12 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:93: distinct=false hot=0 charge=5235750 retainedDelta=6037944
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:93: distinct=false hot=0 charge=5235750 retainedDelta=6042720
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.04s)
+PASS
+=== RUN   TestR5Heap
+=== RUN   TestR5Heap/distinct-false/hot-0
+    r5_probe_test.go:93: distinct=false hot=0 charge=5235750 retainedDelta=6037944
+--- PASS: TestR5Heap (0.04s)
+    --- PASS: TestR5Heap/distinct-false/hot-0 (0.04s)
+PASS
+goos: darwin
+goarch: arm64
+pkg: douyin/internal/core
+cpu: Apple M5 Pro
+BenchmarkR5Read/shared=true-18         	     200	     34265 ns/op	  116525 B/op	     402 allocs/op
+BenchmarkR5Read/shared=true-18         	     200	     32267 ns/op	  116523 B/op	     402 allocs/op
+BenchmarkR5Read/shared=true-18         	     200	     32058 ns/op	  116497 B/op	     402 allocs/op
+BenchmarkR5Read/shared=true-18         	     200	     32470 ns/op	  116496 B/op	     402 allocs/op
+BenchmarkR5Read/shared=true-18         	     200	     32796 ns/op	  116497 B/op	     402 allocs/op
+BenchmarkR5Read/shared=false-18        	     200	    307913 ns/op	  345055 B/op	    1616 allocs/op
+BenchmarkR5Read/shared=false-18        	     200	    307428 ns/op	  345066 B/op	    1616 allocs/op
+BenchmarkR5Read/shared=false-18        	     200	    300618 ns/op	  345093 B/op	    1617 allocs/op
+BenchmarkR5Read/shared=false-18        	     200	    302555 ns/op	  345040 B/op	    1616 allocs/op
+BenchmarkR5Read/shared=false-18        	     200	    302882 ns/op	  344948 B/op	    1616 allocs/op
+BenchmarkR5Full/pack=true-18           	     200	    373753 ns/op	  595409 B/op	    2941 allocs/op
+BenchmarkR5Full/pack=true-18           	     200	    368614 ns/op	  593471 B/op	    2916 allocs/op
+BenchmarkR5Full/pack=true-18           	     200	    369151 ns/op	  596743 B/op	    2958 allocs/op
+BenchmarkR5Full/pack=true-18           	     200	    375189 ns/op	  596142 B/op	    2950 allocs/op
+BenchmarkR5Full/pack=true-18           	     200	    371592 ns/op	  595768 B/op	    2945 allocs/op
+BenchmarkR5Full/pack=false-18          	     200	    114500 ns/op	   77154 B/op	     805 allocs/op
+BenchmarkR5Full/pack=false-18          	     200	    114721 ns/op	   77140 B/op	     805 allocs/op
+BenchmarkR5Full/pack=false-18          	     200	    114865 ns/op	   75711 B/op	     805 allocs/op
+BenchmarkR5Full/pack=false-18          	     200	    113199 ns/op	   77140 B/op	     805 allocs/op
+BenchmarkR5Full/pack=false-18          	     200	    114364 ns/op	   77142 B/op	     805 allocs/op
+BenchmarkR5TV/advance=true-18          	     200	    957127 ns/op	         3.000 internalHits/op	         0 writes/op	 1014656 B/op	    3807 allocs/op
+BenchmarkR5TV/advance=true-18          	     200	    989042 ns/op	         3.000 internalHits/op	         0 writes/op	 1013381 B/op	    3809 allocs/op
+BenchmarkR5TV/advance=true-18          	     200	   1037540 ns/op	         3.000 internalHits/op	         0 writes/op	 1021742 B/op	    3812 allocs/op
+BenchmarkR5TV/advance=true-18          	     200	    979916 ns/op	         3.000 internalHits/op	         0 writes/op	 1026225 B/op	    3809 allocs/op
+BenchmarkR5TV/advance=true-18          	     200	    971609 ns/op	         3.000 internalHits/op	         0 writes/op	 1018904 B/op	    3807 allocs/op
+BenchmarkR5TV/advance=false-18         	     200	    102906 ns/op	         0 internalHits/op	         0 writes/op	   69115 B/op	      35 allocs/op
+BenchmarkR5TV/advance=false-18         	     200	    104597 ns/op	         0 internalHits/op	         0 writes/op	   69115 B/op	      35 allocs/op
+BenchmarkR5TV/advance=false-18         	     200	    104610 ns/op	         0 internalHits/op	         0 writes/op	   69116 B/op	      35 allocs/op
+BenchmarkR5TV/advance=false-18         	     200	    103674 ns/op	         0 internalHits/op	         0 writes/op	   66993 B/op	      35 allocs/op
+BenchmarkR5TV/advance=false-18         	     200	    106948 ns/op	         0 internalHits/op	         0 writes/op	   69860 B/op	      35 allocs/op
+PASS
+ok  	douyin/internal/core	2.567s
+
+## 文件、目录和媒体基准
+goos: darwin
+goarch: arm64
+pkg: douyin/internal/assetcache
+cpu: Apple M5 Pro
+BenchmarkConcurrentReadHit-18           	   35526	     10965 ns/op	   19179 B/op	       8 allocs/op
+BenchmarkConcurrentReadHit-18           	   35288	     10144 ns/op	   19178 B/op	       8 allocs/op
+BenchmarkConcurrentReadHit-18           	   36153	     10810 ns/op	   19177 B/op	       8 allocs/op
+BenchmarkReadUnderBackgroundWrite-18    	   24391	     17686 ns/op	   19331 B/op	       8 allocs/op
+BenchmarkReadUnderBackgroundWrite-18    	   25120	     15623 ns/op	   19332 B/op	       8 allocs/op
+BenchmarkReadUnderBackgroundWrite-18    	   27609	     13208 ns/op	   19331 B/op	       8 allocs/op
+BenchmarkPutThroughput-18               	    2401	    150190 ns/op	    2151 B/op	      16 allocs/op
+BenchmarkPutThroughput-18               	    2559	    145380 ns/op	    2091 B/op	      16 allocs/op
+BenchmarkPutThroughput-18               	    2331	    146970 ns/op	    2114 B/op	      16 allocs/op
+BenchmarkSharedReadHit-18               	   93613	      4018 ns/op	    7805 B/op	       0 allocs/op
+BenchmarkSharedReadHit-18               	   89865	      3762 ns/op	    7791 B/op	       0 allocs/op
+BenchmarkSharedReadHit-18               	   91500	      3826 ns/op	    7803 B/op	       0 allocs/op
+PASS
+ok  	douyin/internal/assetcache	11.676s
+goos: darwin
+goarch: arm64
+pkg: douyin/internal/core
+cpu: Apple M5 Pro
+BenchmarkCatalogHashBytesVsCatalogKey/catalogKey_legacy-18         	  360873	       960.9 ns/op	    2120 B/op	       8 allocs/op
+BenchmarkCatalogHashBytesVsCatalogKey/catalogKey_legacy-18         	  343318	      1060 ns/op	    2120 B/op	       8 allocs/op
+BenchmarkCatalogHashBytesVsCatalogKey/catalogKey_legacy-18         	  388640	       999.2 ns/op	    2120 B/op	       8 allocs/op
+BenchmarkCatalogHashBytesVsCatalogKey/catalogHashBytes_new-18      	 1594710	       220.7 ns/op	     128 B/op	       2 allocs/op
+BenchmarkCatalogHashBytesVsCatalogKey/catalogHashBytes_new-18      	 1685876	       210.0 ns/op	     128 B/op	       2 allocs/op
+BenchmarkCatalogHashBytesVsCatalogKey/catalogHashBytes_new-18      	 1757972	       205.8 ns/op	     128 B/op	       2 allocs/op
+BenchmarkCatalogBadgeUpdate-18                                     	     332	   1240818 ns/op	 1351838 B/op	    1137 allocs/op
+BenchmarkCatalogBadgeUpdate-18                                     	     309	   1139292 ns/op	 1364739 B/op	    1138 allocs/op
+BenchmarkCatalogBadgeUpdate-18                                     	     303	   1634827 ns/op	 1364012 B/op	    1135 allocs/op
+PASS
+ok  	douyin/internal/core	4.773s
+goos: darwin
+goarch: arm64
+pkg: douyin/internal/media
+cpu: Apple M5 Pro
+BenchmarkVODCachedRead/32KiB-18         	  780578	       413.7 ns/op	79216.15 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/32KiB-18         	  996837	       395.3 ns/op	82890.75 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/32KiB-18         	  960500	       395.7 ns/op	82815.00 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/256KiB-18        	  112666	      3281 ns/op	79905.65 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/256KiB-18        	  112291	      3173 ns/op	82626.92 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/256KiB-18        	  115249	      3098 ns/op	84626.37 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/1MiB-18          	   27553	     12638 ns/op	82969.48 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/1MiB-18          	   28188	     12695 ns/op	82600.33 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/1MiB-18          	   28766	     13230 ns/op	79260.02 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/fragment-18      	30475113	        11.86 ns/op	1432.96 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/fragment-18      	30616584	        11.94 ns/op	1424.11 MB/s	       0 B/op	       0 allocs/op
+BenchmarkVODCachedRead/fragment-18      	30516232	        11.92 ns/op	1426.41 MB/s	       0 B/op	       0 allocs/op
+PASS
+ok  	douyin/internal/media	5.067s
+
+## 角标变更分配采样
+File: badge.test
+Type: alloc_space
+Time: 2026-12-20 22:46:49 CST
+Showing nodes accounting for 2263.56MB, 81.37% of 2781.83MB total
+Dropped 118 nodes (cum <= 13.91MB)
+Showing top 10 nodes out of 63
+      flat  flat%   sum%        cum   cum%
+  537.37MB 19.32% 19.32%   784.92MB 28.22%  encoding/json/v2.makeStructArshaler.func2
+  378.78MB 13.62% 32.93%   378.78MB 13.62%  reflect.growslice
+  359.17MB 12.91% 45.84%   359.17MB 12.91%  bytes.Clone (inline)
+  218.54MB  7.86% 53.70%   218.54MB  7.86%  compress/flate.(*fastGen).reset
+  178.54MB  6.42% 60.12%   320.65MB 11.53%  compress/flate.NewWriter
+  130.09MB  4.68% 64.80%   130.09MB  4.68%  internal/strconv.AppendUint
+  122.05MB  4.39% 69.18%   122.05MB  4.39%  douyin/internal/core.(*catalogCache).readSnapshotPacks.func1
+  116.03MB  4.17% 73.35%   116.03MB  4.17%  reflect.unsafe_New
+  112.53MB  4.05% 77.40%   254.05MB  9.13%  douyin/internal/core.(*catalogCache).publishCompared.func2
+  110.46MB  3.97% 81.37%   110.46MB  3.97%  encoding/json/jsontext.(*decoderState).fetch
+
+## 现有 Mac 进程低活动采样，累计 CPU、瞬时 CPU 百分比、RSS KiB、进程时长
+  0:11.19   0.0 153696 10:54
+  0:11.19   0.0 153728 10:59
+  0:11.19   0.0 153696 11:04
+  0:11.19   0.0 153632 11:09
+  0:11.19   0.0 153648 11:15
+  0:11.19   0.0 153616 11:20
+  0:11.19   0.0 153616 11:25
+  0:11.20   0.0 153632 11:30
+  0:11.20   0.0 153536 11:35
+  0:11.20   0.0 153536 11:40
+  0:11.20   0.0 153632 11:45
+  0:11.20   0.0 153632 11:50
+
+## UI 颜色及 Swift 倍速显示
+Apple default ffffff 6.17
+Apple high ffffff 9.04
+Apple dark 121214 5.55
+Apple dark high 121214 8.32
+TV EEF4FC 070C16 17.69
+TV 0E1525 F4F7FC 16.97
+Rate format 11 occurrences [('MiniAudioBar.swift', 220), ('MiniAudioBar.swift', 224), ('XimalayaPlayerView.swift', 131), ('XimalayaPlayerView.swift', 135), ('XimalayaPlayerView.swift', 140), ('MediaDetailView.swift', 603), ('VideoPlayerView.swift', 1369), ('VideoPlayerView.swift', 1373), ('NativeSettingsView.swift', 177), ('MacShellView.swift', 388), ('MacShellView.swift', 394)]
+0.75 0.75x
+1.0 1x
+1.25 1.2x
+1.5 1.5x
+1.75 1.8x
+2.0 2x
+2.5 2.5x
+3.0 3x
+
+## 未签名 Release 产物
+Apple 文件数、总字节、ZIP 字节、总 MiB、ZIP MiB、最大文件
+TV APK 字节、APK MiB、解压总字节、主要条目的压缩字节与原始字节
+Release-iphoneos 9 20739188 8985803 19.78 8.57 [(19667024, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20101862 8639131 19.17 8.24 [(19521176, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12022041 11.47 27849877 [(9251112, 'lib/arm64-v8a/libmydouyin_core.so', 22632808), (2688075, 'classes.dex', 5119092), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12852633 12.26 29519937 [(10082016, 'lib/armeabi-v7a/libmydouyin_core.so', 24305712), (2688075, 'classes.dex', 5119092), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22108432 21.08 52162841 [(10082016, 'lib/armeabi-v7a/libmydouyin_core.so', 24305712), (9251112, 'lib/arm64-v8a/libmydouyin_core.so', 22632808), (2688075, 'classes.dex', 5119092)]
+
+## 更新模块单库体积对照，字节
+arm64-v8a original 22632808 trial 22597352 raw saved 35456 deflate6 saved 15433
+armeabi-v7a original 24305712 trial 24267896 raw saved 37816 deflate6 saved 17241
+
+## Swift 新库并行、串行测试与临时数据库错误摘要
+freshswift
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+Cache.db pragma auto vacuum - disk I/O error. ErrCode: 10.
+✔ Test run with 182 tests in 17 suites passed after 18.724 seconds.
+serial
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+Cache.db Truncate Database failed:unable to open database file ErrCode: 14.
+✔ Test run with 182 tests in 17 suites passed after 19.881 seconds.
+
+## Android 单测
+BUILD SUCCESSFUL in 1m 36s
+TV XML reports 85 {'tests': 516, 'failures': 0, 'errors': 0, 'skipped': 0}
+
+## Go 核心标签 applecore
+ok  	douyin/internal/core	0.899s
+
+## Go 核心标签 tvcore 编译错误
+# douyin/internal/core [douyin/internal/core.test]
+internal/core/author_comments_nonapple_test.go:49:38: undefined: ttAPI
+internal/core/author_comments_nonapple_test.go:49:46: undefined: ttMode
+internal/core/author_comments_nonapple_test.go:66:10: undefined: ttMode
+internal/core/author_comments_nonapple_test.go:68:10: undefined: newCursorPages
+internal/core/author_comments_nonapple_test.go:68:83: undefined: newVideoCache
+internal/core/mode_douyin_test.go:437:38: undefined: dyAPI
+internal/core/mode_douyin_test.go:437:61: undefined: dyMode
+internal/core/audit_r3_batch2_test.go:35:27: undefined: ximalayaMode
+internal/core/audit_r3_batch2_test.go:38:27: undefined: fanqieMode
+internal/core/cache_p2_regression_test.go:145:12: undefined: newFanqieMode
+internal/core/cache_p2_regression_test.go:145:12: too many errors
+FAIL	douyin/internal/core [build failed]
+FAIL
+
+## 既有缓存探针
+=== RUN   TestAuditLostJournal
+    audit_probe_test.go:29: recovered usage=8192
+    audit_probe_test.go:40: cold probe after Clear="" err=asset cache miss
+--- PASS: TestAuditLostJournal (0.17s)
+=== RUN   TestAuditCancelledPut
+    audit_probe_test.go:59: put=false data="current"
+--- PASS: TestAuditCancelledPut (0.01s)
+PASS
+ok  	douyin/internal/assetcache	0.492s
+=== RUN   TestAuditRevalidatedPage
+    audit_probe_test.go:35: minute=0 local=0 fresh=false fetches=1 writes=2
+    audit_probe_test.go:35: minute=16 local=1 fresh=false fetches=2 writes=1
+    audit_probe_test.go:35: minute=17 local=1 fresh=true fetches=2 writes=0
+--- PASS: TestAuditRevalidatedPage (0.01s)
+=== RUN   TestAuditPublicationLock
+--- PASS: TestAuditPublicationLock (0.00s)
+=== RUN   TestAuditTemplateSharing
+    audit_probe_test.go:71: versions=1 templates=1
+--- PASS: TestAuditTemplateSharing (0.00s)
+=== RUN   TestAuditHeapSample
+    audit_probe_test.go:95: entries=90 charged=5243850 heapDelta=2431232
+    audit_probe_test.go:119: distinct entries=90 charged=5243850 heapDelta=16354736
+--- PASS: TestAuditHeapSample (0.06s)
+PASS
+ok  	douyin/internal/core	0.556s
+
+## Go 全部短测试 -count=1
+ok  	douyin	0.614s
+ok  	douyin/internal/assetcache	3.392s
+ok  	douyin/internal/atomicfile	0.379s
+ok  	douyin/internal/bili	6.234s
+ok  	douyin/internal/companion	2.033s
+ok  	douyin/internal/core	46.255s
+ok  	douyin/internal/davsync	0.943s
+?   	douyin/internal/davsync/davtest	[no test files]
+ok  	douyin/internal/dy	6.382s
+ok  	douyin/internal/fq	5.292s
+ok  	douyin/internal/fq/tts	0.713s
+ok  	douyin/internal/hg	4.202s
+ok  	douyin/internal/hg/hgsign	0.752s
+ok  	douyin/internal/httpbody	0.779s
+ok  	douyin/internal/hub	0.574s
+ok  	douyin/internal/live	0.400s
+ok  	douyin/internal/live/douyu	0.935s
+ok  	douyin/internal/live/huya	0.423s
+ok  	douyin/internal/live/livehub	0.799s
+ok  	douyin/internal/live/twitch	0.370s
+ok  	douyin/internal/media	20.618s
+ok  	douyin/internal/netproxy	0.585s
+ok  	douyin/internal/plugin	3.042s
+?   	douyin/internal/privacy	[no test files]
+ok  	douyin/internal/rr	0.364s
+ok  	douyin/internal/sign	0.486s
+ok  	douyin/internal/sign/fq	0.338s
+ok  	douyin/internal/sign/tiktok	0.293s
+?   	douyin/internal/subutil	[no test files]
+ok  	douyin/internal/tiktok	0.603s
+ok  	douyin/internal/tvbox	6.987s
+ok  	douyin/internal/xm	1.527s
+ok  	douyin/internal/yt	1.734s

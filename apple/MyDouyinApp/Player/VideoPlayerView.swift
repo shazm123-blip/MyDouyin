@@ -259,53 +259,70 @@ struct VideoTimelineRow: View {
     @Binding var isScrubbing: Bool
     @Binding var scrubTimeSec: Double
     let onSeekCommitted: () -> Void
+    var short = false
+
+    private var elapsed: String {
+        MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec))
+    }
+
+    private var total: String { MediaFormatting.duration(Int(engine.durationSec)) }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec)))
-                .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(Color.theaterInkPrimary)
-
-            ZStack {
-                Slider(
-                    value: Binding(
-                        get: { isScrubbing ? scrubTimeSec : engine.currentTimeSec },
-                        set: { scrubTimeSec = $0 }
-                    ),
-                    in: 0...max(engine.durationSec, 1),
-                    onEditingChanged: { editing in
-                        isScrubbing = editing
-                        if editing {
-                            scrubTimeSec = engine.currentTimeSec
-                        } else {
-                            engine.seek(to: scrubTimeSec)
-                            onSeekCommitted()
-                        }
-                    }
-                )
-                .tint(.white)
-                .accessibilityLabel("播放进度")
-
-                if !chapters.isEmpty && engine.durationSec > 0 {
-                    GeometryReader { geo in
-                        ForEach(chapters) { chapter in
-                            let ratio = min(1, max(0, Double(chapter.startSec) / engine.durationSec))
-                            Rectangle()
-                                .fill(Color.white.opacity(0.85))
-                                .frame(width: 2, height: 8)
-                                .position(x: geo.size.width * ratio, y: geo.size.height / 2)
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(elapsed).foregroundStyle(Color.theaterInkPrimary).fixedSize()
+                scrubber.frame(minWidth: 120)
+                Text(total).foregroundStyle(Color.theaterInkSecondary).fixedSize()
             }
-            .frame(height: 36)
-            .disabled(engine.session?.isLive == true || engine.durationSec <= 0)
-
-            Text(MediaFormatting.duration(Int(engine.durationSec)))
-                .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(Color.theaterInkSecondary)
+            VStack(spacing: 0) {
+                Text("\(elapsed) / \(total)")
+                    .foregroundStyle(Color.theaterInkPrimary)
+                    .lineLimit(short ? 1 : 2)
+                    .minimumScaleFactor(0.65)
+                    .multilineTextAlignment(.center)
+                scrubber
+            }
         }
+        .font(.caption.weight(.medium).monospacedDigit())
+    }
+
+    private var scrubber: some View {
+        ZStack {
+            Slider(
+                value: Binding(
+                    get: { isScrubbing ? scrubTimeSec : engine.currentTimeSec },
+                    set: { scrubTimeSec = $0 }
+                ),
+                in: 0...max(engine.durationSec, 1),
+                onEditingChanged: { editing in
+                    isScrubbing = editing
+                    if editing {
+                        scrubTimeSec = engine.currentTimeSec
+                    } else {
+                        engine.seek(to: scrubTimeSec)
+                        onSeekCommitted()
+                    }
+                }
+            )
+            .tint(.white)
+            .accessibilityLabel("播放进度")
+            .accessibilityValue("\(elapsed)，共 \(total)")
+
+            if !chapters.isEmpty && engine.durationSec > 0 {
+                GeometryReader { geo in
+                    ForEach(chapters) { chapter in
+                        let ratio = min(1, max(0, Double(chapter.startSec) / engine.durationSec))
+                        Rectangle()
+                            .fill(Color.white.opacity(0.85))
+                            .frame(width: 2, height: 8)
+                            .position(x: geo.size.width * ratio, y: geo.size.height / 2)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(height: PlatformMetrics.minTouchTarget)
+        .disabled(engine.session?.isLive == true || engine.durationSec <= 0)
     }
 }
 
@@ -324,6 +341,7 @@ public struct VideoPlayerView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @ScaledMetric(relativeTo: .title) private var skipIconSize: CGFloat = 32
     #if os(macOS)
     @Environment(MacVideoScreen.self) private var screen
@@ -398,14 +416,14 @@ public struct VideoPlayerView: View {
     }
 
     private var currentEpisodePos: Int {
-        session.episodes.firstIndex(where: { $0.index == session.currentEpisodeIndex }) ?? 0
+        session.episodePosition ?? 0
     }
 
     private var hasMultipleEpisodes: Bool { session.episodes.count > 1 }
 
-    private var hasPreviousEpisode: Bool { hasMultipleEpisodes && currentEpisodePos > 0 }
+    private var hasPreviousEpisode: Bool { session.previousEpisode != nil }
 
-    private var hasNextEpisode: Bool { hasMultipleEpisodes && currentEpisodePos < session.episodes.count - 1 }
+    private var hasNextEpisode: Bool { session.nextEpisode != nil }
 
     private var sameWorkSeasons: [CoreMediaCard] {
         guard let related = detail?.related else { return [] }
@@ -659,6 +677,7 @@ public struct VideoPlayerView: View {
                     if showHUD || engine.errorMessage != nil {
                         hudOverlay(
                             paneWidth: videoPaneWidth,
+                            paneHeight: geo.size.height,
                             isWideCanvas: isWideCanvas,
                             isPhoneLandscape: isPhoneLandscape,
                             showSidePane: showSidePane,
@@ -1082,7 +1101,7 @@ public struct VideoPlayerView: View {
         } label: {
             Image(systemName: forward ? "goforward" : "gobackward")
                 .font(.system(size: min(skipIconSize, 48), weight: .medium))
-                .overlay(Text("\(step)").font(.caption2.bold()).offset(y: 2))
+                .overlay(Text("\(step)").font(.caption2.bold()).dynamicTypeSize(...DynamicTypeSize.xxxLarge).offset(y: 2))
                 .frame(width: 52, height: 52)
                 .background(.black.opacity(0.62), in: Circle())
                 .contentShape(Circle())
@@ -1100,6 +1119,7 @@ public struct VideoPlayerView: View {
             } label: {
                 Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
                     .font(.largeTitle.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 72, height: 72)
                     .background(.black.opacity(0.55), in: Circle())
             }
@@ -1110,17 +1130,95 @@ public struct VideoPlayerView: View {
         .buttonStyle(.plain)
     }
 
+    private var speedPicker: some View {
+        Picker("播放倍速", selection: Binding(
+            get: { engine.playbackRate },
+            set: { rate in
+                engine.setRate(rate)
+                scheduleHUDAutoHide()
+            }
+        )) {
+            PlaybackSpeed.options(PlaybackSpeed.video)
+        }
+    }
+
+    private func toggleAspect() {
+        isFilledAspect.toggle()
+        hapticSelectionTrigger += 1
+        scheduleHUDAutoHide()
+    }
+
+    #if os(iOS)
+    private func toggleFullscreen(_ landscape: Bool) {
+        AppOrientationController.setLandscapeFullscreen(!landscape, isPortraitVideo: isPortraitVideo)
+        hapticSelectionTrigger += 1
+        scheduleHUDAutoHide()
+    }
+    #endif
+
+    private func compactActions(isWideCanvas: Bool, isPhoneLandscape: Bool, showSidePane: Bool, showShortcuts: Bool) -> some View {
+        Menu {
+            if hasCatalogPanel {
+                Button(showSidePane ? "收起选集" : (sameWorkSeasons.isEmpty ? "选集" : "选集与选季"),
+                       systemImage: "list.bullet") { toggleSidePane(isWideCanvas: isWideCanvas) }
+            }
+            if !showShortcuts {
+                if hasMultipleEpisodes {
+                    Button("上一集", systemImage: "backward.end.fill") { stepEpisode(-1) }
+                        .disabled(!hasPreviousEpisode)
+                    Button("下一集", systemImage: "forward.end.fill") { stepEpisode(1) }
+                        .disabled(!hasNextEpisode)
+                }
+                Menu("播放倍速", systemImage: "speedometer") { speedPicker }
+            }
+            if !session.qualities.isEmpty {
+                Menu("画质", systemImage: "display") { qualityChoices }
+            }
+            Button(isFilledAspect ? "适应窗口" : "填充画面", systemImage: "aspectratio", action: toggleAspect)
+            #if os(iOS)
+            if !showShortcuts && UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+                Button(isPhoneLandscape ? "退出全屏" : "横屏全屏", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    toggleFullscreen(isPhoneLandscape)
+                }
+            }
+            if session.streamType != "webm-vp9" && pipCoordinator.isSupported {
+                Button(pipCoordinator.isActive ? "退出画中画" : "开启画中画", systemImage: "pip") {
+                    pipCoordinator.togglePiP()
+                }
+            }
+            #elseif os(macOS)
+            Button(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗", systemImage: "pin") { screen.toggleFloating() }
+                .disabled(screen.expanded)
+            Button(screen.expanded ? "退出视频全屏" : "视频全屏") { screen.toggle() }
+            #endif
+            Button("播放设置", systemImage: "slider.horizontal.3") { showControlsSheet = true }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.headline.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Color.theaterInkPrimary)
+                .frame(width: 44, height: 44)
+                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多播放操作")
+    }
+
     private func hudOverlay(
         paneWidth: CGFloat,
+        paneHeight: CGFloat,
         isWideCanvas: Bool,
         isPhoneLandscape: Bool,
         showSidePane: Bool,
         autoSplitForPortrait: Bool
     ) -> some View {
-        let isCompactWidth = paneWidth < 460
+        let short = paneHeight < 400
+        let compact = paneWidth < 600 || short || dynamicType >= .xxLarge
+        let showShortcuts = !short && paneWidth >= 320 && dynamicType < .xxLarge
         return VStack(spacing: 0) {
             // Top HUD bar
-            HStack(spacing: isCompactWidth ? 8 : 12) {
+            HStack(spacing: compact ? 8 : 12) {
                 Button {
                     onClose()
                 } label: {
@@ -1151,116 +1249,123 @@ public struct VideoPlayerView: View {
                 .contentShape(Circle())
                 #endif
                 .accessibilityLabel("返回")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
+                let epPart = hasMultipleEpisodes ? "第 \(currentEpisodePos + 1) / \(session.episodes.count) 集" : ""
+                let cleanSubtitle = (hasMultipleEpisodes && session.subtitle.contains("第") && session.subtitle.contains("集"))
+                    ? ""
+                    : session.subtitle
+                let subParts = [epPart, cleanSubtitle, session.author, engine.currentChapter?.title ?? ""]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.title)
                         .font(.headline)
                         .foregroundStyle(Color.theaterInkPrimary)
-                        .lineLimit(1)
-                    let epPart = hasMultipleEpisodes ? "第 \(currentEpisodePos + 1) / \(session.episodes.count) 集" : ""
-                    let cleanSubtitle = (hasMultipleEpisodes && session.subtitle.contains("第") && session.subtitle.contains("集"))
-                        ? ""
-                        : session.subtitle
-                    let subParts = [epPart, cleanSubtitle, session.author, engine.currentChapter?.title ?? ""]
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " · ")
-                    if !subParts.isEmpty {
+                        .lineLimit(compact && !short ? 2 : 1)
+                    if !subParts.isEmpty && !short && !dynamicType.isAccessibilitySize {
                         Text(subParts)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Color.theaterInkSecondary)
                             .lineLimit(1)
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([session.title, subParts].filter { !$0.isEmpty }.joined(separator: "，"))
 
                 Spacer(minLength: 4)
 
-                if hasCatalogPanel {
+                if compact {
+                    compactActions(isWideCanvas: isWideCanvas, isPhoneLandscape: isPhoneLandscape,
+                                   showSidePane: showSidePane, showShortcuts: showShortcuts)
+                } else {
+                    if hasCatalogPanel {
+                        Button {
+                            toggleSidePane(isWideCanvas: isWideCanvas)
+                        } label: {
+                            let labelText: String = {
+                                if isWideCanvas && isPortraitVideo {
+                                    return showSidePane ? "纯黑居中" : "选集·选季"
+                                } else if isWideCanvas {
+                                    return showSidePane ? "收起" : (sameWorkSeasons.isEmpty ? "选集" : "选集·选季")
+                                } else {
+                                    return sameWorkSeasons.isEmpty ? "选集" : "选集·选季"
+                                }
+                            }()
+                            let iconName: String = {
+                                if isWideCanvas && showSidePane {
+                                    return autoSplitForPortrait ? "rectangle.center.inset.filled" : "sidebar.right"
+                                }
+                                return "list.bullet"
+                            }()
+                            Label(labelText, systemImage: iconName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: PlatformMetrics.minPillHeight)
+                                .contentShape(Capsule())
+                                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        #if !os(macOS)
+                        .keyboardShortcut("b", modifiers: [.command, .shift])
+                        #endif
+                    }
+
+                    AirPlayRouteButton()
+                        .accessibilityLabel("隔空播放")
+
+                    #if os(iOS)
+                    if session.streamType != "webm-vp9" && pipCoordinator.isSupported {
+                        Button {
+                            pipCoordinator.togglePiP()
+                        } label: {
+                            Image(systemName: pipCoordinator.isActive ? "pip.exit" : "pip.enter")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.theaterInkPrimary)
+                                .frame(width: 44, height: 44)
+                                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(pipCoordinator.isActive ? "退出画中画" : "开启画中画")
+                    }
+                    #elseif os(macOS)
                     Button {
-                        toggleSidePane(isWideCanvas: isWideCanvas)
+                        screen.toggleFloating()
                     } label: {
-                        let labelText: String = {
-                            if isWideCanvas && isPortraitVideo {
-                                return showSidePane ? "纯黑居中" : "选集·选季"
-                            } else if isWideCanvas {
-                                return showSidePane ? "收起" : (sameWorkSeasons.isEmpty ? "选集" : "选集·选季")
-                            } else {
-                                return sameWorkSeasons.isEmpty ? "选集" : "选集·选季"
-                            }
-                        }()
-                        let iconName: String = {
-                            if isWideCanvas && showSidePane {
-                                return autoSplitForPortrait ? "rectangle.center.inset.filled" : "sidebar.right"
-                            }
-                            return "list.bullet"
-                        }()
-                        Label(labelText, systemImage: iconName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: PlatformMetrics.minPillHeight)
-                            .contentShape(Capsule())
-                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
+                        Image(systemName: screen.isFloating ? "pin.fill" : "pin")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : Color.theaterInkPrimary)
+                            .frame(width: 34, height: 34)
+                            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    #if !os(macOS)
-                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                    .contentShape(Circle())
+                    .accessibilityLabel(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗")
+                    .help("悬浮置顶小窗 (⌥⌘F)")
+                    .disabled(screen.expanded)
                     #endif
-                }
 
-                if !isCompactWidth {
-                    AirPlayRouteButton()
-                }
-
-                #if os(iOS)
-                if session.streamType != "webm-vp9" && pipCoordinator.isSupported {
                     Button {
-                        pipCoordinator.togglePiP()
+                        showControlsSheet = true
                     } label: {
-                        Image(systemName: pipCoordinator.isActive ? "pip.exit" : "pip.enter")
+                        Image(systemName: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.theaterInkPrimary)
                             .frame(width: 44, height: 44)
                             .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(pipCoordinator.isActive ? "退出画中画" : "开启画中画")
+                    .accessibilityLabel("播放设置")
                 }
-                #elseif os(macOS)
-                Button {
-                    screen.toggleFloating()
-                } label: {
-                    Image(systemName: screen.isFloating ? "pin.fill" : "pin")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(screen.isFloating ? Color.badgeHdrGold : Color.theaterInkPrimary)
-                        .frame(width: 34, height: 34)
-                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .accessibilityLabel(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗")
-                .help("悬浮置顶小窗 (⌥⌘F)")
-                .disabled(screen.expanded)
-                #endif
-
-                Button {
-                    showControlsSheet = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.theaterInkPrimary)
-                        .frame(width: 44, height: 44)
-                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("播放设置")
             }
-            .padding(.horizontal, isCompactWidth ? 14 : 22)
+            .padding(.horizontal, compact ? 12 : 22)
             #if os(macOS)
             .padding(.top, max(12, screen.topSafeInset + 8))
             #else
-            .padding(.top, 8)
+            .padding(.top, short ? 4 : 8)
             #endif
-            .padding(.bottom, 12)
+            .padding(.bottom, short ? 4 : 12)
             .background(
                 LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom)
             )
@@ -1275,7 +1380,11 @@ public struct VideoPlayerView: View {
             }
             #endif
 
-            Spacer()
+            Spacer(minLength: 0)
+            if engine.errorMessage == nil && !engine.isBuffering && !engine.waitingForVideo && activeGesture == .none {
+                transportControls
+            }
+            Spacer(minLength: 0)
 
             // Bottom HUD bar with timeline & YouTube chapter ticks
             VStack(spacing: 10) {
@@ -1287,160 +1396,144 @@ public struct VideoPlayerView: View {
                     onSeekCommitted: {
                         hapticSelectionTrigger += 1
                         scheduleHUDAutoHide()
-                    }
+                    },
+                    short: short
                 )
 
-                HStack(spacing: isCompactWidth ? 6 : 12) {
-                    if hasMultipleEpisodes {
-                        Button {
-                            stepEpisode(-1)
-                        } label: {
-                            Image(systemName: "backward.end.fill")
-                                .foregroundStyle(hasPreviousEpisode ? .white : .white.opacity(0.35))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!hasPreviousEpisode)
-                        .accessibilityLabel("上一集")
-                    }
-
-                    if hasMultipleEpisodes {
-                        Button {
-                            stepEpisode(1)
-                        } label: {
-                            Image(systemName: "forward.end.fill")
-                                .foregroundStyle(hasNextEpisode ? .white : .white.opacity(0.35))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!hasNextEpisode)
-                        .accessibilityLabel("下一集")
-                    }
-
-                    if !session.qualities.isEmpty {
-                        Menu {
-                            qualityChoices
-                        } label: {
-                            Text(session.qualities.first(where: \.active)?.label ?? "画质")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minPillHeight)
-                                .contentShape(Capsule())
-                                .background(.white.opacity(0.14), in: Capsule())
-                        }
-                        .accessibilityLabel("切换画质")
-                    }
-                    #if os(macOS)
-                    if !isCompactWidth {
-                        MacVolumeControl(engine: engine, onAdjust: { revealHUDTemporarily() })
-                    }
-                    #endif
-                    Spacer(minLength: 4)
-
-                    if !isCompactWidth {
-                        Button {
-                            store.preferences.danmaku.enabled.toggle()
-                            revealHUDTemporarily()
-                        } label: {
-                            Text(store.preferences.danmaku.enabled ? "弹幕：开" : "弹幕：关")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkPrimary.opacity(0.88))
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: PlatformMetrics.minPillHeight)
-                                .contentShape(Capsule())
-                                .background(store.preferences.danmaku.enabled ? Color.white.opacity(0.14) : Color.black.opacity(0.55), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Menu {
-                        Picker("播放倍速", selection: Binding(
-                            get: { engine.playbackRate },
-                            set: { rate in
-                                engine.setRate(rate)
-                                scheduleHUDAutoHide()
-                            }
-                        )) {
-                            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { rate in
-                                Text(String(format: "%.2gx", rate)).tag(rate)
-                            }
-                        }
-                    } label: {
-                        Text(String(format: "%.2gx", engine.playbackRate))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: PlatformMetrics.minPillHeight)
-                            .contentShape(Capsule())
-                            .background(.white.opacity(0.14), in: Capsule())
-                    }
-                    .accessibilityLabel("播放倍速")
-
-                    Button {
-                        isFilledAspect.toggle()
-                        hapticSelectionTrigger += 1
-                        scheduleHUDAutoHide()
-                    } label: {
-                        Image(systemName: isFilledAspect ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.14), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isFilledAspect ? "适应窗口" : "填充画面")
-                    .help(isFilledAspect ? "适应窗口" : "填充画面")
-                    #if os(macOS)
-                    MacVideoScreenButton()
-                    #elseif os(iOS)
-                    if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
-                        Button {
-                            AppOrientationController.setLandscapeFullscreen(
-                                !isPhoneLandscape,
-                                isPortraitVideo: isPortraitVideo
-                            )
-                            hapticSelectionTrigger += 1
-                            scheduleHUDAutoHide()
-                        } label: {
-                            Image(systemName: isPhoneLandscape
-                                  ? "arrow.down.right.and.arrow.up.left"
-                                  : "arrow.up.left.and.arrow.down.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(.white.opacity(0.14), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isPhoneLandscape ? "退出全屏" : "横屏全屏")
-                    }
-                    #endif
+                if !compact || showShortcuts {
+                    playbackActions(isPhoneLandscape: isPhoneLandscape, compact: compact)
                 }
             }
-                    .padding(.horizontal, isCompactWidth ? 14 : 22)
-                    .padding(.bottom, 8)
-                    .padding(.top, 12)
-                    .background(
-                        LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
-                    )
-                    #if os(macOS)
-                    .onHover { hovering in
-                        isHoveringHUD = hovering
-                        if hovering {
-                            hudHideTask?.cancel()
-                        } else {
-                            scheduleHUDAutoHide()
-                        }
-                    }
-                    #endif
-        }
-        .overlay {
-            if engine.errorMessage == nil && !engine.isBuffering && !engine.waitingForVideo && activeGesture == .none {
-                transportControls
+
+            .padding(.horizontal, compact ? 12 : 22)
+            .padding(.bottom, short ? 4 : 8)
+            .padding(.top, short ? 4 : 12)
+            .background(
+                LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+            )
+            #if os(macOS)
+            .onHover { hovering in
+                isHoveringHUD = hovering
+                if hovering {
+                    hudHideTask?.cancel()
+                } else {
+                    scheduleHUDAutoHide()
+                }
             }
+            #endif
+        }
+    }
+
+    private func playbackActions(isPhoneLandscape: Bool, compact: Bool) -> some View {
+        HStack(spacing: 12) {
+            if hasMultipleEpisodes {
+                Button {
+                    stepEpisode(-1)
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .foregroundStyle(hasPreviousEpisode ? .white : .white.opacity(0.35))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasPreviousEpisode)
+                .accessibilityLabel("上一集")
+
+                Button {
+                    stepEpisode(1)
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .foregroundStyle(hasNextEpisode ? .white : .white.opacity(0.35))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasNextEpisode)
+                .accessibilityLabel("下一集")
+            }
+
+            if !compact && !session.qualities.isEmpty {
+                Menu {
+                    qualityChoices
+                } label: {
+                    Text(session.qualities.first(where: \.active)?.label ?? "画质")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minPillHeight)
+                        .contentShape(Capsule())
+                        .background(.white.opacity(0.14), in: Capsule())
+                }
+                .accessibilityLabel("切换画质")
+            }
+            #if os(macOS)
+            if !compact { MacVolumeControl(engine: engine, onAdjust: { revealHUDTemporarily() }) }
+            #endif
+            Spacer(minLength: 4)
+
+            if !compact {
+                Button {
+                    store.preferences.danmaku.enabled.toggle()
+                    revealHUDTemporarily()
+                } label: {
+                    Text(store.preferences.danmaku.enabled ? "弹幕：开" : "弹幕：关")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(store.preferences.danmaku.enabled ? Color.badgeTechBlue : Color.theaterInkPrimary.opacity(0.88))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: PlatformMetrics.minPillHeight)
+                        .contentShape(Capsule())
+                        .background(store.preferences.danmaku.enabled ? Color.white.opacity(0.14) : Color.black.opacity(0.55), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Menu {
+                speedPicker
+            } label: {
+                Text(PlaybackSpeed.label(engine.playbackRate))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                    .contentShape(Capsule())
+                    .background(.white.opacity(0.14), in: Capsule())
+            }
+            .accessibilityLabel("播放倍速")
+            .accessibilityValue(PlaybackSpeed.label(engine.playbackRate, spoken: true))
+
+            if !compact {
+                Button {
+                    toggleAspect()
+                } label: {
+                    Image(systemName: isFilledAspect ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFilledAspect ? "适应窗口" : "填充画面")
+                .help(isFilledAspect ? "适应窗口" : "填充画面")
+            }
+            #if os(macOS)
+            MacVideoScreenButton()
+            #elseif os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .phone && !isPortraitVideo {
+                Button {
+                    toggleFullscreen(isPhoneLandscape)
+                } label: {
+                    Image(systemName: isPhoneLandscape
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPhoneLandscape ? "退出全屏" : "横屏全屏")
+            }
+            #endif
         }
     }
 
@@ -1792,15 +1885,11 @@ public struct VideoPlayerView: View {
     private var playerOptionsSheet: some View {
         NavigationStack {
             Form {
-                #if os(iOS)
-                if lastKnownWideCanvas == false {
-                    HStack {
-                        Text("隔空播放")
-                        Spacer()
-                        AirPlayRouteButton()
-                    }
+                HStack {
+                    Text("隔空播放")
+                    Spacer()
+                    AirPlayRouteButton().accessibilityLabel("隔空播放")
                 }
-                #endif
                 if !session.qualities.isEmpty {
                     Section("画质") {
                         qualityChoices

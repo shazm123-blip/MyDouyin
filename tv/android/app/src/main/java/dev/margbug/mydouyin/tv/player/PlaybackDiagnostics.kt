@@ -155,7 +155,10 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine("累计掉帧  $dropped")
         appendLine("缓冲  $buffer")
         val disk = MediaDiskCache.stats()
-        appendLine("磁盘缓存（本次运行，字节）  同会话命中 ${disk.sameSession}  跨会话命中 ${disk.otherSession}  写入 ${disk.written}")
+        val hit = disk.hitPercent?.let { String.format(Locale.ROOT, "%.1f%%", it) } ?: "暂无播放读取"
+        appendLine("Media3 可缓存点播（本次运行，字节）  命中率 $hit")
+        appendLine("播放读取 ${disk.playbackBytes}  同会话命中 ${disk.sameSession}  跨会话命中 ${disk.otherSession}  上游 ${disk.playbackUpstream}")
+        appendLine("预取上游 ${disk.prefetchUpstream}  总写入 ${disk.written}")
         appendLine("\n最近错误与恢复")
         append(events.joinToString("\n").ifEmpty { "暂无" })
     }.let(::redactDiagnostics)

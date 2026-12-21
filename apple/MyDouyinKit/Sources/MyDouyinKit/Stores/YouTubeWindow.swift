@@ -100,7 +100,7 @@ public final class YouTubeShelfWindow {
 
     @discardableResult
     func load(_ store: AppStore, prefetch: Bool) -> Task<Void, Never>? {
-        guard !prefetch || (!history && store.preferences.warmCatalogsOnLaunch) else { return nil }
+        guard !prefetch || (!history && store.allowsWindowPrefetch) else { return nil }
         guard let client = store.client, !loading, !cursor.isEmpty else { return task }
         let requestID = UUID()
         taskID = requestID

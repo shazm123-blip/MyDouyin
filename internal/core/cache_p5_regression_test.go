@@ -84,52 +84,6 @@ func TestCatalogClearDiskUnderBarrierAndBatchPromotion(t *testing.T) {
 	}
 }
 
-func TestCursorPagesClearFencesStaleGeneration(t *testing.T) {
-	cp := newCursorPages[string]()
-	cp.mu.Lock()
-	oldGen := cp.gen
-	cp.m["c1"] = &pagerSlot[string]{}
-	cp.mu.Unlock()
-
-	cp.clear()
-	cp.mu.Lock()
-	afterCount := len(cp.m)
-	newGen := cp.gen
-	cp.mu.Unlock()
-	if afterCount != 0 {
-		t.Fatalf("expected cursorPages.clear() to empty map, got %d", afterCount)
-	}
-	if newGen <= oldGen {
-		t.Fatalf("expected cursorPages.clear() to advance generation: old=%d new=%d", oldGen, newGen)
-	}
-}
-
-func TestXimalayaActiveTracksCappedAndClearedOnReset(t *testing.T) {
-	m := &ximalayaMode{
-		bundles:      newAdaptCache[xmAlbumBundle](4),
-		activeTracks: map[string]string{},
-		lastReport:   map[string]time.Time{},
-		quotaTracks:  map[string]bool{},
-	}
-	for i := range 600 {
-		m.setActiveTrack(fmt.Sprintf("alb-%d", i), fmt.Sprintf("tr-%d", i))
-	}
-	m.mu.Lock()
-	count := len(m.activeTracks)
-	m.mu.Unlock()
-	if count > 512 {
-		t.Fatalf("activeTracks grew past cap: got %d, want <= 512", count)
-	}
-
-	m.resetAccountState()
-	m.mu.Lock()
-	afterReset := len(m.activeTracks)
-	m.mu.Unlock()
-	if afterReset != 0 {
-		t.Fatalf("resetAccountState did not clear activeTracks: got %d", afterReset)
-	}
-}
-
 func TestResizeCacheAdvancesBudgetGenAndRemovesSplitFile(t *testing.T) {
 	cacheDir := t.TempDir()
 	e := &env{

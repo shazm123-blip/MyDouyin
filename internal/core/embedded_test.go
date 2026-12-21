@@ -13,6 +13,12 @@ func TestEmbeddedRequestsWithoutListener(t *testing.T) {
 	if err := c.api.Close(); err != nil {
 		t.Fatal(err)
 	}
+	channelsStatus, channelsBody := 200, `"channels"`
+	chapterStatus, chapterBody := 400, "book"
+	if testingTVCore {
+		channelsStatus, channelsBody = 501, "unsupported"
+		chapterStatus, chapterBody = 501, "unsupported"
+	}
 	for _, tc := range []struct {
 		path     string
 		auth     bool
@@ -22,8 +28,8 @@ func TestEmbeddedRequestsWithoutListener(t *testing.T) {
 		{"/api/v1/health", false, 401, "unauthorized"},
 		{"/api/v1/health", true, 200, `"ok":true`},
 		{"/api/v1/hub/history?limit=40", true, 200, `"items"`},
-		{"/api/v1/modes/fanqie/channels", true, 200, `"channels"`},
-		{"/api/v1/fanqie/chapter", true, 400, "book"},
+		{"/api/v1/modes/fanqie/channels", true, channelsStatus, channelsBody},
+		{"/api/v1/fanqie/chapter", true, chapterStatus, chapterBody},
 	} {
 		req := httptest.NewRequest(http.MethodGet, c.Info().APIBaseURL+tc.path, nil)
 		if tc.auth {

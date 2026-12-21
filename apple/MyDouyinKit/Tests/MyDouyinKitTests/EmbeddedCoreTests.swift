@@ -6,8 +6,7 @@ import Testing
 
 @Test("Embedded Apple bridge preserves authorization, JSON and error status")
 func embeddedBridge() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let directory = try coverTestDirectory()
     let config = CoreStartConfig(deviceId: "test", deviceName: "Test", appVersion: "test-macos")
     let json = String(decoding: try CoreJSON.encoder().encode(config), as: UTF8.self)
     let started = ProcessInfo.processInfo.systemUptime
@@ -312,7 +311,7 @@ private func replayPosters(root: URL, config: String) async throws {
                 + "&ck=" + row[1] + "&legacy=" + row[2] + "&token=" + endpoint.token
             let card = CoreMediaCard(source: "hongguo", id: row[0], cover: url)
             if seed {
-                if await images.warmPublicPoster(card) { success += 1 }
+                if await images.warmPublicPoster(card) == .stored { success += 1 }
             } else {
                 let local = try #require(ImagePipeline.localCover(url))
                 if let result = await images.loadImage(rawURL: local, source: card.source, maxPixelDimension: 480),

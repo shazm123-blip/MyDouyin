@@ -1,0 +1,169 @@
+package core
+
+import (
+	"bytes"
+	"os"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+
+	"douyin/internal/assetcache"
+)
+
+func cpuTime(t *testing.T) int64 {
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return u.Utime.Nano() + u.Stime.Nano()
+}
+
+func TestRemainingPublish(t *testing.T) {
+	s := newCatalogCache(t.TempDir(), 512)
+	defer s.disk.Close()
+	const m = ModeYouTube
+	key := catalogKey("bench")
+	h := feedPreview{Scope: "A", Saved: time.Now()}
+	for i := range 200 {
+		h.Items = append(h.Items, MediaCard{ID: strconv.Itoa(i), Title: "Video " + strconv.Itoa(i), Source: m})
+	}
+	if !s.writeSnapshot(m, key, h) {
+		t.Fatal("seed")
+	}
+	before := s.disk.Stats()
+	var begin, end runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&begin)
+	const n = 400
+	cpu := cpuTime(t)
+	start := time.Now()
+	for i := range n {
+		h.Items[0].Badge = strconv.Itoa(i)
+		if !s.writeSnapshot(m, key, h) {
+			t.Fatal("update")
+		}
+	}
+	elapsed := time.Since(start)
+	cost := cpuTime(t) - cpu
+	runtime.ReadMemStats(&end)
+	after := s.disk.Stats()
+	if after.Writes-before.Writes != n {
+		t.Fatal("rewritten packs")
+	}
+	got, err := s.readSnapshot(t.Context(), m, key, "A")
+	if err != nil || len(got.Items) != 200 || got.Items[0].Badge != "399" {
+		t.Fatal("bad data", err)
+	}
+	t.Logf("PROBE update_us=%.3f cpu_ms=%.3f B_per_op=%d allocs_per_op=%d writes=%d bytes=%d reads=%d", float64(elapsed.Nanoseconds())/n/1000, float64(cost)/1e6, (end.TotalAlloc-begin.TotalAlloc)/n, (end.Mallocs-begin.Mallocs)/n, after.Writes-before.Writes, after.WrittenBytes-before.WrittenBytes, after.Hits-before.Hits)
+}
+
+// Fixed key distribution with one simultaneous background write per eight reads.
+// Each request is synchronous. Neither side is allowed to omit a batch.
+func TestRemainingRead(t *testing.T) {
+	const batches = 400
+	const per = 8
+	payload := bytes.Repeat([]byte{71}, 16<<10)
+	var keys [64]string
+	var jobs [batches]string
+	store := assetcache.New(t.TempDir(), assetcache.Policy{Limit: 128 << 20, MaxEntry: 2 << 20, Fresh: time.Hour, Retain: 24 * time.Hour})
+	defer store.Close()
+	for i := range keys {
+		keys[i] = catalogKey("read", strconv.Itoa(i))
+		if !store.Put(keys[i], payload) {
+			t.Fatal("seed")
+		}
+	}
+	for i := range jobs {
+		jobs[i] = catalogKey("write", strconv.Itoa(i))
+	}
+	ctx := t.Context()
+	warm := assetcache.Speculative(ctx)
+	ticks := make(chan string)
+	done := make(chan bool)
+	go func() {
+		for k := range ticks {
+			done <- store.PutContext(warm, k, payload)
+		}
+	}()
+	defer close(ticks)
+	samples := make([]int64, 0, batches*per)
+	before := store.Stats()
+	start := time.Now()
+	for i, k := range jobs {
+		ticks <- k
+		for j := range per {
+			key := keys[((i*per+j)*37)%len(keys)]
+			ts := time.Now()
+			got, hit, err := store.GetHit(ctx, key, nil)
+			samples = append(samples, time.Since(ts).Nanoseconds())
+			if !hit || err != nil || !bytes.Equal(got, payload) {
+				t.Error("miss", err)
+			}
+		}
+		if !<-done {
+			t.Fatal("skip")
+		}
+	}
+	wall := time.Since(start)
+	slices.Sort(samples)
+	after := store.Stats()
+	if after.Hits-before.Hits != batches*per || after.Writes-before.Writes != batches {
+		t.Fatal("changed load")
+	}
+	t.Logf("PROBE p50_us=%.3f p95_us=%.3f p99_us=%.3f hits=%d writes=%d bytes=%d wall_ms=%.3f", float64(samples[len(samples)/2-1])/1e3, float64(samples[len(samples)*95/100-1])/1e3, float64(samples[len(samples)*99/100-1])/1e3, after.Hits-before.Hits, after.Writes-before.Writes, after.WrittenBytes-before.WrittenBytes, float64(wall.Nanoseconds())/1e6)
+}
+
+// Each stage runs in a fresh process. The second version must be able to
+// update the first one's page without rewriting its immutable card pack.
+func TestRemainingReopen(t *testing.T) {
+	root, phase := os.Getenv("REOPEN_ROOT"), os.Getenv("REOPEN_STAGE")
+	if root == "" {
+		t.Skip("requires isolated directory")
+	}
+	s := newCatalogCache(root, 512)
+	defer s.disk.Close()
+	const m = ModeBili
+	key := catalogKey("version-compatibility")
+	makePage := func(badge string) feedPreview {
+		h := feedPreview{Scope: "user-a", Saved: time.Now()}
+		for i := range 200 {
+			h.Items = append(h.Items, MediaCard{Source: m, ID: strconv.Itoa(i), Title: "节目" + strconv.Itoa(i), Ref: 1<<54 + int64(i)})
+		}
+		h.Items[179].Badge = badge
+		return h
+	}
+	verify := func(badge string) {
+		t.Helper()
+		h, err := s.readSnapshot(t.Context(), m, key, "user-a")
+		if err != nil || !reflect.DeepEqual(h.Items, makePage(badge).Items) {
+			t.Fatal("projection changed across processes", err)
+		}
+		if _, err := s.readSnapshot(t.Context(), m, key, "user-b"); err == nil {
+			t.Fatal("scope switched")
+		}
+	}
+	switch phase {
+	case "seed":
+		if !s.writeSnapshot(m, key, makePage("old")) {
+			t.Fatal("seed")
+		}
+	case "update":
+		verify("old")
+		before := s.disk.Stats().Writes
+		if !s.writeSnapshot(m, key, makePage("new")) || s.disk.Stats().Writes != before+1 {
+			t.Fatal("expected only the manifest to change")
+		}
+		verify("new")
+	case "read":
+		verify("new")
+		if s.disk.Stats().Writes != 0 {
+			t.Fatal("rewrote during read")
+		}
+	default:
+		t.Fatal("unrecognized stage")
+	}
+}

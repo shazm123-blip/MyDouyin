@@ -119,9 +119,30 @@ func TestCatalogWarmRecommendationGetsEarlySlot(t *testing.T) {
 func TestWarmCoverageOfPublicTabs(t *testing.T) {
 	// Independent of the planner: every new public tab must have a job or an
 	// explicit reason for exclusion. In particular "rank" is not "charts".
-	for mode, a := range map[Mode]adapter{
-		ModeBili: &biliMode{}, ModeYouTube: &ytMode{}, ModeFanqie: &fanqieMode{}, ModeHongguo: &hongguoMode{},
+	checkPublicTabs(t, map[Mode]adapter{
+		ModeBili: &biliMode{}, ModeYouTube: &ytMode{}, ModeHongguo: &hongguoMode{},
+	})
+	for mode, expected := range map[Mode][]string{
+		ModeXimalaya: {"home", "filter", "rank"},
+		ModeRenren:   {"home", "filter", "rank"},
+		ModeDongpian: {"home", "movie", "series", "anime", "variety", "calendar"},
+		ModeTVBox:    {"discover"},
 	} {
+		jobs := warmPlan([]Mode{mode}, nil, "", false)
+		if len(jobs) != len(expected) {
+			t.Fatal(mode, jobs)
+		}
+		for _, id := range expected {
+			if !slices.ContainsFunc(jobs, func(j warmJob) bool { return j.Channel == id }) {
+				t.Fatal(mode, id)
+			}
+		}
+	}
+}
+
+func checkPublicTabs(t *testing.T, adapters map[Mode]adapter) {
+	t.Helper()
+	for mode, a := range adapters {
 		tabs, err := a.Channels(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -151,22 +172,7 @@ func TestWarmCoverageOfPublicTabs(t *testing.T) {
 			}
 		}
 	}
-	for mode, expected := range map[Mode][]string{
-		ModeXimalaya: {"home", "filter", "rank"},
-		ModeRenren:   {"home", "filter", "rank"},
-		ModeDongpian: {"home", "movie", "series", "anime", "variety", "calendar"},
-		ModeTVBox:    {"discover"},
-	} {
-		jobs := warmPlan([]Mode{mode}, nil, "", false)
-		if len(jobs) != len(expected) {
-			t.Fatal(mode, jobs)
-		}
-		for _, id := range expected {
-			if !slices.ContainsFunc(jobs, func(j warmJob) bool { return j.Channel == id }) {
-				t.Fatal(mode, id)
-			}
-		}
-	}
+
 }
 
 func TestWarmDirectoryAndFilterCoverage(t *testing.T) {

@@ -1,0 +1,229 @@
+MyDouyin 2026-12-21 | previous uncommitted UI batch -> remaining | darwin arm64
+go version go1.27.4 darwin/arm64
+Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)
+Target: arm64-apple-macosx27.3.0
+Xcode 27.3
+Build version 27C47
+
+default 31 packages
+ok  	douyin	0.621s
+ok  	douyin/internal/assetcache	1.669s
+ok  	douyin/internal/atomicfile	(cached)
+ok  	douyin/internal/bili	(cached)
+ok  	douyin/internal/companion	(cached)
+ok  	douyin/internal/core	64.924s
+ok  	douyin/internal/davsync	(cached)
+?   	douyin/internal/davsync/davtest	[no test files]
+ok  	douyin/internal/dy	(cached)
+ok  	douyin/internal/fq	(cached)
+ok  	douyin/internal/fq/tts	(cached)
+ok  	douyin/internal/hg	(cached)
+ok  	douyin/internal/hg/hgsign	(cached)
+ok  	douyin/internal/httpbody	(cached)
+ok  	douyin/internal/hub	(cached)
+ok  	douyin/internal/live	(cached)
+ok  	douyin/internal/live/douyu	(cached)
+ok  	douyin/internal/live/huya	(cached)
+ok  	douyin/internal/live/livehub	(cached)
+ok  	douyin/internal/live/twitch	(cached)
+ok  	douyin/internal/media	(cached)
+ok  	douyin/internal/netproxy	(cached)
+ok  	douyin/internal/plugin	(cached)
+?   	douyin/internal/privacy	[no test files]
+ok  	douyin/internal/rr	(cached)
+ok  	douyin/internal/sign	(cached)
+ok  	douyin/internal/sign/fq	(cached)
+ok  	douyin/internal/sign/tiktok	(cached)
+ok  	douyin/internal/subutil	(cached)
+ok  	douyin/internal/tiktok	(cached)
+ok  	douyin/internal/tvbox	(cached)
+ok  	douyin/internal/xm	(cached)
+ok  	douyin/internal/yt	(cached)
+
+tv-final 1 packages
+ok  	douyin/internal/core	29.649s
+
+apple-final 2 packages
+ok  	douyin/internal/core	12.255s
+ok  	douyin/cmd/ioscore	0.356s
+go vet . ./internal/... PASS
+
+race 5 packages
+ok  	douyin/internal/core	71.554s
+ok  	douyin/internal/assetcache	2.928s
+ok  	douyin/internal/subutil	(cached)
+ok  	douyin/internal/tiktok	(cached)
+ok  	douyin/internal/yt	(cached)
+
+Swift package (runs in separate test processes)
+swift-final
+Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+✔ Test run with 199 tests in 20 suites passed after 18.839 seconds.
+swift-serial
+Executed 2 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+✔ Test run with 199 tests in 20 suites passed after 19.799 seconds.
+swift-workspace
+Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+✔ Test run with 199 tests in 20 suites passed after 18.532 seconds.
+apple/MyDouyinCore.xcframework/ios-arm64/libmydouyin_core.a 18976752 18994768
+apple/MyDouyinCore.xcframework/macos-arm64/libmydouyin_core.a 19103248 19104880
+tv/android/app/src/main/jniLibs/arm64-v8a/libmydouyin_core.so 22701672 22711080
+tv/android/app/src/main/jniLibs/armeabi-v7a/libmydouyin_core.so 24363704 24373400
+4 verified
+URLCache filter baseline matching lines in each process (Cache.db|error-code=): 7 5 3
+Intermediate variants: atexit still logged Cache.db. Per-instance locking EXC_BAD_ACCESS at run 13. Zero-capacity RAM EXC_BAD_ACCESS at run 19.
+Final cross-instance lock: 50 processes x 5 tests PASS. No Cache.db or error-code= markers.
+Second batch PASS 50 processes x 5 tests, no Cache.db or error-code= log markers
+
+iPhone 14 simulator / iOS 27.2 / arm64. Isolated CoverProbe, local bundle comparison confirmed.
+New processes: PASS replace | PASS reopen and clear | PASS persisted clear
+CoverProbe log search 120s Cache.db|error-code= matched 0. No matching crash reports.
+
+Native slices
+==> device (iphoneos/arm64, min 18.0)
+==> macos (macosx/arm64, min 15.0)
+==> simulator (iphonesimulator/arm64, min 18.0)
+==> 54M  build.noindex/remaining-r5/native/MyDouyinCore.xcframework  (ios-arm64 ios-arm64-simulator macos-arm64)
+==> arm64-v8a (arm64, API 28)
+     22M  build.noindex/remaining-r5/tv-libs/arm64-v8a/libmydouyin_core.so  (3 JNI symbols, 16 KB aligned)
+==> armeabi-v7a (arm, API 28)
+     23M  build.noindex/remaining-r5/tv-libs/armeabi-v7a/libmydouyin_core.so  (3 JNI symbols, 16 KB aligned)
+mac arm64 {'platform': 'MACOS', 'minos': '15.0', 'sdk': '27.3'}
+ios arm64 {'platform': 'IOS', 'minos': '18.0', 'sdk': '27.3'}
+sim arm64 {'platform': 'IOSSIMULATOR', 'minos': '18.0', 'sdk': '27.3'}
+app-arm64-v8a-release-unsigned.apk
+sdkVersion:'28' targetSdkVersion:'35' native-code: 'arm64-v8a'
+app-armeabi-v7a-release-unsigned.apk
+sdkVersion:'28' targetSdkVersion:'35' native-code: 'armeabi-v7a'
+app-universal-release-unsigned.apk
+sdkVersion:'28' targetSdkVersion:'35' native-code: 'arm64-v8a' 'armeabi-v7a'
+
+Android 86 suites {'tests': 528, 'failures': 0, 'errors': 0, 'skipped': 0}
+BUILD SUCCESSFUL in 1s
+BUILD SUCCESSFUL in 1m 30s
+cacheDirectoryChangesOnlyAfterRelease PASS
+unavailableCacheDoesNotPreventPlaybackOrLaterRetry PASS
+prefetchPlaybackAndReopenReuseOnlyVerifiedRanges[28] PASS
+prefetchPlaybackAndReopenReuseOnlyVerifiedRanges PASS
+concurrentInitializationIsSingleAndNeverTouchesStorageOnMain PASS
+prefetchCancellationTriggersOnCancelCallback PASS
+reopeningDiskIndexCountsPersistedBytesAsOlderHits PASS
+clearWithContextRemovesColdCacheBeforeInitialize PASS
+offlineRewindAfterReopenDoesNotServeAnotherQuality PASS
+uncertifiedAndManifestSessionsBypassDiskCache PASS
+actualReadsExcludeFailedOpensAndBypassedStreams[28] PASS
+actualReadsExcludeFailedOpensAndBypassedStreams PASS
+unverifiedStreamsAndManifestsCannotShareAContentKey PASS
+
+Before (measured again and compared with previous release)
+Release-iphoneos 9 20941308 9055320 19.97 8.64 [(19869144, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20273062 8714963 19.33 8.31 [(19692376, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12047621 11.49 27921841 [(9274535, 'lib/arm64-v8a/libmydouyin_core.so', 22701672), (2690214, 'classes.dex', 5122176), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12878781 12.28 29581029 [(10106009, 'lib/armeabi-v7a/libmydouyin_core.so', 24363704), (2690214, 'classes.dex', 5122176), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22158004 21.13 52292797 [(10106009, 'lib/armeabi-v7a/libmydouyin_core.so', 24363704), (9274535, 'lib/arm64-v8a/libmydouyin_core.so', 22701672), (2690214, 'classes.dex', 5122176)]
+After (unsigned ZIP deflate 6 for Apple, TV APK size + verified CRC and native libraries)
+Release-iphoneos 9 20941532 9060368 19.97 8.64 [(19869368, 'MyMedia'), (833000, 'Assets.car'), (170848, 'MyDouyinLiveActivity'), (38100, 'AppIcon76x76@2x~ipad.png'), (25991, 'AppIcon60x60@2x.png')]
+Release 6 20289798 8717328 19.35 8.31 [(19709112, 'MyMedia'), (526808, 'Assets.car'), (49756, 'AppIcon.icns'), (2868, 'Info.plist'), (1246, 'PrivacyInfo.xcprivacy')]
+app-arm64-v8a-release-unsigned.apk 12054277 11.5 27932440 [(9280652, 'lib/arm64-v8a/libmydouyin_core.so', 22711080), (2690815, 'classes.dex', 5123428), (16412, 'res/Wd.webp', 16412)]
+app-armeabi-v7a-release-unsigned.apk 12882397 12.29 29591916 [(10109087, 'lib/armeabi-v7a/libmydouyin_core.so', 24373400), (2690815, 'classes.dex', 5123428), (16412, 'res/Wd.webp', 16412)]
+app-universal-release-unsigned.apk 22167740 21.14 52313092 [(10109087, 'lib/armeabi-v7a/libmydouyin_core.so', 24373400), (9280652, 'lib/arm64-v8a/libmydouyin_core.so', 22711080), (2690815, 'classes.dex', 5123428)]
+Release-iphoneos 9055320 9060368 +5048 +0.056%
+Release 8714963 8717328 +2365 +0.027%
+app-arm64-v8a-release-unsigned.apk 12047621 12054277 +6656 +0.055%
+app-armeabi-v7a-release-unsigned.apk 12878781 12882397 +3616 +0.028%
+app-universal-release-unsigned.apk 22158004 22167740 +9736 +0.044%
+
+Swift Release. Fields in us per CatalogWindow.cards call, 10,000 calls per case
+WINDOW before list us 3.892 3.786 3.633 3.940 3.738 3.855 3.883 3.811 3.797 median 3.811
+WINDOW before home us 4.113 4.037 3.688 3.866 3.935 4.026 3.983 3.750 4.102 median 3.983
+WINDOW before many us 4.834 4.129 4.053 4.420 4.336 4.332 4.272 4.202 4.463 median 4.332
+WINDOW before short us 14.172 13.130 12.326 13.000 13.193 12.895 13.063 13.234 13.353 median 13.13
+WINDOW after list us 1.907 1.998 1.840 1.918 1.983 2.062 2.017 1.969 1.889 median 1.969
+WINDOW after home us 2.255 2.425 2.113 2.168 2.042 2.362 2.169 2.077 2.262 median 2.169
+WINDOW after many us 2.270 2.305 2.212 2.205 2.167 2.398 2.070 2.084 2.315 median 2.212
+WINDOW after short us 6.576 6.388 6.189 6.436 6.795 6.540 6.453 6.062 6.608 median 6.453
+
+Go interleaved per-process observations and medians
+go version go1.27.4 darwin/arm64 rounds 9
+REOPEN before -> after -> before PASS
+REOPEN after -> before -> after PASS
+before Publish update_us=981.458 cpu_ms=586.491 B_per_op=1350797 allocs_per_op=1135 writes=400 bytes=253910 reads=800
+after Publish update_us=745.104 cpu_ms=402.823 B_per_op=782904 allocs_per_op=526 writes=400 bytes=254271 reads=800
+after Publish update_us=749.969 cpu_ms=401.926 B_per_op=781624 allocs_per_op=526 writes=400 bytes=254271 reads=800
+before Publish update_us=969.019 cpu_ms=568.474 B_per_op=1364593 allocs_per_op=1137 writes=400 bytes=254271 reads=800
+before Publish update_us=972.458 cpu_ms=574.859 B_per_op=1352299 allocs_per_op=1136 writes=400 bytes=254271 reads=800
+after Publish update_us=746.378 cpu_ms=408.146 B_per_op=806102 allocs_per_op=526 writes=400 bytes=254271 reads=800
+after Publish update_us=745.924 cpu_ms=402.525 B_per_op=775322 allocs_per_op=525 writes=400 bytes=254081 reads=800
+before Publish update_us=984.768 cpu_ms=580.480 B_per_op=1341865 allocs_per_op=1133 writes=400 bytes=254271 reads=800
+before Publish update_us=969.366 cpu_ms=569.209 B_per_op=1343046 allocs_per_op=1134 writes=400 bytes=252082 reads=800
+after Publish update_us=744.364 cpu_ms=399.651 B_per_op=787691 allocs_per_op=526 writes=400 bytes=254308 reads=800
+after Publish update_us=762.965 cpu_ms=412.782 B_per_op=787683 allocs_per_op=526 writes=400 bytes=254308 reads=800
+before Publish update_us=1005.193 cpu_ms=601.514 B_per_op=1357564 allocs_per_op=1135 writes=400 bytes=254308 reads=800
+before Publish update_us=975.474 cpu_ms=574.246 B_per_op=1344442 allocs_per_op=1134 writes=400 bytes=254271 reads=800
+after Publish update_us=753.098 cpu_ms=411.199 B_per_op=810896 allocs_per_op=526 writes=400 bytes=254308 reads=800
+after Publish update_us=750.370 cpu_ms=409.575 B_per_op=808338 allocs_per_op=527 writes=400 bytes=254271 reads=800
+before Publish update_us=976.080 cpu_ms=578.376 B_per_op=1332604 allocs_per_op=1133 writes=400 bytes=254271 reads=800
+before Publish update_us=1008.241 cpu_ms=616.991 B_per_op=1391529 allocs_per_op=1138 writes=400 bytes=254308 reads=800
+after Publish update_us=748.764 cpu_ms=404.924 B_per_op=794494 allocs_per_op=526 writes=400 bytes=254271 reads=800
+MEDIAN before Publish update_us=976.08 cpu_ms=578.376 B_per_op=1350797 allocs_per_op=1135 writes=400 bytes=254271 reads=800
+MEDIAN after Publish update_us=748.764 cpu_ms=404.924 B_per_op=787691 allocs_per_op=526 writes=400 bytes=254271 reads=800
+before Read p50_us=20.958 p95_us=33.458 p99_us=80.500 hits=3200 writes=400 bytes=6566400 wall_ms=92.511
+after Read p50_us=21.417 p95_us=33.500 p99_us=84.542 hits=3200 writes=400 bytes=6566400 wall_ms=88.471
+after Read p50_us=21.125 p95_us=32.750 p99_us=79.625 hits=3200 writes=400 bytes=6566400 wall_ms=88.428
+before Read p50_us=20.917 p95_us=33.416 p99_us=75.334 hits=3200 writes=400 bytes=6566400 wall_ms=87.686
+before Read p50_us=21.333 p95_us=32.833 p99_us=73.541 hits=3200 writes=400 bytes=6566400 wall_ms=89.637
+after Read p50_us=21.375 p95_us=34.292 p99_us=77.375 hits=3200 writes=400 bytes=6566400 wall_ms=88.859
+after Read p50_us=20.791 p95_us=32.292 p99_us=74.250 hits=3200 writes=400 bytes=6566400 wall_ms=87.217
+before Read p50_us=20.541 p95_us=32.458 p99_us=83.834 hits=3200 writes=400 bytes=6566400 wall_ms=87.120
+before Read p50_us=23.542 p95_us=46.375 p99_us=91.000 hits=3200 writes=400 bytes=6566400 wall_ms=101.456
+after Read p50_us=28.042 p95_us=52.416 p99_us=106.625 hits=3200 writes=400 bytes=6566400 wall_ms=120.848
+after Read p50_us=21.583 p95_us=39.291 p99_us=86.333 hits=3200 writes=400 bytes=6566400 wall_ms=92.256
+before Read p50_us=23.125 p95_us=40.208 p99_us=98.542 hits=3200 writes=400 bytes=6566400 wall_ms=97.719
+before Read p50_us=22.083 p95_us=37.667 p99_us=85.042 hits=3200 writes=400 bytes=6566400 wall_ms=92.385
+after Read p50_us=20.917 p95_us=33.709 p99_us=79.875 hits=3200 writes=400 bytes=6566400 wall_ms=89.878
+after Read p50_us=21.000 p95_us=33.875 p99_us=76.917 hits=3200 writes=400 bytes=6566400 wall_ms=87.719
+before Read p50_us=21.417 p95_us=37.000 p99_us=81.334 hits=3200 writes=400 bytes=6566400 wall_ms=89.165
+before Read p50_us=20.583 p95_us=34.083 p99_us=83.458 hits=3200 writes=400 bytes=6566400 wall_ms=87.688
+after Read p50_us=20.667 p95_us=33.542 p99_us=74.709 hits=3200 writes=400 bytes=6566400 wall_ms=87.451
+MEDIAN before Read p50_us=21.333 p95_us=34.083 p99_us=83.458 hits=3200 writes=400 bytes=6566400 wall_ms=89.637
+MEDIAN after Read p50_us=21.125 p95_us=33.709 p99_us=79.625 hits=3200 writes=400 bytes=6566400 wall_ms=88.471
+before Covers cpu_ms=17.568 wall_ms=13.057 cold_cpu_ms=4.608 peakRSS_B=32325632 alloc_B=2461456 allocs=27520 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=19.862 wall_ms=13.999 cold_cpu_ms=5.163 peakRSS_B=32161792 alloc_B=2609864 allocs=28476 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=18.143 wall_ms=11.792 cold_cpu_ms=4.469 peakRSS_B=32489472 alloc_B=2606360 allocs=28473 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=17.500 wall_ms=10.980 cold_cpu_ms=4.908 peakRSS_B=32096256 alloc_B=2457576 allocs=27500 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=17.804 wall_ms=11.011 cold_cpu_ms=4.560 peakRSS_B=32112640 alloc_B=2455720 allocs=27500 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=17.957 wall_ms=11.511 cold_cpu_ms=4.613 peakRSS_B=32227328 alloc_B=2610760 allocs=28493 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=17.690 wall_ms=11.278 cold_cpu_ms=4.304 peakRSS_B=32096256 alloc_B=2613512 allocs=28481 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=18.076 wall_ms=11.213 cold_cpu_ms=4.568 peakRSS_B=32309248 alloc_B=2461328 allocs=27522 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=16.319 wall_ms=10.712 cold_cpu_ms=4.840 peakRSS_B=32473088 alloc_B=2463416 allocs=27526 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=17.208 wall_ms=11.023 cold_cpu_ms=4.673 peakRSS_B=32112640 alloc_B=2613432 allocs=28502 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=17.644 wall_ms=11.071 cold_cpu_ms=4.791 peakRSS_B=31817728 alloc_B=2596544 allocs=28439 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=15.878 wall_ms=10.131 cold_cpu_ms=4.278 peakRSS_B=32538624 alloc_B=2464120 allocs=27536 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=16.552 wall_ms=10.689 cold_cpu_ms=4.882 peakRSS_B=32178176 alloc_B=2462872 allocs=27523 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=17.350 wall_ms=11.309 cold_cpu_ms=4.298 peakRSS_B=32210944 alloc_B=2605456 allocs=28467 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=16.316 wall_ms=10.660 cold_cpu_ms=3.986 peakRSS_B=32227328 alloc_B=2605600 allocs=28450 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=16.298 wall_ms=10.453 cold_cpu_ms=4.716 peakRSS_B=32358400 alloc_B=2465904 allocs=27545 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Covers cpu_ms=17.104 wall_ms=11.052 cold_cpu_ms=4.504 peakRSS_B=32358400 alloc_B=2462696 allocs=27503 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+after Covers cpu_ms=16.865 wall_ms=10.919 cold_cpu_ms=4.871 peakRSS_B=32079872 alloc_B=2610960 allocs=28482 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+MEDIAN before Covers cpu_ms=17.104 wall_ms=10.98 cold_cpu_ms=4.608 peakRSS_B=32325632 alloc_B=2462696 allocs=27522 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+MEDIAN after Covers cpu_ms=17.644 wall_ms=11.278 cold_cpu_ms=4.613 peakRSS_B=32161792 alloc_B=2609864 allocs=28476 cold_B=24 repeat_B=480 waves=20 issued=12 repeat_reads=0 warm_fetches=12 repeat_fetches=0 warm_writes=12 warm_written_B=1378476 visible_hits=12 promoted=12 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.197 wall_ms=0.162 cold_cpu_ms=1.099 peakRSS_B=30588928 alloc_B=47352 allocs=371 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.380 wall_ms=0.267 cold_cpu_ms=1.175 peakRSS_B=30670848 alloc_B=51168 allocs=381 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.251 wall_ms=0.195 cold_cpu_ms=1.144 peakRSS_B=30523392 alloc_B=54928 allocs=396 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.190 wall_ms=0.150 cold_cpu_ms=1.232 peakRSS_B=30687232 alloc_B=47528 allocs=367 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.212 wall_ms=0.174 cold_cpu_ms=1.171 peakRSS_B=30605312 alloc_B=44296 allocs=356 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.238 wall_ms=0.195 cold_cpu_ms=1.345 peakRSS_B=30572544 alloc_B=49472 allocs=380 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.292 wall_ms=0.176 cold_cpu_ms=1.186 peakRSS_B=30834688 alloc_B=48392 allocs=376 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.216 wall_ms=0.165 cold_cpu_ms=1.274 peakRSS_B=31113216 alloc_B=49392 allocs=378 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.196 wall_ms=0.164 cold_cpu_ms=1.172 peakRSS_B=31047680 alloc_B=50392 allocs=373 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.227 wall_ms=0.187 cold_cpu_ms=1.030 peakRSS_B=30457856 alloc_B=46712 allocs=369 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.324 wall_ms=0.255 cold_cpu_ms=1.272 peakRSS_B=30507008 alloc_B=52776 allocs=385 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.281 wall_ms=0.227 cold_cpu_ms=1.176 peakRSS_B=31080448 alloc_B=55832 allocs=399 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.186 wall_ms=0.152 cold_cpu_ms=1.190 peakRSS_B=30670848 alloc_B=48776 allocs=369 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.229 wall_ms=0.188 cold_cpu_ms=1.241 peakRSS_B=31178752 alloc_B=50976 allocs=391 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.270 wall_ms=0.219 cold_cpu_ms=1.488 peakRSS_B=30572544 alloc_B=46872 allocs=375 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.201 wall_ms=0.167 cold_cpu_ms=1.146 peakRSS_B=30441472 alloc_B=47928 allocs=372 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+before Quota cpu_ms=0.188 wall_ms=0.158 cold_cpu_ms=1.137 peakRSS_B=30670848 alloc_B=48376 allocs=368 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+after Quota cpu_ms=0.173 wall_ms=0.153 cold_cpu_ms=1.126 peakRSS_B=30687232 alloc_B=49160 allocs=380 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+MEDIAN before Quota cpu_ms=0.197 wall_ms=0.164 cold_cpu_ms=1.172 peakRSS_B=30670848 alloc_B=48376 allocs=371 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12
+MEDIAN after Quota cpu_ms=0.251 wall_ms=0.195 cold_cpu_ms=1.186 peakRSS_B=30572544 alloc_B=49472 allocs=380 cold_B=9 repeat_B=9 waves=1 issued=3 repeat_reads=0 warm_fetches=2 repeat_fetches=0 warm_writes=2 warm_written_B=229746 visible_hits=2 promoted=2 all_fetches=12 all_writes=12 provider=12

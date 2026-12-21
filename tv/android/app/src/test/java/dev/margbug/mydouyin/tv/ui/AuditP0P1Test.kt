@@ -15,19 +15,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class AuditP0P1Test {
-    @Test fun thirtyTwoBitTvUsesLowRamPlaybackBudgetEvenWith4GbRam() {
-        val mib = 1024L * 1024L
-        assertTrue(
-            PlaybackController.isLowRamBudget(
-                isLowRamDevice = false,
-                totalMemBytes = 4_000L * mib,
-                is64Bit = false,
-            ),
+    @Test fun thirtyTwoBitTvUsesIntermediateBudgetWith4GbRam() {
+        val budget = PlaybackController.bufferBudgetFor(
+            isLowRamDevice = false,
+            totalMemBytes = 4_000L * 1024L * 1024L,
+            is64Bit = false,
         )
-        assertEquals(
-            PlaybackController.LOW_RAM_TARGET_BUFFER_BYTES,
-            PlaybackController.targetBufferBytes(true),
-        )
+        assertEquals(24 * 1024 * 1024 to 4_000, budget)
     }
 
     @Test fun cueTrackComputesExactNextBoundaryDelay() {

@@ -1,0 +1,35 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import MyDouyinKit
+
+@MainActor
+@Test func r5SilentPause() async throws {
+    let client = try CoreClient(endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1"))
+    let engine = AudioPlaybackEngine()
+    engine.player.isMuted = true
+    defer { engine.stop() }
+    let path = try #require(ProcessInfo.processInfo.environment["R5_WAV"])
+    let url = URL(fileURLWithPath: path)
+    var session = CorePlaySession(sessionId: "local", source: "ximalaya", id: "sample", streamUrl: url.absoluteString)
+    session.durationSec = 60
+    await engine.load(session: session, client: client, albumRule: AlbumAudioRule())
+    for _ in 0..<100 {
+        if engine.player.currentTime().seconds > 0.6 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(engine.player.currentTime().seconds > 0.6)
+    engine.setBackgroundMode(true)
+    try await Task.sleep(for: .milliseconds(100))
+    let t0 = engine.player.currentTime().seconds
+    var flushed: Double?
+    engine.onPauseProgressFlush = { flushed = engine.currentTimeSec }
+    try await Task.sleep(for: .seconds(4))
+    engine.pause()
+    let pos = engine.player.currentTime().seconds
+    let saved = try #require(flushed)
+    print("R5 silent wav, t0=\(t0) actual=\(pos) pauseCallback=\(saved) gap=\(pos-saved)")
+    engine.skip(by: 30)
+    print("R5 skip expected=\(pos+30) requested=\(engine.currentTimeSec)")
+    engine.setBackgroundMode(false)
+}

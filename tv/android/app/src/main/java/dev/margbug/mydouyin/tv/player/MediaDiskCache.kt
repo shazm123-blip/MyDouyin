@@ -69,7 +69,7 @@ internal object MediaDiskCache {
     private val prefetchLock = ReentrantLock()
     private val prefetchDrained = prefetchLock.newCondition()
 
-    fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats(0, 0, 0)
+    fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats()
 
     fun cachedBytes(): Long = ready?.disk?.cacheSpace ?: 0L
 
@@ -156,18 +156,21 @@ internal object MediaDiskCache {
         // Only cache Core-certified reusable progressive VOD streams so single-use
         // HLS/DASH or unverified sessions cannot evict reusable vod-v1 entries.
         if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return upstream
-        return ready?.factory(upstream, session, audio) ?: upstream
+        return ready?.factory(upstream, session, audio, prefetch = false) ?: upstream
     }
 
     private fun Store.factory(
-        upstream: DataSource.Factory, session: PlaySession, audio: Boolean,
+        upstream: DataSource.Factory, session: PlaySession, audio: Boolean, prefetch: Boolean,
     ): CacheDataSource.Factory {
         val id = session.sessionId
         return CacheDataSource.Factory()
             .setCache(disk)
             .setCacheKeyFactory(vodCacheKeys(session, audio))
-            .setUpstreamDataSourceFactory(upstream)
-            .setCacheReadDataSourceFactory { meter.reader(FileDataSource(), id) }
+            .setUpstreamDataSourceFactory(meter.upstream(upstream, prefetch))
+            .setCacheReadDataSourceFactory {
+                val file = FileDataSource()
+                if (prefetch) file else meter.reader(file, id)
+            }
             .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(meter.writer(disk, id)))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
@@ -185,7 +188,7 @@ internal object MediaDiskCache {
         } ?: return
         try {
             withContext(Dispatchers.IO) {
-                val source = store.factory(upstream, session, audio = false).createDataSource()
+                val source = store.factory(upstream, session, audio = false, prefetch = true).createDataSource()
                 val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
                 val writer = CacheWriter(source, spec, null, null)
                 suspendCancellableCoroutine<Unit> { cont ->

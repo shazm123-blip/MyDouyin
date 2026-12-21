@@ -363,9 +363,13 @@ func (c *Core) feed(r *http.Request) (any, error) {
 		s.mu.Unlock()
 	}
 	start := time.Now()
-	page, err := c.env.cachedFeed(ctx, m, a, query, q.Get("preview"), q.Get("cache"))
+	var origin catalogOrigin
+	page, err := c.env.loadFeed(ctx, m, a, query, q.Get("preview"), q.Get("cache"), &origin)
 	if err == nil && q.Get("preview") != "public" && q.Get("prefetch") != "1" && query.Cursor == "" && page.PositionKey != "" && len(page.Items)+len(page.Shelves)+len(page.Filters) > 0 {
-		c.env.cacheAccess(true, time.Since(start), q.Get("preview") == "read")
+		if s := c.env.catalog; s != nil && q.Get("cache") != "refresh" {
+			s.recordResponse(origin)
+			c.env.cacheAccess(true, time.Since(start), origin == catalogMemory || origin == catalogFreshDisk)
+		}
 		if m == ModeFanqie && q.Get("preview") != "read" && q.Get("cache") == "prefer" {
 			c.env.catalog.noteCategory(ctx, a, query, page)
 		}
@@ -1559,11 +1563,14 @@ func (c *Core) cacheUsageSnapshot() map[string]int64 {
 	}
 	books := c.bookCacheBytes()
 	return map[string]int64{
-		"usedBytes":           images.Used + pages.Used + books,
-		"pageBytes":           pages.Used,
-		"thumbnailBytes":      images.Used,
-		"bookCacheBytes":      books,
-		"unusedPrefetchBytes": images.Unused + pages.Unused,
+		"usedBytes":                   images.Used + pages.Used + books,
+		"pageBytes":                   pages.Used,
+		"thumbnailBytes":              images.Used,
+		"bookCacheBytes":              books,
+		"unusedPrefetchBytes":         images.Unused + pages.Unused,
+		"thumbnailPrefetchWrites":     images.PrefetchWrites,
+		"thumbnailPrefetchConsumed":   images.PrefetchConsumed,
+		"thumbnailPrefetchQuotaSkips": images.AdmissionSkips + images.Skipped,
 	}
 }
 

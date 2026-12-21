@@ -78,12 +78,17 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 	}
 	// The background filler needs a receipt, not 300 decoded bitmaps.
 	warm := assetcache.IsSpeculative(r.Context()) && r.URL.Query().Get("warm") == "1"
-	if warm && c.env.thumbnails.Fresh(key) {
+	if warm && c.env.thumbnails.FreshFile(key) {
 		_, _ = w.Write([]byte("ok"))
 		return
 	}
 	var fetch assetcache.Fetch
 	if r.URL.Query().Get("preview") != "1" {
+		if warm && !c.env.thumbnails.CanPrefetch(key, 0) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("quota"))
+			return
+		}
 		fetch = func(ctx context.Context) ([]byte, bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
@@ -137,7 +142,7 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 		return
 	}
 	if warm {
-		_, _ = w.Write([]byte("ok"))
+		c.writeWarmReceipt(w, key, len(data), hit, fetch != nil)
 		return
 	}
 	if !assetcache.IsSpeculative(r.Context()) {
@@ -196,4 +201,24 @@ func validPublicPoster(data []byte) bool {
 		data = data[n:]
 	}
 	return meta && media
+}
+
+// Shared by public poster and video thumbnail warmups. Never send the
+// caller an image payload that will be decoded and immediately discarded.
+func (c *Core) writeWarmReceipt(w http.ResponseWriter, key string, size int, hit, canRefresh bool) {
+	// An interactive fetch may return valid bytes without persisting
+	// them. A warm receipt must describe what the next reader can use.
+	switch {
+	case c.env.thumbnails.FreshFile(key):
+		_, _ = w.Write([]byte("ok"))
+	case hit && canRefresh:
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("refreshing"))
+	case !c.env.thumbnails.CanPrefetch(key, size):
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("quota"))
+	default:
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte("not-stored"))
+	}
 }

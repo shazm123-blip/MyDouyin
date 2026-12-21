@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +110,13 @@ func feedIdentity(m Mode, q FeedQuery, scope string) string {
 }
 
 func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
+	var origin catalogOrigin
+	return e.loadFeed(ctx, m, a, q, preview, policy, &origin)
+}
+
+// The source belongs to this request only. Never store it in a shared page,
+// a flight or an adapter context that could outlive the caller.
+func (e *env) loadFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string, origin *catalogOrigin) (FeedPage, error) {
 	q = canonicalFeed(m, q)
 	if policy == "refresh" {
 		ctx = context.WithValue(ctx, forceCatalogKey{}, true)
@@ -115,13 +124,64 @@ func (e *env) cachedFeed(ctx context.Context, m Mode, a adapter, q FeedQuery, pr
 	windowRequest := policy != "" || preview == "save" || assetcache.IsSpeculative(ctx)
 	if y, ok := a.(*ytMode); ok && m == ModeYouTube && windowRequest && preview != "read" && (ytPersonalPage(q.Channel) || q.Channel == "live") {
 		return y.windowPage(ctx, q, func() (FeedPage, error) {
-			return e.cachedCatalogPage(ctx, m, a, q, preview, policy)
+			return e.cachedCatalogPage(ctx, m, a, q, preview, policy, origin)
 		})
 	}
-	return e.cachedCatalogPage(ctx, m, a, q, preview, policy)
+	return e.cachedCatalogPage(ctx, m, a, q, preview, policy, origin)
 }
 
-func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string) (FeedPage, error) {
+// Protected by the TVBox publication lock. Keep only a digest of the
+// redacted projection, never the user's live history or source shelves.
+type tvPublication struct {
+	key        string
+	digest     [32]byte
+	at, saved  time.Time
+	foreground bool
+	fresh      func() bool
+}
+
+// Stream compact public rows followed by their header. JSON boundaries keep
+// shelf order and grouping significant. packedCard has the same fields as
+// MediaCard, with zero values omitted. No signed or private rows enter here.
+func tvProjectionDigest(snapshot feedPreview) ([32]byte, error) {
+	var digest [32]byte
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	rows := make([]*packedCard, 0, max(len(snapshot.Items), 80))
+	writeRows := func(cards []MediaCard) error {
+		rows = rows[:0]
+		for i := range cards {
+			rows = append(rows, (*packedCard)(&cards[i]))
+		}
+		return encoder.Encode(rows)
+	}
+	if err := writeRows(snapshot.Items); err != nil {
+		return digest, err
+	}
+	snapshot.Items = nil
+	snapshot.Shelves = slices.Clone(snapshot.Shelves)
+	for i, sh := range snapshot.Shelves {
+		if err := writeRows(sh.Items); err != nil {
+			return digest, err
+		}
+		snapshot.Shelves[i].Items = nil
+	}
+	snapshot.Saved, snapshot.Validated = time.Time{}, time.Time{}
+	if err := encoder.Encode(snapshot); err != nil {
+		return digest, err
+	}
+	hash.Sum(digest[:0])
+	return digest, nil
+}
+
+func (last tvPublication) matches(key string, digest [32]byte, now time.Time, foreground bool) bool {
+	age := now.Sub(last.at)
+	return age >= 0 && age < 5*time.Minute && !now.Before(last.saved) && now.Sub(last.saved) < 24*time.Hour &&
+		(!foreground || last.foreground) && last.key == key && last.digest == digest &&
+		last.fresh != nil && last.fresh()
+}
+
+func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQuery, preview, policy string, origin *catalogOrigin) (FeedPage, error) {
 	s := e.catalog
 	personal := m == ModeYouTube && ytPersonalPage(q.Channel)
 	if personal {
@@ -173,7 +233,9 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	// or a visible window. A new cursor is never a reason to reload a fresh
 	// public first page in the background.
 	if preview != "read" && q.Cursor == "" && policy == "prefer" && assetcache.IsSpeculative(ctx) && !personal && m != ModeTVBox {
-		if local, err := e.cachedCatalogPage(ctx, m, a, q, "read", ""); err == nil && local.WarmFresh && len(local.Items)+len(local.Shelves)+len(local.Filters) > 0 {
+		var probe catalogOrigin
+		if local, err := e.cachedCatalogPage(ctx, m, a, q, "read", "", &probe); err == nil && local.WarmFresh && len(local.Items)+len(local.Shelves)+len(local.Filters) > 0 {
+			*origin = probe
 			return local, nil
 		}
 	}
@@ -195,14 +257,25 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 					if p.Validated.After(cachedAt) {
 						cachedAt = p.Validated
 					}
-					page := FeedPage{WarmFresh: hasRows && (queue || assetcache.IsSpeculative(ctx)) && !p.Partial && fresh, PositionKey: key, CachedAt: cachedAt.Unix(), Items: p.Items, Shelves: p.Shelves, Filters: p.Filters}
-					if queue && page.WarmFresh && !assetcache.IsSpeculative(ctx) {
+					complete := hasRows && fresh && !p.Partial
+					show := display && complete && !personal && m != ModeTVBox && canDisplaySnapshot(m, p)
+					page := FeedPage{
+						WarmFresh:   show || (complete && (queue || assetcache.IsSpeculative(ctx))),
+						PositionKey: key, CachedAt: cachedAt.Unix(), Items: p.Items, Shelves: p.Shelves, Filters: p.Filters,
+					}
+					switch {
+					case !fresh:
+						*origin = catalogStale
+					case page.WarmFresh:
+						*origin = catalogFreshDisk
+					default:
+						*origin = catalogPartial
+					}
+					if page.WarmFresh && !assetcache.IsSpeculative(ctx) {
 						page.NeedsCursor = !p.Complete && len(page.Items) > 0
 					}
-					if display && hasRows && fresh && !p.Partial && !personal && m != ModeTVBox && canDisplaySnapshot(m, p) {
+					if show {
 						page.Hero = p.Hero
-						page.WarmFresh = true
-						page.NeedsCursor = !p.Complete && len(page.Items) > 0
 						return e.displaySnapshot(page), nil
 					}
 					// Even a stale or partial directory must keep working poster
@@ -221,6 +294,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 	// demand so crossing the restored boundary does not fetch ranks 1..N.
 	if m == ModeHongguo && q.Channel == hgChRank && q.Cursor == "" && (policy == "prefer" || policy == "resume") && !assetcache.IsSpeculative(ctx) {
 		if p, ok := e.resumeRank(ctx, q, key, scope, valid); ok {
+			*origin = catalogFreshDisk
 			return p, nil
 		}
 	}
@@ -281,6 +355,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			if snap, readErr := s.readSnapshot(ctx, m, key, scope); readErr == nil && len(snap.Filters) > 0 && valid() {
 				if age := s.now().Sub(snap.Saved); age >= 0 && age < ttl {
 					diskDirHit = true
+					*origin = catalogFreshDisk
 					ttl -= age
 					return FeedPage{Filters: snap.Filters, CachedAt: snap.Saved.Unix()}, nil
 				}
@@ -348,22 +423,12 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		}
 		return true
 	}
-	publish := func(pubCtx context.Context, p FeedPage, encoded []byte) {
+	publish := func(pubCtx context.Context, p FeedPage, _ []byte) {
 		if q.Cursor != "" || diskDirHit || emptySelection {
 			return
 		}
-		// TVBox recomposes private shelves on each request. Skip rewriting
-		// the public projection when the adapter returned identical data.
 		now := s.now()
-		var fingerprint [32]byte
-		if m == ModeTVBox {
-			fingerprint = sha256.Sum256(encoded)
-			age := now.Sub(s.tvPublishedAt)
-			if policy == "prefer" && age >= 0 && age < 5*time.Minute && s.tvPublished == fingerprint && s.disk.Contains(key) {
-				return
-			}
-		}
-		snapshot := feedPreview{Scope: scope, Saved: now, Items: previewCards(m, p.Items, 300)}
+		snapshot := feedPreview{Scope: scope, Saved: now, Items: publicCards(m, p.Items, 300)}
 		// A resumed list may contain earlier recommendations. Never renew
 		// their 24-hour retention merely because a later page was appended.
 		if !restored.IsZero() {
@@ -389,7 +454,7 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 			if sh.HasMore || sh.Cursor != "" {
 				snapshot.Partial = true
 			}
-			if items := previewCards(m, sh.Items, 80); len(items) > 0 {
+			if items := publicCards(m, sh.Items, 80); len(items) > 0 {
 				if len(items) != len(sh.Items) {
 					snapshot.Partial = true
 				}
@@ -420,22 +485,48 @@ func (e *env) cachedCatalogPage(ctx context.Context, m Mode, a adapter, q FeedQu
 		if (restored.IsZero() && !queue && m != ModeTVBox) || !snapshot.Validated.IsZero() {
 			verifyTTL = pageTTL(m, q)
 		}
-		if s.publishSnapshot(pubCtx, m, key, snapshot, verifyTTL) {
+		foreground := !assetcache.IsSpeculative(pubCtx)
+		var tv tvPublication
+		var receipt *snapshotReceipt
+		if m == ModeTVBox {
+			digest, err := tvProjectionDigest(snapshot)
+			if err != nil {
+				return
+			}
+			tv = tvPublication{key: memKey, at: now, foreground: foreground, digest: digest}
+			if policy == "prefer" && s.tvPublished.matches(memKey, tv.digest, now, foreground) {
+				return
+			}
+			s.tvPublished = tvPublication{}
+			addTVQueries(snapshot.Items)
+			for _, shelf := range snapshot.Shelves {
+				addTVQueries(shelf.Items)
+			}
+			receipt = &snapshotReceipt{}
+		}
+		if s.commitSnapshot(pubCtx, m, key, snapshot, verifyTTL, nil, nil, receipt) {
 			if window {
 				s.beginWindow(m, key, scope, p.NextCursor, queue)
 			}
-			if !personal && !assetcache.IsSpeculative(pubCtx) {
+			if !personal && foreground {
 				pointer := catalogKey("last-page", string(m))
 				if old, err := s.disk.Get(pubCtx, pointer, nil); err != nil || string(old) != key || !s.disk.Fresh(pointer) {
-					s.disk.PutContext(pubCtx, pointer, []byte(key))
+					if !s.disk.PutContext(pubCtx, pointer, []byte(key)) {
+						return
+					}
+				}
+				if receipt != nil {
+					receipt.batches = append(receipt.batches, pointer)
 				}
 			}
-			if m == ModeTVBox {
-				s.tvPublished, s.tvPublishedAt = fingerprint, now
+			if receipt != nil {
+				tv.saved = receipt.saved
+				tv.fresh = s.disk.FreshnessCheck(append(receipt.batches, key))
+				s.tvPublished = tv
 			}
 		}
 	}
-	page, err := catalogLoadModeCtx(ctx, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
+	page, err := catalogLoadWithOrigin(ctx, origin, s, m, memKey, func() time.Duration { return ttl }, policy == "refresh" || policy == "", valid, fetch, accept, publish, func(p FeedPage) *sharedFeed { return shareFeed(catalogKey(string(m), scope, endpoint), p) })
 	if err == nil && q.Cursor == "" {
 		page.PositionKey = key
 	} else if window && category && err == nil && q.Cursor != "" && valid() {

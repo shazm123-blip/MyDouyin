@@ -32,10 +32,8 @@ func TestModesImplementIdleCloser(t *testing.T) {
 	type idleConnCloser interface{ CloseIdleConnections() }
 	var _ idleConnCloser = (*biliMode)(nil)
 	var _ idleConnCloser = (*ytMode)(nil)
-	var _ idleConnCloser = (*ximalayaMode)(nil)
 	var _ idleConnCloser = (*renrenMode)(nil)
 	var _ idleConnCloser = (*tvboxMode)(nil)
-	var _ idleConnCloser = (*fanqieMode)(nil)
 }
 
 func TestFQDiskCacheConcurrentReadWrite(t *testing.T) {

@@ -12,7 +12,11 @@ public final class AudioPlaybackEngine {
     public let player = AVPlayer()
 
     public private(set) var session: CorePlaySession?
-    public private(set) var isPlaying: Bool = false
+    public private(set) var isPlaying: Bool = false {
+        didSet {
+            if oldValue != isPlaying { syncBackgroundPlayback() }
+        }
+    }
     public private(set) var currentTimeSec: Double = 0
     public private(set) var durationSec: Double = 0
     public private(set) var playbackRate: Double = 1.0
@@ -32,6 +36,7 @@ public final class AudioPlaybackEngine {
         let player: AVPlayer
         var timeObserver: Any?
         var outroBoundaryObserver: Any?
+        var durationObservation: NSKeyValueObservation?
         var endObserver: (any NSObjectProtocol)?
         var failedObserver: (any NSObjectProtocol)?
         var statusObservation: NSKeyValueObservation?
@@ -40,7 +45,17 @@ public final class AudioPlaybackEngine {
             self.player = player
         }
 
+        func removeOutroObservers() {
+            durationObservation?.invalidate()
+            durationObservation = nil
+            if let obs = outroBoundaryObserver {
+                player.removeTimeObserver(obs)
+                outroBoundaryObserver = nil
+            }
+        }
+
         func removeItemObservers() {
+            removeOutroObservers()
             if let obs = endObserver {
                 NotificationCenter.default.removeObserver(obs)
                 endObserver = nil
@@ -59,10 +74,6 @@ public final class AudioPlaybackEngine {
                 player.removeTimeObserver(obs)
                 timeObserver = nil
             }
-            if let obs = outroBoundaryObserver {
-                player.removeTimeObserver(obs)
-                outroBoundaryObserver = nil
-            }
         }
     }
 
@@ -71,6 +82,8 @@ public final class AudioPlaybackEngine {
     @ObservationIgnored private var finishHandled = false
     @ObservationIgnored private var progressReportCounter = 0
     @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var pendingSeek: UUID?
+    @ObservationIgnored private var outroGeneration: UInt64 = 0
     @ObservationIgnored private var backgroundProgressTask: Task<Void, Never>?
 
     public init() {
@@ -84,8 +97,19 @@ public final class AudioPlaybackEngine {
         cleanupBox.cleanup()
     }
 
-    /// Coarsens main-thread time observation while app is backgrounded/locked
-    /// to eliminate ~7,200/hr 2 Hz wakeups during screen-off audiobook playback.
+    // AVPlayer may still expose the old position between consecutive seeks.
+    // Keep the most recent requested position until that seek completes.
+    @discardableResult
+    func samplePosition() -> Double {
+        guard let item = player.currentItem else { return currentTimeSec }
+        let duration = item.duration.seconds
+        if duration.isFinite && duration > 0 { durationSec = duration }
+        guard pendingSeek == nil else { return currentTimeSec }
+        let sec = player.currentTime().seconds
+        if sec.isFinite && sec >= 0 { currentTimeSec = sec }
+        return currentTimeSec
+    }
+
     public func setBackgroundMode(_ background: Bool) {
         guard inBackground != background else { return }
         inBackground = background
@@ -94,48 +118,71 @@ public final class AudioPlaybackEngine {
                 player.removeTimeObserver(obs)
                 cleanupBox.timeObserver = nil
             }
-            installOutroBoundaryIfNeeded()
-            backgroundProgressTask?.cancel()
-            backgroundProgressTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(15))
-                    guard !Task.isCancelled, let self else { break }
-                    if self.isPlaying && self.session != nil {
-                        let sec = self.player.currentTime().seconds
-                        if sec.isFinite && sec >= 0 { self.currentTimeSec = sec }
-                        self.onPeriodicProgress?()
-                    }
-                }
-            }
         } else {
-            backgroundProgressTask?.cancel()
-            backgroundProgressTask = nil
-            if let obs = cleanupBox.outroBoundaryObserver {
-                player.removeTimeObserver(obs)
-                cleanupBox.outroBoundaryObserver = nil
-            }
-            if cleanupBox.timeObserver == nil {
-                installTimeObserver()
-            }
-            let sec = player.currentTime().seconds
-            if sec.isFinite && sec >= 0 {
-                currentTimeSec = sec
-                updateActiveTranscript(at: sec)
+            if cleanupBox.timeObserver == nil { installTimeObserver() }
+            updateActiveTranscript(at: samplePosition())
+        }
+        syncBackgroundPlayback()
+    }
+
+    private func syncBackgroundPlayback() {
+        backgroundProgressTask?.cancel()
+        backgroundProgressTask = nil
+        bindBackgroundOutro()
+        guard inBackground, isPlaying, session != nil else { return }
+        backgroundProgressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard !Task.isCancelled, let self, self.inBackground, self.isPlaying,
+                      self.session != nil else { return }
+                self.samplePosition()
+                self.onPeriodicProgress?()
             }
         }
     }
 
-    private func installOutroBoundaryIfNeeded() {
+    func setSkipOutro(_ seconds: Int) {
+        let value = max(0, seconds)
+        guard value != skipOutroSec else { return }
+        skipOutroSec = value
+        bindBackgroundOutro()
+    }
+
+    private func bindBackgroundOutro() {
+        outroGeneration &+= 1
+        cleanupBox.removeOutroObservers()
+        guard inBackground, isPlaying, skipOutroSec > 0, let item = player.currentItem else { return }
+        let generation = outroGeneration
+        let itemID = ObjectIdentifier(item)
+        // Duration is often indefinite when playback starts, especially on
+        // automatic track changes while the screen remains locked.
+        cleanupBox.durationObservation = item.observe(\.duration, options: [.initial, .new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.outroGeneration == generation,
+                      let current = self.player.currentItem, ObjectIdentifier(current) == itemID else { return }
+                self.installOutroBoundary(for: current, generation: generation)
+            }
+        }
+    }
+
+    private func installOutroBoundary(for item: AVPlayerItem, generation: UInt64) {
         if let obs = cleanupBox.outroBoundaryObserver {
             player.removeTimeObserver(obs)
             cleanupBox.outroBoundaryObserver = nil
         }
-        guard skipOutroSec > 0, let dur = player.currentItem?.duration.seconds,
-              dur.isFinite, dur > Double(skipOutroSec) + 10 else { return }
-        let trigger = CMTime(seconds: dur - Double(skipOutroSec), preferredTimescale: 600)
-        cleanupBox.outroBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: trigger)], queue: .main) { [weak self] in
+        let duration = item.duration.seconds
+        guard duration.isFinite, duration > Double(skipOutroSec) + 10 else { return }
+        let trigger = duration - Double(skipOutroSec)
+        if samplePosition() >= trigger {
+            finishPlayback()
+            return
+        }
+        let itemID = ObjectIdentifier(item)
+        let time = CMTime(seconds: trigger, preferredTimescale: 600)
+        cleanupBox.outroBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time)], queue: .main) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.inBackground, !self.finishHandled, self.isPlaying else { return }
+                guard let self, self.outroGeneration == generation, self.inBackground, self.isPlaying,
+                      let current = self.player.currentItem, ObjectIdentifier(current) == itemID else { return }
                 self.finishPlayback()
             }
         }
@@ -221,7 +268,11 @@ public final class AudioPlaybackEngine {
 
         let startAt = max(session.resumePositionSec, albumRule.skipIntroSec, session.skipIntroSec)
         if startAt > 0 {
+            let seekID = UUID()
+            pendingSeek = seekID
+            currentTimeSec = Double(startAt)
             await player.seek(to: CMTime(seconds: Double(startAt), preferredTimescale: 600))
+            if pendingSeek == seekID { pendingSeek = nil }
         }
         guard ticket == loadID, !Task.isCancelled, !countdown.expireIfDue() else { return }
         play()
@@ -253,6 +304,7 @@ public final class AudioPlaybackEngine {
     public func pause() {
         let wasPlaying = isPlaying
         player.pause()
+        samplePosition()
         isPlaying = false
         updateNowPlaying()
         if wasPlaying {
@@ -268,15 +320,25 @@ public final class AudioPlaybackEngine {
         finishHandled = false
         let clamped = max(0, min(seconds, durationSec > 0 ? durationSec : seconds))
         currentTimeSec = clamped
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        if player.currentItem != nil {
+            let ticket = UUID()
+            pendingSeek = ticket
+            player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600)) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard self?.pendingSeek == ticket else { return }
+                    self?.pendingSeek = nil
+                }
+            }
+        }
         updateNowPlaying()
     }
 
     public func skip(by delta: Double) {
-        seek(to: currentTimeSec + delta)
+        seek(to: samplePosition() + delta)
     }
 
     public func setRate(_ rate: Double) {
+        samplePosition()
         playbackRate = max(0.75, min(3.0, rate))
         if isPlaying {
             player.rate = Float(playbackRate)
@@ -295,6 +357,7 @@ public final class AudioPlaybackEngine {
     public func stop(clearSession: Bool = true) {
         cancelPendingLoad()
         if clearSession { countdown.cancel() }
+        pendingSeek = nil
         cleanupBox.removeItemObservers()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -318,7 +381,7 @@ public final class AudioPlaybackEngine {
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.inBackground, self.pendingSeek == nil, self.player.currentItem != nil else { return }
                 if sec.isFinite && sec >= 0 {
                     if abs(sec - self.currentTimeSec) >= 0.1 {
                         self.currentTimeSec = sec

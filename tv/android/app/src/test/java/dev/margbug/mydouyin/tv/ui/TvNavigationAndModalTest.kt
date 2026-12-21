@@ -2,10 +2,24 @@ package dev.margbug.mydouyin.tv.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -20,6 +34,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
+import dev.margbug.mydouyin.tv.core.AuthModeStatus
+import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.Mode
@@ -130,6 +146,100 @@ class TvNavigationAndModalTest {
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
         }
+    }
+
+    @Test
+    fun shortRailScrollsThroughAllTargetsWithLargeTextAndRestoresFocus() {
+        val vm = createReadyVm()
+        AppViewModel::class.java.getDeclaredMethod("setAuth", AuthStatus::class.java).apply {
+            isAccessible = true
+            invoke(vm, AuthStatus(mapOf(Mode.BILI.id to AuthModeStatus(signedIn = true))))
+        }
+        val rail = FocusRequester()
+        val content = FocusRequester()
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalIsTv provides true, LocalDensity provides Density(density.density, 2f)) {
+                Row(Modifier.size(760.dp, 300.dp)) {
+                    Rail(vm, rail, content)
+                    TvSurface({}, Modifier.size(100.dp).focusRequester(content)) {}
+                }
+            }
+        }
+        pumpFrames()
+        val history = "继续观看"
+        val bili = vm.modeInfo(Mode.BILI).label
+        val youtube = vm.modeInfo(Mode.YOUTUBE).label
+        composeRule.onNodeWithContentDescription(history).assertIsSelected()
+        composeRule.onNodeWithContentDescription(bili).assert(hasStateDescription("已登录"))
+        composeRule.onNodeWithContentDescription(youtube).assert(hasStateDescription("未登录"))
+        composeRule.onNodeWithContentDescription(vm.modeInfo(Mode.TVBOX).label)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        composeRule.runOnIdle { rail.requestFocus() }
+        pumpFrames()
+        val names = listOf(history) + Mode.TV_PROFILE_MODES.map { vm.modeInfo(it).label } +
+            listOf("全局搜索", "手机扫码助手", "设置")
+        fun press(key: Key) {
+            composeRule.onRoot().performKeyInput { pressKey(key) }
+            pumpFrames()
+        }
+        fun checkRow(label: String) {
+            val node = composeRule.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
+            val row = node.fetchSemanticsNode()
+            val dp = composeRule.density.density
+            assertTrue("clipped: $label at ${row.positionInRoot.y}, height ${row.size.height}",
+                row.positionInRoot.y >= 28 * dp - 1 && row.positionInRoot.y + row.size.height <= 272 * dp + 1)
+        }
+        checkRow(history)
+        for (label in names.drop(1)) {
+            press(Key.DirectionDown)
+            checkRow(label)
+            composeRule.onNodeWithText(label).assertIsNotSelected()
+            if (label == bili) composeRule.onNodeWithText(bili).assert(hasStateDescription("已登录"))
+        }
+        press(Key.DirectionRight)
+        composeRule.onNodeWithContentDescription(history).assertIsSelected()
+        composeRule.runOnIdle { rail.requestFocus() }
+        pumpFrames()
+        checkRow("设置")
+        for (label in names.asReversed().drop(1)) {
+            press(Key.DirectionUp)
+            checkRow(label)
+        }
+    }
+
+    @Test
+    fun hiddenPlatformDoesNotTakeFocusOrAppearInTouchDrawer() {
+        val vm = createReadyVm()
+        AppViewModel::class.java.getDeclaredMethod("setSettings", vm.settings.javaClass).apply {
+            isAccessible = true
+            invoke(vm, vm.settings.copy(hiddenModes = listOf(Mode.BILI)))
+        }
+        val rail = FocusRequester()
+        val content = FocusRequester()
+        val tv = androidx.compose.runtime.mutableStateOf(true)
+        var dismissed = false
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalIsTv provides tv.value,
+                LocalRailDrawerDismiss provides if (tv.value) null else ({ dismissed = true }),
+            ) {
+                Rail(vm, rail, content)
+            }
+        }
+        composeRule.runOnIdle { rail.requestFocus() }
+        pumpFrames()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        pumpFrames()
+        composeRule.onNodeWithText(vm.modeInfo(Mode.YOUTUBE).label).assertIsFocused()
+        composeRule.runOnIdle { tv.value = false }
+        pumpFrames()
+        composeRule.onNode(hasContentDescription(vm.modeInfo(Mode.BILI).label)).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("设置").assertIsDisplayed().performClick()
+        pumpFrames()
+        assertTrue(dismissed)
+        assertEquals(Page.SETTINGS, vm.page)
+        composeRule.onNodeWithContentDescription("设置").assertIsSelected()
     }
 
     @Test
