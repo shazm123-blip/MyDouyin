@@ -32,10 +32,12 @@ func newThumbnailStoreWithLimit(dir string, limit int64) *assetcache.Store {
 }
 
 var publicYT = regexp.MustCompile(`^/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/[a-zA-Z0-9_-]+\.(?:jpg|webp)$`)
-var publicBili = regexp.MustCompile(`^/bfs/archive/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)(?:@[a-zA-Z0-9_.,-]+)?$`)
+var publicBili = regexp.MustCompile(`^/bfs/(?:archive|bangumi(?:/image)?)/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)(?:@[a-zA-Z0-9_.,-]+)?$`)
 
 // Only known public video artwork can cross accounts. Query parameters that
-// select a crop, encoding or version must remain part of the identity.
+// identify a non-public resource or unknown transform are rejected; YouTube's
+// volatile sqp/rs rotation parameters are stripped from the identity key so
+// the same video + variant basename hits one disk entry across refreshes.
 func thumbnailKey(m Mode, id, raw string) string {
 	if m != ModeBili && m != ModeYouTube {
 		return ""
@@ -47,7 +49,8 @@ func thumbnailKey(m Mode, id, raw string) string {
 	host := strings.ToLower(u.Host)
 	switch m {
 	case ModeBili:
-		if id == "" || bili.ExtractBVID(id) != id || u.RawQuery != "" || !publicBili.MatchString(u.Path) {
+		validID := id != "" && (bili.ExtractBVID(id) == id || isBiliPGCSeasonID(id) || isBiliPGCEpisodeID(id))
+		if !validID || u.RawQuery != "" || !publicBili.MatchString(u.Path) {
 			return ""
 		}
 		switch host {
@@ -78,7 +81,7 @@ func thumbnailKey(m Mode, id, raw string) string {
 				return ""
 			}
 		}
-		u.RawQuery = q.Encode()
+		u.RawQuery = ""
 	}
 	sum := sha256.Sum256([]byte(thumbnailStore + "\x00" + string(m) + "\x00" + id + "\x00" + u.String()))
 	return hex.EncodeToString(sum[:])
@@ -261,12 +264,6 @@ func parseValidWebP(data []byte) (int, int, bool) {
 func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c.profileMu.RLock()
-	defer c.profileMu.RUnlock()
-	a, err := c.modeLocked(m)
-	if err != nil {
-		return nil, false, err
-	}
 	if assetcache.IsSpeculative(ctx) {
 		release, err := c.env.warmSlot(ctx, m)
 		if err != nil {
@@ -274,11 +271,28 @@ func (c *Core) fetchThumbnail(ctx context.Context, m Mode, id, raw string) ([]by
 		}
 		defer release()
 	}
+	a, err := c.mode(m)
+	if err != nil {
+		return nil, false, err
+	}
 	first, stop := context.WithTimeout(ctx, 5*time.Second)
 	b, _, err := c.fetchImage(first, a, m, raw)
 	stop()
 	if err == nil {
 		return b, validThumbnail(b), nil
+	}
+	// For YouTube, sqp/rs tokens on an older feed card can rotate; try the
+	// latest observed upstream URL for the same thumbnail key before fallback.
+	if m == ModeYouTube && c.env != nil && c.env.posterURLs != nil && ctx.Err() == nil && asError(err).Status >= 500 {
+		if key := thumbnailKey(m, id, raw); key != "" {
+			if latest, ok := c.env.posterURLs.get(key); ok && latest != "" && latest != raw && thumbnailKey(m, id, latest) == key {
+				b2, _, err2 := c.fetchImage(ctx, a, m, latest)
+				if err2 == nil {
+					return b2, validThumbnail(b2), nil
+				}
+				err = err2
+			}
+		}
 	}
 	// Renew once per flight. A different image must not poison the old version.
 	if refresh, ok := a.(coverRefresher); ok && ctx.Err() == nil && asError(err).Status >= 500 {

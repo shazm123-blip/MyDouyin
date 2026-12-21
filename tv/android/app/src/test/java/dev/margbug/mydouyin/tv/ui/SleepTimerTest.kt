@@ -178,7 +178,7 @@ class SleepTimerTest {
     @Test
     fun drawerTabsAlwaysIncludeSleepTimerForVodAndLive() {
         val vod = PlaySession(sessionId = "vod", source = Mode.TVBOX, id = "1", streamUrl = "http://127.0.0.1/v.m3u8")
-        val live = PlaySession(sessionId = "live", source = Mode.LIVE, id = "2", streamUrl = "http://127.0.0.1/l.m3u8", isLive = true)
+        val live = PlaySession(sessionId = "live", source = Mode.BILI, id = "2", streamUrl = "http://127.0.0.1/l.m3u8", isLive = true)
         assertTrue(DrawerTab.SLEEP in drawerTabs(vod))
         assertTrue(DrawerTab.SLEEP in drawerTabs(live))
     }

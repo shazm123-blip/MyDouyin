@@ -75,10 +75,7 @@ func TestFillOwnersDeduplicatesAndTrimClears(t *testing.T) {
 	}
 
 	c.Trim()
-	c.mu.RLock()
-	n := len(c.owners)
-	c.mu.RUnlock()
-	if n != 0 {
+	if n := c.owners.Len(); n != 0 {
 		t.Fatalf("owners count after Trim() = %d, want 0", n)
 	}
 }

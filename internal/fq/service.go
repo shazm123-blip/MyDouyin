@@ -4,16 +4,21 @@
 package fq
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/ttlcache"
 )
 
 const (
@@ -21,11 +26,153 @@ const (
 	defaultNovelCategoryID = "1"
 	audioToneCacheTTL      = 15 * time.Minute
 	audioToneCacheMax      = 64
+	dirMemCacheMax         = 8
 )
 
-type cachedAudioToneInfo struct {
-	info      *AudioToneInfo
-	fetchedAt time.Time
+type flightCall[T any] struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	val     T
+	err     error
+}
+
+// flightGroup coalesces concurrent in-flight loads by key while keeping each
+// caller's context cancellation independent: the shared work is canceled only
+// when all waiting callers cancel.
+type flightGroup[T any] struct {
+	mu    sync.Mutex
+	calls map[string]*flightCall[T]
+}
+
+func (g *flightGroup[T]) Do(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*flightCall[T])
+	}
+	call, ok := g.calls[key]
+	if !ok {
+		workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		call = &flightCall[T]{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		g.calls[key] = call
+		g.mu.Unlock()
+		go func() {
+			val, err := fn(workCtx)
+			cancel()
+			g.mu.Lock()
+			call.val = val
+			call.err = err
+			if g.calls[key] == call {
+				delete(g.calls, key)
+			}
+			close(call.done)
+			g.mu.Unlock()
+		}()
+	} else {
+		call.waiters++
+		g.mu.Unlock()
+	}
+
+	select {
+	case <-call.done:
+		return call.val, call.err
+	case <-ctx.Done():
+		g.mu.Lock()
+		call.waiters--
+		if call.waiters == 0 {
+			call.cancel()
+		}
+		g.mu.Unlock()
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
+type dirMemCache struct {
+	cache *ttlcache.Cache[string, *Directory]
+}
+
+func (c *dirMemCache) get(key string, now time.Time, ttl time.Duration) (*Directory, bool) {
+	if c.cache == nil {
+		return nil, false
+	}
+	dir, ok := c.cache.Get(key)
+	if !ok {
+		return nil, false
+	}
+	if dir == nil || (!dir.FetchedAt.IsZero() && ttl > 0 && now.Sub(dir.FetchedAt) > ttl) {
+		c.cache.Delete(key)
+		return nil, false
+	}
+	cp := cloneDirectory(dir)
+	cp.Cached = true
+	return cp, true
+}
+
+func (c *dirMemCache) put(key string, dir *Directory) {
+	if dir == nil {
+		return
+	}
+	cp := cloneDirectory(dir)
+	cp.Cached = false
+	if c.cache == nil {
+		c.cache = ttlcache.New[string, *Directory](dirMemCacheMax, 0)
+	}
+	c.cache.Set(key, cp)
+}
+
+func (c *dirMemCache) clear() {
+	c.cache.Clear()
+}
+
+func cloneDirectory(d *Directory) *Directory {
+	if d == nil {
+		return nil
+	}
+	cp := *d
+	cp.AllItemIDs = slices.Clone(d.AllItemIDs)
+	cp.VolumeNames = slices.Clone(d.VolumeNames)
+	cp.Chapters = slices.Clone(d.Chapters)
+	if len(d.Volumes) > 0 {
+		cp.Volumes = make([]Volume, len(d.Volumes))
+		for i, v := range d.Volumes {
+			cp.Volumes[i] = Volume{
+				Name:     v.Name,
+				Chapters: slices.Clone(v.Chapters),
+			}
+		}
+	}
+	return &cp
+}
+
+func cloneChapter(ch *ChapterContent) *ChapterContent {
+	if ch == nil {
+		return nil
+	}
+	cp := *ch
+	cp.Paragraphs = slices.Clone(ch.Paragraphs)
+	cp.ParagraphIndices = slices.Clone(ch.ParagraphIndices)
+	if len(ch.Images) > 0 {
+		cp.Images = make(map[int]ChapterImage, len(ch.Images))
+		for k, v := range ch.Images {
+			cp.Images[k] = v
+		}
+	}
+	if len(ch.InlineImages) > 0 {
+		cp.InlineImages = make(map[int][]ChapterImage, len(ch.InlineImages))
+		for k, v := range ch.InlineImages {
+			cp.InlineImages[k] = slices.Clone(v)
+		}
+	}
+	return &cp
 }
 
 // ResolveDefaultCategoryTab picks the tab option matching defaultTab by value
@@ -91,8 +238,12 @@ type Service struct {
 	progressCooldownUntil time.Time
 	progressUploadWG      sync.WaitGroup
 
-	audioToneMu    sync.Mutex
-	audioToneCache map[string]cachedAudioToneInfo
+	audioToneCache *ttlcache.Cache[string, *AudioToneInfo]
+
+	dirMem         dirMemCache
+	dirFlights     flightGroup[*Directory]
+	chapterFlights flightGroup[*ChapterContent]
+	fontFlights    flightGroup[[]byte]
 }
 
 // NewService creates a Service from cfg. Call DefaultConfig(dir) to start with
@@ -220,7 +371,8 @@ func NewService(cfg Config) (*Service, error) {
 		sourceClient:   NewSourceClient(limiter, ua, now),
 		now:            now,
 		sidecar:        sidecar,
-		audioToneCache: make(map[string]cachedAudioToneInfo),
+		audioToneCache: ttlcache.NewWithClock[string, *AudioToneInfo](audioToneCacheMax, audioToneCacheTTL, now),
+		dirMem:         dirMemCache{cache: ttlcache.New[string, *Directory](dirMemCacheMax, 0)},
 	}, nil
 }
 
@@ -249,8 +401,7 @@ func (s *Service) CloseIdleConnections() {
 	}
 }
 
-// Close waits briefly for in-flight cloud progress uploads and releases idle
-// connections held by underlying HTTP transports.
+// Flush persists any debounced shelf/progress updates and score cache to disk.
 func (s *Service) Flush() error {
 	if s == nil {
 		return nil
@@ -265,10 +416,9 @@ func (s *Service) Flush() error {
 	return err
 }
 
+// Close waits briefly for in-flight cloud progress uploads and releases idle
+// connections held by underlying HTTP transports.
 func (s *Service) Close() error {
-	if s == nil {
-		return nil
-	}
 	s.waitProgressUploads(1500 * time.Millisecond)
 	_ = s.Flush()
 	s.CloseIdleConnections()
@@ -308,66 +458,18 @@ func (s *Service) MediaClient() *http.Client {
 // --- Official Fanqie AI Reading Audio ---
 
 func (s *Service) getCachedAudioToneInfo(bookID string) (*AudioToneInfo, bool) {
-	nowFn := s.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	now := nowFn()
-
-	s.audioToneMu.Lock()
-	defer s.audioToneMu.Unlock()
-	entry, ok := s.audioToneCache[bookID]
-	if !ok || entry.info == nil {
+	info, ok := s.audioToneCache.Get(bookID)
+	if !ok || info == nil {
 		return nil, false
 	}
-	if now.Sub(entry.fetchedAt) >= audioToneCacheTTL {
-		delete(s.audioToneCache, bookID)
-		return nil, false
-	}
-	return entry.info.clone(), true
+	return info.clone(), true
 }
 
 func (s *Service) putCachedAudioToneInfo(bookID string, info *AudioToneInfo) {
 	if bookID == "" || info == nil {
 		return
 	}
-	nowFn := s.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	now := nowFn()
-
-	s.audioToneMu.Lock()
-	defer s.audioToneMu.Unlock()
-	if s.audioToneCache == nil {
-		s.audioToneCache = make(map[string]cachedAudioToneInfo)
-	}
-	if _, exists := s.audioToneCache[bookID]; !exists && len(s.audioToneCache) >= audioToneCacheMax {
-		for k, entry := range s.audioToneCache {
-			if now.Sub(entry.fetchedAt) >= audioToneCacheTTL {
-				delete(s.audioToneCache, k)
-			}
-		}
-		if len(s.audioToneCache) >= audioToneCacheMax {
-			var oldestKey string
-			var oldestAt time.Time
-			first := true
-			for k, entry := range s.audioToneCache {
-				if first || entry.fetchedAt.Before(oldestAt) || (entry.fetchedAt.Equal(oldestAt) && k < oldestKey) {
-					oldestKey = k
-					oldestAt = entry.fetchedAt
-					first = false
-				}
-			}
-			if !first {
-				delete(s.audioToneCache, oldestKey)
-			}
-		}
-	}
-	s.audioToneCache[bookID] = cachedAudioToneInfo{
-		info:      info.clone(),
-		fetchedAt: now,
-	}
+	s.audioToneCache.Set(bookID, info.clone())
 }
 
 // AudioToneInfo returns the book-level AI reading tone panel, serving from an
@@ -815,54 +917,100 @@ func (s *Service) BookDetail(ctx context.Context, sourceID, bookID string) (*Boo
 	return s.sourceClient.BookDetail(ctx, src, bookID)
 }
 
-// Directory returns a book's chapter list, serving from the 24h TTL disk cache
-// unless refresh is true.
+// Directory returns a book's chapter list, serving from the in-memory LRU or
+// 24h TTL disk cache unless refresh is true. Concurrent misses share one load.
 func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refresh bool) (*Directory, error) {
 	srcID := normalizeSourceID(sourceID)
+	if _, err := safeBookSegment(srcID, bookID); err != nil {
+		return nil, err
+	}
+	nowFn := s.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	dirTTL := DefaultDirectoryTTL
+	if s.cache != nil && s.cache.directoryTTL > 0 {
+		dirTTL = s.cache.directoryTTL
+	}
+	memKey := srcID + "\x00" + bookID
+	usable := func(d *Directory) bool {
+		return d != nil && !(srcID == BuiltinSourceID && s.app != nil && d.SourceName == SourceWeb)
+	}
 	if !refresh {
-		if cached, ok, err := s.cache.GetDirectory(srcID, bookID); err != nil {
-			return nil, err
-		} else if ok {
-			// Pre-app-channel web snapshots mark free chapters locked behind the
-			// QR wall; refetch them once instead of waiting out the TTL.
-			if !(srcID == BuiltinSourceID && s.app != nil && cached.SourceName == SourceWeb) {
+		if cached, ok := s.dirMem.get(memKey, nowFn(), dirTTL); ok && usable(cached) {
+			return cached, nil
+		}
+		if s.cache != nil {
+			if cached, ok, err := s.cache.GetDirectory(srcID, bookID); err != nil {
+				return nil, err
+			} else if ok && usable(cached) {
+				s.dirMem.put(memKey, cached)
 				return cached, nil
 			}
 		}
 	}
-	var (
-		dir *Directory
-		err error
-	)
-	if srcID == BuiltinSourceID {
-		// The web TOC marks free chapters locked behind the app QR wall, which
-		// poisons prefetch decisions in the reader; the app directory reflects
-		// the anonymous reading truth.
-		if s.app != nil {
-			if adir, aerr := s.app.Directory(ctx, bookID); aerr == nil {
-				dir = adir
+	flightKey := memKey
+	if refresh {
+		flightKey = "refresh:" + memKey
+	}
+	dir, err := s.dirFlights.Do(ctx, flightKey, func(workCtx context.Context) (*Directory, error) {
+		if !refresh {
+			if cached, ok := s.dirMem.get(memKey, nowFn(), dirTTL); ok && usable(cached) {
+				return cached, nil
+			}
+			if s.cache != nil {
+				if cached, ok, err := s.cache.GetDirectory(srcID, bookID); err != nil {
+					return nil, err
+				} else if ok && usable(cached) {
+					s.dirMem.put(memKey, cached)
+					return cached, nil
+				}
 			}
 		}
-		if dir == nil {
-			dir, err = s.web.Directory(ctx, bookID)
+		var (
+			d   *Directory
+			err error
+		)
+		if srcID == BuiltinSourceID {
+			// The web TOC marks free chapters locked behind the app QR wall, which
+			// poisons prefetch decisions in the reader; the app directory reflects
+			// the anonymous reading truth.
+			if s.app != nil {
+				if adir, aerr := s.app.Directory(workCtx, bookID); aerr == nil {
+					d = adir
+				}
+			}
+			if d == nil {
+				d, err = s.web.Directory(workCtx, bookID)
+			}
+		} else if ext, ok := s.externalSource(srcID); ok {
+			d, err = ext.Directory(workCtx, bookID)
+		} else {
+			src, ok := s.sourceStore.Get(srcID)
+			if !ok {
+				return nil, ErrNotFound
+			}
+			d, err = s.sourceClient.Directory(workCtx, src, bookID)
 		}
-	} else if ext, ok := s.externalSource(srcID); ok {
-		dir, err = ext.Directory(ctx, bookID)
-	} else {
-		src, ok := s.sourceStore.Get(srcID)
-		if !ok {
-			return nil, ErrNotFound
+		if err != nil {
+			return nil, err
 		}
-		dir, err = s.sourceClient.Directory(ctx, src, bookID)
-	}
+		if d != nil && d.FetchedAt.IsZero() {
+			d.FetchedAt = nowFn().UTC()
+		}
+		if s.cache != nil {
+			_ = s.cache.PutDirectory(srcID, bookID, d)
+		}
+		s.dirMem.put(memKey, d)
+		if srcID == BuiltinSourceID && d != nil && len(d.Chapters) > 0 && s.store != nil {
+			s.store.HydrateProgressFromDirectory(bookID, d)
+		}
+		return d, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	_ = s.cache.PutDirectory(srcID, bookID, dir)
-	if srcID == BuiltinSourceID && dir != nil && len(dir.Chapters) > 0 {
-		s.store.HydrateProgressFromDirectory(bookID, dir)
-	}
-	return dir, nil
+	return cloneDirectory(dir), nil
 }
 
 // Chapter retrieves sanitized chapter paragraphs using the chain:
@@ -882,7 +1030,7 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 		}
 	}
 
-	if !refresh && bookID != "" {
+	if !refresh && bookID != "" && s.cache != nil {
 		if cached, ok, err := s.cache.GetChapter(srcID, bookID, itemID); err != nil {
 			return nil, err
 		} else if ok {
@@ -890,37 +1038,54 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 		}
 	}
 
-	var (
-		ch  *ChapterContent
-		err error
-	)
-	if srcID == BuiltinSourceID {
-		if sc := s.getSidecar(); sc != nil && sc.Enabled() {
-			if sch, serr := sc.FetchChapter(ctx, bookID, itemID); serr == nil && sch != nil {
-				ch = sch
+	flightKey := srcID + "\x00" + bookID + "\x00" + itemID
+	if refresh {
+		flightKey = "refresh:" + flightKey
+	}
+	ch, err := s.chapterFlights.Do(ctx, flightKey, func(workCtx context.Context) (*ChapterContent, error) {
+		if !refresh && bookID != "" && s.cache != nil {
+			if cached, ok, err := s.cache.GetChapter(srcID, bookID, itemID); err != nil {
+				return nil, err
+			} else if ok {
+				return cached, nil
 			}
 		}
-		if ch == nil {
-			ch, err = s.chapterBuiltin(ctx, bookID, itemID)
+		var (
+			res *ChapterContent
+			err error
+		)
+		if srcID == BuiltinSourceID {
+			if sc := s.getSidecar(); sc != nil && sc.Enabled() {
+				if sch, serr := sc.FetchChapter(workCtx, bookID, itemID); serr == nil && sch != nil {
+					res = sch
+				}
+			}
+			if res == nil {
+				res, err = s.chapterBuiltin(workCtx, bookID, itemID)
+			}
+		} else if ext, ok := s.externalSource(srcID); ok {
+			res, err = ext.Chapter(workCtx, bookID, itemID)
+		} else {
+			src, ok := s.sourceStore.Get(srcID)
+			if !ok {
+				return nil, ErrNotFound
+			}
+			res, err = s.sourceClient.Chapter(workCtx, src, bookID, itemID)
 		}
-	} else if ext, ok := s.externalSource(srcID); ok {
-		ch, err = ext.Chapter(ctx, bookID, itemID)
-	} else {
-		src, ok := s.sourceStore.Get(srcID)
-		if !ok {
-			return nil, ErrNotFound
+		if err != nil {
+			return nil, err
 		}
-		ch, err = s.sourceClient.Chapter(ctx, src, bookID, itemID)
-	}
+
+		cacheBookID := cmp.Or(bookID, res.BookID)
+		if cacheBookID != "" && !res.Locked && len(res.Paragraphs) > 0 && s.cache != nil {
+			_ = s.cache.PutChapter(srcID, cacheBookID, itemID, res)
+		}
+		return res, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	cacheBookID := firstNonEmpty(bookID, ch.BookID)
-	if cacheBookID != "" && !ch.Locked && len(ch.Paragraphs) > 0 {
-		_ = s.cache.PutChapter(srcID, cacheBookID, itemID, ch)
-	}
-	return ch, nil
+	return cloneChapter(ch), nil
 }
 
 // chapterBuiltin reads a built-in chapter. The anonymous app channel is tried
@@ -947,25 +1112,42 @@ func (s *Service) chapterBuiltin(ctx context.Context, bookID, itemID string) (*C
 }
 
 // FetchFontTTF returns unpacked SFNT (TTF/OTF) bytes for an unmapped font,
-// checking the disk font cache first by fontID.
+// checking the disk font cache first by fontID and coalescing concurrent loads.
 func (s *Service) FetchFontTTF(ctx context.Context, fontID, fontURL string) ([]byte, error) {
 	fontID = strings.ToLower(strings.TrimSpace(fontID))
 	if fontID != "" {
 		if err := ValidateStrictID(fontID); err != nil {
 			return nil, err
 		}
-		if raw, ok, err := s.cache.GetFont(fontID, "ttf"); err == nil && ok {
-			return raw, nil
+		if s.cache != nil {
+			if raw, ok, err := s.cache.GetFont(fontID, "ttf"); err == nil && ok {
+				return raw, nil
+			}
 		}
 	}
-	ttf, err := s.web.FetchFontTTF(ctx, fontURL)
+	flightKey := "url:" + fontURL
+	if fontID != "" {
+		flightKey = "id:" + fontID
+	}
+	ttf, err := s.fontFlights.Do(ctx, flightKey, func(workCtx context.Context) ([]byte, error) {
+		if fontID != "" && s.cache != nil {
+			if raw, ok, err := s.cache.GetFont(fontID, "ttf"); err == nil && ok {
+				return raw, nil
+			}
+		}
+		raw, err := s.web.FetchFontTTF(workCtx, fontURL)
+		if err != nil {
+			return nil, err
+		}
+		if fontID != "" && s.cache != nil {
+			_ = s.cache.PutFont(fontID, "ttf", raw)
+		}
+		return raw, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if fontID != "" {
-		_ = s.cache.PutFont(fontID, "ttf", ttf)
-	}
-	return ttf, nil
+	return bytes.Clone(ttf), nil
 }
 
 // SearchCachedBook performs a case-insensitive substring search across all
@@ -1597,9 +1779,8 @@ func (s *Service) CacheStats() CacheStats {
 }
 
 func (s *Service) ClearCache() error {
-	s.audioToneMu.Lock()
-	clear(s.audioToneCache)
-	s.audioToneMu.Unlock()
+	s.audioToneCache.Clear()
+	s.dirMem.clear()
 	if s.scoreCache != nil {
 		_ = s.scoreCache.Clear()
 	}

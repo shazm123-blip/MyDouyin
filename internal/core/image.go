@@ -105,6 +105,26 @@ var imageDNSCache = struct {
 	now:     time.Now,
 }
 
+func putImageDNSCacheLocked(key string, stored []netip.Addr, now time.Time) {
+	if _, exists := imageDNSCache.entries[key]; !exists && len(imageDNSCache.entries) >= imageDNSCacheMax {
+		var earliestKey string
+		var earliestUntil time.Time
+		for k, v := range imageDNSCache.entries {
+			if !now.Before(v.until) {
+				delete(imageDNSCache.entries, k)
+				continue
+			}
+			if earliestKey == "" || v.until.Before(earliestUntil) {
+				earliestKey, earliestUntil = k, v.until
+			}
+		}
+		if len(imageDNSCache.entries) >= imageDNSCacheMax && earliestKey != "" {
+			delete(imageDNSCache.entries, earliestKey)
+		}
+	}
+	imageDNSCache.entries[key] = imageDNSEntry{addrs: stored, until: now.Add(imageDNSCacheTTL)}
+}
+
 func lookupImageHostCached(ctx context.Context, host string) ([]netip.Addr, error) {
 	// Bypass cache whenever tests swap imageLookup so DNS rebinding tests
 	// observe fresh per-call answers.
@@ -127,17 +147,7 @@ func lookupImageHostCached(ctx context.Context, host string) ([]netip.Addr, erro
 	}
 	stored := append([]netip.Addr(nil), addrs...)
 	imageDNSCache.mu.Lock()
-	if len(imageDNSCache.entries) >= imageDNSCacheMax {
-		for k, v := range imageDNSCache.entries {
-			if !now.Before(v.until) {
-				delete(imageDNSCache.entries, k)
-			}
-		}
-		if len(imageDNSCache.entries) >= imageDNSCacheMax {
-			clear(imageDNSCache.entries)
-		}
-	}
-	imageDNSCache.entries[key] = imageDNSEntry{addrs: stored, until: now.Add(imageDNSCacheTTL)}
+	putImageDNSCacheLocked(key, stored, now)
 	imageDNSCache.mu.Unlock()
 	return stored, nil
 }
@@ -335,10 +345,6 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 		writeImage(w, ct, data)
 		return
 	}
-	var a adapter
-	if m != "" {
-		a, _ = c.mode(m)
-	}
 	if assetcache.IsSpeculative(r.Context()) {
 		release, err := c.env.warmSlot(r.Context(), m)
 		if err != nil {
@@ -346,6 +352,10 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
+	}
+	var a adapter
+	if m != "" {
+		a, _ = c.mode(m)
 	}
 	data, ct, _, err := c.fetchMediaCover(r.Context(), a, m, id, raw)
 	if err != nil {

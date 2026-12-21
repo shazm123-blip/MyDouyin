@@ -57,6 +57,7 @@ internal fun vodCacheKeys(session: PlaySession, audio: Boolean): CacheKeyFactory
 internal object MediaDiskCache {
     const val MAX_CACHE_BYTES = 128L * 1024L * 1024L
     const val PREFETCH_BYTES = 1L * 1024L * 1024L
+    const val AUDIO_PREFETCH_BYTES = 256L * 1024L
 
     private class Store(
         val disk: SimpleCache,
@@ -69,9 +70,23 @@ internal object MediaDiskCache {
     private val prefetchLock = ReentrantLock()
     private val prefetchDrained = prefetchLock.newCondition()
 
+    val isInitialized: Boolean get() = ready != null
+
     fun stats() = ready?.meter?.snapshot() ?: DiskCacheStats()
 
-    fun cachedBytes(): Long = ready?.disk?.cacheSpace ?: 0L
+    /**
+     * Returns cached bytes from [SimpleCache] if initialized, or computes the `media-cache`
+     * directory size via [java.io.File.walkTopDown] without instantiating [SimpleCache].
+     */
+    fun cachedBytes(context: Context? = null): Long {
+        ready?.disk?.let { return it.cacheSpace }
+        val app = context?.applicationContext ?: context ?: return 0L
+        val dir = app.cacheDir?.resolve("media-cache") ?: return 0L
+        if (!dir.isDirectory) return 0L
+        return runCatching {
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
 
     /** Removes all cached VOD resources while keeping the SimpleCache instance open, or deletes the cold cache directory. */
     suspend fun clear(context: Context? = null) {
@@ -177,10 +192,10 @@ internal object MediaDiskCache {
 
     suspend fun prefetchProgressiveHead(
         context: Context, upstream: DataSource.Factory, session: PlaySession,
-        lengthBytes: Long = PREFETCH_BYTES, onCancel: (() -> Unit)? = null,
+        lengthBytes: Long = PREFETCH_BYTES, audio: Boolean = false, onCancel: (() -> Unit)? = null,
     ) {
-        val url = session.streamUrl
-        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio = false)) return
+        val url = if (audio) session.audioUrl else session.streamUrl
+        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         initialize(context) ?: return
         val store = synchronized(this@MediaDiskCache) {
@@ -188,7 +203,7 @@ internal object MediaDiskCache {
         } ?: return
         try {
             withContext(Dispatchers.IO) {
-                val source = store.factory(upstream, session, audio = false, prefetch = true).createDataSource()
+                val source = store.factory(upstream, session, audio = audio, prefetch = true).createDataSource()
                 val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(lengthBytes).build()
                 val writer = CacheWriter(source, spec, null, null)
                 suspendCancellableCoroutine<Unit> { cont ->

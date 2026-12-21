@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/subutil"
 )
 
@@ -20,6 +20,8 @@ const (
 	googleProvider
 	myMemoryProvider
 )
+
+const maxTransCache = 4000
 
 var errTranslationCooling = errors.New("yt: translation provider in cooldown")
 
@@ -44,7 +46,6 @@ func (c *Client) TranslateSubtitlesFrom(ctx context.Context, cues []SubtitleCue,
 	var texts []string
 	index := make(map[string]int)
 	cueIndex := make([]int, len(out))
-	c.mu.RLock()
 	for i := range out {
 		text := strings.TrimSpace(out[i].Text)
 		cueIndex[i] = -1
@@ -52,7 +53,8 @@ func (c *Client) TranslateSubtitlesFrom(ctx context.Context, cues []SubtitleCue,
 			out[i].Translated = text
 			continue
 		}
-		if cached, ok := c.transCache[cachePrefix+text]; ok {
+		k := cachePrefix + text
+		if cached, ok := c.transCache.Get(k); ok {
 			out[i].Translated = cached
 			continue
 		}
@@ -64,7 +66,6 @@ func (c *Client) TranslateSubtitlesFrom(ctx context.Context, cues []SubtitleCue,
 		}
 		cueIndex[i] = idx
 	}
-	c.mu.RUnlock()
 	if len(texts) == 0 {
 		return out, nil
 	}
@@ -88,17 +89,12 @@ func (c *Client) TranslateSubtitlesFrom(ctx context.Context, cues []SubtitleCue,
 	group.Wait()
 
 	var anyTranslated bool
-	c.mu.Lock()
 	for i, text := range translated {
 		if text != "" {
 			anyTranslated = true
-			if len(c.transCache) >= 4000 {
-				clear(c.transCache)
-			}
-			c.transCache[cachePrefix+texts[i]] = text
+			c.transCache.Set(cachePrefix+texts[i], text)
 		}
 	}
-	c.mu.Unlock()
 	for i, idx := range cueIndex {
 		if idx >= 0 && translated[idx] != "" {
 			out[i].Translated = translated[idx]
@@ -153,7 +149,7 @@ func (c *Client) translateRequest(ctx context.Context, provider int, method, end
 		}
 		c.mu.Unlock()
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := httpbody.Read(resp, 1<<20)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("yt: translate HTTP %d", resp.StatusCode)
 	}

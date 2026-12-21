@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -20,6 +19,7 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/subutil"
+	"douyin/internal/ttlcache"
 )
 
 const (
@@ -59,11 +59,11 @@ type Client struct {
 	tvClientSecret  string
 	tvClientVersion string
 	pendingDeviceID string
-	transCache      map[string]string
+	transCache      *ttlcache.Cache[string, string]
 	transCooldown   [3]time.Time
-	owners          map[string]owner // by author name, see FillOwners
-	accounts        []SavedAccount   // the logins kept, see accounts.go
-	activeID        string           // the saved account the session is
+	owners          *ttlcache.Cache[string, owner] // by author name, see FillOwners
+	accounts        []SavedAccount                 // the logins kept, see accounts.go
+	activeID        string                         // the saved account the session is
 
 	nowFn func() time.Time
 }
@@ -75,8 +75,8 @@ func New(cfg Config) *Client {
 		baseURL:       strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
 		suggestURL:    strings.TrimRight(strings.TrimSpace(cfg.SuggestURL), "/"),
 		clientVersion: defaultClientVersion,
-		transCache:    make(map[string]string),
-		owners:        make(map[string]owner),
+		transCache:    ttlcache.New[string, string](maxTransCache, 0),
+		owners:        ttlcache.New[string, owner](maxOwnersCache, 0),
 	}
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
@@ -120,10 +120,8 @@ func (c *Client) SetProxy(raw string) error {
 
 // Trim clears rebuildable in-memory caches (channel owners and translation cache).
 func (c *Client) Trim() {
-	c.mu.Lock()
-	clear(c.owners)
-	clear(c.transCache)
-	c.mu.Unlock()
+	c.owners.Clear()
+	c.transCache.Clear()
 }
 
 // CloseIdleConnections releases pooled idle HTTP sockets held by this client.
@@ -208,7 +206,7 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	data, err := httpbody.Read(resp, maxJSONBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +519,7 @@ func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := httpbody.Read(resp, 256<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +587,7 @@ func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, 
 		return "", err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	raw, err := httpbody.Read(resp, maxJSONBytes)
 	if err != nil {
 		return "", err
 	}
@@ -1199,7 +1197,7 @@ func (c *Client) directPlayer(ctx context.Context, id, cpn, vis string, cand dir
 	if err != nil {
 		return nil, err
 	}
-	data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	data, rerr := httpbody.Read(resp, maxJSONBytes)
 	resp.Body.Close()
 	if rerr != nil {
 		return nil, rerr
@@ -1386,7 +1384,7 @@ func (c *Client) tryFetchSubtitleURL(ctx context.Context, baseURL, ua string) []
 		if err != nil {
 			continue
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		body, rerr := httpbody.Read(resp, 4<<20)
 		resp.Body.Close()
 		if rerr != nil || resp.StatusCode != http.StatusOK || len(body) == 0 {
 			continue
@@ -1442,7 +1440,7 @@ func (c *Client) fetchIOSCaptionTracks(ctx context.Context, videoID string) []Su
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := httpbody.Read(resp, 4<<20)
 	if err != nil {
 		return nil
 	}
@@ -1703,7 +1701,7 @@ func (c *Client) FetchText(ctx context.Context, rawURL string) (string, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("yt: fetch %s HTTP %d", rawURL, resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	b, err := httpbody.Read(resp, maxJSONBytes)
 	return string(b), err
 }
 
@@ -1731,7 +1729,7 @@ func (c *Client) WaaCreate(ctx context.Context) (*BotGuardChallenge, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := httpbody.Read(resp, 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -1807,7 +1805,7 @@ func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp, userAgent stri
 		return "", 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := httpbody.Read(resp, 1<<20)
 	if err != nil {
 		return "", 0, err
 	}

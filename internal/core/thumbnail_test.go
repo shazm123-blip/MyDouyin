@@ -43,7 +43,7 @@ func TestThumbnailIdentity(t *testing.T) {
 		variants []string
 	}{
 		{ModeBili, testBV, archive, strings.Replace(archive, "i0.", "i2.", 1), []string{archive + "@640w_360h_1c.jpg", archive + "@320w_180h_1c.jpg", strings.Replace(archive, "abc123", "new", 1)}},
-		{ModeYouTube, testYT, artwork + "?sqp=1&rs=2", strings.Replace(artwork, "i.", "i3.", 1) + "?rs=2&sqp=1", []string{artwork, artwork + "?sqp=2&rs=2", strings.Replace(artwork, "hqdefault", "mqdefault", 1)}},
+		{ModeYouTube, testYT, artwork + "?sqp=1&rs=2", strings.Replace(artwork, "i.", "i3.", 1) + "?rs=9&sqp=2", []string{strings.Replace(artwork, "hqdefault", "mqdefault", 1), strings.Replace(artwork, "hqdefault", "hq720", 1), strings.Replace(artwork, "hqdefault", "hqdefault_custom_1", 1), strings.Replace(strings.Replace(artwork, "/vi/", "/vi_webp/", 1), ".jpg", ".webp", 1)}},
 	} {
 		k := thumbnailKey(tc.m, tc.id, tc.a)
 		if len(k) != 64 || k != thumbnailKey(tc.m, tc.id, tc.b) {

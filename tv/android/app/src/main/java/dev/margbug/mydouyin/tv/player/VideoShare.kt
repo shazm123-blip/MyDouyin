@@ -16,6 +16,7 @@ import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
 private val BVID = Regex("BV[0-9A-Za-z]{10}")
@@ -26,12 +27,6 @@ private val DIGITS = Regex("\\d+")
 internal fun shareUrl(source: Mode, id: String): String? {
     val live = id.removePrefix("live:").takeIf { id.startsWith("live:") }
     return when (source) {
-        Mode.DOUYIN -> when {
-            live != null -> live.takeIf { it.isNotBlank() }?.let { "https://live.douyin.com/$it" }
-            DIGITS.matches(id) -> "https://www.douyin.com/video/$id"
-            else -> null
-        }
-        Mode.TIKTOK -> if (DIGITS.matches(id)) "https://www.tiktok.com/@/video/$id" else null
         Mode.BILI -> when {
             live != null -> live.takeIf { DIGITS.matches(it) }?.let { "https://live.bilibili.com/$it" }
             id.startsWith("ss") || id.startsWith("ep") -> id.takeIf { DIGITS.matches(it.drop(2)) }?.let { "https://www.bilibili.com/bangumi/play/$it" }
@@ -57,7 +52,6 @@ internal fun shareIntent(title: String, url: String): Intent {
 /** Why [s] cannot be saved as one file, or null when it can: one progressive stream holding both picture and sound. */
 internal fun videoDownloadRefusal(s: PlaySession): String? = when {
     s.isLive -> "直播不能下载"
-    s.source == Mode.XIMALAYA -> "音频节目不能下载"
     s.streamKind != StreamType.PROGRESSIVE || s.audioUrl.isNotEmpty() -> "这个视频是分段或音画分离的流，暂不支持下载"
     s.streamUrl.isBlank() -> "播放地址暂不可用，请稍后重试"
     else -> null
@@ -74,13 +68,25 @@ internal fun videoDownloadLabel(d: VideoDownload?): String = when {
 internal fun videoFileName(title: String, fallback: String): String =
     title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}#]"), " ").replace(Regex("\\s+"), " ").trim().take(60).ifEmpty { fallback }
 
+internal fun buildSaveVideoRequest(core: CoreClient, s: PlaySession): Request =
+    Request.Builder().url(s.streamUrl).apply {
+        s.headers.forEach { (k, v) -> header(k, v) }
+        val parsed = s.streamUrl.toHttpUrlOrNull()
+        if (parsed != null && core.isCoreUrl(parsed) &&
+            s.headers.keys.none { it.equals("Authorization", ignoreCase = true) } &&
+            core.endpoint.token.isNotEmpty()
+        ) {
+            header("Authorization", "Bearer ${core.endpoint.token}")
+        }
+    }.build()
+
 /**
  * Streams [s] from the core's loopback media server into Movies/MyDouyin (app Movies before Android 10), reporting
  * [onProgress] 0..1 or -1 while the size is unknown. A failure or cancellation leaves no partial file behind.
  */
 internal suspend fun saveVideo(context: Context, core: CoreClient, s: PlaySession, name: String, onProgress: suspend (Float) -> Unit): String {
-    val request = Request.Builder().url(s.streamUrl).apply { s.headers.forEach { (k, v) -> header(k, v) } }.build()
-    core.http.newCall(request).execute().use { response ->
+    val request = buildSaveVideoRequest(core, s)
+    core.mediaHttp.newCall(request).execute().use { response ->
         check(response.isSuccessful) { "HTTP ${response.code}" }
         val body = checkNotNull(response.body)
         val type = body.contentType()?.let { "${it.type}/${it.subtype}" }?.takeIf { it.startsWith("video/") } ?: "video/mp4"

@@ -99,32 +99,63 @@ class SleepTimerController(
     val isActive: Boolean by derivedStateOf { state.isActive }
 
     private var tickerJob: Job? = null
+    private var activePreset: SleepTimerPreset? = null
+    private var deadlineMs: Long = 0L
+    private var backgrounded: Boolean = false
+
+    /** Number of timer coroutine wakeups after delay(); exposed for unit tests verifying background single-sleep. */
+    internal var wakeCount: Int = 0
+        private set
+
+    fun setBackgrounded(backgrounded: Boolean) {
+        if (this.backgrounded == backgrounded) return
+        this.backgrounded = backgrounded
+        if (state is SleepTimerState.Countdown) {
+            restartTicker()
+        }
+    }
 
     fun select(preset: SleepTimerPreset) {
         tickerJob?.cancel()
         tickerJob = null
+        activePreset = null
+        deadlineMs = 0L
         val minutes = preset.durationMinutes
         when {
             preset == SleepTimerPreset.OFF -> state = SleepTimerState.Off
             preset == SleepTimerPreset.END_OF_EPISODE -> state = SleepTimerState.EndOfEpisode
             minutes != null -> {
                 val totalSec = minutes * 60
-                val deadlineMs = nowMs() + totalSec * 1_000L
+                activePreset = preset
+                deadlineMs = nowMs() + totalSec * 1_000L
                 state = SleepTimerState.Countdown(preset, totalSec)
-                tickerJob = scope.launch {
-                    while (true) {
-                        val leftMs = deadlineMs - nowMs()
-                        if (leftMs <= 0L) {
-                            expire()
-                            break
-                        }
-                        val leftSec = ((leftMs + 999L) / 1_000L).toInt()
-                        state = SleepTimerState.Countdown(preset, leftSec)
-                        val nextBoundaryMs = (leftSec - 1) * 1_000L
-                        val waitMs = (leftMs - nextBoundaryMs).coerceIn(1L, 1_000L)
-                        delay(waitMs)
-                    }
+                restartTicker()
+            }
+        }
+    }
+
+    private fun restartTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
+        val preset = activePreset ?: return
+        val deadline = deadlineMs
+        tickerJob = scope.launch {
+            while (true) {
+                val leftMs = deadline - nowMs()
+                if (leftMs <= 0L) {
+                    expire()
+                    break
                 }
+                val leftSec = ((leftMs + 999L) / 1_000L).toInt()
+                state = SleepTimerState.Countdown(preset, leftSec)
+                val waitMs = if (backgrounded) {
+                    leftMs
+                } else {
+                    val nextBoundaryMs = (leftSec - 1) * 1_000L
+                    (leftMs - nextBoundaryMs).coerceIn(1L, 1_000L)
+                }
+                delay(waitMs)
+                wakeCount++
             }
         }
     }
@@ -148,12 +179,16 @@ class SleepTimerController(
     fun clear() {
         tickerJob?.cancel()
         tickerJob = null
+        activePreset = null
+        deadlineMs = 0L
         state = SleepTimerState.Off
     }
 
     private fun expire() {
         tickerJob?.cancel()
         tickerJob = null
+        activePreset = null
+        deadlineMs = 0L
         state = SleepTimerState.Expired
         onExpired()
     }
@@ -186,7 +221,6 @@ internal fun shouldKeepScreenOn(state: SleepTimerState): Boolean = state != Slee
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SleepTimerModal(vm: AppViewModel) {
-    val isTv = LocalIsTv.current
     val state = vm.sleepTimer.state
     val currentPreset = state.activePreset
     val requesters = remember { SleepTimerPreset.entries.associateWith { FocusRequester() } }
@@ -204,7 +238,7 @@ internal fun SleepTimerModal(vm: AppViewModel) {
                 .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .verticalScroll(rememberScrollState())
-                .padding(if (isTv) 28.dp else 20.dp),
+                .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -226,7 +260,7 @@ internal fun SleepTimerModal(vm: AppViewModel) {
                             vm.selectSleepTimer(preset)
                             vm.closeModal()
                         },
-                        modifier = if (isTv) Modifier.focusRequester(requesters.getValue(preset)) else Modifier,
+                        modifier = Modifier.focusRequester(requesters.getValue(preset)),
                         selected = preset == currentPreset,
                     )
                 }
@@ -234,7 +268,7 @@ internal fun SleepTimerModal(vm: AppViewModel) {
             PillButton("返回", vm::closeModal)
         }
     }
-    if (isTv) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         repeat(3) {
             withFrameNanos { }
             if (runCatching { targetFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
@@ -251,7 +285,6 @@ internal fun SleepExpiredOverlay(
     onContinue: () -> Unit,
     onExit: () -> Unit,
 ) {
-    val isTv = LocalIsTv.current
     val continueFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
     MyDouyinTvTheme(LocalAccent.current, darkTheme = true) {
@@ -261,14 +294,14 @@ internal fun SleepExpiredOverlay(
                     .widthIn(min = 280.dp, max = 500.dp)
                     .background(Color(0xFF111622), RoundedCornerShape(20.dp))
                     .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(20.dp))
-                    .padding(horizontal = if (isTv) 32.dp else 24.dp, vertical = if (isTv) 28.dp else 22.dp),
+                    .padding(horizontal = 32.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text("定时关闭", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim)
                 Text(
                     "定时关闭时间已到，已暂停播放",
-                    style = if (isTv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = Color(0xFFD8D8DE),
                     textAlign = TextAlign.Center,
                 )
@@ -286,41 +319,33 @@ internal fun SleepExpiredOverlay(
                     PillButton(
                         text = "继续观看",
                         onClick = onContinue,
-                        modifier = if (isTv) {
-                            Modifier
-                                .focusRequester(continueFocus)
-                                .focusProperties {
-                                    up = FocusRequester.Cancel
-                                    down = FocusRequester.Cancel
-                                    left = FocusRequester.Cancel
-                                    right = exitFocus
-                                }
-                        } else {
-                            Modifier
-                        },
+                        modifier = Modifier
+                            .focusRequester(continueFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = exitFocus
+                            },
                         selected = true,
                     )
                     PillButton(
                         text = "退出应用",
                         onClick = onExit,
-                        modifier = if (isTv) {
-                            Modifier
-                                .focusRequester(exitFocus)
-                                .focusProperties {
-                                    up = FocusRequester.Cancel
-                                    down = FocusRequester.Cancel
-                                    left = continueFocus
-                                    right = FocusRequester.Cancel
-                                }
-                        } else {
-                            Modifier
-                        },
+                        modifier = Modifier
+                            .focusRequester(exitFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = continueFocus
+                                right = FocusRequester.Cancel
+                            },
                     )
                 }
             }
         }
     }
-    if (isTv) LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         repeat(3) {
             withFrameNanos { }
             if (runCatching { continueFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect

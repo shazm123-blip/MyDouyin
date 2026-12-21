@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"douyin/internal/ttlcache"
 )
 
 // EveryfilmMeta is the cross-platform metadata resolved via every.film.
@@ -65,15 +68,7 @@ const (
 	everyfilmMaxKeys = 256
 )
 
-type everyfilmEntry struct {
-	meta    *EveryfilmMeta
-	expires time.Time
-}
-
-var everyfilmCache = struct {
-	sync.Mutex
-	m map[string]everyfilmEntry
-}{m: map[string]everyfilmEntry{}}
+var everyfilmCache = ttlcache.New[string, *EveryfilmMeta](everyfilmMaxKeys, everyfilmHitTTL)
 
 type everyfilmHit struct {
 	ID            string `json:"id"`
@@ -116,17 +111,13 @@ func (c *Client) LookupEveryfilm(ctx context.Context, title, year string, isTV b
 		return nil, ErrEveryfilmNotFound
 	}
 	key := fmt.Sprintf("%s|%s|%t", normTitle(cleanTitle), year, isTV)
-	now := time.Now()
-	everyfilmCache.Lock()
-	if e, ok := everyfilmCache.m[key]; ok && now.Before(e.expires) {
-		everyfilmCache.Unlock()
-		if e.meta == nil {
+	if cached, ok := everyfilmCache.Get(key); ok {
+		if cached == nil {
 			return nil, ErrEveryfilmNotFound
 		}
-		m := *e.meta
+		m := *cached
 		return &m, nil
 	}
-	everyfilmCache.Unlock()
 
 	meta, err := c.everyfilmResolve(ctx, cleanTitle, year, isTV)
 	if errors.Is(err, ErrEveryfilmNotFound) && isTV && season > 1 && year != "" {
@@ -141,16 +132,7 @@ func (c *Client) LookupEveryfilm(ctx context.Context, title, year string, isTV b
 	if meta == nil {
 		ttl = everyfilmMissTTL
 	}
-	everyfilmCache.Lock()
-	if len(everyfilmCache.m) >= everyfilmMaxKeys {
-		for k, e := range everyfilmCache.m {
-			if now.After(e.expires) || len(everyfilmCache.m) >= everyfilmMaxKeys {
-				delete(everyfilmCache.m, k)
-			}
-		}
-	}
-	everyfilmCache.m[key] = everyfilmEntry{meta: meta, expires: now.Add(ttl)}
-	everyfilmCache.Unlock()
+	everyfilmCache.SetWithTTL(key, meta, ttl)
 	if meta == nil {
 		return nil, ErrEveryfilmNotFound
 	}
@@ -246,24 +228,24 @@ func pickEveryfilmHit(hits []everyfilmHit, title, year string, isTV bool) *every
 
 func everyfilmMetaOf(hit *everyfilmHit, md *everyfilmMedia, query string) *EveryfilmMeta {
 	m := &EveryfilmMeta{
-		UUID:          firstNonEmpty(md.ID, hit.ID),
-		Type:          firstNonEmpty(md.Type, hit.Type),
-		OriginalTitle: firstNonEmpty(md.OriginalTitle, hit.OriginalTitle),
-		Year:          yearOf(firstNonEmpty(md.ReleaseDate, hit.ReleaseDate)),
+		UUID:          cmp.Or(strings.TrimSpace(md.ID), strings.TrimSpace(hit.ID)),
+		Type:          cmp.Or(strings.TrimSpace(md.Type), strings.TrimSpace(hit.Type)),
+		OriginalTitle: cmp.Or(strings.TrimSpace(md.OriginalTitle), strings.TrimSpace(hit.OriginalTitle)),
+		Year:          yearOf(cmp.Or(md.ReleaseDate, hit.ReleaseDate)),
 	}
 	var tmdbRating, doubanRating string
 	for _, mp := range md.Mappings {
 		id := strings.TrimSpace(mp.ExternalID)
 		switch strings.ToLower(mp.Platform) {
 		case "tmdb":
-			m.TMDBID, tmdbRating = firstNonEmpty(m.TMDBID, id), mp.RatingScore
+			m.TMDBID, tmdbRating = cmp.Or(m.TMDBID, id), mp.RatingScore
 		case "imdb":
-			m.IMDbID = firstNonEmpty(m.IMDbID, id)
+			m.IMDbID = cmp.Or(m.IMDbID, id)
 		case "douban":
-			m.DoubanID, doubanRating = firstNonEmpty(m.DoubanID, id), mp.RatingScore
+			m.DoubanID, doubanRating = cmp.Or(m.DoubanID, id), mp.RatingScore
 		}
 	}
-	m.Rating = firstNonEmpty(oneDecimal(doubanRating), oneDecimal(tmdbRating), oneDecimal(fmt.Sprint(hit.FusedRating)))
+	m.Rating = cmp.Or(oneDecimal(doubanRating), oneDecimal(tmdbRating), oneDecimal(fmt.Sprint(hit.FusedRating)))
 
 	// Chinese title: the query itself when it is one of the aliases, then
 	// zh translations, then mainland, Singapore, Taiwan and Hong Kong aliases.
@@ -297,7 +279,7 @@ func everyfilmMetaOf(hit *everyfilmHit, md *everyfilmMedia, query string) *Every
 		}
 	}
 	if m.Title == "" {
-		m.Title = firstNonEmpty(hit.DisplayTitle, m.OriginalTitle)
+		m.Title = cmp.Or(strings.TrimSpace(hit.DisplayTitle), m.OriginalTitle)
 	}
 	return m
 }
@@ -739,8 +721,8 @@ func movySubtitles(raw *movyRawResult) []SubtitleTrack {
 		}
 		out = append(out, SubtitleTrack{
 			URL:    u,
-			Name:   firstNonEmpty(item.Label, item.Name),
-			Lang:   firstNonEmpty(item.Language, item.Lang),
+			Name:   cmp.Or(strings.TrimSpace(item.Label), strings.TrimSpace(item.Name)),
+			Lang:   cmp.Or(strings.TrimSpace(item.Language), strings.TrimSpace(item.Lang)),
 			Format: movySubtitleFormat(u),
 		})
 		if len(out) >= 40 {
@@ -1128,10 +1110,7 @@ func (c *Client) TestTMDBKey(ctx context.Context, key string) (string, error) {
 	return kind, nil
 }
 
-var tmdbMetaCache = struct {
-	sync.Mutex
-	m map[string]everyfilmEntry
-}{m: map[string]everyfilmEntry{}}
+var tmdbMetaCache = ttlcache.New[string, *EveryfilmMeta](everyfilmMaxKeys, everyfilmHitTTL)
 
 // LookupTMDB resolves a movie or TV series TMDB ID directly via the user's
 // configured TMDB v3 API key or v4 Read Access Token when every.film is
@@ -1154,17 +1133,13 @@ func (c *Client) LookupTMDB(ctx context.Context, tmdbKey, title, year string, is
 	}
 
 	cacheKey := fmt.Sprintf("%s|%s|%t|%d", normTitle(cleanTitle), year, isTV, season)
-	now := time.Now()
-	tmdbMetaCache.Lock()
-	if e, ok := tmdbMetaCache.m[cacheKey]; ok && now.Before(e.expires) {
-		tmdbMetaCache.Unlock()
-		if e.meta == nil {
+	if cached, ok := tmdbMetaCache.Get(cacheKey); ok {
+		if cached == nil {
 			return nil, ErrTMDBNotFound
 		}
-		m := *e.meta
+		m := *cached
 		return &m, nil
 	}
-	tmdbMetaCache.Unlock()
 
 	meta, err := c.tmdbResolveMeta(ctx, tmdbKey, cleanTitle, year, isTV, season)
 	if err != nil && !errors.Is(err, ErrTMDBNotFound) {
@@ -1174,16 +1149,7 @@ func (c *Client) LookupTMDB(ctx context.Context, tmdbKey, title, year string, is
 	if meta == nil {
 		ttl = everyfilmMissTTL
 	}
-	tmdbMetaCache.Lock()
-	if len(tmdbMetaCache.m) >= everyfilmMaxKeys {
-		for k, e := range tmdbMetaCache.m {
-			if now.After(e.expires) || len(tmdbMetaCache.m) >= everyfilmMaxKeys {
-				delete(tmdbMetaCache.m, k)
-			}
-		}
-	}
-	tmdbMetaCache.m[cacheKey] = everyfilmEntry{meta: meta, expires: now.Add(ttl)}
-	tmdbMetaCache.Unlock()
+	tmdbMetaCache.SetWithTTL(cacheKey, meta, ttl)
 	if meta == nil {
 		return nil, ErrTMDBNotFound
 	}
@@ -1217,10 +1183,10 @@ func (c *Client) tmdbResolveMeta(ctx context.Context, tmdbKey, cleanTitle, year 
 		return nil, ErrTMDBNotFound
 	}
 	meta := &EveryfilmMeta{
-		Type:          firstNonEmpty(best.MediaType, primaryType),
-		Title:         firstNonEmpty(best.Title, best.Name, cleanTitle),
-		OriginalTitle: firstNonEmpty(best.OriginalTitle, best.OriginalName),
-		Year:          yearOf(firstNonEmpty(best.ReleaseDate, best.FirstAirDate)),
+		Type:          cmp.Or(strings.TrimSpace(best.MediaType), primaryType),
+		Title:         cmp.Or(strings.TrimSpace(best.Title), strings.TrimSpace(best.Name), cleanTitle),
+		OriginalTitle: cmp.Or(strings.TrimSpace(best.OriginalTitle), strings.TrimSpace(best.OriginalName)),
+		Year:          yearOf(cmp.Or(best.ReleaseDate, best.FirstAirDate)),
 		TMDBID:        strconv.FormatInt(best.ID, 10),
 	}
 	if best.VoteAverage > 0 {
@@ -1251,13 +1217,13 @@ func pickTMDBHit(items []tmdbItem, title, year string, isTV bool, season int) *t
 		if it.ID <= 0 || (it.MediaType != "movie" && it.MediaType != "tv") {
 			continue
 		}
-		disp := normTitle(firstNonEmpty(it.Title, it.Name))
-		orig := normTitle(firstNonEmpty(it.OriginalTitle, it.OriginalName))
+		disp := normTitle(cmp.Or(it.Title, it.Name))
+		orig := normTitle(cmp.Or(it.OriginalTitle, it.OriginalName))
 		exactTitle := q != "" && (disp == q || orig == q)
 		prefixTitle := !exactTitle && q != "" &&
 			((disp != "" && (strings.HasPrefix(disp, q) || strings.HasPrefix(q, disp))) ||
 				(orig != "" && (strings.HasPrefix(orig, q) || strings.HasPrefix(q, orig))))
-		hy := yearOf(firstNonEmpty(it.ReleaseDate, it.FirstAirDate))
+		hy := yearOf(cmp.Or(it.ReleaseDate, it.FirstAirDate))
 		yearHit := year != "" && hy == year
 		seasonYearOK := isTV && season > 1 && year != "" && hy != "" && atoiSafe(hy) <= atoiSafe(year)
 		typeHit := it.MediaType == want
@@ -1461,7 +1427,7 @@ func extractVodSeason(s string, allowBareShort bool) int {
 		}
 	}
 	if m := vodEnSeasonRe.FindStringSubmatch(s); m != nil {
-		if n := atoiSafe(firstNonEmpty(m[1], m[2])); n > 0 {
+		if n := atoiSafe(cmp.Or(m[1], m[2])); n > 0 {
 			return n
 		}
 	}

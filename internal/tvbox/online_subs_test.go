@@ -15,13 +15,8 @@ import (
 
 func resetEveryfilmCache(t *testing.T) {
 	t.Helper()
-	clear := func() {
-		everyfilmCache.Lock()
-		everyfilmCache.m = map[string]everyfilmEntry{}
-		everyfilmCache.Unlock()
-	}
-	clear()
-	t.Cleanup(clear)
+	everyfilmCache.Clear()
+	t.Cleanup(everyfilmCache.Clear)
 }
 
 func setBase(t *testing.T, p *string, v string) {

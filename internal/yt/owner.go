@@ -42,10 +42,7 @@ func (c *Client) FillOwners(ctx context.Context, items []Video) {
 		if v.PlaylistID != "" || v.AuthorAvatar != "" || v.Author == "" {
 			continue
 		}
-		c.mu.RLock()
-		o, ok := c.owners[v.Author]
-		c.mu.RUnlock()
-		if ok {
+		if o, ok := c.owners.Get(v.Author); ok {
 			v.setOwner(o)
 			continue
 		}
@@ -80,12 +77,7 @@ func (c *Client) FillOwners(ctx context.Context, items []Video) {
 			for _, idx := range indices {
 				items[idx].setOwner(o)
 			}
-			c.mu.Lock()
-			if len(c.owners) >= maxOwnersCache {
-				clear(c.owners)
-			}
-			c.owners[author] = o
-			c.mu.Unlock()
+			c.owners.Set(author, o)
 		}(author, g.videoID, g.indices)
 	}
 	wg.Wait()

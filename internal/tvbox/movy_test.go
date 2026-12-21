@@ -760,13 +760,8 @@ func TestMovyProvidersList(t *testing.T) {
 
 func resetTMDBMetaCache(t *testing.T) {
 	t.Helper()
-	clear := func() {
-		tmdbMetaCache.Lock()
-		tmdbMetaCache.m = map[string]everyfilmEntry{}
-		tmdbMetaCache.Unlock()
-	}
-	clear()
-	t.Cleanup(clear)
+	tmdbMetaCache.Clear()
+	t.Cleanup(tmdbMetaCache.Clear)
 }
 
 func TestParseVodTitle(t *testing.T) {

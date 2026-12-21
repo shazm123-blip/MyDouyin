@@ -899,23 +899,6 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		})
 	}
 
-	resumeRoute := p.routeSpecs()[0].ID
-	resumeEpIdx := 0
-	resumePos := 0
-	if hStore := p.hist(); hStore != nil {
-		if h, ok := hStore.Get(det.Card.ID); ok {
-			resumePos = resumeSec(int(h.PositionSec), int(h.DurationSec))
-			resumeRoute = p.routeIDForProvider(h.ProviderID)
-			if i := slices.IndexFunc(bundle.Episodes, func(e plugin.EpisodeItem) bool {
-				return (h.EpisodeID != "" && e.ID == h.EpisodeID) || (h.EpisodeToken != "" && e.Token == h.EpisodeToken)
-			}); i >= 0 {
-				resumeEpIdx = i
-			} else if h.EpisodeNum > 0 && len(bundle.Episodes) > 0 {
-				resumeEpIdx = min(h.EpisodeNum-1, len(bundle.Episodes)-1)
-			}
-		}
-	}
-
 	return Detail{
 		Card:               card,
 		Description:        adaptFirst(det.Description, det.Card.Description),
@@ -924,11 +907,45 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		Area:               det.Card.Area,
 		Actors:             det.Card.Actors,
 		Routes:             p.buildRoutes(eps),
-		ResumeRouteID:      resumeRoute,
-		ResumeEpisodeIndex: resumeEpIdx,
-		ResumePositionSec:  resumePos,
+		ResumeRouteID:      p.routeSpecs()[0].ID,
+		ResumeEpisodeIndex: 0,
+		ResumePositionSec:  0,
 		Related:            related,
 	}, nil
+}
+
+// applyDetailResume overlays fresh local watch history onto a Detail copy so
+// cachedDetail can cache a resume-free projection without leaking stale progress.
+func (p *pluginMode) applyDetailResume(d *Detail) {
+	if d == nil || d.Card.ID == "" {
+		return
+	}
+	if d.ResumeRouteID == "" {
+		d.ResumeRouteID = p.routeSpecs()[0].ID
+	}
+	hStore := p.hist()
+	if hStore == nil {
+		return
+	}
+	h, ok := hStore.Get(d.Card.ID)
+	if !ok {
+		return
+	}
+	d.ResumePositionSec = resumeSec(int(h.PositionSec), int(h.DurationSec))
+	d.ResumeRouteID = p.routeIDForProvider(h.ProviderID)
+	if len(d.Routes) > 0 {
+		eps := d.Routes[0].Episodes
+		if i := slices.IndexFunc(eps, func(e Episode) bool {
+			epID := pluginExtraString(e.Extra, "episodeId")
+			epTok := pluginExtraString(e.Extra, "token")
+			return (h.EpisodeID != "" && (e.ID == h.EpisodeID || epID == h.EpisodeID)) ||
+				(h.EpisodeToken != "" && epTok == h.EpisodeToken)
+		}); i >= 0 {
+			d.ResumeEpisodeIndex = i
+		} else if h.EpisodeNum > 0 && len(eps) > 0 {
+			d.ResumeEpisodeIndex = min(h.EpisodeNum-1, len(eps)-1)
+		}
+	}
 }
 
 func pluginExtraString(extra map[string]any, key string) string {
@@ -1889,6 +1906,13 @@ func (m *pluginMode) previewAccount(channel string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (m *pluginMode) diskCacheAccount() string {
+	if m.mode == ModeDongpian {
+		return "guest"
+	}
+	return ""
 }
 
 // modeIcon serves GET /api/v1/modes/{mode}/icon.

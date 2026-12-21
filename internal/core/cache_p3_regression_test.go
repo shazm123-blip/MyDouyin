@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -279,7 +280,7 @@ func TestForegroundAdoptionPromotesSpeculativeFlightAndManifest(t *testing.T) {
 
 func TestThumbnailPreviewRepairReusesRepairedKeyWithoutTrustingSuppliedDigest(t *testing.T) {
 	fakeImageDNS(t, "203.0.113.5")
-	// Snapshot has a different ?sqp=... digest than freshCover's plain hqdefault.jpg.
+	// Snapshot has a different variant digest (hq720.jpg) than freshCover's plain hqdefault.jpg.
 	src := &repairSource{raw: artwork}
 	src.data = sampleThumb(t, 640, 360)
 	prev := constructors[ModeYouTube]
@@ -290,7 +291,7 @@ func TestThumbnailPreviewRepairReusesRepairedKeyWithoutTrustingSuppliedDigest(t 
 	snapCard := MediaCard{
 		Source: ModeYouTube,
 		ID:     testYT,
-		Cover:  c.env.coverURL(ModeYouTube, testYT, artwork+"?sqp=stale-variant&rs=1"),
+		Cover:  c.env.coverURL(ModeYouTube, testYT, strings.Replace(artwork, "hqdefault", "hq720", 1)+"?sqp=stale-variant&rs=1"),
 	}
 	previewURL := c.env.displaySnapshot(FeedPage{Items: previewCards(ModeYouTube, []MediaCard{snapCard}, 1)}).Items[0].Cover
 	parsed, err := url.Parse(previewURL)

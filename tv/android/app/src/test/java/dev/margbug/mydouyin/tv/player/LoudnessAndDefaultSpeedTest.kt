@@ -29,7 +29,7 @@ class LoudnessAndDefaultSpeedTest {
     )
 
     private fun open(id: String, episode: Int = 0, live: Boolean = false, quality: String = "") {
-        val source = if (live) Mode.LIVE else Mode.HONGGUO
+        val source = if (live) Mode.BILI else Mode.HONGGUO
         playback.applyOpenedState(
             PlaySession(
                 "$id-$episode-$quality", source, id, isLive = live,
@@ -77,11 +77,55 @@ class LoudnessAndDefaultSpeedTest {
 
     @Test
     fun pipelineCanPollOutputBeforeFirstPcmBuffer() {
-        val pipeline = AudioProcessingPipeline(ImmutableList.of(LoudnessAudioProcessor()))
+        val processor = LoudnessAudioProcessor().apply { targetGain = 1.5f }
+        val pipeline = AudioProcessingPipeline(ImmutableList.of(processor))
         pipeline.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         pipeline.flush()
         assertTrue(pipeline.isOperational)
         assertFalse(pipeline.output.hasRemaining())
+    }
+
+    @Test
+    fun isActiveBypassesPipelineWhenUnityOrBypassedAndRespondsToFlush() {
+        val processor = LoudnessAudioProcessor()
+        val pipeline = AudioProcessingPipeline(ImmutableList.of(processor))
+        pipeline.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+
+        // Default unity gain (1.0) -> inactive, pipeline skips PCM full-frame copies.
+        pipeline.flush()
+        assertFalse(processor.isActive)
+        assertFalse(pipeline.isOperational)
+
+        // Near-unity gain (< 0.01 delta) stays inactive.
+        processor.targetGain = 1.005f
+        pipeline.flush()
+        assertFalse(processor.isActive)
+        assertFalse(pipeline.isOperational)
+
+        // Non-unity gain with bypassed=true stays inactive.
+        processor.targetGain = 1.5f
+        processor.bypassed = true
+        pipeline.flush()
+        assertFalse(processor.isActive)
+        assertFalse(pipeline.isOperational)
+
+        // Un-bypassed non-unity gain activates after flush and scales samples.
+        processor.bypassed = false
+        pipeline.flush()
+        assertTrue(processor.isActive)
+        assertTrue(pipeline.isOperational)
+        val input = ByteBuffer.allocateDirect(2).order(ByteOrder.nativeOrder())
+        input.putShort(1000).flip()
+        pipeline.queueInput(input)
+        val out = pipeline.output
+        assertEquals(2, out.remaining())
+        assertEquals(1500, out.short.toInt())
+
+        // Re-bypassing and flushing deactivates the pipeline cleanly.
+        processor.bypassed = true
+        pipeline.flush()
+        assertFalse(processor.isActive)
+        assertFalse(pipeline.isOperational)
     }
 
     @Test

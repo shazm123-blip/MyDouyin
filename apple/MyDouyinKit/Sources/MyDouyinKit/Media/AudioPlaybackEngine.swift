@@ -113,6 +113,7 @@ public final class AudioPlaybackEngine {
     public func setBackgroundMode(_ background: Bool) {
         guard inBackground != background else { return }
         inBackground = background
+        countdown.setBackgroundMode(background)
         if background {
             if let obs = cleanupBox.timeObserver {
                 player.removeTimeObserver(obs)

@@ -92,18 +92,16 @@ func (c *Core) publicPoster(w http.ResponseWriter, r *http.Request, m Mode, id s
 		fetch = func(ctx context.Context) ([]byte, bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			c.profileMu.RLock()
-			defer c.profileMu.RUnlock()
-			a, err := c.modeLocked(m)
-			if err != nil {
-				return nil, false, err
-			}
 			if assetcache.IsSpeculative(ctx) {
 				release, err := c.env.warmSlot(ctx, m)
 				if err != nil {
 					return nil, false, err
 				}
 				defer release()
+			}
+			a, err := c.mode(m)
+			if err != nil {
+				return nil, false, err
 			}
 			raw, _ := c.env.posterURLs.get(key)
 			data, _, used, err := c.fetchMediaCover(ctx, a, m, id, raw)

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -127,14 +129,14 @@ func (c *Client) companion() *companion {
 			MaxIdleConnsPerHost: 16,
 			IdleConnTimeout:     60 * time.Second,
 		}
-		c.comp = &companion{
+		c.comp.Store(&companion{
 			c:            c,
 			idleTimeout:  companionIdleTimeout,
 			readyTimeout: companionReadyWait(),
 			httpClient:   &http.Client{Transport: tr},
-		}
+		})
 	})
-	return c.comp
+	return c.comp.Load()
 }
 
 // LoopbackRelaySegment is where an external engine on another machine relays
@@ -1016,12 +1018,12 @@ func (c *Client) companionPost(ctx context.Context, target string, body []byte) 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes+1))
+	data, err := httpbody.Read(resp, maxAPIBytes)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			return nil, fmt.Errorf("tvbox: T3 引擎响应超过 %d 字节", maxAPIBytes)
+		}
 		return nil, err
-	}
-	if len(data) > maxAPIBytes {
-		return nil, fmt.Errorf("tvbox: T3 引擎响应超过 %d 字节", maxAPIBytes)
 	}
 	if resp.StatusCode >= 400 && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		return nil, newStatusError(resp, req)
@@ -1207,7 +1209,7 @@ func needsEngineUpdateHint(rep spiderReply) bool {
 }
 
 func spiderError(site Site, method string, rep spiderReply, localEngine bool, pkgVer string) error {
-	msg := firstNonEmpty(string(rep.Error), "未知错误")
+	msg := cmp.Or(strings.TrimSpace(string(rep.Error)), "未知错误")
 	if d := strings.TrimSpace(string(rep.Detail)); d != "" && d != msg {
 		msg += "（" + d + "）"
 	}
@@ -1882,7 +1884,7 @@ func (c *Client) CompanionUIEvents(ctx context.Context, after int64, waitMs int)
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
+	data, err := httpbody.Read(resp, maxAPIBytes)
 	if err != nil {
 		return nil, err
 	}

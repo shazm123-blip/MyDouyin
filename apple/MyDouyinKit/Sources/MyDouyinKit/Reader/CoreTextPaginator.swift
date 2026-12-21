@@ -1,6 +1,11 @@
 import CoreGraphics
 import CoreText
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 public struct ReaderParagraphSpan: Sendable, Hashable {
     public let paragraphIndex: Int
@@ -30,19 +35,22 @@ public struct ReaderPageSlice: Sendable, Hashable, Identifiable {
     public let firstParagraphIndex: Int
     public let paragraphIndices: [Int]
     public let paragraphSpans: [ReaderParagraphSpan]
+    public let titleUTF16Length: Int
 
     public init(
         id: Int,
         text: String,
         firstParagraphIndex: Int,
         paragraphIndices: [Int],
-        paragraphSpans: [ReaderParagraphSpan] = []
+        paragraphSpans: [ReaderParagraphSpan] = [],
+        titleUTF16Length: Int = 0
     ) {
         self.id = id
         self.text = text
         self.firstParagraphIndex = firstParagraphIndex
         self.paragraphIndices = paragraphIndices
         self.paragraphSpans = paragraphSpans
+        self.titleUTF16Length = titleUTF16Length
     }
 }
 
@@ -50,13 +58,51 @@ public struct ReaderPageSlice: Sendable, Hashable, Identifiable {
 /// once per layout change (font size / line spacing / container size), enabling
 /// zero-frame-rate idle reading on ProMotion LTPO displays.
 public enum CoreTextPaginator {
+    static func makeFont(family: ReaderFontFamily, size: CGFloat, bold: Bool) -> CTFont {
+        #if canImport(UIKit)
+        let weight: UIFont.Weight = bold ? .semibold : .regular
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        switch family {
+        case .systemSans:
+            return base as CTFont
+        case .kaiti:
+            return (UIFont(name: "STKaiti", size: size) ?? base) as CTFont
+        case .serif, .rounded:
+            let design: UIFontDescriptor.SystemDesign = family == .serif ? .serif : .rounded
+            let desc = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
+            return UIFont(descriptor: desc, size: size) as CTFont
+        }
+        #elseif canImport(AppKit)
+        let weight: NSFont.Weight = bold ? .semibold : .regular
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        switch family {
+        case .systemSans:
+            return base as CTFont
+        case .kaiti:
+            return (NSFont(name: "STKaiti", size: size) ?? base) as CTFont
+        case .serif, .rounded:
+            let design: NSFontDescriptor.SystemDesign = family == .serif ? .serif : .rounded
+            let desc = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
+            return (NSFont(descriptor: desc, size: size) ?? base) as CTFont
+        }
+        #else
+        let name: CFString = switch family {
+        case .kaiti: "STKaiti" as CFString
+        case .serif: "Songti SC" as CFString
+        default: (bold ? "PingFangSC-Semibold" : "PingFangSC-Regular") as CFString
+        }
+        return CTFontCreateWithName(name, size, nil)
+        #endif
+    }
+
     public static func paginate(
         chapterTitle: String,
         paragraphs: [String],
         pageSize: CGSize,
         fontSize: Double,
         lineSpacingMultiplier: Double,
-        paragraphSpacing: Double
+        paragraphSpacing: Double,
+        fontFamily: ReaderFontFamily = .systemSans
     ) -> [ReaderPageSlice] {
         guard pageSize.width >= 80, pageSize.height >= 120 else {
             return paragraphs.isEmpty ? [] : [
@@ -67,9 +113,10 @@ public enum CoreTextPaginator {
         // Build full attributed string and track paragraph UTF-16 ranges.
         let fullText = NSMutableAttributedString()
         var paragraphRanges: [(index: Int, range: NSRange)] = []
+        var titleRange = NSRange(location: 0, length: 0)
 
-        let bodyFont = CTFontCreateWithName("PingFangSC-Regular" as CFString, CGFloat(fontSize), nil)
-        let titleFont = CTFontCreateWithName("PingFangSC-Semibold" as CFString, CGFloat(fontSize + 4), nil)
+        let bodyFont = makeFont(family: fontFamily, size: CGFloat(fontSize), bold: false)
+        let titleFont = makeFont(family: fontFamily, size: CGFloat(fontSize + 4), bold: true)
 
         var lineSpacing = CGFloat(fontSize * max(0.2, lineSpacingMultiplier - 1.0))
         var paraSpace = CGFloat(paragraphSpacing)
@@ -84,11 +131,14 @@ public enum CoreTextPaginator {
                 return CTParagraphStyleCreate(&settings, settings.count)
             }
         }
-        let titleStyle = withUnsafePointer(to: &titleParaSpace) { psPtr in
-            var settings = [
-                CTParagraphStyleSetting(spec: .paragraphSpacing, valueSize: MemoryLayout<CGFloat>.size, value: psPtr),
-            ]
-            return CTParagraphStyleCreate(&settings, settings.count)
+        let titleStyle = withUnsafePointer(to: &lineSpacing) { lsPtr in
+            withUnsafePointer(to: &titleParaSpace) { psPtr in
+                var settings = [
+                    CTParagraphStyleSetting(spec: .lineSpacingAdjustment, valueSize: MemoryLayout<CGFloat>.size, value: lsPtr),
+                    CTParagraphStyleSetting(spec: .paragraphSpacing, valueSize: MemoryLayout<CGFloat>.size, value: psPtr),
+                ]
+                return CTParagraphStyleCreate(&settings, settings.count)
+            }
         }
 
         if !chapterTitle.isEmpty {
@@ -96,7 +146,9 @@ public enum CoreTextPaginator {
                 NSAttributedString.Key(rawValue: kCTFontAttributeName as String): titleFont,
                 NSAttributedString.Key(rawValue: kCTParagraphStyleAttributeName as String): titleStyle,
             ]
-            fullText.append(NSAttributedString(string: chapterTitle + "\n", attributes: titleAttrs))
+            let titleLine = chapterTitle + "\n"
+            fullText.append(NSAttributedString(string: titleLine, attributes: titleAttrs))
+            titleRange = NSRange(location: 0, length: (chapterTitle as NSString).length)
         }
 
         let bodyAttrs: [NSAttributedString.Key: Any] = [
@@ -167,12 +219,20 @@ public enum CoreTextPaginator {
                 }
                 scan += 1
             }
+            let titleInter = titleRange.length > 0 ? NSIntersectionRange(titleRange, nsRange) : NSRange(location: 0, length: 0)
+            let localTitleLength: Int
+            if titleInter.length > 0 && titleInter.location == nsRange.location {
+                localTitleLength = min(sliceUTF16Length, max(0, titleInter.length - leadingUTF16))
+            } else {
+                localTitleLength = 0
+            }
             pages.append(ReaderPageSlice(
                 id: pages.count,
                 text: sliceText,
                 firstParagraphIndex: hitIndices.first ?? 0,
                 paragraphIndices: hitIndices,
-                paragraphSpans: hitSpans
+                paragraphSpans: hitSpans,
+                titleUTF16Length: localTitleLength
             ))
             cursor += visible.length
         }

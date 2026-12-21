@@ -120,6 +120,32 @@ func hasNonEmptyToken(extra map[string]any) bool {
 	return true
 }
 
+// detailResumeOverlay is optionally implemented by adapters (such as plugins)
+// that overlay local watch history onto a Detail after catalogCache returns.
+type detailResumeOverlay interface {
+	applyDetailResume(*Detail)
+}
+
+func stripDetailResume(d Detail) Detail {
+	d.ResumePositionSec = 0
+	if len(d.Routes) > 0 {
+		routes := make([]Route, len(d.Routes))
+		for i, r := range d.Routes {
+			if len(r.Episodes) > 0 {
+				eps := make([]Episode, len(r.Episodes))
+				copy(eps, r.Episodes)
+				for j := range eps {
+					eps[j].Watched = false
+				}
+				r.Episodes = eps
+			}
+			routes[i] = r
+		}
+		d.Routes = routes
+	}
+	return d
+}
+
 // Other catalogs keep complete details only for the adapter session. Never
 // replay the local resume overlay, a signed stream, live room or private site.
 func (e *env) cachedDetail(ctx context.Context, m Mode, a adapter, q DetailQuery, policy string) (Detail, error) {
@@ -157,7 +183,14 @@ func (e *env) cachedDetail(ctx context.Context, m Mode, a adapter, q DetailQuery
 		}
 		return true
 	}
-	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return 5 * time.Minute }, policy == "refresh", valid, fetch, accept, nil, nil)
+	fetchProjection := func() (Detail, error) {
+		d, err := a.Detail(ctx, q)
+		if err != nil {
+			return d, err
+		}
+		return stripDetailResume(d), nil
+	}
+	return catalogLoadMode(ctx, e.catalog, m, key, func() time.Duration { return 5 * time.Minute }, policy == "refresh", valid, fetchProjection, accept, nil, nil)
 }
 
 type dramaRelated struct {

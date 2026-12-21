@@ -10,8 +10,12 @@ final class PlaybackCountdown {
     private(set) var expiration = 0
     private var deadline: ContinuousClock.Instant?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private(set) var sleepLoopStarts = 0
 
     @ObservationIgnored private var onExpire: (@MainActor () -> Void)?
+
+    var isBackgroundMode: Bool { inBackground }
 
     deinit { task?.cancel() }
 
@@ -22,6 +26,14 @@ final class PlaybackCountdown {
         deadline = nil
         selection = 0
         remaining = nil
+    }
+
+    func setBackgroundMode(_ background: Bool) {
+        guard inBackground != background else { return }
+        inBackground = background
+        guard deadline != nil else { return }
+        if !background, expireIfDue() { return }
+        scheduleTask()
     }
 
     func set(minutes: Int, onExpire: @escaping @MainActor () -> Void) {
@@ -35,11 +47,27 @@ final class PlaybackCountdown {
         self.onExpire = onExpire
         remaining = minutes * 60
         deadline = .now + .seconds(minutes * 60)
-        task = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        scheduleTask()
+    }
+
+    private func scheduleTask() {
+        task?.cancel()
+        task = nil
+        guard let targetDeadline = deadline else { return }
+        sleepLoopStarts &+= 1
+        if inBackground {
+            task = Task { [weak self] in
+                do { try await Task.sleep(until: targetDeadline, clock: .continuous) } catch { return }
                 guard !Task.isCancelled, let self else { return }
-                if self.expireIfDue() { return }
+                _ = self.expireIfDue()
+            }
+        } else {
+            task = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard !Task.isCancelled, let self else { return }
+                    if self.expireIfDue() { return }
+                }
             }
         }
     }

@@ -188,6 +188,13 @@ func (t *tvboxMode) CloseIdleConnections() {
 	}
 }
 
+func (t *tvboxMode) Flush() error {
+	if t.store != nil {
+		return t.store.Flush()
+	}
+	return nil
+}
+
 func (t *tvboxMode) Close() {
 	t.svc.SetAndroidSpider(nil, nil)
 	_ = t.store.Flush()
@@ -1195,4 +1202,8 @@ func validHTTPURL(raw string) (string, bool) {
 
 func (*tvboxMode) previewAccount(channel string) (string, bool) {
 	return "", channel == "discover"
+}
+
+func (*tvboxMode) diskCacheAccount() string {
+	return "guest"
 }

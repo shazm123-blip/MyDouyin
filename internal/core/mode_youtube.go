@@ -1,6 +1,7 @@
 package core
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -50,11 +51,55 @@ type ytMode struct {
 	allowAV1, preferH264 bool
 	indexedWebMAudio     bool
 
-	mu       sync.Mutex
-	windows  map[string]ytWindowCursor
-	devCodes map[string]string // QR session → device code
-	comments map[string]string // video → its comments' first token
-	replies  map[string]string // comment ID → its replies' first token
+	mu          sync.Mutex
+	windows     map[string]ytWindowCursor
+	devCodes    map[string]string // QR session → device code
+	comments    map[string]string // video → its comments' first token
+	commentsLRU stringKeyLRU
+	replies     map[string]string // comment ID → its replies' first token
+	repliesLRU  stringKeyLRU
+}
+
+type stringKeyLRU struct {
+	ll *list.List
+	m  map[string]*list.Element
+}
+
+func (l *stringKeyLRU) touch(k string) {
+	if l.m == nil {
+		return
+	}
+	if el, ok := l.m[k]; ok {
+		l.ll.MoveToFront(el)
+	}
+}
+
+func (l *stringKeyLRU) put(k string, limit int) (evicted string, didEvict bool) {
+	if l.ll == nil {
+		l.ll = list.New()
+		l.m = make(map[string]*list.Element)
+	}
+	if el, ok := l.m[k]; ok {
+		l.ll.MoveToFront(el)
+		return "", false
+	}
+	l.m[k] = l.ll.PushFront(k)
+	if limit > 0 && l.ll.Len() > limit {
+		if back := l.ll.Back(); back != nil {
+			evicted = back.Value.(string)
+			l.ll.Remove(back)
+			delete(l.m, evicted)
+			return evicted, true
+		}
+	}
+	return "", false
+}
+
+func (l *stringKeyLRU) clear() {
+	if l.ll != nil {
+		l.ll.Init()
+	}
+	clear(l.m)
 }
 
 func newYTMode(e *env) (adapter, error) {
@@ -508,10 +553,10 @@ func (m *ytMode) noteComments(id, token string) {
 	if m.comments == nil {
 		m.comments = map[string]string{}
 	}
-	if len(m.comments) > 200 {
-		clear(m.comments)
-	}
 	m.comments[id] = token
+	if evicted, ok := m.commentsLRU.put(id, 200); ok {
+		delete(m.comments, evicted)
+	}
 	m.mu.Unlock()
 }
 
@@ -523,10 +568,10 @@ func (m *ytMode) noteReplyToken(commentID, token string) {
 	if m.replies == nil {
 		m.replies = map[string]string{}
 	}
-	if len(m.replies) > 500 {
-		clear(m.replies)
-	}
 	m.replies[commentID] = token
+	if evicted, ok := m.repliesLRU.put(commentID, 500); ok {
+		delete(m.replies, evicted)
+	}
 	m.mu.Unlock()
 }
 
@@ -536,7 +581,10 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	token := cursor
 	if token == "" {
 		m.mu.Lock()
-		token = m.comments[id]
+		var ok bool
+		if token, ok = m.comments[id]; ok {
+			m.commentsLRU.touch(id)
+		}
 		m.mu.Unlock()
 		if token == "" {
 			d, err := m.svc.WatchDetail(ctx, id, "", true)
@@ -579,7 +627,10 @@ func (m *ytMode) CommentReplies(ctx context.Context, _, replyID, cursor string) 
 	token := strings.TrimSpace(cursor)
 	if token == "" {
 		m.mu.Lock()
-		token = m.replies[replyID]
+		var ok bool
+		if token, ok = m.replies[replyID]; ok {
+			m.repliesLRU.touch(replyID)
+		}
 		m.mu.Unlock()
 		if token == "" {
 			return CommentPage{Items: []Comment{}}, nil
@@ -1315,7 +1366,9 @@ func (m *ytMode) QRPoll(ctx context.Context, sid string) (QRPoll, error) {
 		delete(m.devCodes, sid)
 		clear(m.windows)
 		clear(m.comments)
+		m.commentsLRU.clear()
 		clear(m.replies)
+		m.repliesLRU.clear()
 		m.mu.Unlock()
 		return QRPoll{Status: QRConfirmed, Account: r.Account.Name, Message: r.Message}, nil
 	case yt.DeviceAuthSlowDown:
@@ -1332,7 +1385,9 @@ func (m *ytMode) clearWindowCursors() {
 	m.mu.Lock()
 	clear(m.windows)
 	clear(m.comments)
+	m.commentsLRU.clear()
 	clear(m.replies)
+	m.repliesLRU.clear()
 	m.mu.Unlock()
 }
 
@@ -1366,7 +1421,9 @@ func (m *ytMode) SetProxy(raw string) error { return m.svc.SetProxy(strings.Trim
 func (m *ytMode) Trim() {
 	m.mu.Lock()
 	clear(m.comments)
+	m.commentsLRU.clear()
 	clear(m.replies)
+	m.repliesLRU.clear()
 	clear(m.devCodes)
 	clear(m.windows)
 	m.mu.Unlock()

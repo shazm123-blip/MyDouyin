@@ -16,6 +16,8 @@ internal class LoudnessAudioProcessor : BaseAudioProcessor() {
     /** When true (HDMI eARC passthrough active or loudness disabled), skip gain processing and pass PCM through unchanged. */
     @Volatile var bypassed = false
 
+    override fun isActive(): Boolean = super.isActive() && !bypassed && abs(targetGain - 1f) >= 0.01f
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         // Keep the processor configured for PCM formats so runtime loudness/speed toggles
         // take effect immediately; Media3 skips all AudioProcessors during bitstream passthrough.

@@ -117,8 +117,12 @@ class AudioPassthroughTest {
     fun loudnessProcessorStaysConfiguredWhenInitiallyBypassed() {
         val processor = LoudnessAudioProcessor().apply { bypassed = true }
         val format = AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
-        val configured = processor.configure(format)
-        assertEquals(format, configured)
+        // BaseAudioProcessor.configure() returns NOT_SET while inactive, but retains pending format.
+        assertEquals(AudioFormat.NOT_SET, processor.configure(format))
+        assertFalse(processor.isActive)
+        // Un-bypassing with non-unity gain activates without needing to re-run configure().
+        processor.bypassed = false
+        processor.targetGain = 1.5f
         assertTrue(processor.isActive)
     }
 

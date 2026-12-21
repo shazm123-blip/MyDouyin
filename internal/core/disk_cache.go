@@ -10,6 +10,10 @@ import (
 	"douyin/internal/media"
 )
 
+type diskCacheAccounter interface {
+	diskCacheAccount() string
+}
+
 // Only use locally available provider IDs. Display names can collide and
 // fetching an account profile here would delay the first frame.
 func (c *Core) diskCacheAccount(a adapter) string {
@@ -48,6 +52,10 @@ func (c *Core) diskCacheAccount(a adapter) string {
 		acct := m.acct.CurrentAccount()
 		if acct.UserID != "" || acct.BizUserID != "" {
 			id = acct.UserID + "/" + acct.BizUserID
+		}
+	default:
+		if acc, ok := a.(diskCacheAccounter); ok {
+			return acc.diskCacheAccount()
 		}
 	}
 	if id == "" {

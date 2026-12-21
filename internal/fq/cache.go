@@ -240,22 +240,56 @@ func (c *DiskCache) fontPath(fontID, ext string) (string, error) {
 	return c.safeJoin(fontCacheSubdir, fontID+"."+ext)
 }
 
-func (c *DiskCache) removeEntryLocked(path string) error {
+func (c *DiskCache) detachEntryLocked(path string) *cacheEntry {
+	el, ok := c.entries[path]
+	if !ok {
+		return nil
+	}
+	prev := el.Value.(*cacheEntry)
+	c.totalBytes -= prev.size
+	c.lru.Remove(el)
+	delete(c.entries, path)
+	if c.totalBytes < 0 {
+		c.totalBytes = 0
+	}
+	return prev
+}
+
+func (c *DiskCache) removeFile(path, root string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if el, ok := c.entries[path]; ok {
-		prev := el.Value.(*cacheEntry)
-		c.totalBytes -= prev.size
-		c.lru.Remove(el)
-		delete(c.entries, path)
-		if c.totalBytes < 0 {
-			c.totalBytes = 0
+	parent := filepath.Dir(path)
+	if root != "" && parent != root {
+		_ = os.Remove(parent) // succeeds only if empty
+	}
+	return nil
+}
+
+func (c *DiskCache) removeVictims(victims []*cacheEntry, root string) error {
+	var firstErr error
+	var failed []*cacheEntry
+	for _, v := range victims {
+		if err := c.removeFile(v.path, root); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			failed = append(failed, v)
 		}
 	}
-	parent := filepath.Dir(path)
-	if parent != c.root {
-		_ = os.Remove(parent) // succeeds only if empty
+	if len(failed) > 0 {
+		c.mu.Lock()
+		for _, v := range failed {
+			if _, exists := c.entries[v.path]; !exists {
+				c.entries[v.path] = c.lru.PushBack(v)
+				c.totalBytes += v.size
+			}
+		}
+		over := c.totalBytes > c.limitBytes
+		c.mu.Unlock()
+		if over {
+			return firstErr
+		}
 	}
 	return nil
 }
@@ -267,23 +301,34 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 		c.mu.Unlock()
 		return nil
 	}
+	root := c.root
 	if size > c.limitBytes {
-		err := c.removeEntryLocked(path)
+		prev := c.detachEntryLocked(path)
 		c.mu.Unlock()
-		return err
+		if err := c.removeFile(path, root); err != nil {
+			if prev != nil {
+				c.mu.Lock()
+				if _, exists := c.entries[prev.path]; !exists {
+					c.entries[prev.path] = c.lru.PushBack(prev)
+					c.totalBytes += prev.size
+				}
+				c.mu.Unlock()
+			}
+			return err
+		}
+		return nil
 	}
 	prevEl, hadPrev := c.entries[path]
 	delta := size
-	var prevSize int64
 	if hadPrev {
-		prevSize = prevEl.Value.(*cacheEntry).size
-		delta = size - prevSize
+		delta = size - prevEl.Value.(*cacheEntry).size
 	}
-	if err := c.evictForLocked(delta, path); err != nil {
-		c.mu.Unlock()
+	victims := c.planEvictionLocked(delta, path)
+	c.mu.Unlock()
+
+	if err := c.removeVictims(victims, root); err != nil {
 		return err
 	}
-	c.mu.Unlock()
 
 	// Perform atomic temp+rename write outside DiskCache.mu without per-file fsync
 	// (cache entries are rebuildable and match assetcache's writeTempNoSync policy).
@@ -292,8 +337,8 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	}
 	now := c.now()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil
 	}
 	if el, ok := c.entries[path]; ok {
@@ -316,29 +361,41 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	if c.totalBytes < 0 {
 		c.totalBytes = 0
 	}
+	extra := c.planEvictionLocked(0, path)
+	root = c.root
+	c.mu.Unlock()
+	if len(extra) > 0 {
+		_ = c.removeVictims(extra, root)
+	}
 	return nil
 }
 
-func (c *DiskCache) touchLocked(path string) {
+func (c *DiskCache) touch(path string) {
 	now := c.now()
+	needChtimes := false
+	c.mu.Lock()
 	if el, ok := c.entries[path]; ok {
 		e := el.Value.(*cacheEntry)
 		e.atime = now
 		c.lru.MoveToFront(el)
 		if now.Sub(e.chtimed) >= chtimesInterval {
 			e.chtimed = now
-			_ = os.Chtimes(path, now, now)
+			needChtimes = true
 		}
-		return
+	} else {
+		needChtimes = true
 	}
-	_ = os.Chtimes(path, now, now)
+	c.mu.Unlock()
+	if needChtimes {
+		_ = os.Chtimes(path, now, now)
+	}
 }
 
-func (c *DiskCache) evictForLocked(incoming int64, excludePath string) error {
+func (c *DiskCache) planEvictionLocked(incoming int64, excludePath string) []*cacheEntry {
 	if c.totalBytes+incoming <= c.limitBytes {
 		return nil
 	}
-	var removeErr error
+	var victims []*cacheEntry
 	for el := c.lru.Back(); el != nil && c.totalBytes+incoming > c.limitBytes; {
 		prev := el.Prev()
 		e := el.Value.(*cacheEntry)
@@ -346,27 +403,16 @@ func (c *DiskCache) evictForLocked(incoming int64, excludePath string) error {
 			el = prev
 			continue
 		}
-		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			removeErr = err
-			el = prev
-			continue
-		}
 		c.lru.Remove(el)
 		delete(c.entries, e.path)
 		c.totalBytes -= e.size
-		parent := filepath.Dir(e.path)
-		if parent != c.root {
-			_ = os.Remove(parent) // succeeds only if empty
-		}
+		victims = append(victims, e)
 		el = prev
 	}
 	if c.totalBytes < 0 {
 		c.totalBytes = 0
 	}
-	if c.totalBytes+incoming > c.limitBytes && removeErr != nil {
-		return removeErr
-	}
-	return nil
+	return victims
 }
 
 // GetChapter returns a cached ChapterContent, or (nil, false, nil) on miss.
@@ -401,13 +447,13 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 	var ch ChapterContent
 	if err := json.Unmarshal(raw, &ch); err != nil {
 		c.mu.Lock()
-		_ = c.removeEntryLocked(p)
+		c.detachEntryLocked(p)
+		root := c.root
 		c.mu.Unlock()
+		_ = c.removeFile(p, root)
 		return nil, false, nil
 	}
-	c.mu.Lock()
-	c.touchLocked(p)
-	c.mu.Unlock()
+	c.touch(p)
 	ch.Cached = true
 	return &ch, true, nil
 }
@@ -528,16 +574,16 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 	var dir Directory
 	if err := json.Unmarshal(raw, &dir); err != nil {
 		c.mu.Lock()
-		_ = c.removeEntryLocked(p)
+		c.detachEntryLocked(p)
+		root := c.root
 		c.mu.Unlock()
+		_ = c.removeFile(p, root)
 		return nil, false, nil
 	}
 	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > ttl {
 		return nil, false, nil
 	}
-	c.mu.Lock()
-	c.touchLocked(p)
-	c.mu.Unlock()
+	c.touch(p)
 	dir.Cached = true
 	return &dir, true, nil
 }
@@ -591,9 +637,7 @@ func (c *DiskCache) GetFont(fontID, ext string) ([]byte, bool, error) {
 		}
 		return nil, false, err
 	}
-	c.mu.Lock()
-	c.touchLocked(p)
-	c.mu.Unlock()
+	c.touch(p)
 	return raw, true, nil
 }
 
@@ -649,16 +693,20 @@ func (c *DiskCache) SetLimitBytes(limitBytes int64) error {
 		limitBytes = 0
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	wasEnabled := c.enabledLocked()
 	c.limitBytes = limitBytes
 	if !c.enabledLocked() {
+		c.mu.Unlock()
 		return nil
 	}
 	if !wasEnabled {
 		if err := c.scanLocked(); err != nil {
+			c.mu.Unlock()
 			return err
 		}
 	}
-	return c.evictForLocked(0, "")
+	victims := c.planEvictionLocked(0, "")
+	root := c.root
+	c.mu.Unlock()
+	return c.removeVictims(victims, root)
 }

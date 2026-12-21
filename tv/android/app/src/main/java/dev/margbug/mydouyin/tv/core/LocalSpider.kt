@@ -60,15 +60,17 @@ internal class LocalSpider(
     private val calls = ConcurrentHashMap<String, FutureTask<JsonObject>>()
     @Volatile private var session = Session()
 
-    private class Session {
-        val loaders = LinkedHashMap<String, Lazy<ClassLoader>>()
-        val spiders = LinkedHashMap<List<String>, Lazy<Spider>>()
+    internal class Session {
+        val loaders = LinkedHashMap<String, Lazy<ClassLoader>>(16, 0.75f, true)
+        val spiders = LinkedHashMap<List<String>, Lazy<Spider>>(16, 0.75f, true)
 
         // Never run plugin code while holding a cache lock. A blocked init only affects its own JAR.
         fun <K, V> entry(cache: LinkedHashMap<K, Lazy<V>>, key: K, limit: Int, create: () -> V): Lazy<V> =
             synchronized(cache) {
                 cache.getOrPut(key) {
-                    if (cache.size >= limit) cache.remove(cache.keys.first())
+                    while (cache.size >= limit && cache.isNotEmpty()) {
+                        cache.remove(cache.keys.first())
+                    }
                     lazy(create)
                 }
             }
@@ -168,8 +170,9 @@ internal class LocalSpider(
         fun arg(key: String) = request[key]?.jsonPrimitive?.content.orEmpty()
         val ext = arg("ext")
         val key = listOf(jar, api, arg("siteKey"), ext)
-        val entry = state.entry(state.spiders, key, 32) {
-            val classes = state.entry(state.loaders, jar, 8) { classes(state, jar) }.value
+        val (loaderLimit, spiderLimit) = cacheLimits()
+        val entry = state.entry(state.spiders, key, spiderLimit) {
+            val classes = state.entry(state.loaders, jar, loaderLimit) { classes(state, jar) }.value
             val type = classes.loadClass("com.github.catvod.spider.$api").asSubclass(Spider::class.java)
             type.getDeclaredConstructor().newInstance().also { it.init(context, ext) }
         }
@@ -240,10 +243,18 @@ internal class LocalSpider(
         put("error", (cause?.cause ?: cause)?.javaClass?.name ?: stage)
     }
 
-    private companion object {
+    internal companion object {
         const val LIMIT_MS = 15_000L
         const val PLAY_LIMIT_MS = 30_000L
+        const val LOADER_LIMIT_64BIT = 8
+        const val SPIDER_LIMIT_64BIT = 32
+        const val LOADER_LIMIT_32BIT = 4
+        const val SPIDER_LIMIT_32BIT = 12
         val CLASS_NAME = Regex("[a-zA-Z_$][a-zA-Z0-9_$]*")
         val PROXY_URL = Regex("""^(proxy://|https?://(127\.0\.0\.1|localhost|\[::1])(:\d+)?/proxy\b)""", RegexOption.IGNORE_CASE)
+
+        internal fun cacheLimits(
+            is64Bit: Boolean = runCatching { android.os.Process.is64Bit() }.getOrDefault(true),
+        ): Pair<Int, Int> = if (is64Bit) LOADER_LIMIT_64BIT to SPIDER_LIMIT_64BIT else LOADER_LIMIT_32BIT to SPIDER_LIMIT_32BIT
     }
 }

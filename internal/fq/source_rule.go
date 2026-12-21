@@ -19,17 +19,35 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"douyin/internal/atomicfile"
+	"douyin/internal/ttlcache"
 )
 
 const (
-	sourcesFileName      = "fanqie-sources.json"
-	sourcesSchemaVersion = 1
-	maxRegexPatternLen   = 2048
-	maxSourceHeaders     = 16
-	maxSourceMatches     = 10000
-	maxSourcesImportSize = 4 << 20
-	maxSourcesCount      = 500
+	sourcesFileName       = "fanqie-sources.json"
+	sourcesSchemaVersion  = 1
+	maxRegexPatternLen    = 2048
+	maxCompiledRegexCache = 512
+	maxSourceHeaders      = 16
+	maxSourceMatches      = 10000
+	maxSourcesImportSize  = 4 << 20
+	maxSourcesCount       = 500
 )
+
+var sourceRegexCache = ttlcache.New[string, *regexp.Regexp](maxCompiledRegexCache, 0)
+
+func getOrCompileSourceRegex(pattern string) (*regexp.Regexp, error) {
+	if re, ok := sourceRegexCache.Get(pattern); ok {
+		return re, nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := sourceRegexCache.GetOrSet(pattern, re)
+	return actual, nil
+}
 
 // RuleMode values for declarative custom book sources (no JS evaluation).
 const (
@@ -440,7 +458,7 @@ func compileOptionalRegex(pattern string) (*regexp.Regexp, error) {
 	if len(pattern) > maxRegexPatternLen {
 		return nil, fmt.Errorf("%w: regex pattern exceeds %d bytes", ErrInvalidSource, maxRegexPatternLen)
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := getOrCompileSourceRegex(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid regex %q: %v", ErrInvalidSource, pattern, err)
 	}
@@ -464,7 +482,7 @@ func validateNamedRegexes(prefix string, fields [][2]string) error {
 				Sentinel: ErrInvalidSource,
 			}
 		}
-		if _, err := regexp.Compile(p); err != nil {
+		if _, err := getOrCompileSourceRegex(p); err != nil {
 			return &SourceImportError{
 				Kind:     SourceErrRegex,
 				Index:    -1,
@@ -667,7 +685,7 @@ func (ss *SourceStore) saveLocked() error {
 	if ss.path == "" {
 		return nil
 	}
-	return writeFileAtomic(ss.path, data, 0o600)
+	return atomicfile.Write(ss.path, data, 0o600)
 }
 
 func (ss *SourceStore) listLocked() []BookSource {

@@ -1,6 +1,7 @@
 package tvbox
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +34,10 @@ type Store struct {
 	state     State
 	history   []HistoryEntry
 	favorites []FavoriteEntry
+
+	saveMu         sync.Mutex
+	stateDirty     bool
+	favoritesDirty bool
 
 	historyWriteMu sync.Mutex
 	historyTimer   *time.Timer
@@ -75,21 +80,24 @@ func (s *Store) LoadState() State {
 
 func (s *Store) SaveState(st State) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state = cloneState(st)
-	return s.write(stateFile, s.state)
+	s.stateDirty = true
+	s.mu.Unlock()
+	return s.writeState()
 }
 
 // SelectSite changes only the active site of the subscription we loaded.
 // A concurrent switch to another subscription supersedes this response.
 func (s *Store) SelectSite(subID, depot, key string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.state.ActiveSubID != subID || s.state.ActiveDepotURL != depot {
+		s.mu.Unlock()
 		return nil
 	}
 	s.state.ActiveSiteKey = key
-	return s.write(stateFile, s.state)
+	s.stateDirty = true
+	s.mu.Unlock()
+	return s.writeState()
 }
 
 // AddSubscription adds rawURL (or renames/refreshes it when already present)
@@ -115,7 +123,6 @@ func (s *Store) addSubscription(name, rawURL, userAgent string, setUA bool) (Sub
 	userAgent = strings.TrimSpace(userAgent)
 	now := time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var sub Subscription
 	found := false
 	for i := range s.state.Subscriptions {
@@ -134,7 +141,7 @@ func (s *Store) addSubscription(name, rawURL, userAgent string, setUA bool) (Sub
 	if !found {
 		sub = Subscription{
 			ID:        newID(),
-			Name:      firstNonEmpty(name, subscriptionName(rawURL)),
+			Name:      cmp.Or(strings.TrimSpace(name), subscriptionName(rawURL)),
 			URL:       rawURL,
 			UserAgent: userAgent,
 			AddedAt:   now,
@@ -144,7 +151,10 @@ func (s *Store) addSubscription(name, rawURL, userAgent string, setUA bool) (Sub
 	if s.state.ActiveSubID == "" {
 		s.state.ActiveSubID = sub.ID
 	}
-	return sub, cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return sub, st, s.writeState()
 }
 
 // SetSubscriptionUserAgent updates (or clears when empty) the custom User-Agent
@@ -153,23 +163,26 @@ func (s *Store) SetSubscriptionUserAgent(id, userAgent string) (Subscription, St
 	userAgent = strings.TrimSpace(userAgent)
 	now := time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.state.Subscriptions {
 		if s.state.Subscriptions[i].ID == id {
 			s.state.Subscriptions[i].UserAgent = userAgent
 			s.state.Subscriptions[i].UpdatedAt = now
 			sub := s.state.Subscriptions[i]
-			return sub, cloneState(s.state), s.write(stateFile, s.state)
+			s.stateDirty = true
+			st := cloneState(s.state)
+			s.mu.Unlock()
+			return sub, st, s.writeState()
 		}
 	}
-	return Subscription{}, cloneState(s.state), ErrEmptySubscription
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return Subscription{}, st, ErrEmptySubscription
 }
 
 // RemoveSubscription deletes id; removing the active one activates the first
 // remaining subscription and clears depot/site selection.
 func (s *Store) RemoveSubscription(id string) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	subs := s.state.Subscriptions[:0:0]
 	for _, sub := range s.state.Subscriptions {
 		if sub.ID != id {
@@ -183,7 +196,10 @@ func (s *Store) RemoveSubscription(id string) (State, error) {
 			s.state.ActiveSubID = subs[0].ID
 		}
 	}
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // AddLibrary saves lib with a normalized BaseURL and RootPath: it replaces the
@@ -197,16 +213,18 @@ func (s *Store) AddLibrary(lib RemoteLibrary) (RemoteLibrary, State, error) {
 	if lib.Kind != RemoteWebDAV {
 		lib.Kind = RemoteOpenList
 	}
-	lib.Name = firstNonEmpty(lib.Name, subscriptionName(base))
+	lib.Name = cmp.Or(strings.TrimSpace(lib.Name), subscriptionName(base))
 	lib.Username, lib.Token = strings.TrimSpace(lib.Username), strings.TrimSpace(lib.Token)
 	lib.RootPath = cleanRemotePath(lib.RootPath)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i, l := range s.state.Libraries {
 		if lib.ID != "" && l.ID == lib.ID {
 			lib.AddedAt = l.AddedAt
 			s.state.Libraries[i] = lib
-			return lib, cloneState(s.state), s.write(stateFile, s.state)
+			s.stateDirty = true
+			st := cloneState(s.state)
+			s.mu.Unlock()
+			return lib, st, s.writeState()
 		}
 	}
 	if lib.ID == "" {
@@ -216,12 +234,14 @@ func (s *Store) AddLibrary(lib RemoteLibrary) (RemoteLibrary, State, error) {
 		lib.AddedAt = time.Now()
 	}
 	s.state.Libraries = append(s.state.Libraries, lib)
-	return lib, cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return lib, st, s.writeState()
 }
 
 func (s *Store) RemoveLibrary(id string) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	libs := s.state.Libraries[:0:0]
 	for _, l := range s.state.Libraries {
 		if l.ID != id {
@@ -229,7 +249,10 @@ func (s *Store) RemoveLibrary(id string) (State, error) {
 		}
 	}
 	s.state.Libraries = libs
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // MergeLibraries is the library list a device keeps when a sync brings over
@@ -269,9 +292,11 @@ func libraryAddress(l RemoteLibrary) string {
 // SetTMDBKey stores a TMDB v3 API key or v4 read access token (empty clears it).
 func (s *Store) SetTMDBKey(key string) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state.TMDBKey = strings.TrimSpace(key)
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 func (s *Store) SetDanmakuSource(raw string) (State, error) {
@@ -279,27 +304,32 @@ func (s *Store) SetDanmakuSource(raw string) (State, error) {
 	if source != "" && !ValidDanmakuSource(source) {
 		return State{}, errors.New("弹幕源地址无效")
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := s.state
+	next := cloneState(s.state)
 	next.DanmakuSource = source
+	s.mu.Unlock()
 	if err := s.write(stateFile, next); err != nil {
 		return State{}, err
 	}
-	s.state = next
-	return cloneState(next), nil
+	s.mu.Lock()
+	s.state.DanmakuSource = source
+	s.stateDirty = false
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, nil
 }
 
 // SetPanCookie persists (or deletes when empty) a unified netdisk cookie so
 // switching between T3 subscriptions automatically syncs the user's login.
 func (s *Store) SetPanCookie(provider, cookie string) (State, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	cookie = strings.TrimSpace(cookie)
 	if provider == "" {
-		return cloneState(s.state), nil
+		return s.LoadState(), nil
 	}
+	s.mu.Lock()
 	if cookie == "" {
 		delete(s.state.PanCookies, provider)
 	} else {
@@ -308,26 +338,33 @@ func (s *Store) SetPanCookie(provider, cookie string) (State, error) {
 		}
 		s.state.PanCookies[provider] = cookie
 	}
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // SetFilterAds stores whether VOD HLS ad segments are filtered.
 func (s *Store) SetFilterAds(on bool) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state.FilterAds = &on
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // SetCompanionConfig persists the optional custom engine directory, Java
 // executable path, and external companion HTTP URL.
 func (s *Store) SetCompanionConfig(engineDir, javaPath, externalURL string) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state.CompanionDir = strings.TrimSpace(engineDir)
 	s.state.CompanionJavaPath = strings.TrimSpace(javaPath)
 	s.state.CompanionURL = strings.TrimSpace(externalURL)
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 const maxSearchHistory = 30
@@ -339,7 +376,6 @@ func (s *Store) AddSearchHistory(query string) (State, error) {
 		return s.LoadState(), nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]string, 0, len(s.state.SearchHistory)+1)
 	out = append(out, q)
 	for _, old := range s.state.SearchHistory {
@@ -348,13 +384,15 @@ func (s *Store) AddSearchHistory(query string) (State, error) {
 		}
 	}
 	s.state.SearchHistory = out
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // RemoveSearchHistory deletes query from State.SearchHistory.
 func (s *Store) RemoveSearchHistory(query string) (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := s.state.SearchHistory[:0:0]
 	for _, old := range s.state.SearchHistory {
 		if !strings.EqualFold(old, query) {
@@ -362,15 +400,20 @@ func (s *Store) RemoveSearchHistory(query string) (State, error) {
 		}
 	}
 	s.state.SearchHistory = out
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // ClearSearchHistory removes all saved search history entries.
 func (s *Store) ClearSearchHistory() (State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state.SearchHistory = nil
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 // GetSkipRule returns the saved intro/outro skip rule for (siteKey, vodID).
@@ -392,7 +435,6 @@ func (s *Store) SetSkipRule(siteKey, vodID string, rule SkipRule) (State, error)
 		rule.OutroSec = 0
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	key := skipRuleKey(siteKey, vodID)
 	if rule.IntroSec == 0 && rule.OutroSec == 0 {
 		delete(s.state.SkipRules, key)
@@ -402,7 +444,10 @@ func (s *Store) SetSkipRule(siteKey, vodID string, rule SkipRule) (State, error)
 		}
 		s.state.SkipRules[key] = rule
 	}
-	return cloneState(s.state), s.write(stateFile, s.state)
+	s.stateDirty = true
+	st := cloneState(s.state)
+	s.mu.Unlock()
+	return st, s.writeState()
 }
 
 func skipRuleKey(siteKey, vodID string) string { return siteKey + ":" + vodID }
@@ -522,7 +567,6 @@ func (s *Store) Favorites() []FavoriteEntry {
 // reports whether e is a favorite afterwards.
 func (s *Store) ToggleFavorite(e FavoriteEntry) (bool, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	key := itemKey(e.SiteKey, e.VodID)
 	out := s.favorites[:0:0]
 	removed := false
@@ -540,7 +584,9 @@ func (s *Store) ToggleFavorite(e FavoriteEntry) (bool, error) {
 		out = append([]FavoriteEntry{e}, out...)
 	}
 	s.favorites = out
-	return !removed, s.write(favoritesFile, s.favorites)
+	s.favoritesDirty = true
+	s.mu.Unlock()
+	return !removed, s.writeFavorites()
 }
 
 func (s *Store) IsFavorite(siteKey, vodID string) bool {
@@ -555,12 +601,55 @@ func (s *Store) IsFavorite(siteKey, vodID string) bool {
 	return false
 }
 
-// Flush writes pending history and persists state and favorites.
-func (s *Store) Flush() error {
+func (s *Store) writeState() error {
+	if s.dir == "" {
+		return nil
+	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
-	err := errors.Join(s.write(stateFile, s.state), s.write(favoritesFile, s.favorites))
+	if !s.stateDirty {
+		s.mu.Unlock()
+		return nil
+	}
+	snap := cloneState(s.state)
+	s.stateDirty = false
 	s.mu.Unlock()
-	return errors.Join(err, s.writeHistory(0))
+	if err := s.write(stateFile, snap); err != nil {
+		s.mu.Lock()
+		s.stateDirty = true
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (s *Store) writeFavorites() error {
+	if s.dir == "" {
+		return nil
+	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	s.mu.Lock()
+	if !s.favoritesDirty {
+		s.mu.Unlock()
+		return nil
+	}
+	snap := slices.Clone(s.favorites)
+	s.favoritesDirty = false
+	s.mu.Unlock()
+	if err := s.write(favoritesFile, snap); err != nil {
+		s.mu.Lock()
+		s.favoritesDirty = true
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// Flush writes pending history and any dirty state or favorites to disk.
+func (s *Store) Flush() error {
+	return errors.Join(s.writeState(), s.writeFavorites(), s.writeHistory(0))
 }
 
 // write atomically replaces name in the profile dir. Callers serialize writes to name.
@@ -637,5 +726,5 @@ func subscriptionName(rawURL string) string {
 			return u.Host
 		}
 	}
-	return firstNonEmpty(pathBase(localPath(rawURL)), rawURL)
+	return cmp.Or(pathBase(localPath(rawURL)), strings.TrimSpace(rawURL))
 }

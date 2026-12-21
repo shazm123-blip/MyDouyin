@@ -44,16 +44,40 @@ func (e *env) mediaCoverURL(m Mode, id, raw string, live bool) string {
 	if key := thumbnailKey(m, id, raw); key != "" && e.thumbnails != nil && !live {
 		q.Set("cache", thumbnailStore)
 		q.Set("ck", key)
+		if m == ModeYouTube && e.posterURLs != nil && raw != "" {
+			e.posterURLs.put(key, raw)
+		}
 	} else if key := coverCacheKey(m, id, raw); key != "" {
 		q.Set("ck", key)
 	}
 	return e.getAPIBase() + "/api/v1/image?" + q.Encode()
 }
 
+func isBiliPGCSeasonID(id string) bool {
+	if !strings.HasPrefix(id, "ss") {
+		return false
+	}
+	n, err := strconv.ParseInt(id[2:], 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id[2:]
+}
+
+func isBiliPGCEpisodeID(id string) bool {
+	if !strings.HasPrefix(id, "ep") {
+		return false
+	}
+	n, err := strconv.ParseInt(id[2:], 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id[2:]
+}
+
 // Use the same CDN variant for page loads, history and missing-cover repair.
 func normalizeArtwork(m Mode, id, raw string) string {
-	if m == ModeBili && bili.ExtractBVID(id) == id {
-		raw = bili.ResizeImageURL(bili.NormalizeImageURL(raw), 640, 360)
+	if m == ModeBili {
+		switch {
+		case bili.ExtractBVID(id) == id, isBiliPGCEpisodeID(id):
+			raw = bili.ResizeImageURL(bili.NormalizeImageURL(raw), 640, 360)
+		case isBiliPGCSeasonID(id):
+			raw = bili.ResizeImageURL(bili.NormalizeImageURL(raw), 480, 640)
+		}
 	}
 	if strings.HasPrefix(raw, "//") {
 		raw = "https:" + raw

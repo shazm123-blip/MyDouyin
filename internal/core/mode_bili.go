@@ -482,6 +482,9 @@ func (b *biliMode) dynamicCards(vs []bili.Video) []MediaCard {
 			c := b.videoCard(v)
 			if v.EPID > 0 {
 				c.ID, c.Ref, c.Badge = "ep"+strconv.FormatInt(v.EPID, 10), v.EPID, v.TName
+				if v.BVID == "" {
+					c.Cover = b.e.coverURL(ModeBili, c.ID, bili.ResizeImageURL(bili.NormalizeImageURL(v.Cover), 640, 360))
+				}
 			}
 			if c.Badge == "" && v.TName == "转发" {
 				c.Badge = "转发"

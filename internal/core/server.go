@@ -421,6 +421,9 @@ func (c *Core) detail(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if overlay, ok := a.(detailResumeOverlay); ok {
+		overlay.applyDetailResume(&d)
+	}
 	c.fillResume(m, &d)
 	return d, nil
 }

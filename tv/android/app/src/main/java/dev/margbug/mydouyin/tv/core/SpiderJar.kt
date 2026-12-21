@@ -3,8 +3,12 @@ package dev.margbug.mydouyin.tv.core
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import okhttp3.HttpUrl
@@ -46,10 +50,10 @@ internal class SpiderPins(lines: Sequence<String>) {
 internal class SpiderJar(
     private val directory: File,
     private val pins: SpiderPins,
-    transport: OkHttpClient = OkHttpClient(),
+    transport: OkHttpClient = sharedTransport,
 ) {
     // Require the pinned final URL. Never let a redirect change the origin or scheme.
-    private val client = transport.newBuilder()
+    internal val client = transport.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -58,6 +62,7 @@ internal class SpiderJar(
         .build()
     private val locks = Array(16) { Any() }
     private val publish = Any()
+    internal val validationCount = AtomicInteger(0)
 
     fun load(ref: String): File {
         val parts = ref.split(';')
@@ -73,9 +78,14 @@ internal class SpiderJar(
         val target = File(directory, name)
         synchronized(locks[name.hashCode() and 15]) {
             check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
-            if (target.isFile && !target.canWrite() && target.length() in 1..MAX_JAR &&
-                runCatching { validate(target, sha256, md5) }.isSuccess
-            ) return target
+            if (target.isFile && !target.canWrite() && target.length() in 1..MAX_JAR) {
+                val key = validatedKey(target, sha256, md5)
+                if (key != null && isValidated(key)) return target
+                if (runCatching { validate(target, sha256, md5) }.isSuccess) {
+                    key?.let(::markValidated)
+                    return target
+                }
+            }
             val tmp = File.createTempFile("download-", ".tmp", directory)
             try {
                 client.newCall(
@@ -114,6 +124,7 @@ internal class SpiderJar(
                     }
                     check(tmp.renameTo(target))
                 }
+                validatedKey(target, sha256, md5)?.let(::markValidated)
                 return target
             } finally {
                 tmp.delete()
@@ -122,6 +133,7 @@ internal class SpiderJar(
     }
 
     private fun validate(file: File, sha256: String, md5: String?) {
+        validationCount.incrementAndGet()
         val buffer = ByteArray(32 * 1024)
         val hash = MessageDigest.getInstance("SHA-256")
         val legacy = md5?.let { MessageDigest.getInstance("MD5") }
@@ -173,11 +185,62 @@ internal class SpiderJar(
         }
     }
 
-    private companion object {
+    private data class ValidatedJarKey(
+        val canonicalPath: String,
+        val length: Long,
+        val lastModifiedNanos: Long,
+        val fileKey: Any?,
+        val expectedSha256: String,
+        val expectedMd5: String?,
+    )
+
+    internal companion object {
         const val MAX_JAR = 32L * 1024 * 1024
         const val MAX_DEX = 96L * 1024 * 1024
         const val MAX_CACHE = 96L * 1024 * 1024
+        private const val MAX_VALIDATED_ENTRIES = 64
         val DEX_MAGIC = "dex\n".toByteArray()
         val DEX_NAME = Regex("classes[0-9]*\\.dex")
+
+        /** Shared singleton OkHttpClient so SpiderJar instances reuse one connection pool and dispatcher. */
+        val sharedTransport: OkHttpClient by lazy { OkHttpClient() }
+
+        private val validatedJars: MutableMap<ValidatedJarKey, Unit> = Collections.synchronizedMap(
+            object : LinkedHashMap<ValidatedJarKey, Unit>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ValidatedJarKey, Unit>?): Boolean =
+                    size > MAX_VALIDATED_ENTRIES
+            },
+        )
+
+        private fun validatedKey(file: File, sha256: String, md5: String?): ValidatedJarKey? = runCatching {
+            val canonical = file.canonicalPath
+            val attrs = runCatching { Files.readAttributes(file.toPath(), BasicFileAttributes::class.java) }.getOrNull()
+            val length = attrs?.size() ?: file.length()
+            val modifiedNanos = attrs?.lastModifiedTime()?.to(TimeUnit.NANOSECONDS) ?: (file.lastModified() * 1_000_000L)
+            ValidatedJarKey(
+                canonicalPath = canonical,
+                length = length,
+                lastModifiedNanos = modifiedNanos,
+                fileKey = attrs?.fileKey(),
+                expectedSha256 = sha256,
+                expectedMd5 = md5,
+            )
+        }.getOrNull()
+
+        private fun isValidated(key: ValidatedJarKey): Boolean = synchronized(validatedJars) {
+            validatedJars.containsKey(key)
+        }
+
+        private fun markValidated(key: ValidatedJarKey) {
+            synchronized(validatedJars) {
+                validatedJars[key] = Unit
+            }
+        }
+
+        internal fun clearValidatedCache() {
+            synchronized(validatedJars) {
+                validatedJars.clear()
+            }
+        }
     }
 }

@@ -121,12 +121,14 @@ func (c *Client) Reconfigure(cfg Config) error {
 		return err
 	}
 	c.mu.Lock()
+	old := c.clientRuntime
 	c.cfg = cfg
 	c.clientRuntime = rt
 	if c.commentOrigin == "" {
 		c.commentOrigin = defaultCommentOrigin
 	}
 	c.mu.Unlock()
+	old.closeIdleConnections()
 	c.routeHealth.reset()
 	return nil
 }
@@ -161,21 +163,26 @@ func (c *Client) MediaClient() *http.Client {
 	return hc
 }
 
-// CloseIdleConnections drops pooled idle HTTP connections across Hongguo's
-// API, SDK, image, and media transports (used on iOS background suspend/resume
-// and network transitions).
-func (c *Client) CloseIdleConnections() {
-	c.mu.RLock()
-	clients := []*http.Client{c.sdkHTTP, c.imgClient, c.commentClient, c.mediaClient, c.fallbackClient}
-	if c.playbackCfg != nil && c.playbackCfg.client != nil {
-		clients = append(clients, c.playbackCfg.client)
+func (rt clientRuntime) closeIdleConnections() {
+	clients := []*http.Client{rt.sdkHTTP, rt.imgClient, rt.commentClient, rt.mediaClient, rt.fallbackClient}
+	if rt.playbackCfg != nil && rt.playbackCfg.client != nil {
+		clients = append(clients, rt.playbackCfg.client)
 	}
-	c.mu.RUnlock()
 	for _, hc := range clients {
 		if hc != nil {
 			hc.CloseIdleConnections()
 		}
 	}
+}
+
+// CloseIdleConnections drops pooled idle HTTP connections across Hongguo's
+// API, SDK, image, and media transports (used on iOS background suspend/resume
+// and network transitions).
+func (c *Client) CloseIdleConnections() {
+	c.mu.RLock()
+	rt := c.clientRuntime
+	c.mu.RUnlock()
+	rt.closeIdleConnections()
 }
 
 func (c *Client) playbackConfigStore() *playbackConfigStore {
@@ -619,7 +626,7 @@ func (c *Client) Suggest(ctx context.Context, prefix string) ([]string, error) {
 	seen := make(map[string]struct{}, len(items))
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		word := strings.TrimSpace(firstNonEmpty(item.Text, item.Keyword))
+		word := strings.TrimSpace(cmp.Or(item.Text, item.Keyword))
 		if word == "" {
 			continue
 		}
@@ -1004,7 +1011,7 @@ func (c *Client) Person(ctx context.Context, userID string) (Person, error) {
 		intro = strings.Join(compactStrings(meta), " · ")
 	}
 	return Person{
-		UserID:    firstNonEmpty(p.UserID, userID),
+		UserID:    cmp.Or(p.UserID, userID),
 		Name:      p.Name,
 		AvatarURL: p.AvatarURL,
 		Intro:     intro,
@@ -1239,12 +1246,12 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("hg: image request failed with HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
+	data, err := httpbody.Read(resp, maxImageBytes)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			return nil, fmt.Errorf("hg: image exceeds %d byte limit", maxImageBytes)
+		}
 		return nil, err
-	}
-	if len(data) > maxImageBytes {
-		return nil, fmt.Errorf("hg: image exceeds %d byte limit", maxImageBytes)
 	}
 	return data, nil
 }
@@ -1410,11 +1417,11 @@ func mapHotSearch(hot *model.HotSearch) HotSearch {
 			items = append(items, HotItem{
 				Word:     word,
 				SeriesID: it.SeriesID,
-				Score:    firstNonEmpty(it.SearchScore, it.Heat, it.Tag),
+				Score:    cmp.Or(it.SearchScore, it.Heat, it.Tag),
 			})
 		}
 		for _, tp := range b.Topics {
-			word := strings.TrimSpace(firstNonEmpty(tp.Query, tp.Title))
+			word := strings.TrimSpace(cmp.Or(tp.Query, tp.Title))
 			if word == "" {
 				continue
 			}
@@ -1548,7 +1555,7 @@ func mapNewReleasePage(page *model.NewReleasePage, reqDate string) NewReleasePag
 	if page == nil {
 		return NewReleasePage{}
 	}
-	activeDate := firstNonEmpty(page.Date, reqDate)
+	activeDate := cmp.Or(page.Date, reqDate)
 	days := make([]NewReleaseDay, 0, len(page.Dates))
 	for _, d := range page.Dates {
 		days = append(days, NewReleaseDay{
@@ -1623,7 +1630,7 @@ func mapPlayback(pb *model.Playback, fallbackEpisodeID string) Playback {
 		expiresAt = time.Unix(pb.ExpiresAt, 0)
 	}
 	return Playback{
-		EpisodeID: firstNonEmpty(pb.EpisodeID, fallbackEpisodeID),
+		EpisodeID: cmp.Or(pb.EpisodeID, fallbackEpisodeID),
 		VideoID:   pb.VideoID,
 		AudioURL:  pb.AudioURL,
 		Duration:  time.Duration(pb.DurationSeconds) * time.Second,
@@ -1715,10 +1722,10 @@ func compactStrings(items []string) []string {
 	return out
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
 		}
 	}
 	return ""

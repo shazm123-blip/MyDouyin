@@ -2,6 +2,7 @@ package tvbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -27,6 +28,7 @@ import (
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -67,7 +69,7 @@ type Client struct {
 	remoteTokens  map[string]remoteToken
 
 	compOnce sync.Once
-	comp     *companion // type-3 engine, created on first use
+	comp     atomic.Pointer[companion] // type-3 engine, created on first use
 }
 
 var _ CineService = (*Client)(nil)
@@ -174,8 +176,14 @@ func (c *Client) CloseIdleConnections() {
 	if c.tr != nil {
 		c.tr.CloseIdleConnections()
 	}
+	if c.directTr != nil {
+		c.directTr.CloseIdleConnections()
+	}
 	if c.mediaProxyTr != nil {
 		c.mediaProxyTr.CloseIdleConnections()
+	}
+	if comp := c.comp.Load(); comp != nil && comp.httpClient != nil {
+		comp.httpClient.CloseIdleConnections()
 	}
 }
 
@@ -859,12 +867,12 @@ func roundTrip(ctx context.Context, api *http.Client, method, target string, bod
 	if resp.StatusCode >= 400 {
 		return nil, "", newStatusError(resp, req)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	data, err := httpbody.Read(resp, limit)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			return nil, "", fmt.Errorf("tvbox: response from %s exceeds %d bytes", responseHost(resp, req), limit)
+		}
 		return nil, "", err
-	}
-	if int64(len(data)) > limit {
-		return nil, "", fmt.Errorf("tvbox: response from %s exceeds %d bytes", responseHost(resp, req), limit)
 	}
 	return decodeCharset(data, resp.Header.Get("Content-Type")), resp.Request.URL.String(), nil
 }
@@ -1437,13 +1445,13 @@ func (c *Client) fetchDwnzControl(ctx context.Context, controlURL string, header
 		return "", nil, newStatusError(resp, req)
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	data, err := httpbody.Read(resp, 64<<10)
 	if err != nil {
+		if errors.Is(err, httpbody.ErrTooLarge) {
+			// Response is larger than a control payload; treat the endpoint as a real stream.
+			return "", nil, nil
+		}
 		return "", nil, err
-	}
-	if len(data) > 64<<10 {
-		// Response is larger than a control payload; treat the endpoint as a real stream.
-		return "", nil, nil
 	}
 	text := strings.TrimSpace(string(data))
 	isControl := strings.Contains(ct, "text/plain") || strings.Contains(text, "@Headers=") || strings.Contains(text, "###TS:")
@@ -1889,7 +1897,7 @@ func (c *Client) FetchSubtitle(ctx context.Context, track SubtitleTrack, headers
 	}
 	cues := ParseSubtitle(data, name)
 	if len(cues) == 0 {
-		return nil, fmt.Errorf("tvbox: subtitle %s has no cues", firstNonEmpty(track.Name, pathBase(track.URL)))
+		return nil, fmt.Errorf("tvbox: subtitle %s has no cues", cmp.Or(strings.TrimSpace(track.Name), pathBase(track.URL)))
 	}
 	return cues, nil
 }
@@ -2077,7 +2085,7 @@ func parseJSONResult(site Site, data []byte) (*result, error) {
 			ID: id, Title: strings.TrimSpace(string(v.Name)),
 			CoverURL: strings.TrimSpace(string(v.Pic)), Remarks: strings.TrimSpace(string(v.Remarks)),
 			TypeName: string(v.TypeName), Year: string(v.Year), Area: string(v.Area), Lang: string(v.Lang),
-			Score: firstNonEmpty(string(v.Score), string(v.Douban)), Actor: string(v.Actor),
+			Score: cmp.Or(strings.TrimSpace(string(v.Score)), strings.TrimSpace(string(v.Douban))), Actor: string(v.Actor),
 			Director: string(v.Director), Content: stripHTML(string(v.Content)),
 			Action: action,
 			Folder: strings.EqualFold(tag, "folder"),

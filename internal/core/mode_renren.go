@@ -907,6 +907,16 @@ func (r *renrenMode) previewAccount(channel string) (string, bool) {
 	return id, id != ""
 }
 
+func (r *renrenMode) diskCacheAccount() string {
+	if !r.svc.LoggedIn() {
+		return "guest"
+	}
+	if id := r.svc.CurrentAccount().ID; id != "" {
+		return "user:" + id
+	}
+	return ""
+}
+
 func (r *renrenMode) freshCover(ctx context.Context, id, old string) string {
 	if !decimalCoverID(id) {
 		return ""

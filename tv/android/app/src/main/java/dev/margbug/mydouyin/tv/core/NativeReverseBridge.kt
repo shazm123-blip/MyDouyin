@@ -110,6 +110,7 @@ class NativeReverseBridge(
 
     private var lastProxy: String? = null
     private var bridgeJob: Job? = null
+    @Volatile private var networkCallbackRegistered = false
     private val proxyCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
             publishProxy(proxyUrl(linkProperties.httpProxy))
@@ -119,16 +120,38 @@ class NativeReverseBridge(
         }
     }
 
-    fun start() {
+    internal val isBridgeRunning: Boolean get() = bridgeJob?.isActive == true
+    internal val isNetworkCallbackRegistered: Boolean get() = networkCallbackRegistered
+
+    fun start() = resume()
+
+    @Synchronized fun resume() {
         publishProxy(currentProxy(context))
-        runCatching { connectivity?.registerDefaultNetworkCallback(proxyCallback) }
-        bridgeJob = scope.launch { runBridge() }
+        val cm = connectivity
+        if (!networkCallbackRegistered && cm != null) {
+            if (runCatching { cm.registerDefaultNetworkCallback(proxyCallback) }.isSuccess) {
+                networkCallbackRegistered = true
+            }
+        }
+        if (bridgeJob?.isActive != true) {
+            bridgeJob = scope.launch { runBridge() }
+        }
+    }
+
+    /** Disconnects bridge WebSocket, unregisters NetworkCallback, and reclaims `:tvbox_dex` while keeping `localT3Enabled`. */
+    @Synchronized fun pause() {
+        if (networkCallbackRegistered) {
+            networkCallbackRegistered = false
+            runCatching { connectivity?.unregisterNetworkCallback(proxyCallback) }
+        }
+        releaseSpiderLocked()
+        bridgeJob?.cancel()
+        bridgeJob = null
     }
 
     fun stop() {
-        runCatching { connectivity?.unregisterNetworkCallback(proxyCallback) }
+        pause()
         setLocalT3(false)
-        bridgeJob?.cancel()
     }
 
     private fun publishProxy(proxy: String) {

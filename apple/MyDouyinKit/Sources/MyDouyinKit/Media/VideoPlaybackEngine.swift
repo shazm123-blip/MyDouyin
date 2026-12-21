@@ -1,4 +1,7 @@
 import AVFoundation
+#if os(iOS)
+import AVKit
+#endif
 import Foundation
 import MediaPlayer
 import Observation
@@ -14,7 +17,11 @@ public final class VideoPlaybackEngine {
     #endif
 
     public private(set) var session: CorePlaySession?
-    public private(set) var isPlaying: Bool = false
+    public private(set) var isPlaying: Bool = false {
+        didSet {
+            if oldValue != isPlaying { syncBackgroundPlayback() }
+        }
+    }
     public private(set) var isBuffering: Bool = false
     public private(set) var currentTimeSec: Double = 0
     public private(set) var durationSec: Double = 0
@@ -79,6 +86,11 @@ public final class VideoPlaybackEngine {
     @ObservationIgnored private var subtitleRequest: Task<Void, Never>?
     @ObservationIgnored private var danmakuRequest: UUID?
     @ObservationIgnored private var progressReportCounter = 0
+    @ObservationIgnored private var progressElapsedSec: Double = 0
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var isHUDVisible = true
+    @ObservationIgnored private var currentObserverInterval: Double = 0
+    @ObservationIgnored private var backgroundProgressTask: Task<Void, Never>?
     // Initial HLS seek may report an earlier keyframe, even when no media
     // ever arrived. Do not move the saved resume point back on each retry.
     @ObservationIgnored private var pendingResume: Double?
@@ -87,6 +99,17 @@ public final class VideoPlaybackEngine {
     @ObservationIgnored private var seekingOnLoad = false
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var seekGeneration: UInt64 = 0
+
+    var isInBackgroundMode: Bool { inBackground }
+    var activeObserverIntervalSec: Double { currentObserverInterval }
+
+    static func foregroundObserverInterval(hudVisible: Bool, hasSubtitles: Bool) -> Double {
+        (hudVisible || hasSubtitles) ? 0.25 : 1.0
+    }
+
+    var desiredForegroundObserverInterval: Double {
+        Self.foregroundObserverInterval(hudVisible: isHUDVisible, hasSubtitles: !subtitleEngine.cues.isEmpty)
+    }
 
     static func preferredForwardBufferDuration(isLive: Bool) -> Double {
         isLive ? 0 : 12
@@ -105,12 +128,75 @@ public final class VideoPlaybackEngine {
     public init() {
         self.cleanupBox = CleanupBox(player: player)
         player.automaticallyWaitsToMinimizeStalling = true
-        installTimeObserver()
+        updateForegroundTimeObserver()
     }
 
     deinit {
         subtitleRequest?.cancel()
+        backgroundProgressTask?.cancel()
         cleanupBox.cleanup()
+    }
+
+    public func setBackgroundMode(_ background: Bool) {
+        guard inBackground != background else { return }
+        inBackground = background
+        countdown.setBackgroundMode(background)
+        if background {
+            if let obs = cleanupBox.timeObserver {
+                player.removeTimeObserver(obs)
+                cleanupBox.timeObserver = nil
+                currentObserverInterval = 0
+            }
+        } else {
+            if !usingYouTubePlayer, let item = player.currentItem {
+                let sec = player.currentTime().seconds
+                if shouldApplyObservedTime(sec) {
+                    currentTimeSec = sec
+                }
+                let nextCue = subtitleEngine.activeCue(at: currentTimeSec)
+                if nextCue != activeSubtitle {
+                    activeSubtitle = nextCue
+                }
+                syncTimeDerivedState(at: currentTimeSec)
+                let dur = item.duration.seconds
+                if dur.isFinite && dur > 0 && abs(dur - durationSec) > 0.25 && (session?.streamType != "webm-vp9" || session?.durationSec == 0) {
+                    durationSec = dur
+                }
+            }
+            updateForegroundTimeObserver()
+        }
+        syncBackgroundPlayback()
+    }
+
+    public func setHUDVisible(_ visible: Bool) {
+        guard isHUDVisible != visible else { return }
+        isHUDVisible = visible
+        updateForegroundTimeObserver()
+    }
+
+    private func syncBackgroundPlayback() {
+        backgroundProgressTask?.cancel()
+        backgroundProgressTask = nil
+        guard inBackground, isPlaying, !usingYouTubePlayer, session != nil else { return }
+        backgroundProgressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard !Task.isCancelled, let self, self.inBackground, self.isPlaying,
+                      !self.usingYouTubePlayer, self.session != nil else { return }
+                if let item = self.player.currentItem {
+                    let sec = self.player.currentTime().seconds
+                    if self.shouldApplyObservedTime(sec) {
+                        self.currentTimeSec = sec
+                        self.syncTimeDerivedState(at: sec)
+                    }
+                    let dur = item.duration.seconds
+                    if dur.isFinite && dur > 0 && abs(dur - self.durationSec) > 0.25 && (self.session?.streamType != "webm-vp9" || self.session?.durationSec == 0) {
+                        self.durationSec = dur
+                    }
+                }
+                self.onPeriodicProgress?()
+            }
+        }
     }
 
     public func load(
@@ -165,6 +251,21 @@ public final class VideoPlaybackEngine {
         }
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
+        #if os(iOS)
+        let titleItem = AVMutableMetadataItem()
+        titleItem.identifier = .commonIdentifierTitle
+        titleItem.value = (session.subtitle.isEmpty ? session.title : session.subtitle) as NSString
+        titleItem.extendedLanguageTag = "und"
+        var externalMeta: [AVMetadataItem] = [titleItem]
+        if !session.author.isEmpty {
+            let artistItem = AVMutableMetadataItem()
+            artistItem.identifier = .commonIdentifierArtist
+            artistItem.value = session.author as NSString
+            artistItem.extendedLanguageTag = "und"
+            externalMeta.append(artistItem)
+        }
+        item.externalMetadata = externalMeta
+        #endif
         #if os(macOS)
         // Keep native surround rendering without synthesizing a spatial mix
         // for every mono/stereo video on the Mac.
@@ -302,6 +403,7 @@ public final class VideoPlaybackEngine {
         waitingForVideo = false
         isBuffering = false
         progressReportCounter = 0
+        progressElapsedSec = 0
         errorMessage = nil
         pendingResume = currentTimeSec
         return true
@@ -430,6 +532,7 @@ public final class VideoPlaybackEngine {
         subtitleEngine = SubtitleEngine()
         selectedSubtitleID = ""
         activeSubtitle = nil
+        updateForegroundTimeObserver()
     }
 
     /// Register the user's choice synchronously, before a later tap or item change.
@@ -474,6 +577,7 @@ public final class VideoPlaybackEngine {
             self.subtitleEngine = parsed
             self.selectedSubtitleID = sub.id
             self.activeSubtitle = parsed.activeCue(at: self.currentTimeSec)
+            self.updateForegroundTimeObserver()
         }
         subtitleRequest = task
         return task
@@ -637,6 +741,7 @@ public final class VideoPlaybackEngine {
         currentChapter = nil
         danmakuRequest = nil
         progressReportCounter = 0
+        progressElapsedSec = 0
         pendingResume = nil
         if !keepSessionMetadata {
             session = nil
@@ -714,12 +819,24 @@ public final class VideoPlaybackEngine {
         !isPlayingVideo && !isPlayingAudio && !isSpeakingTTS && !hasActiveDownloads
     }
 
-    private func installTimeObserver() {
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+    private func updateForegroundTimeObserver() {
+        guard !inBackground else { return }
+        let target = desiredForegroundObserverInterval
+        guard cleanupBox.timeObserver == nil || abs(currentObserverInterval - target) > 0.01 else { return }
+        if let obs = cleanupBox.timeObserver {
+            player.removeTimeObserver(obs)
+            cleanupBox.timeObserver = nil
+        }
+        installTimeObserver(intervalSeconds: target)
+    }
+
+    private func installTimeObserver(intervalSeconds: Double) {
+        currentObserverInterval = intervalSeconds
+        let interval = CMTime(seconds: intervalSeconds, preferredTimescale: 600)
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
             MainActor.assumeIsolated {
-                guard let self, !self.usingYouTubePlayer, self.player.currentItem != nil else { return }
+                guard let self, !self.inBackground, !self.usingYouTubePlayer, self.player.currentItem != nil else { return }
                 if sec.isFinite && sec >= 0 {
                     if self.shouldApplyObservedTime(sec), abs(sec - self.currentTimeSec) >= 0.05 {
                         self.currentTimeSec = sec
@@ -748,9 +865,9 @@ public final class VideoPlaybackEngine {
                     }
                 }
                 if self.isPlaying && self.session != nil {
-                    self.progressReportCounter += 1
-                    if self.progressReportCounter >= 60 {
-                        self.progressReportCounter = 0
+                    self.progressElapsedSec += intervalSeconds
+                    if self.progressElapsedSec >= 15.0 {
+                        self.progressElapsedSec = 0
                         self.onPeriodicProgress?()
                     }
                 }
