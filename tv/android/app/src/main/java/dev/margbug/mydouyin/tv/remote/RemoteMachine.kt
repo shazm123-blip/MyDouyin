@@ -171,7 +171,14 @@ object RemoteMachine {
             if (state is RemoteState.ShortFeed && state.phase == ShortPhase.SIDE_DRAWER) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else Transition(state)
         UiIntent.OpenPlaybackOptions ->
             (state as? RemoteState.ShortFeed)?.let { Transition(it.copy(phase = ShortPhase.OPTIONS)) } ?: Transition(state)
-        is UiIntent.OpenModal -> Transition(RemoteState.Modal(intent.kind, state))
+        is UiIntent.OpenModal -> {
+            // Login flows own network jobs. Replacing them cannot leave a dismissed
+            // login underneath the new overlay as a future Back destination.
+            val target = if (state is RemoteState.Modal &&
+                (state.kind == ModalKind.LOGIN || state.kind == ModalKind.PHONE_REMOTE)
+            ) state.returnTo else state
+            Transition(RemoteState.Modal(intent.kind, target))
+        }
         UiIntent.CloseModal -> (state as? RemoteState.Modal)?.let(::closeModal) ?: Transition(state)
         UiIntent.ClosePlayer -> when (state) {
             is RemoteState.LongPlayer -> Transition(state.returnTo, closePlayerEffects(state.returnTo))

@@ -1,9 +1,157 @@
 #if os(macOS) && canImport(MyDouyinCore)
+import Darwin
 import Foundation
 import MyDouyinCore
+import Synchronization
 import Testing
 @testable import MyDouyinKit
 
+/// Minimal stalling loopback TCP server used to verify end-to-end CGo request
+/// cancellation (`MyDouyinCoreBeginRequest` / `RequestHandle` / `CancelRequest`).
+private final class StallingLoopbackServer: @unchecked Sendable {
+    let port: UInt16
+    private let listenFD: Int32
+    private let stopped = Atomic<Bool>(false)
+    private let acceptedFD = Mutex<Int32>(-1)
+    private let acceptedStream: AsyncStream<Void>
+    private let acceptedContinuation: AsyncStream<Void>.Continuation
+    private let disconnectedStream: AsyncStream<Void>
+    private let disconnectedContinuation: AsyncStream<Void>.Continuation
+
+    init() throws {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var reuse: Int32 = 1
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindResult = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindResult == 0, Darwin.listen(fd, 8) == 0 else {
+            Darwin.close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+
+        var bound = sockaddr_in()
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameResult = withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(fd, $0, &boundLen)
+            }
+        }
+        guard nameResult == 0 else {
+            Darwin.close(fd)
+            throw POSIXError(.EIO)
+        }
+
+        self.listenFD = fd
+        self.port = UInt16(bigEndian: bound.sin_port)
+        let acceptedPair = AsyncStream<Void>.makeStream()
+        self.acceptedStream = acceptedPair.stream
+        self.acceptedContinuation = acceptedPair.continuation
+        let disconnectedPair = AsyncStream<Void>.makeStream()
+        self.disconnectedStream = disconnectedPair.stream
+        self.disconnectedContinuation = disconnectedPair.continuation
+
+        let thread = Thread { [weak self] in
+            self?.serveLoop()
+        }
+        thread.start()
+    }
+
+    private func serveLoop() {
+        var clientAddr = sockaddr_in()
+        var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let clientFD = withUnsafeMutablePointer(to: &clientAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.accept(listenFD, $0, &clientLen)
+            }
+        }
+        guard clientFD >= 0 else {
+            acceptedContinuation.finish()
+            disconnectedContinuation.finish()
+            return
+        }
+        acceptedFD.withLock { $0 = clientFD }
+        var buf = [UInt8](repeating: 0, count: 1024)
+        // Read initial HTTP request bytes from Go Core, then stall until EOF (cancel) or shutdown.
+        let initial = Darwin.read(clientFD, &buf, buf.count)
+        if initial > 0 {
+            acceptedContinuation.yield()
+            acceptedContinuation.finish()
+            while !stopped.load(ordering: .acquiring) {
+                let n = Darwin.read(clientFD, &buf, buf.count)
+                if n <= 0 {
+                    disconnectedContinuation.yield()
+                    disconnectedContinuation.finish()
+                    break
+                }
+            }
+        } else {
+            acceptedContinuation.finish()
+            disconnectedContinuation.yield()
+            disconnectedContinuation.finish()
+        }
+        acceptedFD.withLock { current in
+            if current >= 0 {
+                Darwin.close(current)
+                current = -1
+            }
+        }
+    }
+
+    func waitUntilAccepted(timeoutSeconds: Double = 5.0) async -> Bool {
+        await waitForStream(acceptedStream, timeoutSeconds: timeoutSeconds)
+    }
+
+    func waitUntilClientDisconnected(timeoutSeconds: Double = 5.0) async -> Bool {
+        await waitForStream(disconnectedStream, timeoutSeconds: timeoutSeconds)
+    }
+
+    private func waitForStream(_ stream: AsyncStream<Void>, timeoutSeconds: Double) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await _ in stream { return true }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
+    func close() {
+        stopped.store(true, ordering: .releasing)
+        acceptedFD.withLock { fd in
+            if fd >= 0 {
+                Darwin.shutdown(fd, SHUT_RDWR)
+                Darwin.close(fd)
+                fd = -1
+            }
+        }
+        Darwin.shutdown(listenFD, SHUT_RDWR)
+        Darwin.close(listenFD)
+    }
+
+    deinit {
+        close()
+    }
+}
+
+@Suite("Embedded Apple Core Bridge", .serialized)
+struct EmbeddedCoreBridgeTests {
 @Test("Embedded Apple bridge preserves authorization, JSON and error status")
 func embeddedBridge() async throws {
     let directory = try coverTestDirectory()
@@ -157,6 +305,82 @@ func embeddedBridge() async throws {
     } catch CoreClientError.server(let status, _) {
         #expect(status == 401)
     }
+}
+
+@Test("Embedded request handle cancels queued and in-flight requests without blocking local fast paths")
+func embeddedRequestHandleCancellation() async throws {
+    let directory = try coverTestDirectory()
+    let config = CoreStartConfig(deviceId: "cancel-test", deviceName: "CancelTest", appVersion: "test-macos")
+    let json = String(decoding: try CoreJSON.encoder().encode(config), as: UTF8.self)
+    let info = try #require(MyDouyinCoreStart(directory.path, directory.appendingPathComponent("Cache").path, json))
+    defer {
+        MyDouyinCoreFreeString(info)
+        MyDouyinCoreStop()
+    }
+    let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
+    #expect(endpoint.error.isEmpty)
+    let client = try CoreClient(endpoint: endpoint, embedded: true)
+
+    // 1. Pre-queued C handle cancellation (idempotent double-cancel) never executes in Go.
+    let queuedID = MyDouyinCoreBeginRequest()
+    #expect(queuedID != 0)
+    MyDouyinCoreCancelRequest(queuedID)
+    MyDouyinCoreCancelRequest(queuedID)
+    let webdavURL = endpoint.apiBaseUrl + "/api/v1/webdav"
+    let authHeader = "Bearer \(endpoint.token)"
+    let payload = Data(#"{"user":"canceled-queued"}"#.utf8)
+    var status: Int32 = 0
+    var length: Int32 = 0
+    let queuedRaw = payload.withUnsafeBytes { bytes in
+        MyDouyinCoreRequestHandle(queuedID, "PUT", webdavURL, authHeader, bytes.baseAddress, Int32(payload.count), &status, &length)
+    }
+    #expect(queuedRaw == nil)
+    #expect(status == 0)
+    #expect(try await client.webdav().user != "canceled-queued")
+
+    // 2. Pre-cancelled Swift Task throws CancellationError before sending mutation to Go Core.
+    let preCancelled = Task<CoreWebDAVView, Error> {
+        while !Task.isCancelled { try await Task.sleep(for: .milliseconds(1)) }
+        return try await client.updateWebDAV(CoreWebDAVPatch(user: "pre-cancelled-user"))
+    }
+    preCancelled.cancel()
+    await #expect(throws: CancellationError.self) {
+        _ = try await preCancelled.value
+    }
+    #expect(try await client.webdav().user != "pre-cancelled-user")
+
+    // 3. In-flight remote request cancellation interrupts Go context immediately while local fast paths stay responsive.
+    let server = try StallingLoopbackServer()
+    defer { server.close() }
+    _ = try await client.updateWebDAV(CoreWebDAVPatch(url: "http://127.0.0.1:\(server.port)"))
+
+    let inFlight = Task<CoreOK, Error> {
+        try await client.testWebDAV()
+    }
+    let reachedUpstream = await server.waitUntilAccepted(timeoutSeconds: 5.0)
+    #expect(reachedUpstream, "Expected embedded POST /api/v1/webdav/test to reach loopback upstream")
+
+    // Local fast-path reads must remain responsive while remote request is stalled in flight.
+    let fastHealth = try await client.health()
+    #expect(fastHealth.ok)
+    let fastHistory = try await client.history(limit: 1)
+    #expect(fastHistory.isEmpty)
+
+    let cancelStart = ContinuousClock.now
+    inFlight.cancel()
+    await #expect(throws: CancellationError.self) {
+        _ = try await inFlight.value
+    }
+    let elapsed = cancelStart.duration(to: .now)
+    #expect(elapsed < .seconds(3), "In-flight CGo request did not unwind promptly after cancel: \(elapsed)")
+
+    let upstreamSawCancel = await server.waitUntilClientDisconnected(timeoutSeconds: 3.0)
+    #expect(upstreamSawCancel, "Expected Go upstream HTTP connection to close when MyDouyinCoreCancelRequest fired")
+
+    // Core remains healthy for subsequent committed requests after cancellation.
+    let afterHealth = try await client.health()
+    #expect(afterHealth.ok)
+}
 }
 
 // Use a guest directory. Keep the page but discard artwork before each pass.

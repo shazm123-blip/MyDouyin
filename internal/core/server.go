@@ -208,6 +208,15 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 			stream(w, r)
 			return
 		}
+		// Cancellation can arrive after play commits, while the response is
+		// being encoded. If the bridge drops it, nobody receives the session ID.
+		// Test the type without copying a full PlaySession into every handler.
+		if _, ok := v.(PlaySession); ok {
+			if dst, ok := w.(interface{ OnDiscard(func()) }); ok {
+				id := v.(PlaySession).SessionID
+				dst.OnDiscard(func() { c.closeSession(id) })
+			}
+		}
 		writeJSON(w, http.StatusOK, v)
 	}
 }
@@ -837,6 +846,10 @@ func (c *Core) forgetSearch(r *http.Request) (any, error) {
 }
 
 func (c *Core) play(r *http.Request) (any, error) {
+	ctx := r.Context()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var req PlayRequest
 	if err := decodeBody(r, &req); err != nil {
 		return nil, err
@@ -847,14 +860,14 @@ func (c *Core) play(r *http.Request) (any, error) {
 	}
 	account := c.diskCacheAccount(a)
 	scope := newScope(c.env)
-	s, err := a.Play(r.Context(), scope, req)
+	s, err := a.Play(ctx, scope, req)
 	if err != nil {
 		scope.release()
 		return nil, err
 	}
-	if r.Context().Err() != nil {
+	if err := ctx.Err(); err != nil {
 		scope.release()
-		return nil, r.Context().Err()
+		return nil, err
 	}
 	// Over the cap, ask again for the finest quality within it, before a byte
 	// of the stream is read (#875). Should that fail, the first answer plays.
@@ -862,11 +875,17 @@ func (c *Core) play(r *http.Request) (any, error) {
 		capped := req
 		capped.Quality = q
 		next := newScope(c.env)
-		if cs, err := a.Play(r.Context(), next, capped); err == nil && r.Context().Err() == nil {
+		if cs, err := a.Play(ctx, next, capped); err == nil {
 			scope.release()
 			scope, s = next, cs
 		} else {
 			next.release()
+		}
+		// A failed quality change may fall back to the original stream, but
+		// cancellation ends both attempts.
+		if err := ctx.Err(); err != nil {
+			scope.release()
+			return nil, err
 		}
 	}
 	if s.IsLive {
@@ -884,6 +903,10 @@ func (c *Core) play(r *http.Request) (any, error) {
 		account = ""
 	}
 	s.setDiskCacheKeys(c.env.profileDir, account, req)
+	if err := ctx.Err(); err != nil {
+		scope.release()
+		return nil, err
+	}
 	c.addSession(scope, req.KeepLive)
 	return s, nil
 }

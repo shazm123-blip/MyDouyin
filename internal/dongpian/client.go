@@ -28,8 +28,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/andybalholm/brotli"
-
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
@@ -161,14 +159,6 @@ func stripSensitiveCrossHostHeaders(next *http.Request, via []*http.Request) {
 		next.Header.Del("Proxy-Authorization")
 	}
 }
-
-type brotliReadCloser struct {
-	br   *brotli.Reader
-	body io.Closer
-}
-
-func (b *brotliReadCloser) Read(p []byte) (int, error) { return b.br.Read(p) }
-func (b *brotliReadCloser) Close() error               { return b.body.Close() }
 
 // Client is a thread-safe native Go Dongpian client.
 type Client struct {
@@ -397,12 +387,6 @@ func (rt *apiRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 			outReq.Header.Set("Cookie", cookies)
 		}
 	}
-	if outReq.Header.Get("Accept-Encoding") == "" && outReq.Method != http.MethodHead && outReq.Header.Get("Range") == "" {
-		if outReq == req {
-			outReq = req.Clone(req.Context())
-		}
-		outReq.Header.Set("Accept-Encoding", "gzip, deflate, br")
-	}
 	if outReq.URL != nil && !isPrivateOrLocalHost(baseHost) && dialGuardFrom(outReq.Context()) == nil {
 		outReq = outReq.Clone(withPublicDialGuard(outReq.Context()))
 	}
@@ -412,20 +396,6 @@ func (rt *apiRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 	rt.c.sessions.captureResponse(resp, baseHost)
-
-	if req.Method != http.MethodHead && resp.Body != nil &&
-		resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified &&
-		strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "br") {
-		origBody := resp.Body
-		resp.Body = &brotliReadCloser{
-			br:   brotli.NewReader(origBody),
-			body: origBody,
-		}
-		resp.Header.Del("Content-Encoding")
-		resp.Header.Del("Content-Length")
-		resp.ContentLength = -1
-		resp.Uncompressed = true
-	}
 	return resp, nil
 }
 

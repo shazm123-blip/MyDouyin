@@ -86,9 +86,9 @@ public extension Color {
         scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
     }
 
-    /// WCAG AA (>= 4.7:1 on #28282A dark surfaces and >= 5.0:1 on Light #FFFFFF/#F2F2F7) semantic error ink.
+    /// WCAG AA (>= 4.75:1 even on 16%-tinted #2C2C2E dark surfaces and >= 5.0:1 on Light #FFFFFF/#F2F2F7) semantic error ink.
     static func semanticError(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xFF5A50) : Color(hex: 0xC41E15)
+        scheme == .dark ? Color(hex: 0xFF918C) : Color(hex: 0xC41E15)
     }
 }
 

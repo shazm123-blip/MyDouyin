@@ -39,7 +39,7 @@ GO="${GO:-$(command -v go || true)}"
 
 MIN_IOS=18.0
 MIN_MACOS=15.0
-SYMBOLS=(_MyDouyinCoreBeginImage _MyDouyinCoreCancelImage _MyDouyinCoreFreeString _MyDouyinCoreImage _MyDouyinCoreRequest _MyDouyinCoreResume _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreSuspend _MyDouyinCoreTrim)
+SYMBOLS=(_MyDouyinCoreBeginImage _MyDouyinCoreBeginRequest _MyDouyinCoreCancelImage _MyDouyinCoreCancelRequest _MyDouyinCoreFreeString _MyDouyinCoreImage _MyDouyinCoreRequest _MyDouyinCoreRequestHandle _MyDouyinCoreResume _MyDouyinCoreStart _MyDouyinCoreStop _MyDouyinCoreSuspend _MyDouyinCoreTrim)
 
 check_deps() {
 	local target_goos="$1"
@@ -86,6 +86,9 @@ char* MyDouyinCoreResume(void);
 unsigned long long MyDouyinCoreBeginImage(void);
 void MyDouyinCoreCancelImage(unsigned long long id);
 char* MyDouyinCoreImage(unsigned long long id, const char* target, const char* auth, int* status, int* length);
+unsigned long long MyDouyinCoreBeginRequest(void);
+void MyDouyinCoreCancelRequest(unsigned long long id);
+char* MyDouyinCoreRequestHandle(unsigned long long id, const char* method, const char* target, const char* auth, const void* body, int size, int* status, int* length);
 char* MyDouyinCoreRequest(const char* method, const char* target, const char* auth, const void* body, int size, int* status, int* length);
 void MyDouyinCoreFreeString(char* s);
 

@@ -16,13 +16,13 @@ public enum ActivityColorMath {
         let rgb = darkHex & 0xFFFFFF
         guard !isDark else { return rgb }
         switch rgb {
-        case 0xFF6347, 0xFF755C: return 0xAD2E16 // Ximalaya vermilion (6.6:1 on white)
-        case 0x148CFF, 0x2E9BFF: return 0x005EC4 // Download blue (6.2:1 on white)
+        case 0xFF6347, 0xFF755C, 0xFF937E: return 0xAD2E16 // Ximalaya vermilion (6.6:1 on white)
+        case 0x148CFF, 0x2E9BFF, 0x5EB6FF: return 0x005EC4 // Download blue (6.2:1 on white)
         case 0x30D158: return 0x166E2E // Completed green (6.3:1 on white)
         case 0xFF9F0A: return 0x9E4600 // Fanqie amber (6.5:1 on white)
-        case 0xFB7299, 0xFF7EA3: return 0xB01D4C // Bilibili rose (6.4:1 on white)
-        case 0xFF5A52, 0xFF6B63: return 0xB80012 // YouTube crimson (6.7:1 on white)
-        case 0xFF6947, 0xFF7959: return 0xAF280C // Hongguo coral (6.5:1 on white)
+        case 0xFB7299, 0xFF7EA3, 0xFF91B3: return 0xB01D4C // Bilibili rose (6.4:1 on white)
+        case 0xFF5A52, 0xFF6B63, 0xFF918C: return 0xB80012 // YouTube crimson (6.7:1 on white)
+        case 0xFF6947, 0xFF7959, 0xFF9278: return 0xAF280C // Hongguo coral (6.5:1 on white)
         default:
             let r = UInt32(Double((rgb >> 16) & 0xFF) * 0.62)
             let g = UInt32(Double((rgb >> 8) & 0xFF) * 0.62)

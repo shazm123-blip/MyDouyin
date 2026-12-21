@@ -1009,7 +1009,7 @@ public struct VideoPlayerView: View {
                         #endif
                     }
 
-                    AirPlayRouteButton()
+                    AirPlayRouteButton(prefersDarkAppearance: true)
                         .accessibilityLabel("隔空播放")
 
                     #if os(iOS)

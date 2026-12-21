@@ -64,4 +64,42 @@ struct DanmakuWindowTests {
         #expect(engine.danmakuEngine.items.map(\.text) == ["new"])
         engine.teardown()
     }
+
+    @MainActor @Test func isEmptyTracksEmptySegmentsInstallEvictionAndTeardown() async {
+        var danmaku = DanmakuEngine()
+        #expect(danmaku.isEmpty)
+
+        // Caching an empty segment must keep isEmpty == true so LiveDanmakuLayer stays idle.
+        danmaku.install(DanmakuEngine.Segment([]), at: 0)
+        #expect(danmaku.contains(0))
+        #expect(danmaku.isEmpty)
+
+        // Installing a non-empty segment flips isEmpty -> false.
+        danmaku.install(DanmakuEngine.Segment([item(12, "hello")]), at: 0)
+        #expect(!danmaku.isEmpty)
+
+        // Evicting that segment by retaining around a distant index flips isEmpty back to true.
+        danmaku.retain(around: 10)
+        #expect(danmaku.isEmpty)
+
+        // Replacing a non-empty segment with an empty segment flips isEmpty back to true.
+        danmaku.append([item(3600, "later")])
+        #expect(!danmaku.isEmpty)
+        danmaku.install(DanmakuEngine.Segment([]), at: DanmakuEngine.segmentIndex(at: 3600))
+        #expect(danmaku.isEmpty)
+
+        // Full VideoPlaybackEngine lifecycle: empty fetch stays empty, non-empty flips false, teardown resets true.
+        let player = VideoPlaybackEngine()
+        #expect(player.danmakuEngine.isEmpty)
+        await player.loadDanmakuSegment { _ in [] }
+        #expect(player.danmakuEngine.contains(0))
+        #expect(player.danmakuEngine.isEmpty)
+
+        player.seek(to: 360)
+        await player.loadDanmakuSegment { _ in [item(365, "active")] }
+        #expect(!player.danmakuEngine.isEmpty)
+
+        player.teardown()
+        #expect(player.danmakuEngine.isEmpty)
+    }
 }

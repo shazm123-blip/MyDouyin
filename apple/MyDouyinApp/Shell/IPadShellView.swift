@@ -16,6 +16,7 @@ public struct IPadShellView: View {
     @State private var homePath: [CoreMediaCard] = []
     @State private var modePaths: [AppleMode: [CoreMediaCard]] = [:]
     @State private var videoHubPath: [CoreMediaCard] = []
+    @State private var searchPath: [CoreMediaCard] = []
     @State private var showSettingsSheet = false
     @State private var showDownloadsSheet = false
 
@@ -28,40 +29,68 @@ public struct IPadShellView: View {
     }
 
     @State private var bookRefresh = UUID()
-    @State private var visits: [MobileTab: UUID] = [:]
+    @State private var homeScrollTop = 0
+    @State private var searchScrollTop = 0
+    @State private var downloadsScrollTop = 0
 
     private func navigate(_ tab: MobileTab, video: AppleMode? = nil) {
         let repeatTap = selectedTab == tab
-        // Replace the stack before presenting the destination. Popping its old path on screen
-        // would briefly expose the previous detail alongside the new first page.
+        let switchingVideoSubMode = tab == .videoHub && video != nil && video != selectedVideoSubMode
         let returningFromDetail: Bool
         switch tab {
         case .home: returningFromDetail = !homePath.isEmpty
         case .videoHub: returningFromDetail = !videoHubPath.isEmpty
         case .mode(let mode): returningFromDetail = !(modePaths[mode]?.isEmpty ?? true)
-        case .downloads, .search: returningFromDetail = false
+        case .search: returningFromDetail = !searchPath.isEmpty
+        case .downloads: returningFromDetail = false
         }
-        let reselectRoot = repeatTap && !returningFromDetail
-        switch tab {
-        case .home:
-            homePath.removeAll()
-            Task { await store.refreshHistory() }
-        case .videoHub:
-            let mode = video ?? selectedVideoSubMode
-            store.enterMode(mode, reselect: reselectRoot && mode == selectedVideoSubMode)
-            selectedVideoSubMode = mode
+        let reselectRoot = repeatTap && !returningFromDetail && !switchingVideoSubMode
+
+        if switchingVideoSubMode, let video {
+            selectedVideoSubMode = video
             videoHubPath.removeAll()
-        case .mode(let mode):
-            if mode == .fanqie {
-                if reselectRoot { bookRefresh = UUID() }
-            } else {
-                store.enterMode(mode, reselect: reselectRoot)
+        } else if repeatTap {
+            // Re-selecting the active tab pops its detail stack first; tapping again at root scrolls to top.
+            if returningFromDetail {
+                switch tab {
+                case .home: homePath.removeAll()
+                case .videoHub: videoHubPath.removeAll()
+                case .mode(let mode): modePaths[mode] = []
+                case .search: searchPath.removeAll()
+                case .downloads: break
+                }
+            } else if reselectRoot {
+                switch tab {
+                case .home:
+                    homeScrollTop &+= 1
+                    Task { await store.refreshHistory() }
+                case .videoHub:
+                    store.enterMode(selectedVideoSubMode, reselect: true)
+                case .mode(let mode):
+                    if mode == .fanqie {
+                        bookRefresh = UUID()
+                    } else {
+                        store.enterMode(mode, reselect: true)
+                    }
+                case .search:
+                    searchScrollTop &+= 1
+                case .downloads:
+                    downloadsScrollTop &+= 1
+                }
             }
-            modePaths[mode] = []
-        case .downloads, .search: break
-        }
-        if !reselectRoot || tab == .home || tab == .search || tab == .downloads {
-            visits[tab] = UUID()
+        } else {
+            // Normal tab switch preserves each tab's NavigationStack, search state, and browse position.
+            switch tab {
+            case .home:
+                Task { await store.refreshHistory() }
+            case .videoHub:
+                if let video, video != selectedVideoSubMode {
+                    selectedVideoSubMode = video
+                    videoHubPath.removeAll()
+                }
+            case .mode, .downloads, .search:
+                break
+            }
         }
         selectedTab = tab
     }
@@ -94,6 +123,11 @@ public struct IPadShellView: View {
             case .videoHub: store.prepareRecommendations(entering: selectedVideoSubMode)
             case .mode(let mode): store.prepareRecommendations(entering: mode)
             default: break
+            }
+        }
+        .onChange(of: selectedVideoSubMode) { _, mode in
+            if selectedTab == .videoHub {
+                store.prepareRecommendations(entering: mode)
             }
         }
         .onChange(of: sizeClass) { _, width in
@@ -162,6 +196,7 @@ public struct IPadShellView: View {
             Tab("首页", systemImage: "house.fill", value: MobileTab.home) {
                 NavigationStack(path: $homePath) {
                     HubHomeView(
+                        scrollToTopTrigger: homeScrollTop,
                         onSelectMode: { mode in
                             if sizeClass == .compact && mode.isVideoMode {
                                 navigate(.videoHub, video: mode)
@@ -195,7 +230,6 @@ public struct IPadShellView: View {
                         }
                     }
                 }
-                .id(visits[.home])
             }
 
             Tab("影视", systemImage: "film.stack.fill", value: MobileTab.videoHub) {
@@ -221,19 +255,18 @@ public struct IPadShellView: View {
                         }
                     }
                 }
-                .id(visits[.videoHub])
             }
 
             Tab("阅读", systemImage: "book.closed.fill", value: MobileTab.mode(.fanqie)) {
-                ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie), bookRefresh: bookRefresh).id(visits[.mode(.fanqie)])
+                ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie), bookRefresh: bookRefresh)
             }
 
             Tab("听书", systemImage: "headphones", value: MobileTab.mode(.ximalaya)) {
-                ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya)).id(visits[.mode(.ximalaya)])
+                ModeNavigationContainer(mode: .ximalaya, path: modePath(.ximalaya))
             }
 
             Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search, role: .search) {
-                SearchNavigationContainer().id(visits[.search])
+                SearchNavigationContainer(path: $searchPath, scrollToTopTrigger: searchScrollTop)
             }
 
             // Sidebar-only expanded platform & library sections on iPadOS Regular
@@ -241,20 +274,20 @@ public struct IPadShellView: View {
             if sizeClass != .compact {
                 TabSection("平台") {
                     Tab("哔哩哔哩", systemImage: AppleMode.bili.sfSymbol, value: MobileTab.mode(.bili)) {
-                        ModeNavigationContainer(mode: .bili, path: modePath(.bili)).id(visits[.mode(.bili)])
+                        ModeNavigationContainer(mode: .bili, path: modePath(.bili))
                     }
                     Tab("YouTube", systemImage: AppleMode.youtube.sfSymbol, value: MobileTab.mode(.youtube)) {
-                        ModeNavigationContainer(mode: .youtube, path: modePath(.youtube)).id(visits[.mode(.youtube)])
+                        ModeNavigationContainer(mode: .youtube, path: modePath(.youtube))
                     }
                     Tab("红果短剧", systemImage: AppleMode.hongguo.sfSymbol, value: MobileTab.mode(.hongguo)) {
-                        ModeNavigationContainer(mode: .hongguo, path: modePath(.hongguo)).id(visits[.mode(.hongguo)])
+                        ModeNavigationContainer(mode: .hongguo, path: modePath(.hongguo))
                     }
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
 
                 TabSection("媒体库") {
                     Tab("离线缓存", systemImage: "arrow.down.circle.fill", value: MobileTab.downloads) {
-                        NavigationStack { DownloadsView() }.id(visits[.downloads])
+                        NavigationStack { DownloadsView(scrollToTopTrigger: downloadsScrollTop) }
                     }
                 }
                 .defaultVisibility(.hidden, for: .tabBar)
@@ -336,11 +369,12 @@ private struct ModeNavigationContainer: View {
 }
 
 private struct SearchNavigationContainer: View {
-    @State private var path: [CoreMediaCard] = []
+    @Binding var path: [CoreMediaCard]
+    let scrollToTopTrigger: Int
 
     var body: some View {
         NavigationStack(path: $path) {
-            GlobalSearchView { card in
+            GlobalSearchView(scrollToTopTrigger: scrollToTopTrigger) { card in
                 path.append(card)
             }
             .navigationDestination(for: CoreMediaCard.self) { card in

@@ -10,11 +10,14 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -184,6 +187,95 @@ class MediaDiskCacheTest {
         assertEquals(0L, after.playbackUpstream)
         assertEquals(0L, after.prefetchUpstream)
         assertEquals(100.0, after.hitPercent!!, 0.0)
+    }
+
+    private fun readFirstByte(source: DataSource, url: String): Byte = try {
+        source.open(DataSpec.Builder().setUri(url).setLength(1).build())
+        val byte = ByteArray(1)
+        assertEquals(1, source.read(byte, 0, 1))
+        byte.single()
+    } finally {
+        source.close()
+    }
+
+    @Test fun coldFirstOpenFindsPersistedSpanEvenWhenSourceWasCreatedBeforeIndexScan() = runBlocking {
+        MediaDiskCache.initialize(app)
+        assertArrayEquals(data, read(session("seed")))
+        MediaDiskCache.release()
+        val next = session("after-restart")
+        val offline = DataSource.Factory {
+            object : DataSource by ByteArrayDataSource(data) {
+                override fun open(dataSpec: DataSpec): Long = throw IOException("must use the stored span")
+            }
+        }
+        assertFalse(MediaDiskCache.isInitialized)
+        // No pre-initialization or await before first read, even if /play was prefetched.
+        val source = MediaDiskCache.wrapForVod(offline, next, context = app).createDataSource()
+        withContext(Dispatchers.IO) {
+            assertEquals(data.first(), readFirstByte(source, next.streamUrl))
+        }
+        assertEquals(1L, MediaDiskCache.stats().otherSession)
+        assertEquals(0L, MediaDiskCache.stats().coldBypassBytes)
+        assertEquals(0L, MediaDiskCache.stats().playbackUpstream)
+    }
+
+    @Test fun slowIndexHasBoundedWaitSharesFirstRouteAndRechecksOnTheSameSource() = runBlocking {
+        MediaDiskCache.initialize(app)
+        assertArrayEquals(data, read(session("seed")))
+        MediaDiskCache.release()
+        val gate = CountDownLatch(1)
+        val accesses = AtomicInteger()
+        val ctx = object : ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getCacheDir(): File {
+                accesses.incrementAndGet()
+                gate.await(5, TimeUnit.SECONDS)
+                return super.getCacheDir()
+            }
+        }
+        repeat(4) { MediaDiskCache.prepare(ctx) }
+        val next = session("after-restart").copy(audioUrl = "http://127.0.0.1/audio", audioDiskCacheKey = "b".repeat(64))
+        val route = MediaDiskCache.VodRoute()
+        val network = DataSource.Factory { ByteArrayDataSource(byteArrayOf(77)) }
+        val video = MediaDiskCache.wrapForVod(network, next, route = route).createDataSource()
+        val audio = MediaDiskCache.wrapForVod(network, next, audio = true, route = route).createDataSource()
+        try {
+            withContext(Dispatchers.IO) { assertEquals(77, readFirstByte(video, next.streamUrl).toInt()) }
+            assertFalse(MediaDiskCache.isInitialized)
+            assertEquals(1L, MediaDiskCache.stats().coldBypassBytes)
+        } finally {
+            gate.countDown()
+        }
+        checkNotNull(MediaDiskCache.initialize(ctx))
+        assertEquals(1, accesses.get())
+        assertEquals(77, readFirstByte(audio, next.audioUrl).toInt())
+        assertEquals(data.first(), readFirstByte(video, next.streamUrl))
+        val stats = MediaDiskCache.stats()
+        assertEquals(2L, stats.coldBypassBytes)
+        assertEquals(2L, stats.playbackUpstream)
+        assertEquals(1L, stats.otherSession)
+        assertEquals(3L, stats.playbackBytes)
+    }
+
+    @Test fun releaseWaitsForPlaybackWriterToCloseBeforeReopeningIndex() = runBlocking {
+        val cache = checkNotNull(MediaDiskCache.initialize(app))
+        val s = session("writer")
+        val source = MediaDiskCache.wrapForVod(upstream, s).createDataSource()
+        source.open(DataSpec.Builder().setUri(s.streamUrl).setLength(64).build())
+        val draining = async(Dispatchers.IO) { MediaDiskCache.release() }
+        try {
+            kotlinx.coroutines.withTimeout(2_000) {
+                while (MediaDiskCache.isInitialized) kotlinx.coroutines.yield()
+            }
+            assertFalse(draining.isCompleted)
+            assertEquals(64, source.read(ByteArray(64), 0, 64))
+        } finally {
+            source.close()
+        }
+        draining.await()
+        assertTrue(cache !== MediaDiskCache.initialize(app))
+        assertArrayEquals(data.copyOf(64), read(session("after-release"), size = 64))
+        assertEquals(64L, MediaDiskCache.stats().otherSession)
     }
 
     @Test fun offlineRewindAfterReopenDoesNotServeAnotherQuality() = runBlocking {

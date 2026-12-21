@@ -244,19 +244,29 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
             CreatorScreen(vm, blocked = remote is RemoteState.Modal || overlayBlocked)
         }
     }
-    if (base is RemoteState.LongPlayer) {
+    if (base is RemoteState.LongPlayer || base is RemoteState.ShortFeed) {
         MyDouyinTvTheme(
             accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
             darkTheme = true,
             onAccent = onAccentInkOf(vm.mode, darkTheme = true),
-        ) { LongPlayerScreen(vm, base) }
-    }
-    if (base is RemoteState.ShortFeed) {
-        MyDouyinTvTheme(
-            accent = accentOf(vm.mode, vm.modeInfo(), darkTheme = true),
-            darkTheme = true,
-            onAccent = onAccentInkOf(vm.mode, darkTheme = true),
-        ) { ShortFeedScreen(vm, base) }
+        ) {
+            val reopenError = vm.reopenError
+            when {
+                vm.reopening -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    StatusMessage("正在恢复播放…")
+                }
+                reopenError != null -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    StatusMessage(
+                        "恢复播放失败\n$reopenError",
+                        actionLabel = "重试",
+                        onAction = vm::retryReopen,
+                        focusAction = !overlayBlocked && remote !is RemoteState.Modal,
+                    )
+                }
+                base is RemoteState.LongPlayer -> LongPlayerScreen(vm, base)
+                base is RemoteState.ShortFeed -> ShortFeedScreen(vm, base)
+            }
+        }
     }
     if (remote is RemoteState.Modal) {
         when (remote.kind) {

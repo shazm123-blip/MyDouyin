@@ -51,7 +51,7 @@ if [[ -n $RELEASE_DIR ]]; then
 fi
 OUT_IPA="${OUT_IPA:-$ROOT/build.noindex/MyMedia-iOS-arm64.ipa}"
 CORE="$ROOT/apple/MyDouyinCore.xcframework/ios-arm64"
-if [[ $REBUILD_CORE == 1 || ! -s "$CORE/libmydouyin_core.a" ]] || ! grep -q MyDouyinCoreBeginImage "$CORE/Headers/mydouyin_core.h"; then
+if [[ $REBUILD_CORE == 1 || ! -s "$CORE/libmydouyin_core.a" ]] || ! grep -q MyDouyinCoreBeginImage "$CORE/Headers/mydouyin_core.h" || ! grep -q MyDouyinCoreRequestHandle "$CORE/Headers/mydouyin_core.h"; then
 	[[ $SKIP_CORE == 0 ]] || die "Missing or incompatible Apple core"
 	"$ROOT/scripts/build-apple-core.sh" --copy-to "$ROOT/apple"
 fi

@@ -7,20 +7,24 @@ public struct HubHomeView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    public let scrollToTopTrigger: Int
     public let onSelectMode: (AppleMode) -> Void
     public let onOpenDetail: (CoreMediaCard) -> Void
     public let onOpenDownloads: () -> Void
     public let onOpenSettings: () -> Void
 
     public init(
+        scrollToTopTrigger: Int = 0,
         onSelectMode: @escaping (AppleMode) -> Void,
         onOpenDetail: @escaping (CoreMediaCard) -> Void,
         onOpenDownloads: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
+        self.scrollToTopTrigger = scrollToTopTrigger
         self.onSelectMode = onSelectMode
         self.onOpenDetail = onOpenDetail
         self.onOpenDownloads = onOpenDownloads
@@ -73,8 +77,9 @@ public struct HubHomeView: View {
     #if os(iOS)
     private var phoneHome: some View {
         let history = displayedHistory
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 26) {
                 if let first = history.first {
                     spotlight(first)
                         .id(first.stableKey)
@@ -150,11 +155,19 @@ public struct HubHomeView: View {
             .padding(.horizontal, 18)
             .padding(.top, 12)
             .padding(.bottom, 32)
+            .id("hub-phone-top")
         }
         .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { historyOrder = nil; await store.refreshHistory() }
+        .onChange(of: scrollToTopTrigger) { _, _ in
+            historyOrder = nil
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                proxy.scrollTo("hub-phone-top", anchor: .top)
+            }
+        }
+        }
     }
 
     private func resume(_ card: CoreMediaCard) {
@@ -278,8 +291,9 @@ public struct HubHomeView: View {
     #endif
 
     private var wideHome: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
                 if let hero = displayedHistory.first {
                     heroContinueCard(hero)
                 } else {
@@ -333,10 +347,18 @@ public struct HubHomeView: View {
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
+            .id("hub-wide-top")
         }
         .background(Color.appCanvasGrouped)
         .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
+        .onChange(of: scrollToTopTrigger) { _, _ in
+            historyOrder = nil
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                proxy.scrollTo("hub-wide-top", anchor: .top)
+            }
+        }
+        }
     }
 
     @ViewBuilder

@@ -158,7 +158,23 @@ func coverTestDirectory() throws -> URL {
     }
     let bili = try display(preview, "bili", "BV1xx411c7mD")
     #expect(bili.contains("repair=1") && bili.contains("cover=BV1xx411c7mD") && bili.contains("preview=1"))
-    #expect(try display(preview, "bili", "live:123") == preview)
+    let biliSeason = try display(preview, "bili", "ss12345")
+    #expect(biliSeason.contains("repair=1") && biliSeason.contains("source=bili") && biliSeason.contains("cover=ss12345") && biliSeason.contains("preview=1"))
+    let biliEpisode = try display(preview, "bili", "ep67890")
+    #expect(biliEpisode.contains("repair=1") && biliEpisode.contains("source=bili") && biliEpisode.contains("cover=ep67890") && biliEpisode.contains("preview=1"))
+    for invalid in ["live:123", "ss0", "ep0", "ss-1", "ss+1", "ssabc", "ep"] {
+        #expect(try display(preview, "bili", invalid) == preview)
+    }
+    var pgcPreviewPage = CoreFeedPage()
+    pgcPreviewPage.items = [
+        CoreMediaCard(source: "bili", id: "ss12345", title: "番剧季", cover: preview),
+        CoreMediaCard(source: "bili", id: "ep67890", title: "番剧集", cover: preview),
+    ]
+    let upgradedPGC = pgcPreviewPage.upgradingPreviewCovers()
+    #expect(upgradedPGC.items[0].cover == biliSeason)
+    #expect(upgradedPGC.items[1].cover == biliEpisode)
+    #expect(ImagePipeline.localCover(biliSeason)?.contains("repair=") == false)
+    #expect(ImagePipeline.localCover(biliEpisode)?.contains("repair=") == false)
     for source in ["hongguo", "fanqie", "ximalaya"] {
         let local = preview + "&source=\(source)&cover=123&legacy=\(key)"
         let url = try display(local, source, "123")

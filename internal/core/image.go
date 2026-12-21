@@ -500,6 +500,12 @@ func writeImage(w http.ResponseWriter, ct string, data []byte) {
 	if w.Header().Get("Cache-Control") == "" {
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
+	// These image bytes are never modified or returned to a pool. An embedded
+	// response can retain them without a second Go-side copy.
+	if dst, ok := w.(interface{ WriteImmutable([]byte) (int, error) }); ok {
+		_, _ = dst.WriteImmutable(data)
+		return
+	}
 	_, _ = w.Write(data)
 }
 

@@ -231,6 +231,7 @@ public final class AppStore {
 
     // Fanqie TTS continuation state (survives dismissing FanqieReaderView)
     public private(set) var activeTTSBookID: String = ""
+    public private(set) var activeTTSBookTitle: String = ""
     public private(set) var activeTTSChapter: CoreReadChapter?
     public private(set) var activeReaderSyncedChapter: CoreReadChapter?
 
@@ -2083,19 +2084,25 @@ public final class AppStore {
     public func startFanqieTTS(bookID: String, chapter: CoreReadChapter, fromParagraph: Int = 0) {
         invalidatePlaybackRequests()
         let resolvedBookID = chapter.bookId.isEmpty ? bookID : chapter.bookId
-        activeTTSBookID = resolvedBookID
-        activeTTSChapter = chapter
-        audioEngine.pause()
         let resolvedBookTitle = chapter.bookTitle.isEmpty ? (activeReaderCard?.title ?? "") : chapter.bookTitle
+        var normalizedChapter = chapter
+        if normalizedChapter.bookId.isEmpty { normalizedChapter.bookId = resolvedBookID }
+        if normalizedChapter.bookTitle.isEmpty && !resolvedBookTitle.isEmpty {
+            normalizedChapter.bookTitle = resolvedBookTitle
+        }
+        activeTTSBookID = resolvedBookID
+        activeTTSBookTitle = resolvedBookTitle
+        activeTTSChapter = normalizedChapter
+        audioEngine.pause()
         ttsEngine.start(
-            paragraphs: chapter.paragraphs,
+            paragraphs: normalizedChapter.paragraphs,
             fromParagraph: fromParagraph,
             settings: preferences.reader,
             client: client,
             bookId: resolvedBookID,
-            itemId: chapter.itemId,
+            itemId: normalizedChapter.itemId,
             bookTitle: resolvedBookTitle,
-            chapterTitle: chapter.title
+            chapterTitle: normalizedChapter.title
         )
     }
 
@@ -2134,31 +2141,42 @@ public final class AppStore {
             showToast("下一章加载失败，已停止朗读")
             return
         }
-        activeTTSBookID = next.bookId.isEmpty ? bookID : next.bookId
-        activeTTSChapter = next
-        activeReaderSyncedChapter = next
+        let resolvedNextBookID = next.bookId.isEmpty ? bookID : next.bookId
+        let resolvedNextBookTitle: String = {
+            if !next.bookTitle.isEmpty { return next.bookTitle }
+            if !activeTTSBookTitle.isEmpty { return activeTTSBookTitle }
+            return activeReaderCard?.title ?? ""
+        }()
+        var normalizedNext = next
+        if normalizedNext.bookId.isEmpty { normalizedNext.bookId = resolvedNextBookID }
+        if normalizedNext.bookTitle.isEmpty && !resolvedNextBookTitle.isEmpty {
+            normalizedNext.bookTitle = resolvedNextBookTitle
+        }
+        activeTTSBookID = resolvedNextBookID
+        activeTTSBookTitle = resolvedNextBookTitle
+        activeTTSChapter = normalizedNext
+        activeReaderSyncedChapter = normalizedNext
         if let client {
             try? await client.saveFanqieProgress(CoreReadProgress(
                 bookId: activeTTSBookID,
-                itemId: next.itemId,
+                itemId: normalizedNext.itemId,
                 paragraph: 0
             ))
         }
-        let resolvedNextBookTitle = next.bookTitle.isEmpty ? (activeReaderCard?.title ?? "") : next.bookTitle
         ttsEngine.start(
-            paragraphs: next.paragraphs,
+            paragraphs: normalizedNext.paragraphs,
             fromParagraph: 0,
             settings: preferences.reader,
             client: client,
             bookId: activeTTSBookID,
-            itemId: next.itemId,
+            itemId: normalizedNext.itemId,
             bookTitle: resolvedNextBookTitle,
-            chapterTitle: next.title
+            chapterTitle: normalizedNext.title
         )
         let prefetchCount = preferences.reader.prefetchChapterCount
         if prefetchCount > 0 {
-            let bookCard = CoreMediaCard(source: "fanqie", id: activeTTSBookID, title: next.bookTitle)
-            prefetchFanqieChapters(book: bookCard, currentChapter: next, toc: [], count: prefetchCount)
+            let bookCard = CoreMediaCard(source: "fanqie", id: activeTTSBookID, title: resolvedNextBookTitle)
+            prefetchFanqieChapters(book: bookCard, currentChapter: normalizedNext, toc: [], count: prefetchCount)
         }
     }
 
@@ -2552,6 +2570,39 @@ public final class AppStore {
         activeReaderCard = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: bookId, title: title)
     }
 
+    /// Reopens the Fanqie reader directly at the chapter currently being read aloud by TTS.
+    @discardableResult
+    public func openActiveTTSReader() -> Bool {
+        guard ttsEngine.isSpeaking else { return false }
+        let chapter = activeTTSChapter
+        let bookID = !activeTTSBookID.isEmpty ? activeTTSBookID : (chapter?.bookId ?? "")
+        guard !bookID.isEmpty else { return false }
+        let resolvedTitle: String = {
+            if let title = chapter?.bookTitle, !title.isEmpty { return title }
+            if !activeTTSBookTitle.isEmpty { return activeTTSBookTitle }
+            if let title = activeReaderCard?.title, !title.isEmpty { return title }
+            return "番茄听书"
+        }()
+        detachVideo()
+        activeAudioExpanded = false
+        activeReaderInitialItemID = chapter?.itemId ?? ""
+        let existing = activeReaderCard?.id == bookID ? activeReaderCard : nil
+        activeReaderCard = CoreMediaCard(
+            source: AppleMode.fanqie.rawValue,
+            id: bookID,
+            title: resolvedTitle,
+            author: existing?.author ?? "",
+            cover: existing?.cover ?? ""
+        )
+        HandoffCoordinator.shared.publish(HandoffPayload(
+            kind: .read,
+            source: AppleMode.fanqie.rawValue,
+            id: bookID,
+            title: resolvedTitle
+        ))
+        return true
+    }
+
     // MARK: - Downloads & Offline Fanqie Cache
 
     public func refreshDownloads() async {
@@ -2870,13 +2921,19 @@ public final class AppStore {
         switch host {
         case "audio":
             if path.contains("toggle") {
-                if audioEngine.hasActiveSession {
+                if audioEngine.isPlaying {
                     audioEngine.togglePlayPause()
                 } else if ttsEngine.isSpeaking {
                     ttsEngine.togglePause()
+                } else if audioEngine.hasActiveSession {
+                    audioEngine.togglePlayPause()
                 }
             } else {
-                if audioEngine.hasActiveSession {
+                if audioEngine.isPlaying {
+                    activeAudioExpanded = true
+                } else if ttsEngine.isSpeaking {
+                    openActiveTTSReader()
+                } else if audioEngine.hasActiveSession {
                     activeAudioExpanded = true
                 }
             }

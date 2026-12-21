@@ -742,6 +742,7 @@ class AppViewModel internal constructor(
     app: Application,
     sleepScope: CoroutineScope? = null,
     sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
+    runtimeLifecycle: TvRuntimeLifecycle = TvRuntimeLifecycle.process,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
 
@@ -755,10 +756,26 @@ class AppViewModel internal constructor(
         private set
     private var bridge: NativeReverseBridge? = null
     private var eventsJob: Job? = null
+    private val runtimeLease = runtimeLifecycle.acquire()
 
     // --- remote control ---
-    var remote by mutableStateOf<RemoteState>(RemoteState.BrowseRail)
-        private set
+    private var remoteState by mutableStateOf<RemoteState>(RemoteState.BrowseRail)
+    var remote: RemoteState
+        get() = remoteState
+        private set(next) {
+            val old = remoteState
+            if (old == next) return
+            // Physical BACK is consumed before Compose's BackHandler. Every actual
+            // departure (including remote navigation) must run the same cleanup.
+            if (old is RemoteState.Modal) {
+                when (old.kind) {
+                    ModalKind.LOGIN -> clearLogin()
+                    ModalKind.PHONE_REMOTE -> phoneRemoteLoginMode = null
+                    else -> Unit
+                }
+            }
+            remoteState = next
+        }
     private val _focus = MutableSharedFlow<Effect>(extraBufferCapacity = 8)
     /** [Effect.FocusRail] / [Effect.FocusContent] for the composition to act on. */
     val focusEffects: SharedFlow<Effect> = _focus
@@ -1000,6 +1017,16 @@ class AppViewModel internal constructor(
         val beforeOpen: (() -> Unit)?, val autoAdvance: Boolean = false,
     )
     private var pendingPlay by mutableStateOf<PendingPlay?>(null)
+    private var failedReopen by mutableStateOf<PendingPlay?>(null)
+    internal val reopenError: String? get() = if (failedReopen != null) playback.error else null
+    internal val reopening: Boolean
+        get() = pendingPlay != null && playback.player == null && playback.session != null
+
+    internal fun retryReopen() {
+        val target = failedReopen ?: return
+        if (activityStopped || sleepTimer.state.isExpired || !isPlayerRemoteState(remote)) return
+        resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
+    }
 
     /** True while an automatic end-of-playback transition is loading or buffering the next item. */
     var isAutoAdvancing by mutableStateOf(false)
@@ -1020,6 +1047,7 @@ class AppViewModel internal constructor(
 
     private fun cancelResolve() {
         pendingPlay = null
+        failedReopen = null
         resolveJob?.cancel()
     }
 
@@ -1082,6 +1110,10 @@ class AppViewModel internal constructor(
         private set
     private var loginJob: Job? = null
     private var smsCooldownJob: Job? = null
+    private var smsDeadlineMs = 0L
+    private var qrDeadlineMs = 0L
+    private var nextQrPollMs = 0L
+    private var qrIntervalMs = 0L
     var companion by mutableStateOf(CompanionStatus())
         private set
     var peers by mutableStateOf<Load<List<CompanionPeer>>?>(null)
@@ -1117,7 +1149,7 @@ class AppViewModel internal constructor(
             launch(Dispatchers.IO) { FeedPositionStore.preload(app) }
             if (checkPreviousCrash) {
                 // Starting again would only crash again: show why, and start on 重试.
-                val (dataDir, device, crash) = withContext(Dispatchers.IO) {
+                val (dataDir, device, crash) = runtimeLease.start {
                     val dir = CoreRuntime.dataDir(app)
                     val dev = CoreRuntime.deviceLine(app)
                     Triple(dir, dev, CoreRuntime.previousCrash(dir, dev, nativeLines = null))
@@ -1133,7 +1165,8 @@ class AppViewModel internal constructor(
                     return@launch
                 }
             }
-            when (val r = CoreRuntime.start(app, NativeReverseBridge.currentProxy(app))) {
+            val started = runtimeLease.start { CoreRuntime.start(app, NativeReverseBridge.currentProxy(app)) }
+            when (val r = started) {
                 is CoreStart.LibraryMissing -> core = CoreUi.Missing(r.reason)
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
@@ -1280,6 +1313,16 @@ class AppViewModel internal constructor(
             return false
         }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
+        if (failedReopen != null && (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed)) {
+            if (input.phase == KeyPhase.DOWN && input.repeat == 0) {
+                when (input.key) {
+                    RemoteKey.OK, RemoteKey.PLAY, RemoteKey.PLAY_PAUSE -> retryReopen()
+                    RemoteKey.BACK -> intent(UiIntent.ClosePlayer)
+                    else -> Unit
+                }
+            }
+            return true
+        }
         val longLive = remote as? RemoteState.LongPlayer
         if (longLive != null && longLive.live && longLive.phase == LongPhase.Playing && playback.error != null && input.key == RemoteKey.OK) {
             if (input.phase == KeyPhase.DOWN && input.repeat == 0) reconnectLive()
@@ -1469,9 +1512,17 @@ class AppViewModel internal constructor(
                 webDavDirty = true
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
-                if (login?.mode == event.mode && event.signedIn) closeLogin()
-                if (phoneRemoteLoginMode == event.mode && event.signedIn) closeModal()
-                viewModelScope.launch { refreshAuth() }
+                // AuthUpdated has no QR session id. Only the owning poll/verify
+                // response may dismiss an interactive login, even for the same mode.
+                val phone = (remote as? RemoteState.Modal)?.takeIf {
+                    it.kind == ModalKind.PHONE_REMOTE && phoneRemoteLoginMode == event.mode && event.signedIn
+                }
+                viewModelScope.launch {
+                    val active = refreshAuth()?.modes?.get(event.mode.id)
+                    if (phone != null && remote === phone && phoneRemoteLoginMode == event.mode &&
+                        active?.signedIn == true && (event.account.isBlank() || event.account == active.account)
+                    ) closeModal()
+                }
                 invalidateMode(event.mode)
             }
             is CoreEvent.Toast -> showToast(event.message, event.level)
@@ -2768,6 +2819,8 @@ class AppViewModel internal constructor(
         val target = PendingPlay(request, startAtSec, playWhenReady, beforeOpen, autoAdvance)
         pendingPlay = target
         if (playbackStopped) return
+        // Overlap the first index scan with /play. Repeated requests share one in-flight open.
+        if ((remote as? RemoteState.LongPlayer)?.live != true) MediaDiskCache.prepare(getApplication<Application>())
         resolveJob = viewModelScope.launch {
             if (request.source == Mode.HONGGUO) playback.lastProgressReport?.join()
             var pending = prefetched.remove(key)
@@ -2801,8 +2854,12 @@ class AppViewModel internal constructor(
                 clearAutoAdvance()
                 val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
                 playback.diagnostics.record("play_resolve $code")
-                showError(e)
                 playback.failSwitch(errorOf(e).message)
+                if (playback.reopenRequestAfterSuspend() != null) {
+                    failedReopen = target
+                } else {
+                    showError(e)
+                }
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
                 return@launch
             }
@@ -4226,13 +4283,13 @@ class AppViewModel internal constructor(
         update.fallbackActiveMode?.let(::switchActiveModeInBackground)
     }
 
-    private suspend fun refreshAuth() {
-        val c = client ?: return
-        runCatching { c.authStatus() }.onSuccess {
+    private suspend fun refreshAuth(): AuthStatus? {
+        val c = client ?: return null
+        return runCatching { c.authStatus() }.onSuccess {
             if (authInitialized && it != auth) webDavDirty = true
             authInitialized = true
             auth = it
-        }
+        }.getOrNull()
     }
 
     fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
@@ -4252,26 +4309,50 @@ class AppViewModel internal constructor(
         closeLogin()
         login = LoginUi(m)
         intent(UiIntent.OpenModal(ModalKind.LOGIN))
+        resumeQrLogin(c)
+    }
+
+    private fun resumeQrLogin(c: CoreClient) {
+        val owner = remote as? RemoteState.Modal ?: return
+        val current = login ?: return
+        if (owner.kind != ModalKind.LOGIN || activityStopped || current.retry || current.start is Load.Failed ||
+            loginJob?.isActive == true
+        ) return
+        val m = current.mode
         loginJob = viewModelScope.launch {
-            val start = runCatching { c.qrStart(m) }.getOrElse {
+            val existing = current.start.valueOrNull
+            val start = existing ?: runCatching { c.qrStart(m) }.getOrElse {
                 if (it is CancellationException) throw it
+                ensureActive()
+                if (remote !== owner) return@launch
                 login = login?.copy(start = Load.Failed(errorOf(it)))
                 return@launch
             }
+            ensureActive()
+            if (remote !== owner) return@launch
             var code = start
-            val hasCode = code.qrUrl.isNotEmpty() || code.verificationUrl.isNotEmpty()
-            login = login?.copy(
-                start = Load.Ready(code),
-                message = if (hasCode) "等待扫码…" else "正在获取二维码…",
-            )
-            val deadline = SystemClock.uptimeMillis() + start.expiresInSec * 1000L
-            var interval = start.pollIntervalSec.coerceAtLeast(2) * 1_000L
+            if (existing == null) {
+                val hasCode = code.qrUrl.isNotEmpty() || code.verificationUrl.isNotEmpty()
+                login = login?.copy(
+                    start = Load.Ready(code),
+                    message = if (hasCode) "等待扫码…" else "正在获取二维码…",
+                )
+                val now = SystemClock.elapsedRealtime()
+                qrDeadlineMs = now + start.expiresInSec * 1000L
+                qrIntervalMs = start.pollIntervalSec.coerceAtLeast(2) * 1_000L
+                nextQrPollMs = now + qrIntervalMs
+            }
             var consecutiveErrors = 0
-            while (SystemClock.uptimeMillis() < deadline) {
-                delay(interval)
-                if (SystemClock.uptimeMillis() >= deadline) break
+            while (SystemClock.elapsedRealtime() < qrDeadlineMs) {
+                delay(minOf(qrDeadlineMs, nextQrPollMs) - SystemClock.elapsedRealtime())
+                ensureActive()
+                if (remote !== owner || activityStopped) return@launch
+                if (SystemClock.elapsedRealtime() >= qrDeadlineMs) break
                 val poll = runCatching { c.qrPoll(m, start.sessionId) }.getOrElse {
                     if (it is CancellationException) throw it
+                    ensureActive()
+                    if (remote !== owner) return@launch
+                    nextQrPollMs = SystemClock.elapsedRealtime() + qrIntervalMs
                     consecutiveErrors++
                     val errMsg = errorOf(it).message
                     if (consecutiveErrors >= 3) {
@@ -4281,8 +4362,11 @@ class AppViewModel internal constructor(
                     login = login?.copy(message = "获取二维码重试中（$consecutiveErrors/3）：$errMsg")
                     continue
                 }
+                ensureActive()
+                if (remote !== owner) return@launch
                 consecutiveErrors = 0
-                if (poll.slowDown) interval += 5_000
+                if (poll.slowDown) qrIntervalMs += 5_000
+                nextQrPollMs = SystemClock.elapsedRealtime() + qrIntervalMs
                 if (poll.qrUrl.isNotEmpty()) code = code.copy(qrUrl = poll.qrUrl)
                 val readyCode = code.qrUrl.isNotEmpty() || code.verificationUrl.isNotEmpty()
                 val label = poll.message.ifEmpty {
@@ -4294,7 +4378,7 @@ class AppViewModel internal constructor(
                     refreshAuth()
                     loadModes()
                     invalidateMode(m)
-                    closeLogin()
+                    if (remote === owner) closeLogin()
                     return@launch
                 }
                 if (poll.dead) return@launch
@@ -4330,6 +4414,8 @@ class AppViewModel internal constructor(
 
     fun sendSmsCode() {
         val c = client ?: return
+        val owner = remote as? RemoteState.Modal ?: return
+        if (owner.kind != ModalKind.LOGIN || activityStopped) return
         val cur = smsLogin ?: return
         if (cur.sending || cur.verifying || cur.cooldownSec > 0) return
         val mobile = cur.mobile.trim()
@@ -4343,10 +4429,14 @@ class AppViewModel internal constructor(
         loginJob = viewModelScope.launch {
             val res = runCatching { c.smsSend(m, mobile) }.getOrElse {
                 if (it is CancellationException) throw it
+                ensureActive()
+                if (remote !== owner) return@launch
                 val latest = smsLogin ?: return@launch
                 smsLogin = latest.copy(sending = false, error = errorOf(it).message)
                 return@launch
             }
+            ensureActive()
+            if (remote !== owner) return@launch
             val latest = smsLogin ?: return@launch
             if (res.retrySeconds > 0) startSmsCooldown(res.retrySeconds)
             if (res.success) {
@@ -4376,6 +4466,8 @@ class AppViewModel internal constructor(
 
     fun verifySmsCode() {
         val c = client ?: return
+        val owner = remote as? RemoteState.Modal ?: return
+        if (owner.kind != ModalKind.LOGIN || activityStopped) return
         val cur = smsLogin ?: return
         if (cur.sending || cur.verifying) return
         val code = cur.code.trim()
@@ -4389,10 +4481,14 @@ class AppViewModel internal constructor(
         loginJob = viewModelScope.launch {
             val res = runCatching { c.smsVerify(m, code) }.getOrElse {
                 if (it is CancellationException) throw it
+                ensureActive()
+                if (remote !== owner) return@launch
                 val latest = smsLogin ?: return@launch
                 smsLogin = latest.copy(verifying = false, error = errorOf(it).message)
                 return@launch
             }
+            ensureActive()
+            if (remote !== owner) return@launch
             val latest = smsLogin ?: return@launch
             if (res.retrySeconds > 0) startSmsCooldown(res.retrySeconds)
             if (res.success) {
@@ -4401,7 +4497,7 @@ class AppViewModel internal constructor(
                 refreshAuth()
                 loadModes()
                 invalidateMode(m)
-                closeLogin()
+                if (remote === owner) closeLogin()
             } else {
                 smsLogin = latest.copy(
                     verifying = false,
@@ -4416,24 +4512,41 @@ class AppViewModel internal constructor(
 
     private fun startSmsCooldown(seconds: Int) {
         if (seconds <= 0) return
+        smsDeadlineMs = maxOf(smsDeadlineMs, SystemClock.elapsedRealtime() + seconds * 1_000L)
+        resumeSmsCooldown()
+    }
+
+    private fun resumeSmsCooldown() {
+        val owner = remote as? RemoteState.Modal ?: return
+        if (owner.kind != ModalKind.LOGIN || activityStopped || smsLogin == null || smsDeadlineMs == 0L) return
         smsCooldownJob?.cancel()
         smsCooldownJob = viewModelScope.launch {
-            var remaining = seconds
-            while (remaining > 0) {
+            while (remote === owner && !activityStopped) {
                 val cur = smsLogin ?: break
-                smsLogin = cur.copy(cooldownSec = remaining)
-                delay(1_000L)
-                remaining--
+                val ms = (smsDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                smsLogin = cur.copy(cooldownSec = ((ms + 999) / 1_000L).toInt())
+                if (ms == 0L) {
+                    smsDeadlineMs = 0L
+                    break
+                }
+                delay((ms - 1) % 1_000L + 1)
             }
-            smsLogin = smsLogin?.copy(cooldownSec = 0)
         }
     }
 
-    fun closeLogin() {
+    private fun clearLogin() {
         loginJob?.cancel()
+        loginJob = null
         smsCooldownJob?.cancel()
+        smsCooldownJob = null
+        smsDeadlineMs = 0L
+        qrDeadlineMs = 0L
+        nextQrPollMs = 0L
         login = null
         smsLogin = null
+    }
+
+    fun closeLogin() {
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGIN) intent(UiIntent.CloseModal)
     }
 
@@ -4506,7 +4619,6 @@ class AppViewModel internal constructor(
         viewModelScope.launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
     }
     fun closeModal() {
-        phoneRemoteLoginMode = null
         dynamicPost = null
         intent(UiIntent.CloseModal)
     }
@@ -4840,6 +4952,8 @@ class AppViewModel internal constructor(
 
     fun onStart() {
         activityStopped = false
+        client?.let(::resumeQrLogin)
+        resumeSmsCooldown()
         sleepTimer.setBackgrounded(false)
         client?.let(::startEvents)
         bridge?.resume()
@@ -4847,7 +4961,7 @@ class AppViewModel internal constructor(
         val wasStopped = playbackStopped
         playbackStopped = false
         if (sleepTimer.state.isExpired) return
-        val target = pendingPlay
+        val target = pendingPlay ?: failedReopen
         if (target != null) {
             if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
             return
@@ -4868,6 +4982,12 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
+        if (login != null) {
+            loginJob?.cancel()
+            loginJob = null
+        }
+        smsCooldownJob?.cancel()
+        smsCooldownJob = null
         sleepTimer.setBackgrounded(true)
         cancelCatalogWarmup()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
@@ -4942,17 +5062,19 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
+        clearLogin()
         cancelCatalogWarmup()
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
+        val writer = playback.cancelMediaPrefetch()
+        clearPrefetched()
         playback.close()
-        MediaDiskCache.release()
-        imageLoader?.shutdown()
+        val images = imageLoader
         imageLoader = null
         eventsJob?.cancel()
         eventsJob = null
         bridge?.stop()
-        CoreRuntime.stop()
+        runtimeLease.close(writer) { images?.shutdown() }
     }
 
     companion object {

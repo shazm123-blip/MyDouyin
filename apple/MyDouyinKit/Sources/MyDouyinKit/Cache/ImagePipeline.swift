@@ -168,15 +168,23 @@ public actor ImagePipeline {
             id.utf8.dropFirst(3).allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) }
     }
 
+    private nonisolated static func isBiliCoverID(_ id: String) -> Bool {
+        if isBiliVideo(id) { return true }
+        guard id.hasPrefix("ss") || id.hasPrefix("ep") else { return false }
+        let digits = id.dropFirst(2)
+        guard !digits.isEmpty,
+              digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let numeric = Int64(digits), numeric > 0 else { return false }
+        return true
+    }
+
     // This matches the core's displaySnapshot binding for native cache keys.
     // loadImage checks the original encoded bytes before asking for metadata.
     private nonisolated static func nativeDisplayURL(_ key: String, source: String, mediaID: String,
                                                      endpoint: CoreEndpoint) -> String? {
         switch AppleMode(rawValue: source) {
         case .bili:
-            let season = (mediaID.hasPrefix("ss") || mediaID.hasPrefix("ep")) &&
-                (Int64(mediaID.dropFirst(2)) ?? 0) > 0
-            guard isBiliVideo(mediaID) || season else { return nil }
+            guard isBiliCoverID(mediaID) else { return nil }
         case .hongguo, .fanqie, .ximalaya:
             guard UInt64(mediaID) != nil else { return nil }
         default: return nil
@@ -318,7 +326,7 @@ public actor ImagePipeline {
         }
         // Video warmups carry only cache, ck, token and preview. Keep preview
         // so Go checks the original variant before resolving a missing cover.
-        guard isYouTubeVideo(mode, id) || (mode == "bili" && isBiliVideo(id)) else { return raw }
+        guard isYouTubeVideo(mode, id) || (mode == "bili" && isBiliCoverID(id)) else { return raw }
         parts.queryItems = items.filter { ["cache", "ck", "token", "preview"].contains($0.name) } + [
             URLQueryItem(name: "source", value: mode),
             URLQueryItem(name: "cover", value: id),

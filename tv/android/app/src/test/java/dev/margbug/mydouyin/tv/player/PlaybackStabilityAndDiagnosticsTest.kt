@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -30,7 +31,9 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Size
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import dev.margbug.mydouyin.tv.BuildConfig
+import dev.margbug.mydouyin.tv.shouldKeepScreenOnForPlayer
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
@@ -100,6 +103,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     private val requestedQualities = CopyOnWriteArrayList<String>()
     private val uploadedDiagnostics = CopyOnWriteArrayList<DiagnosticsSnapshot>()
     private var mockRemoteWebUrl: String = ""
+    @Volatile private var rejectPlay = false
     private val releaseB = CountDownLatch(1)
     private val receivedB = CountDownLatch(1)
     private lateinit var vm: AppViewModel
@@ -123,6 +127,7 @@ class PlaybackStabilityAndDiagnosticsTest {
                 val req = CoreJson.decodeFromString<PlayRequest>(request.body.readUtf8())
                 plays += req.id
                 requestedQualities += req.quality
+                if (rejectPlay) return MockResponse().setResponseCode(503)
                 if (req.id == "B") releaseB.await(5, TimeUnit.SECONDS)
                 // Unnamed 智能 pick unless a definition is asked for.
                 val smartLadder = req.source == Mode.HONGGUO && req.id.startsWith("dy-")
@@ -262,6 +267,45 @@ class PlaybackStabilityAndDiagnosticsTest {
         vm.play(PlayRequest(Mode.HONGGUO, "C"), live = false)
         waitFor { vm.playback.session?.id == "C" }
         assertTrue(checkNotNull(vm.playback.player).playWhenReady)
+    }
+
+    @Test fun failedHomeReopenIsDarkAndOffersFocusedRetryAtSavedPosition() {
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false, startAtSec = 31)
+        val pb = vm.playback
+        waitFor { pb.player != null }
+        vm.onAppBackgrounded()
+        fun assertSuspended() {
+            assertNull(pb.player)
+            assertFalse(pb.isPlaying)
+            assertFalse(pb.playWhenReady)
+            assertFalse(pb.buffering)
+            assertFalse(shouldKeepScreenOnForPlayer(false, vm.remote, pb.isPlaying, pb.buffering))
+            assertTrue(pb.resumePlaying)
+            assertEquals(31_000L, pb.positionMs())
+        }
+        assertSuspended()
+        rejectPlay = true
+        vm.onStart()
+        waitFor { vm.reopenError != null }
+        assertSuspended()
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
+        compose.onNodeWithText("重试").assertIsFocused()
+        rejectPlay = false
+        compose.runOnIdle { assertTrue(vm.onKey(KeyInput(RemoteKey.OK))) }
+        waitFor { pb.player != null }
+        assertNull(vm.reopenError)
+        assertEquals(31_000L, pb.positionMs())
+        assertTrue(checkNotNull(pb.player).playWhenReady)
+        assertEquals(listOf("A", "A", "A"), plays.toList())
+    }
+
+    @Test fun cacheScanStartsBeforePlayResponseAndDoesNotNeedTheFirstMediaSource() {
+        MediaDiskCache.release()
+        vm.play(PlayRequest(Mode.HONGGUO, "B"), live = false)
+        waitFor { "B" in plays && MediaDiskCache.isInitialized }
+        assertNull(vm.playback.player)
+        releaseB.countDown()
+        waitFor { vm.playback.player != null }
     }
 
     @Test fun playingPictureInPictureKeepsPlayerAndSession() {
@@ -488,6 +532,91 @@ class PlaybackStabilityAndDiagnosticsTest {
             episodes = listOf(Episode(0), Episode(1)),
         )
         vm.playback.open(session, PlayRequest(session.source, session.id), startAtSec = 31)
+    }
+
+    @Test fun disabledEarcSpeedAndTrackFailureRejectCompressedFormatsAndOffload() {
+        val soundbar = AudioCapabilitiesSnapshot(setOf(C.ENCODING_E_AC3), maxChannelCount = 8)
+        val encoded = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_E_AC3)
+            .setChannelCount(6).setSampleRate(48_000).build()
+        val raw = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
+            .setChannelCount(2).setSampleRate(48_000).setPcmEncoding(C.ENCODING_PCM_16BIT).build()
+        fun config(format: Format) = AudioOutputProvider.FormatConfig.Builder(format).setEnableOffload(true).build()
+        for ((enabled, speed, fallback) in listOf(Triple(false, 1f, false), Triple(true, 1.5f, false), Triple(true, 1f, true))) {
+            val passthrough = PassthroughPolicy.allowPassthrough(enabled, speed, fallback)
+            val provider = PassthroughPolicy.outputProvider(RuntimeEnvironment.getApplication(), passthrough)
+            try {
+                assertFalse(passthrough)
+                val support = provider.getFormatSupport(config(encoded))
+                assertEquals(AudioOutputProvider.FORMAT_UNSUPPORTED, support.supportLevel)
+                assertFalse(support.isFormatSupportedForOffload)
+                assertFalse(provider.getFormatSupport(config(raw)).isFormatSupportedForOffload)
+                assertFalse(provider.getOutputConfig(config(raw)).isOffload)
+                val badge = PassthroughPolicy.evaluateAudio(enabled, speed, encoded.sampleMimeType, 6, soundbar, true, fallback)
+                assertTrue(badge.label.startsWith("PCM"))
+                assertFalse(badge.bypassLoudnessProcessor)
+            } finally {
+                provider.release()
+            }
+        }
+    }
+
+    @Test fun audioTrackErrorRebuildsPcmOnceAndNextEpisodeRestoresPassthroughSink() {
+        vm.updateCinemaPrefs { it.copy(earcPassthrough = true) }
+        openVod()
+        val pb = vm.playback
+        val initial = checkNotNull(pb.player)
+        val first = checkNotNull(pb.session)
+        pb.handlePlayerError(PlaybackException("track", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+        waitFor { pb.player != null && pb.player !== initial }
+        val pcm = checkNotNull(pb.player)
+        assertTrue(pb.audioBadge.detail.contains("本集"))
+        assertEquals(AudioBadgeTone.PCM, pb.audioBadge.tone)
+        assertEquals(31_000L, pb.positionMs())
+        pb.open(first.copy(sessionId = "same-episode"), PlayRequest(first.source, first.id))
+        assertSame(pcm, pb.player)
+        pb.prepareEpisodeSwitch()
+        pb.open(first.copy(sessionId = "episode-2", currentEpisodeIndex = 1), PlayRequest(first.source, first.id))
+        assertNotSame(pcm, pb.player)
+        assertFalse(pb.audioBadge.detail.contains("本集"))
+        val normal = checkNotNull(pb.player)
+        pb.setPlaybackSpeed(1.5f)
+        waitFor { pb.player != null && pb.player !== normal }
+        val spedUp = checkNotNull(pb.player)
+        assertEquals(1.5f, spedUp.playbackParameters.speed, 0.01f)
+        vm.updateCinemaPrefs { it.copy(earcPassthrough = false) }
+        pb.setPlaybackSpeed(1f)
+        ShadowLooper.idleMainLooper()
+        assertSame(spedUp, pb.player)
+    }
+
+    @Test fun heldBoostCanUpdateAlreadyDecodedAacInPlaceButCannotReuseADolbySink() {
+        val provider = PassthroughPolicy.outputProvider(RuntimeEnvironment.getApplication(), true)
+        try {
+            val aac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setSampleRate(48_000).setChannelCount(2).build()
+            val support = provider.getFormatSupport(AudioOutputProvider.FormatConfig.Builder(aac).build())
+            assertEquals(AudioOutputProvider.FORMAT_UNSUPPORTED, support.supportLevel)
+            provider.updateForDecodedTrack(MimeTypes.AUDIO_AAC, false)
+            assertFalse(provider.passthroughAllowed)
+            provider.updateForDecodedTrack(MimeTypes.AUDIO_AAC, true)
+            assertTrue(provider.passthroughAllowed)
+            provider.updateForDecodedTrack(MimeTypes.AUDIO_E_AC3, false)
+            assertTrue("A direct track needs a new sink", provider.passthroughAllowed)
+        } finally {
+            provider.release()
+        }
+    }
+
+    @Test fun liveAudioTrackFailureRebuildsLocallyBeforeNetworkRecovery() {
+        vm.updateCinemaPrefs { it.copy(earcPassthrough = true) }
+        val pb = vm.playback
+        val live = PlaySession("live", Mode.BILI, "room", isLive = true, streamUrl = server.url("/live").toString())
+        pb.open(live, PlayRequest(live.source, live.id))
+        val first = checkNotNull(pb.player)
+        pb.handlePlayerError(PlaybackException("track", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED))
+        waitFor { pb.player != null && pb.player !== first }
+        assertEquals(AudioBadgeTone.PCM, pb.audioBadge.tone)
+        assertTrue(pb.audioBadge.detail.contains("本集"))
+        assertTrue(plays.isEmpty())
     }
 
     @Test fun episodeSwitchStopsTheSourceAndKeepsTheMediaItem() {

@@ -1,5 +1,6 @@
 // Run scripts/build-ios-icon.sh on macOS after replacing the full-bleed iOS master.
 import AppKit
+import Foundation
 
 let apple = "apple/MyDouyinApp/Resources/Assets.xcassets/AppIcon.appiconset"
 let android = "tv/android/app/src/main/res"
@@ -7,6 +8,66 @@ let master = try Data(contentsOf: URL(fileURLWithPath: "\(apple)/AppIcon-iOS.png
 guard let source = NSBitmapImageRep(data: master), source.pixelsWide == 1024,
       source.pixelsHigh == 1024, !source.hasAlpha, let image = source.cgImage else {
     fatalError("Expected opaque 1024 × 1024 RGB app artwork")
+}
+
+func findExecutable(_ name: String, fallbacks: [String]) -> String? {
+    let fm = FileManager.default
+    if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+        for dir in pathEnv.split(separator: ":") {
+            let candidate = "\(dir)/\(name)"
+            if fm.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+    }
+    for candidate in fallbacks where fm.isExecutableFile(atPath: candidate) {
+        return candidate
+    }
+    return nil
+}
+
+func writePNG(_ cgImage: CGImage, to path: String) throws {
+    let bitmap = NSBitmapImageRep(cgImage: cgImage)
+    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+}
+
+func writeWebP(_ cgImage: CGImage, to path: String, quality: Int = 90) throws {
+    let fm = FileManager.default
+    let tmpPNG = fm.temporaryDirectory.appendingPathComponent("mydouyin-icon-\(UUID().uuidString).png")
+    defer { try? fm.removeItem(at: tmpPNG) }
+    try writePNG(cgImage, to: tmpPNG.path)
+
+    let proc = Process()
+    if let cwebp = findExecutable("cwebp", fallbacks: ["/opt/homebrew/bin/cwebp", "/usr/local/bin/cwebp"]) {
+        proc.executableURL = URL(fileURLWithPath: cwebp)
+        proc.arguments = ["-quiet", "-q", "\(quality)", "-m", "6", tmpPNG.path, "-o", path]
+    } else if let ffmpeg = findExecutable("ffmpeg", fallbacks: ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
+        proc.executableURL = URL(fileURLWithPath: ffmpeg)
+        proc.arguments = ["-y", "-v", "error", "-i", tmpPNG.path, "-quality", "\(quality)", path]
+    } else {
+        throw NSError(
+            domain: "export-icons",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "cwebp (or ffmpeg) is required to export Android WebP icons (e.g. brew install webp)"]
+        )
+    }
+    try proc.run()
+    proc.waitUntilExit()
+    if proc.terminationStatus != 0 {
+        throw NSError(
+            domain: "export-icons",
+            code: Int(proc.terminationStatus),
+            userInfo: [NSLocalizedDescriptionKey: "WebP encoding failed for \(path) (exit \(proc.terminationStatus))"]
+        )
+    }
+}
+
+func writeImage(_ cgImage: CGImage, to path: String) throws {
+    if path.lowercased().hasSuffix(".webp") {
+        try writeWebP(cgImage, to: path)
+    } else {
+        try writePNG(cgImage, to: path)
+    }
 }
 
 func export(_ path: String, size: Int, banner: Bool = false, inset: CGFloat = 0) throws {
@@ -41,8 +102,7 @@ func export(_ path: String, size: Int, banner: Bool = false, inset: CGFloat = 0)
     ctx.addPath(CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil))
     ctx.clip()
     ctx.draw(image, in: tile)
-    let bitmap = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+    try writeImage(ctx.makeImage()!, to: path)
 }
 
 func exportAdaptiveForeground(_ path: String, size: Int, inset: CGFloat) throws {
@@ -76,17 +136,13 @@ func exportAdaptiveForeground(_ path: String, size: Int, inset: CGFloat) throws 
         ctx.clip(to: CGRect(x: 0, y: 0, width: dim, height: dim), mask: maskImg)
     }
     ctx.draw(image, in: tile)
-    let bitmap = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+    try writeImage(ctx.makeImage()!, to: path)
 }
 
 for size in [16, 32, 64, 128, 256, 512, 1024] {
     try export("\(apple)/AppIcon-mac-\(size).png", size: size, inset: 0.09)
 }
-try export("resources/icon.png", size: 1024, inset: 0.09)
-for (density, size) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
-    try export("\(android)/mipmap-\(density)/ic_launcher.png", size: size)
-}
+// Android TV targets minSdk 28 (adaptive icon via mipmap-anydpi-v26/ic_launcher.xml) and ships WebP drawables.
 // Center the play symbol inside the 66dp adaptive safe zone and feather edges into ic_launcher_background.
-try exportAdaptiveForeground("\(android)/drawable-xxxhdpi/ic_launcher_foreground.png", size: 432, inset: 0.185)
-try export("\(android)/drawable-xhdpi/tv_banner.png", size: 640, banner: true)
+try exportAdaptiveForeground("\(android)/drawable-xxxhdpi/ic_launcher_foreground.webp", size: 432, inset: 0.185)
+try export("\(android)/drawable-xhdpi/tv_banner.webp", size: 640, banner: true)

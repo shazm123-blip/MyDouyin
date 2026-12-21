@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(MyDouyinCore)
 import MyDouyinCore
 #endif
@@ -229,7 +230,35 @@ public final class CoreClient: Sendable {
     // MARK: - Playback & Danmaku / Subtitles
 
     public func play(request: CorePlayRequest) async throws -> CorePlaySession {
-        try await send("POST", ["play"], body: request)
+        try await play(request: request, transport: nil)
+    }
+
+    func play(
+        request: CorePlayRequest,
+        transport: (@Sendable (URLRequest) async throws -> Data)?
+    ) async throws -> CorePlaySession {
+        try Task.checkCancellation()
+        let target = try url(["play"])
+        var req = self.request(target, method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try CoreJSON.encoder().encode(request)
+        let data: Data
+        if let transport {
+            data = try await transport(req)
+        } else {
+            data = try await execute(req, allowCancelledResult: true)
+        }
+        if Task.isCancelled {
+            struct SessionIDEnvelope: Decodable { let sessionId: String? }
+            if let envelope = try? CoreJSON.decoder().decode(SessionIDEnvelope.self, from: data),
+               let sessionID = envelope.sessionId, !sessionID.isEmpty {
+                Task.detached(priority: .utility) { [self] in
+                    try? await self.closePlay(sessionId: sessionID)
+                }
+            }
+            throw CancellationError()
+        }
+        return try decode(data)
     }
 
     public func closePlay(sessionId: String) async throws {
@@ -522,10 +551,58 @@ public final class CoreClient: Sendable {
         return req
     }
 
+    /// Classifies 0-network / pure-local Core API requests so slow remote network calls
+    /// never starve instant local reads, settings, bookmarks, cache snapshots, or session closes.
+    static func isLocalFastPath(_ request: URLRequest) -> Bool {
+        guard let url = request.url else { return false }
+        let path = url.path
+        let method = (request.httpMethod ?? "GET").uppercased()
+        if path == "/api/v1/cache" || path.hasPrefix("/api/v1/cache/") {
+            return true
+        }
+        switch path {
+        case "/api/v1/health",
+             "/api/v1/modes",
+             "/api/v1/hub/history",
+             "/api/v1/settings",
+             "/api/v1/webdav",
+             "/api/v1/fanqie/bookmarks",
+             "/api/v1/fanqie/progress",
+             "/api/v1/auth/status",
+             "/api/v1/search/recent":
+            return true
+        case "/api/v1/downloads":
+            return method == "GET"
+        default:
+            break
+        }
+        if method == "DELETE", path.hasPrefix("/api/v1/play/") {
+            return true
+        }
+        if method == "GET", path.hasPrefix("/api/v1/auth/"), path.hasSuffix("/accounts") {
+            return true
+        }
+        if method == "GET", path.hasPrefix("/api/v1/modes/"), path.hasSuffix("/feed") {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            return items.contains(URLQueryItem(name: "preview", value: "read"))
+        }
+        return false
+    }
+
     #if canImport(MyDouyinCore)
-    // Bound concurrent blocking C calls and keep them off Swift's cooperative pool.
-    private static let workers: OperationQueue = {
+    // Pure-local 0ms Core reads/writes run on a dedicated lane so slow remote calls cannot stall them.
+    private static let localWorkers: OperationQueue = {
         let queue = OperationQueue()
+        queue.name = "MyDouyinCore.localWorkers"
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    // Bound concurrent blocking remote C calls and keep them off Swift's cooperative pool.
+    private static let remoteWorkers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "MyDouyinCore.remoteWorkers"
         queue.maxConcurrentOperationCount = 6
         queue.qualityOfService = .userInitiated
         return queue
@@ -534,6 +611,7 @@ public final class CoreClient: Sendable {
     // A slow artwork host must not monopolize the workers needed for navigation.
     private static let artworkWorkers: OperationQueue = {
         let queue = OperationQueue()
+        queue.name = "MyDouyinCore.artworkWorkers"
         queue.maxConcurrentOperationCount = 6
         queue.qualityOfService = .userInitiated
         return queue
@@ -542,12 +620,13 @@ public final class CoreClient: Sendable {
     // A slow network miss cannot block a local-only viewport read.
     private static let localArtworkWorkers: OperationQueue = {
         let queue = OperationQueue()
+        queue.name = "MyDouyinCore.localArtworkWorkers"
         queue.maxConcurrentOperationCount = 4
         queue.qualityOfService = .userInitiated
         return queue
     }()
 
-    static func embeddedData(for request: URLRequest) async throws -> (Data, Int) {
+    static func embeddedData(for request: URLRequest, allowCancelledResult: Bool = false) async throws -> (Data, Int) {
         guard let url = request.url, let method = request.httpMethod,
               let auth = request.value(forHTTPHeaderField: "Authorization") else {
             throw CoreClientError.invalidResponse
@@ -580,42 +659,96 @@ public final class CoreClient: Sendable {
                 MyDouyinCoreCancelImage(id)
             }
         }
-        let result = try await bridgeResponse(on: workers) { status, length in
-            body.withUnsafeBytes { bytes in
-                MyDouyinCoreRequest(method, url.absoluteString, auth, bytes.baseAddress, Int32(body.count), status, length)
+        let queue = isLocalFastPath(request) ? localWorkers : remoteWorkers
+        return try await executeEmbeddedAPIRequest(
+            method: method,
+            url: url,
+            auth: auth,
+            body: body,
+            on: queue,
+            allowCancelledResult: allowCancelledResult
+        )
+    }
+
+    private static func executeEmbeddedAPIRequest(
+        method: String,
+        url: URL,
+        auth: String,
+        body: Data,
+        on queue: OperationQueue,
+        allowCancelledResult: Bool
+    ) async throws -> (Data, Int) {
+        let id = MyDouyinCoreBeginRequest()
+        guard id != 0 else { throw URLError(.cannotConnectToHost) }
+        defer { MyDouyinCoreCancelRequest(id) }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            do {
+                let result = try await bridgeResponse(on: queue) { status, length in
+                    body.withUnsafeBytes { bytes in
+                        MyDouyinCoreRequestHandle(
+                            id,
+                            method,
+                            url.absoluteString,
+                            auth,
+                            bytes.baseAddress,
+                            Int32(body.count),
+                            status,
+                            length
+                        )
+                    }
+                }
+                if !allowCancelledResult {
+                    try Task.checkCancellation()
+                }
+                return result
+            } catch {
+                // A cancelled Go request returns nil just like a stopped core.
+                try Task.checkCancellation()
+                throw error
             }
+        } onCancel: {
+            // Cancelling the slot interrupts Go's in-flight context and prevents queued work from starting.
+            MyDouyinCoreCancelRequest(id)
         }
-        try Task.checkCancellation()
-        return result
     }
 
     private static func bridgeResponse(
         on queue: OperationQueue,
         call: @escaping @Sendable (UnsafeMutablePointer<Int32>, UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<CChar>?
     ) async throws -> (Data, Int) {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.addOperation {
-                var status: Int32 = 0
-                var length: Int32 = 0
-                guard let raw = call(&status, &length) else {
-                    continuation.resume(throwing: URLError(.cannotConnectToHost))
-                    return
+        let cancelled = Atomic<Bool>(false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.addOperation {
+                    if cancelled.load(ordering: .acquiring) {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    var status: Int32 = 0
+                    var length: Int32 = 0
+                    guard let raw = call(&status, &length) else {
+                        continuation.resume(throwing: URLError(.cannotConnectToHost))
+                        return
+                    }
+                    // C.CBytes owns a malloc allocation. Data releases it exactly once,
+                    // even when cancellation discards the result before decoding.
+                    let data = Data(bytesNoCopy: raw, count: Int(length), deallocator: .custom { ptr, _ in
+                        MyDouyinCoreFreeString(ptr.assumingMemoryBound(to: CChar.self))
+                    })
+                    continuation.resume(returning: (data, Int(status)))
                 }
-                // C.CBytes owns a malloc allocation. Data releases it exactly once,
-                // even when cancellation discards the result before decoding.
-                let data = Data(bytesNoCopy: raw, count: Int(length), deallocator: .custom { ptr, _ in
-                    MyDouyinCoreFreeString(ptr.assumingMemoryBound(to: CChar.self))
-                })
-                continuation.resume(returning: (data, Int(status)))
             }
+        } onCancel: {
+            cancelled.store(true, ordering: .releasing)
         }
     }
     #endif
 
-    private func execute(_ req: URLRequest) async throws -> Data {
+    private func execute(_ req: URLRequest, allowCancelledResult: Bool = false) async throws -> Data {
         #if canImport(MyDouyinCore)
         if embedded, let url = req.url, isCoreURL(url), url.path.hasPrefix("/api/v1/") {
-            let (data, status) = try await Self.embeddedData(for: req)
+            let (data, status) = try await Self.embeddedData(for: req, allowCancelledResult: allowCancelledResult)
             return try validate(data, status: status)
         }
         #endif

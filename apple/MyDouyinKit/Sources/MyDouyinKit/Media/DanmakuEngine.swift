@@ -30,6 +30,12 @@ public struct DanmakuEngine: Sendable {
     }
 
     private var segments: [Int: Segment] = [:]
+    private var totalItemCount: Int = 0
+
+    /// O(1) indicator for whether any retained danmaku segment contains items.
+    public var isEmpty: Bool {
+        totalItemCount == 0
+    }
 
     /// Snapshot for callers inspecting the retained window. Rendering reads pages directly.
     public var items: [CoreDanmakuItem] {
@@ -55,17 +61,25 @@ public struct DanmakuEngine: Sendable {
     }
 
     mutating func retain(around index: Int) {
-        segments = segments.filter { abs($0.key - index) <= 1 }
+        var removedCount = 0
+        segments = segments.filter { key, segment in
+            let keep = abs(key - index) <= 1
+            if !keep { removedCount += segment.items.count }
+            return keep
+        }
+        totalItemCount = max(0, totalItemCount - removedCount)
     }
 
     func contains(_ index: Int) -> Bool { segments[index] != nil }
 
     mutating func install(_ segment: Segment, at index: Int) {
+        let previousCount = segments[index]?.items.count ?? 0
         segments[index] = segment
+        totalItemCount = max(0, totalItemCount - previousCount + segment.items.count)
     }
 
     public func activeFrames(at timeSec: Double, prefs: DanmakuPreferences, maxLanes: Int) -> [ActiveDanmakuFrame] {
-        guard prefs.enabled, !segments.isEmpty, maxLanes > 0 else { return [] }
+        guard prefs.enabled, !isEmpty, maxLanes > 0 else { return [] }
         let scrollDuration = max(3.5, 8.0 / max(0.5, prefs.speedMultiplier))
         let pinnedDuration = 4.0
         let windowStart = timeSec - max(scrollDuration, pinnedDuration)

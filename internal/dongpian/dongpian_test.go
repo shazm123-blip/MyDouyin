@@ -2,6 +2,7 @@ package dongpian
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -831,5 +832,73 @@ func TestHistoryStoreDebounceCapAndReload(t *testing.T) {
 	reloaded.Remove("av_050")
 	if _, ok := reloaded.Get("av_050"); ok {
 		t.Fatal("expected av_050 removed")
+	}
+}
+
+func writeGzipResponse(t *testing.T, w http.ResponseWriter, status int, contentType, body string) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := io.WriteString(zw, body); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Encoding", "gzip")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func TestGzipTransparentDecompressionJSONAndHTML(t *testing.T) {
+	t.Parallel()
+	const rotatedSecret = "f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff"
+	var sawHTMLGzip, sawJSGzip, sawJSONGzip atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
+		if !strings.Contains(ae, "gzip") {
+			t.Errorf("%s: Accept-Encoding = %q, want gzip negotiated by net/http", r.URL.Path, ae)
+		}
+		if strings.Contains(ae, "br") || strings.Contains(ae, "deflate") {
+			t.Errorf("%s: Accept-Encoding = %q, must not advertise unsupported br/deflate", r.URL.Path, ae)
+		}
+
+		switch r.URL.Path {
+		case "/":
+			sawHTMLGzip.Store(true)
+			writeGzipResponse(t, w, http.StatusOK, "text/html; charset=utf-8",
+				`<!doctype html><html><head><script type="module" src="/assets/movie-card-runtime-GzipTest.js"></script></head><body></body></html>`)
+		case "/assets/movie-card-runtime-GzipTest.js":
+			sawJSGzip.Store(true)
+			writeGzipResponse(t, w, http.StatusOK, "application/javascript",
+				fmt.Sprintf(`const Ml="x-ai-movie-signature",Ha="%s".trim()??"";`, rotatedSecret))
+		case "/v1/suggest":
+			if err := verifyHMAC(r, rotatedSecret); err != nil {
+				writeGzipResponse(t, w, http.StatusUnauthorized, "application/json",
+					`{"error":{"message":"Invalid request signature.","code":"invalid_request_signature"}}`)
+				return
+			}
+			sawJSONGzip.Store(true)
+			writeGzipResponse(t, w, http.StatusOK, "application/json",
+				`{"suggestions":[{"label":"三体","subtitle":"2023 · 剧集","target":{"variant_id":"av_santi_gzip","direct_playable":true}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cl := newTestClient(t, srv.URL, "")
+	items, err := cl.Suggest(context.Background(), "三体")
+	if err != nil {
+		t.Fatalf("Suggest over gzip JSON+HTML failed: %v", err)
+	}
+	if len(items) != 1 || items[0].VariantID != "av_santi_gzip" || items[0].Label != "三体" || !items[0].Playable {
+		t.Fatalf("unexpected suggestions: %+v", items)
+	}
+	if !sawHTMLGzip.Load() || !sawJSGzip.Load() || !sawJSONGzip.Load() {
+		t.Fatalf("expected gzip exercised across HTML=%v JS=%v JSON=%v",
+			sawHTMLGzip.Load(), sawJSGzip.Load(), sawJSONGzip.Load())
 	}
 }

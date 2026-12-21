@@ -29,8 +29,28 @@ public struct MiniAudioBar: View {
         self.onExpand = onExpand
     }
 
+    private var preferTTS: Bool {
+        store.ttsEngine.isSpeaking && !store.audioEngine.isPlaying
+    }
+
+    private var ttsDisplayTitle: String {
+        if let title = store.activeTTSChapter?.bookTitle, !title.isEmpty { return title }
+        if !store.activeTTSBookTitle.isEmpty { return store.activeTTSBookTitle }
+        if let title = store.activeReaderCard?.title, !title.isEmpty { return title }
+        return "番茄听书"
+    }
+
+    private var ttsDisplaySubtitle: String {
+        let chapterTitle = store.activeTTSChapter?.title ?? ""
+        let engineLabel = store.ttsEngine.activeEngineLabel
+        if !chapterTitle.isEmpty {
+            return "\(chapterTitle) · \(engineLabel)"
+        }
+        return engineLabel
+    }
+
     public var body: some View {
-        if let session = store.audioEngine.session {
+        if !preferTTS, let session = store.audioEngine.session {
             let title = session.subtitle.isEmpty ? session.title : session.subtitle
             let row = HStack(spacing: isCompact ? 4 : 12) {
                 Button(action: onExpand) {
@@ -96,30 +116,41 @@ public struct MiniAudioBar: View {
                     .padding(.bottom, 8)
             }
         } else if store.ttsEngine.isSpeaking {
+            let bookTitle = ttsDisplayTitle
+            let subtitle = ttsDisplaySubtitle
             let row = HStack(spacing: isCompact ? 4 : 12) {
-                if !isCompact && !typeSize.isAccessibilitySize {
-                    let fanqieAccent = AppleMode.fanqie.accentColor(for: scheme)
-                    Image(systemName: "waveform")
-                        .font(.headline)
-                        .foregroundStyle(fanqieAccent)
-                        .frame(width: 34, height: 34)
-                        .background(fanqieAccent.opacity(0.16), in: Circle())
-                        .accessibilityHidden(true)
-                }
+                Button {
+                    store.openActiveTTSReader()
+                } label: {
+                    HStack(spacing: 10) {
+                        if !isCompact && !typeSize.isAccessibilitySize {
+                            let fanqieAccent = AppleMode.fanqie.accentColor(for: scheme)
+                            Image(systemName: "waveform")
+                                .font(.headline)
+                                .foregroundStyle(fanqieAccent)
+                                .frame(width: 34, height: 34)
+                                .background(fanqieAccent.opacity(0.16), in: Circle())
+                                .accessibilityHidden(true)
+                        }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.activeReaderCard?.title ?? "番茄听书")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if !isCompact && !typeSize.isAccessibilitySize {
-                        Text(store.ttsEngine.activeEngineLabel)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(bookTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            if !isCompact && !typeSize.isAccessibilitySize {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-
-                Spacer()
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(bookTitle)，\(subtitle)")
+                .accessibilityHint("返回阅读器")
 
                 Button {
                     store.ttsEngine.togglePause()
@@ -164,15 +195,36 @@ public struct MiniAudioBar: View {
 /// Persistent macOS `MenuBarExtra` popover for Ximalaya & Fanqie TTS audio controls.
 public struct MenuBarAudioPopover: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     public let onBringMainWindowFront: () -> Void
 
     public init(onBringMainWindowFront: @escaping () -> Void) {
         self.onBringMainWindowFront = onBringMainWindowFront
     }
 
+    private var preferTTS: Bool {
+        store.ttsEngine.isSpeaking && !store.audioEngine.isPlaying
+    }
+
+    private var ttsDisplayTitle: String {
+        if let title = store.activeTTSChapter?.bookTitle, !title.isEmpty { return title }
+        if !store.activeTTSBookTitle.isEmpty { return store.activeTTSBookTitle }
+        if let title = store.activeReaderCard?.title, !title.isEmpty { return title }
+        return "番茄听书"
+    }
+
+    private var ttsDisplaySubtitle: String {
+        let chapterTitle = store.activeTTSChapter?.title ?? ""
+        let engineLabel = store.ttsEngine.activeEngineLabel
+        if !chapterTitle.isEmpty {
+            return "\(chapterTitle) · \(engineLabel)"
+        }
+        return engineLabel
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let session = store.audioEngine.session {
+            if !preferTTS, let session = store.audioEngine.session {
                 HStack(spacing: 12) {
                     AsyncCoverImage(url: session.cover, source: session.source, mediaID: session.id, maxPixels: 160)
                         .frame(width: 52, height: 52)
@@ -229,12 +281,43 @@ public struct MenuBarAudioPopover: View {
                 }
                 .buttonStyle(.plain)
             } else if store.ttsEngine.isSpeaking {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(store.activeReaderCard?.title ?? "番茄听书进行中", systemImage: "waveform")
-                        .font(.subheadline.weight(.semibold))
-                    Text(store.ttsEngine.activeEngineLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                let bookTitle = ttsDisplayTitle
+                let subtitle = ttsDisplaySubtitle
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        store.openActiveTTSReader()
+                        onBringMainWindowFront()
+                    } label: {
+                        HStack(spacing: 10) {
+                            let fanqieAccent = AppleMode.fanqie.accentColor(for: scheme)
+                            Image(systemName: "waveform")
+                                .font(.headline)
+                                .foregroundStyle(fanqieAccent)
+                                .frame(width: 32, height: 32)
+                                .background(fanqieAccent.opacity(0.16), in: Circle())
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(bookTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(bookTitle)，\(subtitle)")
+                    .accessibilityHint("返回阅读器")
+
                     HStack {
                         Button(store.ttsEngine.isPaused ? "继续朗读" : "暂停朗读") {
                             store.ttsEngine.togglePause()

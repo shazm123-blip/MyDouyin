@@ -14,20 +14,37 @@ public struct MacShellView: View {
     @Environment(\.appearsActive) private var appearsActive
 
     @State private var selection: AppDestination? = .home
-    @State private var rootVisit = UUID()
     @State private var detailPath: [CoreMediaCard] = []
+    @State private var searchCache = GlobalSearchSessionCache()
+    @State private var homeScrollTop = 0
+    @State private var searchScrollTop = 0
+    @State private var downloadsScrollTop = 0
 
     private func navigate(_ target: AppDestination?) {
         guard let target else { return }
-        if case .mode(let mode) = target {
-            store.enterMode(mode, reselect: selection == target && detailPath.isEmpty)
-        }
-        if target == .home { Task { await store.refreshHistory() } }
-        if target != selection || !detailPath.isEmpty || target == .home || target == .search || target == .downloads {
-            rootVisit = UUID()
+        let repeatTap = selection == target
+        let returningFromDetail = !detailPath.isEmpty
+        if repeatTap {
+            if returningFromDetail {
+                detailPath.removeAll()
+            } else {
+                switch target {
+                case .home:
+                    homeScrollTop &+= 1
+                    Task { await store.refreshHistory() }
+                case .search:
+                    searchScrollTop &+= 1
+                case .mode(let mode):
+                    store.enterMode(mode, reselect: true)
+                case .downloads:
+                    downloadsScrollTop &+= 1
+                }
+            }
+            return
         }
         detailPath.removeAll()
         selection = target
+        if target == .home { Task { await store.refreshHistory() } }
     }
 
     public init() {}
@@ -82,11 +99,22 @@ public struct MacShellView: View {
                             .navigationBarBackButtonHidden(hasFullWindowOverlay)
                         }
                 }
-                .id(rootVisit)
                 .toolbar {
                     if !hasFullWindowOverlay {
                         ToolbarItemGroup(placement: .automatic) {
-                            if store.audioEngine.hasActiveSession {
+                            if store.ttsEngine.isSpeaking && !store.audioEngine.isPlaying {
+                                let ttsTitle: String = {
+                                    if let title = store.activeTTSChapter?.bookTitle, !title.isEmpty { return title }
+                                    if !store.activeTTSBookTitle.isEmpty { return store.activeTTSBookTitle }
+                                    return "番茄听书"
+                                }()
+                                Button {
+                                    store.openActiveTTSReader()
+                                } label: {
+                                    Label(ttsTitle, systemImage: "waveform")
+                                }
+                                .help("返回番茄阅读器")
+                            } else if store.audioEngine.hasActiveSession {
                                 Button {
                                     store.activeAudioExpanded = true
                                 } label: {
@@ -116,6 +144,12 @@ public struct MacShellView: View {
             .onChange(of: store.requestedDestinationNonce) { _, _ in
                 guard let dest = store.requestedDestination, !hasFullWindowOverlay else { return }
                 navigate(dest)
+            }
+            .onChange(of: store.accountEpoch) { _, _ in
+                searchCache.clear()
+            }
+            .onChange(of: store.cacheClearedNonce) { _, _ in
+                searchCache.clear()
             }
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
@@ -156,13 +190,14 @@ public struct MacShellView: View {
         switch selection ?? .home {
         case .home:
             HubHomeView(
+                scrollToTopTrigger: homeScrollTop,
                 onSelectMode: { navigate(.mode($0)) },
                 onOpenDetail: { detailPath.append($0) },
                 onOpenDownloads: { navigate(.downloads) },
                 onOpenSettings: { openSettings() }
             )
         case .search:
-            GlobalSearchView { card in
+            GlobalSearchView(scrollToTopTrigger: searchScrollTop, sessionCache: searchCache) { card in
                 detailPath.append(card)
             }
         case .mode(let mode):
@@ -174,7 +209,7 @@ public struct MacShellView: View {
                 }
             )
         case .downloads:
-            DownloadsView()
+            DownloadsView(scrollToTopTrigger: downloadsScrollTop)
         }
     }
 }

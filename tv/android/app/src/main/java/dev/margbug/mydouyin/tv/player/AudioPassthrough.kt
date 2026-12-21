@@ -12,6 +12,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioCapabilitiesReceiver
+import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -196,9 +198,53 @@ data class VideoTechBadges(
     val isEmpty: Boolean get() = resolution == null && hdr == null && frameRate == null
 }
 
+/** Media3 1.11 ignores fixed AudioCapabilities on a context-backed sink. Restrict both
+ * format negotiation and the final AudioTrack configuration, including offload. */
+@OptIn(UnstableApi::class)
+internal class TvAudioOutputProvider(
+    private val delegate: AudioOutputProvider,
+    passthrough: Boolean,
+) : AudioOutputProvider by delegate {
+    @Volatile var passthroughAllowed = passthrough
+        private set
+
+    // These tracks already have a PCM sink, even with an eARC soundbar attached.
+    // A held 2x key must not tear down the video decoder just to change their speed.
+    private fun decoded(mime: String?) =
+        mime == MimeTypes.AUDIO_RAW || mime == MimeTypes.AUDIO_AAC || mime == MimeTypes.AUDIO_OPUS
+
+    fun updateForDecodedTrack(mime: String?, passthrough: Boolean) {
+        if (decoded(mime)) passthroughAllowed = passthrough
+    }
+
+    override fun getFormatSupport(config: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {
+        if (passthroughAllowed && !decoded(config.format.sampleMimeType)) return delegate.getFormatSupport(config)
+        if (config.format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioOutputProvider.FormatSupport.UNSUPPORTED
+        val support = delegate.getFormatSupport(config.withoutOffload())
+        return AudioOutputProvider.FormatSupport.Builder().setFormatSupportLevel(support.supportLevel).build()
+    }
+
+    override fun getOutputConfig(config: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
+        if (passthroughAllowed && !decoded(config.format.sampleMimeType)) return delegate.getOutputConfig(config)
+        if (config.format.sampleMimeType != MimeTypes.AUDIO_RAW) {
+            throw AudioOutputProvider.ConfigurationException("PCM output requires decoded audio")
+        }
+        return delegate.getOutputConfig(config.withoutOffload())
+    }
+
+    private fun AudioOutputProvider.FormatConfig.withoutOffload() =
+        if (enableOffload) buildUpon().setEnableOffload(false).build() else this
+}
+
 /** Pure decision logic for HDMI eARC passthrough, loudness bypass, and HUD badges. */
 @OptIn(UnstableApi::class)
 object PassthroughPolicy {
+    internal fun allowPassthrough(enabled: Boolean, speed: Float, forcePcmFallback: Boolean): Boolean =
+        enabled && !forcePcmFallback && abs(speed - 1f) < 0.01f
+
+    internal fun outputProvider(context: Context, allowPassthrough: Boolean) =
+        TvAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context).build(), allowPassthrough)
+
     fun encodingForMime(mimeType: String?): Int? = when (mimeType?.lowercase()) {
         MimeTypes.AUDIO_AC3 -> C.ENCODING_AC3
         MimeTypes.AUDIO_E_AC3 -> C.ENCODING_E_AC3
@@ -228,16 +274,24 @@ object PassthroughPolicy {
         channelCount: Int,
         capabilities: AudioCapabilitiesSnapshot,
         loudnessNormEnabled: Boolean,
+        forcePcmFallback: Boolean = false,
     ): AudioOutputBadge {
         val encoding = encodingForMime(audioMimeType)
         val channels = channelLayout(channelCount)
-        val isUnitySpeed = abs(playbackSpeed - 1.0f) < 0.01f
+        if (forcePcmFallback) {
+            return AudioOutputBadge(
+                label = if (loudnessNormEnabled) "PCM · 均衡" else "PCM $channels",
+                tone = AudioBadgeTone.PCM,
+                bypassLoudnessProcessor = !loudnessNormEnabled,
+                detail = "音频输出异常，本集已切换至 PCM 软解",
+            )
+        }
 
         if (encoding != null) {
             val codec = shortCodecName(encoding)
             val sinkSupports = capabilities.supportsEncoding(encoding)
             if (passthroughEnabled && sinkSupports) {
-                if (isUnitySpeed) {
+                if (allowPassthrough(passthroughEnabled, playbackSpeed, forcePcmFallback)) {
                     return AudioOutputBadge(
                         label = "$codec · eARC 直通",
                         tone = AudioBadgeTone.PASSTHROUGH,
@@ -248,7 +302,7 @@ object PassthroughPolicy {
                 return AudioOutputBadge(
                     label = "PCM · 倍速回落",
                     tone = AudioBadgeTone.SPEED_FALLBACK,
-                    bypassLoudnessProcessor = false,
+                    bypassLoudnessProcessor = !loudnessNormEnabled,
                     detail = "当前 ${playbackSpeed}x 倍速暂无法源码透传 $codec，切回 1.0x 自动恢复直通",
                 )
             }

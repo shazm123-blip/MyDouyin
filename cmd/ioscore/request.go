@@ -18,34 +18,54 @@ import (
 	"unsafe"
 )
 
+// Name the ABI types for callers within this package (Go test files cannot
+// import C directly).
+type (
+	requestID = C.ulonglong
+	cChar     = C.char
+	cInt      = C.int
+)
+
 // Allocate the cancellation slot before queueing so cancellation cannot race
 // registration. A slot is tied to one core lifetime and released by the caller.
-type imageSlot struct {
+type requestSlot struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-var imageSlots sync.Map
-var nextImageID atomic.Uint64
+// Keep image-only handles separate from general API requests. IDs are unique
+// across both registries and are not reused when the core restarts.
+type imageSlot = requestSlot
 
-//export MyDouyinCoreBeginImage
-func MyDouyinCoreBeginImage() C.ulonglong {
+var imageSlots, requestSlots sync.Map
+var nextRequestID atomic.Uint64
+
+func beginSlot(slots *sync.Map) requestID {
 	mu.RLock()
 	defer mu.RUnlock()
 	if running == nil {
 		return 0
 	}
 	ctx, cancel := context.WithCancel(requestContext)
-	id := nextImageID.Add(1)
-	imageSlots.Store(id, imageSlot{ctx, cancel})
+	id := nextRequestID.Add(1)
+	slots.Store(id, requestSlot{ctx, cancel})
 	return C.ulonglong(id)
+}
+
+func cancelSlot(slots *sync.Map, id requestID) {
+	if v, ok := slots.LoadAndDelete(uint64(id)); ok {
+		v.(requestSlot).cancel()
+	}
+}
+
+//export MyDouyinCoreBeginImage
+func MyDouyinCoreBeginImage() C.ulonglong {
+	return beginSlot(&imageSlots)
 }
 
 //export MyDouyinCoreCancelImage
 func MyDouyinCoreCancelImage(id C.ulonglong) {
-	if v, ok := imageSlots.LoadAndDelete(uint64(id)); ok {
-		v.(imageSlot).cancel()
-	}
+	cancelSlot(&imageSlots, id)
 }
 
 //export MyDouyinCoreImage
@@ -54,7 +74,29 @@ func MyDouyinCoreImage(id C.ulonglong, target, auth *C.char, status, length *C.i
 	if !ok {
 		return nil
 	}
-	return serveRequest(v.(imageSlot).ctx, http.MethodGet, target, auth, nil, 0, status, length)
+	return serveRequest(v.(imageSlot).ctx, true, http.MethodGet, target, auth, nil, 0, status, length)
+}
+
+// MyDouyinCoreBeginRequest reserves a handle before queueing. The caller must
+// call MyDouyinCoreCancelRequest on completion, including success.
+//
+//export MyDouyinCoreBeginRequest
+func MyDouyinCoreBeginRequest() C.ulonglong {
+	return beginSlot(&requestSlots)
+}
+
+//export MyDouyinCoreCancelRequest
+func MyDouyinCoreCancelRequest(id C.ulonglong) {
+	cancelSlot(&requestSlots, id)
+}
+
+//export MyDouyinCoreRequestHandle
+func MyDouyinCoreRequestHandle(id C.ulonglong, method, target, auth *C.char, body unsafe.Pointer, size C.int, status, length *C.int) *C.char {
+	v, ok := requestSlots.Load(uint64(id))
+	if !ok {
+		return nil
+	}
+	return serveRequest(v.(requestSlot).ctx, false, C.GoString(method), target, auth, body, size, status, length)
 }
 
 // MyDouyinCoreRequest copies all input before returning. The caller frees the
@@ -62,15 +104,15 @@ func MyDouyinCoreImage(id C.ulonglong, target, auth *C.char, status, length *C.i
 //
 //export MyDouyinCoreRequest
 func MyDouyinCoreRequest(method, target, auth *C.char, body unsafe.Pointer, size C.int, status, length *C.int) *C.char {
-	return serveRequest(nil, C.GoString(method), target, auth, body, size, status, length)
+	return serveRequest(nil, false, C.GoString(method), target, auth, body, size, status, length)
 }
 
 type embeddedRecorder struct {
-	code   int
-	header http.Header
-	first  []byte
-	multi  bool
-	body   bytes.Buffer
+	code      int
+	header    http.Header
+	immutable []byte
+	body      bytes.Buffer
+	discard   func()
 }
 
 func newEmbeddedRecorder() *embeddedRecorder {
@@ -87,29 +129,48 @@ func (r *embeddedRecorder) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if !r.multi && r.first == nil {
-		// Fast path for single-write responses (e.g. writeImage): avoid copying
-		// a 50 KiB–2 MiB image slice into an intermediate Go bytes.Buffer.
-		r.first = p
-		return len(p), nil
+	if r.immutable != nil {
+		r.body.Grow(len(r.immutable) + len(p))
+		_, _ = r.body.Write(r.immutable)
+		r.immutable = nil
 	}
-	if !r.multi {
-		r.multi = true
-		r.body.Grow(len(r.first) + len(p))
-		_, _ = r.body.Write(r.first)
-		r.first = nil
-	}
+	// Ordinary writers (notably json.Encoder) may reuse p immediately.
 	return r.body.Write(p)
 }
 
+// WriteImmutable borrows a single image until C.CBytes copies the response.
+func (r *embeddedRecorder) WriteImmutable(p []byte) (int, error) {
+	if r.immutable == nil && r.body.Len() == 0 && len(p) > 0 {
+		r.immutable = p
+		return len(p), nil
+	}
+	return r.Write(p)
+}
+
+// OnDiscard runs only if cancellation prevents handing the response to C.
+// The caller also cancels its slot after success, when it owns the session.
+func (r *embeddedRecorder) OnDiscard(f func()) { r.discard = f }
+
 func (r *embeddedRecorder) bytes() []byte {
-	if !r.multi {
-		return r.first
+	if r.immutable != nil {
+		return r.immutable
 	}
 	return r.body.Bytes()
 }
 
-func serveRequest(imageCtx context.Context, method string, target, auth *C.char, body unsafe.Pointer, size C.int, status, length *C.int) (out *C.char) {
+func (r *embeddedRecorder) response(slotCtx context.Context, status, length *cInt) *cChar {
+	if slotCtx != nil && slotCtx.Err() != nil {
+		if r.discard != nil {
+			r.discard()
+		}
+		return nil
+	}
+	payload := r.bytes()
+	*status, *length = C.int(r.code), C.int(len(payload))
+	return (*C.char)(C.CBytes(payload))
+}
+
+func serveRequest(slotCtx context.Context, imageOnly bool, method string, target, auth *cChar, body unsafe.Pointer, size cInt, status, length *cInt) (out *cChar) {
 	defer func() {
 		if recover() != nil {
 			*status = 500
@@ -128,11 +189,11 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 		return nil
 	}
 	defer requests.Done()
-	if imageCtx != nil {
-		if imageCtx.Err() != nil {
+	if slotCtx != nil {
+		if slotCtx.Err() != nil {
 			return nil
 		}
-		parent = imageCtx
+		parent = slotCtx
 	}
 	if size < 0 || size > 4<<20 {
 		return nil
@@ -147,7 +208,7 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 	if err != nil {
 		return nil
 	}
-	if imageCtx != nil {
+	if imageOnly {
 		if req.URL.Path != "/api/v1/image" {
 			return nil
 		}
@@ -155,12 +216,10 @@ func serveRequest(imageCtx context.Context, method string, target, auth *C.char,
 	}
 	req.Header.Set("Authorization", C.GoString(auth))
 	req.Header.Set("Content-Type", "application/json")
-	res := newEmbeddedRecorder()
-	c.ServeEmbedded(res, req)
-	if imageCtx != nil && imageCtx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil
 	}
-	payload := res.bytes()
-	*status, *length = C.int(res.code), C.int(len(payload))
-	return (*C.char)(C.CBytes(payload))
+	res := newEmbeddedRecorder()
+	c.ServeEmbedded(res, req)
+	return res.response(slotCtx, status, length)
 }

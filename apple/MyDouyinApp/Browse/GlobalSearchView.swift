@@ -1,9 +1,35 @@
 import MyDouyinKit
 import SwiftUI
 
+/// Preserves search query, platform filter, and result sections across macOS Sidebar
+/// switches so navigating away from Search and returning keeps prior search state intact.
+@MainActor
+public final class GlobalSearchSessionCache {
+    public var query: String = ""
+    public var selectedMode: AppleMode? = nil
+    public var sections: [CoreSearchSection] = []
+    public var recentQueries: [String] = []
+    public var hotQueries: [String] = []
+    public var hasSearched: Bool = false
+    public var submittedQuery: String = ""
+    public var searchError: String? = nil
+
+    public init() {}
+
+    public func clear() {
+        query = ""
+        selectedMode = nil
+        sections = []
+        hasSearched = false
+        submittedQuery = ""
+        searchError = nil
+    }
+}
+
 public struct GlobalSearchView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -16,6 +42,8 @@ public struct GlobalSearchView: View {
         #endif
     }
 
+    public let scrollToTopTrigger: Int
+    public let sessionCache: GlobalSearchSessionCache?
     public let onOpenDetail: (CoreMediaCard) -> Void
 
     @State private var query: String = ""
@@ -37,8 +65,36 @@ public struct GlobalSearchView: View {
     @State private var failedPages: Set<String> = []
     @State private var showClearRecentConfirm = false
 
-    public init(onOpenDetail: @escaping (CoreMediaCard) -> Void) {
+    public init(
+        scrollToTopTrigger: Int = 0,
+        sessionCache: GlobalSearchSessionCache? = nil,
+        onOpenDetail: @escaping (CoreMediaCard) -> Void
+    ) {
+        self.scrollToTopTrigger = scrollToTopTrigger
+        self.sessionCache = sessionCache
         self.onOpenDetail = onOpenDetail
+        if let cache = sessionCache {
+            _query = State(initialValue: cache.query)
+            _selectedMode = State(initialValue: cache.selectedMode)
+            _sections = State(initialValue: cache.sections)
+            _recentQueries = State(initialValue: cache.recentQueries)
+            _hotQueries = State(initialValue: cache.hotQueries)
+            _hasSearched = State(initialValue: cache.hasSearched)
+            _submittedQuery = State(initialValue: cache.submittedQuery)
+            _searchError = State(initialValue: cache.searchError)
+        }
+    }
+
+    private func persistSessionCache() {
+        guard let sessionCache else { return }
+        sessionCache.query = query
+        sessionCache.selectedMode = selectedMode
+        sessionCache.sections = sections
+        sessionCache.recentQueries = recentQueries
+        sessionCache.hotQueries = hotQueries
+        sessionCache.hasSearched = hasSearched
+        sessionCache.submittedQuery = submittedQuery
+        sessionCache.searchError = searchError
     }
 
     public var body: some View {
@@ -46,8 +102,9 @@ public struct GlobalSearchView: View {
             modeFilterBar
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
                     if isSearching && !sections.contains(where: { !$0.items.isEmpty }) {
                         AsyncLoadStateView(.loading("正在搜索「\(query)」…"))
                     } else if let searchError {
@@ -81,8 +138,15 @@ public struct GlobalSearchView: View {
                 }
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 20)
+                .id("search-top")
             }
             .id(searchVisit)
+            .onChange(of: scrollToTopTrigger) { _, _ in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                    proxy.scrollTo("search-top", anchor: .top)
+                }
+            }
+            }
         }
         .background(Color.appCanvasPrimary)
         .navigationTitle("全局搜索")
@@ -114,6 +178,7 @@ public struct GlobalSearchView: View {
             hasSearched = false
             searchError = nil
             sections = []
+            sessionCache?.clear()
         }
         .onChange(of: store.cacheClearedNonce) { _, _ in
             cancelSearch()
@@ -121,8 +186,10 @@ public struct GlobalSearchView: View {
             hasSearched = false
             searchError = nil
             sections = []
+            sessionCache?.clear()
         }
         .onDisappear {
+            persistSessionCache()
             cancelSearch()
             isSearching = false
         }

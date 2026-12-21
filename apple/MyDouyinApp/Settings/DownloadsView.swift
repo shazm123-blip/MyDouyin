@@ -7,10 +7,14 @@ import AppKit
 public struct DownloadsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    public let scrollToTopTrigger: Int
     @State private var pendingDeleteBook: CachedBookSummary?
     @State private var pendingDeleteDownload: CoreDownloadItem?
 
-    public init() {}
+    public init(scrollToTopTrigger: Int = 0) {
+        self.scrollToTopTrigger = scrollToTopTrigger
+    }
 
     private var videoBytes: Int64 {
         store.downloads.reduce(0) { $0 + $1.bytesDone }
@@ -21,9 +25,10 @@ public struct DownloadsView: View {
     }
 
     public var body: some View {
-        List {
-            Section("离线存储空间统计") {
-                VStack(alignment: .leading, spacing: 10) {
+        ScrollViewReader { proxy in
+            List {
+                Section("离线存储空间统计") {
+                    VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("总占用 \(MediaFormatting.byteCount(videoBytes + bookBytes))")
                             .font(.headline.monospacedDigit())
@@ -50,6 +55,7 @@ public struct DownloadsView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .id("downloads-top")
             }
 
             Section("B站离线下载任务 (\(store.downloads.count))") {
@@ -109,6 +115,12 @@ public struct DownloadsView: View {
             }
         }
         .navigationTitle("离线缓存与下载")
+        .onChange(of: scrollToTopTrigger) { _, _ in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                proxy.scrollTo("downloads-top", anchor: .top)
+            }
+        }
+        }
         .confirmationDialog(
             "删除离线书籍？",
             isPresented: Binding(

@@ -164,14 +164,18 @@ private struct IOSAVPlayerLayerView: UIViewRepresentable {
 
 /// Native AirPlay 2 route picker wrapping `AVRoutePickerView`.
 public struct AirPlayRouteButton: View {
-    public init() {}
+    public var prefersDarkAppearance: Bool
+
+    public init(prefersDarkAppearance: Bool = false) {
+        self.prefersDarkAppearance = prefersDarkAppearance
+    }
 
     public var body: some View {
         #if os(macOS)
-        MacAirPlayPicker()
+        MacAirPlayPicker(prefersDarkAppearance: prefersDarkAppearance)
             .frame(width: 28, height: 28)
         #else
-        IOSAirPlayPicker()
+        IOSAirPlayPicker(prefersDarkAppearance: prefersDarkAppearance)
             .frame(width: 44, height: 44)
         #endif
     }
@@ -179,22 +183,61 @@ public struct AirPlayRouteButton: View {
 
 #if os(macOS)
 private struct MacAirPlayPicker: NSViewRepresentable {
+    let prefersDarkAppearance: Bool
+
     func makeNSView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.isRoutePickerButtonBordered = false
+        applyAppearance(to: view)
         return view
     }
-    func updateNSView(_ nsView: AVRoutePickerView, context: Context) {}
+
+    func updateNSView(_ nsView: AVRoutePickerView, context: Context) {
+        applyAppearance(to: nsView)
+    }
+
+    private func applyAppearance(to view: AVRoutePickerView) {
+        if prefersDarkAppearance {
+            view.appearance = NSAppearance(named: .darkAqua)
+            view.setRoutePickerButtonColor(.white, for: .normal)
+            view.setRoutePickerButtonColor(.white, for: .normalHighlighted)
+            view.setRoutePickerButtonColor(
+                NSColor(srgbRed: 0x5E / 255.0, green: 0xB6 / 255.0, blue: 1.0, alpha: 1.0),
+                for: .active
+            )
+        } else {
+            view.appearance = nil
+            view.setRoutePickerButtonColor(.labelColor, for: .normal)
+            view.setRoutePickerButtonColor(.labelColor, for: .normalHighlighted)
+            view.setRoutePickerButtonColor(.controlAccentColor, for: .active)
+        }
+    }
 }
 #else
 private struct IOSAirPlayPicker: UIViewRepresentable {
+    let prefersDarkAppearance: Bool
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = .label
-        view.activeTintColor = .systemBlue
+        applyAppearance(to: view)
         return view
     }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        applyAppearance(to: uiView)
+    }
+
+    private func applyAppearance(to view: AVRoutePickerView) {
+        if prefersDarkAppearance {
+            view.overrideUserInterfaceStyle = .dark
+            view.tintColor = .white
+            view.activeTintColor = UIColor(red: 0x5E / 255.0, green: 0xB6 / 255.0, blue: 1.0, alpha: 1.0)
+        } else {
+            view.overrideUserInterfaceStyle = .unspecified
+            view.tintColor = .label
+            view.activeTintColor = .systemBlue
+        }
+    }
 }
 #endif
 
@@ -203,16 +246,23 @@ public struct DanmakuCanvasOverlay: View {
     public let engine: DanmakuEngine
     public let currentTimeSec: Double
     public let preferences: DanmakuPreferences
+    public var reduceMotion: Bool
     @ScaledMetric(relativeTo: .body) private var danmakuScaleReference: CGFloat = 18
 
-    public init(engine: DanmakuEngine, currentTimeSec: Double, preferences: DanmakuPreferences) {
+    public init(
+        engine: DanmakuEngine,
+        currentTimeSec: Double,
+        preferences: DanmakuPreferences,
+        reduceMotion: Bool = false
+    ) {
         self.engine = engine
         self.currentTimeSec = currentTimeSec
         self.preferences = preferences
+        self.reduceMotion = reduceMotion
     }
 
     public var body: some View {
-        if preferences.enabled {
+        if preferences.enabled && !engine.isEmpty {
             let scaledFontSize = max(12, preferences.fontSize * (danmakuScaleReference / 18.0))
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 let laneHeight = max(24, scaledFontSize + 8)
@@ -220,13 +270,23 @@ public struct DanmakuCanvasOverlay: View {
                 let maxLanes = max(1, Int(areaHeight / laneHeight))
                 let frames = engine.activeFrames(at: currentTimeSec, prefs: preferences, maxLanes: maxLanes)
 
-                for frame in frames {
-                    let y = CGFloat(frame.lane) * laneHeight + 16
-                    let x = frame.isPinned ? size.width * 0.5 : CGFloat(frame.normalizedX) * size.width
-                    let text = Text(frame.text)
-                        .font(.system(size: scaledFontSize, weight: .semibold))
-                        .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
-                    context.draw(text, at: CGPoint(x: x, y: y), anchor: frame.isPinned ? .center : .leading)
+                if reduceMotion {
+                    for (slot, frame) in frames.suffix(maxLanes).enumerated() {
+                        let y = CGFloat(slot) * laneHeight + 16
+                        let text = Text(frame.text)
+                            .font(.system(size: scaledFontSize, weight: .semibold))
+                            .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
+                        context.draw(text, at: CGPoint(x: size.width * 0.5, y: y), anchor: .center)
+                    }
+                } else {
+                    for frame in frames {
+                        let y = CGFloat(frame.lane) * laneHeight + 16
+                        let x = frame.isPinned ? size.width * 0.5 : CGFloat(frame.normalizedX) * size.width
+                        let text = Text(frame.text)
+                            .font(.system(size: scaledFontSize, weight: .semibold))
+                            .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
+                        context.draw(text, at: CGPoint(x: x, y: y), anchor: frame.isPinned ? .center : .leading)
+                    }
                 }
             }
             .allowsHitTesting(false)
@@ -234,15 +294,27 @@ public struct DanmakuCanvasOverlay: View {
     }
 }
 
-/// Scoped danmaku host driven by TimelineView(.animation) while playing so
-/// danmaku scrolls smoothly even when VideoPlaybackEngine drops to 1 Hz cadence.
+/// Scoped danmaku host driven by a gated TimelineView(.animation) while actively
+/// playing supported non-empty danmaku in the foreground (zero idle/120Hz churn).
 struct LiveDanmakuLayer: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let videoEngine: VideoPlaybackEngine
     let preferences: DanmakuPreferences
 
+    private var shouldRender: Bool {
+        preferences.enabled
+            && videoEngine.session?.danmaku.supported == true
+            && !videoEngine.danmakuEngine.isEmpty
+            && scenePhase == .active
+    }
+
     var body: some View {
-        if preferences.enabled {
-            TimelineView(.animation(paused: !videoEngine.isPlaying)) { _ in
+        if shouldRender {
+            TimelineView(.animation(
+                minimumInterval: reduceMotion ? 0.5 : (1.0 / 60.0),
+                paused: !videoEngine.isPlaying
+            )) { _ in
                 let liveSec: Double = {
                     if videoEngine.isPlaying && !videoEngine.usingYouTubePlayer && videoEngine.player.currentItem != nil {
                         let t = videoEngine.player.currentTime().seconds
@@ -253,7 +325,8 @@ struct LiveDanmakuLayer: View {
                 DanmakuCanvasOverlay(
                     engine: videoEngine.danmakuEngine,
                     currentTimeSec: liveSec,
-                    preferences: preferences
+                    preferences: preferences,
+                    reduceMotion: reduceMotion
                 )
             }
         }

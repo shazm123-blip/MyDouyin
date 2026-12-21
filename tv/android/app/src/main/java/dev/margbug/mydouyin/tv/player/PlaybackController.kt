@@ -31,7 +31,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -64,7 +63,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
@@ -200,6 +198,10 @@ class PlaybackController(
     private var mediaSession: MediaSession? = null
     private var mediaSessionSeq = 0
     private var builtForLive: Boolean? = null
+    private var audioOutput: TvAudioOutputProvider? = null
+    private val builtForPassthrough: Boolean? get() = audioOutput?.passthroughAllowed
+    private val allowPassthrough: Boolean
+        get() = PassthroughPolicy.allowPassthrough(cinemaPrefs().earcPassthrough, rate, forcePcmFallback)
     private var mediaPrefetchJob: Job? = null
     private val prefetchGate = PrefetchGate()
     private var prefetchReady = false
@@ -378,7 +380,8 @@ class PlaybackController(
 
     /** Ends a pending switch when resolving the next stream fails, keeping the error visible on stage. */
     fun failSwitch(message: String) {
-        if (!switching) return
+        // A foreground reopen has a retained session but no player to return to.
+        if (!switching && reopenRequestAfterSuspend() == null) return
         firstFrameJob?.cancel()
         firstFrameJob = null
         switching = false
@@ -400,6 +403,11 @@ class PlaybackController(
             releasePlayerAndSession()
         }
         applyOpenedState(session, request, startAtSec, origin, playWhenReady)
+        // A different episode clears an AudioTrack fallback. A different title can also
+        // reset the speed. Compare the final policy before reusing the previous sink.
+        if (builtForPassthrough != null && builtForPassthrough != allowPassthrough) {
+            releasePlayerAndSession()
+        }
         val p = player ?: build()
         prepare(p, session)
         loadOverlays(session)
@@ -502,6 +510,7 @@ class PlaybackController(
     private fun releasePlayerAndSession() {
         cancelMediaPrefetch()
         builtForLive = null
+        audioOutput = null
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -573,17 +582,22 @@ class PlaybackController(
         player?.let(diagnostics::sample)
         diagnostics.record(e)
         val s = session
-        if (s != null && !s.isLive) {
+        // An output route error is local to this TV. Try PCM before asking a live
+        // source to reconnect or falling back to another network quality.
+        if (s != null && builtForPassthrough == true && !forcePcmFallback) {
             when (e.errorCode) {
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED -> {
-                    if (!forcePcmFallback && cinemaPrefs().earcPassthrough) {
-                        forcePcmFallback = true
-                        if (rebuildPlayer(s, "earc_pcm_fallback", play = true)) return
-                    }
+                    forcePcmFallback = true
+                    refreshAudioAndVideoBadges()
+                    if (rebuildPlayer(s, "earc_pcm_fallback", play = playWhenReady)) return
                 }
+            }
+        }
+        if (s != null && !s.isLive) {
+            when (e.errorCode) {
                 PlaybackException.ERROR_CODE_DECODING_FAILED,
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> {
@@ -678,6 +692,11 @@ class PlaybackController(
             renderedFirstFrame = false
             preserveSeriesFrame = false
         }
+        // resumePlaying is the user's intent. There is no active player while the
+        // Activity is stopped, or when re-resolving the Core session later fails.
+        isPlaying = false
+        buffering = false
+        playWhenReady = false
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -711,6 +730,7 @@ class PlaybackController(
         renderedFirstFrame = false
         preserveSeriesFrame = false
         firstFrameAnchorMs = resumeAtMs
+        playWhenReady = resumePlaying
         prepare(build(), s)
         syncLiveDanmaku()
         startProgressLoop()
@@ -838,23 +858,20 @@ class PlaybackController(
 
     fun setPlaybackSpeed(value: Float) {
         if (session?.isLive == true) return
-        val wasNormal = abs(rate - 1.0f) < 0.01f
         speedOverride = value
-        applyPlaybackSpeedChange(wasNormal)
+        applyPlaybackSpeedChange()
     }
 
     fun boost(on: Boolean) {
-        val wasNormal = abs(rate - 1.0f) < 0.01f
         boosted = on && session?.isLive != true
-        applyPlaybackSpeedChange(wasNormal)
+        applyPlaybackSpeedChange()
     }
 
-    private fun applyPlaybackSpeedChange(wasNormalSpeed: Boolean) {
-        val isNormalSpeed = abs(rate - 1.0f) < 0.01f
+    private fun applyPlaybackSpeedChange() {
         val s = session
-        val isBitstreamTrack = PassthroughPolicy.encodingForMime(player?.audioFormat?.sampleMimeType) != null
         refreshAudioAndVideoBadges()
-        if (s != null && !s.isLive && player != null && cinemaPrefs().earcPassthrough && isBitstreamTrack && wasNormalSpeed != isNormalSpeed) {
+        audioOutput?.updateForDecodedTrack(player?.audioFormat?.sampleMimeType, allowPassthrough)
+        if (s != null && !s.isLive && builtForPassthrough != null && builtForPassthrough != allowPassthrough) {
             rebuildPlayer(s, "speed_passthrough_fallback")
         } else {
             player?.setPlaybackSpeed(rate)
@@ -877,21 +894,19 @@ class PlaybackController(
 
     private var loudnessProcessor: LoudnessAudioProcessor? = null
 
-    private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
+    private fun buildRenderersFactory(passthrough: Boolean) = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
-            val cinema = cinemaPrefs()
-            val allowPassthrough = !forcePcmFallback && cinema.earcPassthrough && abs(rate - 1.0f) < 0.01f
             val processor = LoudnessAudioProcessor().apply {
-                bypassed = allowPassthrough
+                bypassed = passthrough
             }
             loudnessProcessor = processor
-            val builder = DefaultAudioSink.Builder(context)
-                .setEnableAudioTrackPlaybackParams(enablePlaybackParams)
+            val output = PassthroughPolicy.outputProvider(context, passthrough)
+            audioOutput = output
+            return DefaultAudioSink.Builder(context)
+                .setAudioOutputProvider(output)
+                .setEnableAudioOutputPlaybackParameters(enablePlaybackParams)
                 .setAudioProcessors(arrayOf(processor))
-            if (!allowPassthrough) {
-                builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-            }
-            return builder.build()
+                .build()
         }
     }.setEnableDecoderFallback(true)
 
@@ -908,6 +923,7 @@ class PlaybackController(
             channelCount = audioFmt?.channelCount?.takeIf { it > 0 } ?: 2,
             capabilities = audioCapabilities,
             loudnessNormEnabled = prefs.loudnessNorm && s?.isLive != true,
+            forcePcmFallback = forcePcmFallback,
         )
         audioBadge = badge
         loudnessProcessor?.bypassed = badge.bypassLoudnessProcessor
@@ -923,7 +939,7 @@ class PlaybackController(
         player?.setVideoChangeFrameRateStrategy(cinema.frameRateMatch.toMedia3Strategy())
         refreshAudioAndVideoBadges()
         val s = session
-        if (reconfigureAudio && s != null && player != null && !s.isLive) {
+        if (reconfigureAudio && s != null && player != null && builtForPassthrough != allowPassthrough) {
             rebuildPlayer(s, "cinema_audio_reconfigure")
         }
     }
@@ -934,7 +950,8 @@ class PlaybackController(
     }
 
     private fun build(): ExoPlayer {
-        val renderers = buildRenderersFactory()
+        val passthrough = allowPassthrough
+        val renderers = buildRenderersFactory(passthrough)
         if (session.needsAmlogicHevcWorkaround) {
             renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
         }
@@ -1058,14 +1075,10 @@ class PlaybackController(
     private fun mediaSource(s: PlaySession): MediaSource {
         // Streams come from the core's loopback media server: its client skips the system proxy.
         val core = checkNotNull(client()) { "core stopped" }
-        if (!s.isLive && !MediaDiskCache.isInitialized &&
-            (s.hasReusableDiskCacheKey(audio = false) || (s.audioUrl.isNotEmpty() && s.hasReusableDiskCacheKey(audio = true)))
-        ) {
-            scope.launch { MediaDiskCache.initialize(context) }
-        }
+        val route = MediaDiskCache.VodRoute()
         val http = OkHttpDataSource.Factory(core.mediaHttp).setDefaultRequestProperties(s.headers)
         val dataFactory: DataSource.Factory = if (!s.isLive && (s.streamUrl.startsWith("http://") || s.streamUrl.startsWith("https://"))) {
-            MediaDiskCache.wrapForVod(http, s)
+            MediaDiskCache.wrapForVod(http, s, route = route, context = context)
         } else {
             http
         }
@@ -1086,7 +1099,7 @@ class PlaybackController(
         }
         if (s.audioUrl.isEmpty()) return video
         val audioFactory: DataSource.Factory = if (!s.isLive && (s.audioUrl.startsWith("http://") || s.audioUrl.startsWith("https://"))) {
-            MediaDiskCache.wrapForVod(http, s, audio = true)
+            MediaDiskCache.wrapForVod(http, s, audio = true, route = route, context = context)
         } else {
             http
         }
@@ -1302,6 +1315,11 @@ class PlaybackController(
                     refreshAudioAndVideoBadges()
                     syncAudioGain(s, prefs)
                     val p = player ?: return@collect
+                    audioOutput?.updateForDecodedTrack(p.audioFormat?.sampleMimeType, allowPassthrough)
+                    if (!switching && builtForPassthrough != allowPassthrough) {
+                        rebuildPlayer(s, "audio_policy_change")
+                        return@collect
+                    }
                     if (!s.isLive && !switching && (loudnessProcessor?.isActive == true) != wasLoudnessActive) {
                         rebuildPlayer(s, "loudness_reconfigure")
                         return@collect

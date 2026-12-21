@@ -17,6 +17,8 @@ internal data class DiskCacheStats(
     val written: Long = 0,
     val playbackUpstream: Long = 0,
     val prefetchUpstream: Long = 0,
+    /** Subset of playbackUpstream served before the index became available. */
+    val coldBypassBytes: Long = 0,
 ) {
     val playbackBytes: Long get() = sameSession + otherSession + playbackUpstream
     val hitPercent: Double?
@@ -31,23 +33,27 @@ internal class DiskCacheMeter(private val lru: CacheEvictor) : CacheEvictor by l
     private val written = AtomicLong()
     private val playbackUpstream = AtomicLong()
     private val prefetchUpstream = AtomicLong()
+    private val coldBypass = AtomicLong()
     private val owners = ConcurrentHashMap<Pair<String, Long>, String>()
     private val committing = ThreadLocal<String>()
 
     fun snapshot() = DiskCacheStats(
-        same.get(), other.get(), written.get(), playbackUpstream.get(), prefetchUpstream.get(),
+        same.get(), other.get(), written.get(), playbackUpstream.get(), prefetchUpstream.get(), coldBypass.get(),
     )
 
     // Measure bytes returned by the loopback data source, independent of
     // whether a span can be written. Core's own cache is a separate layer.
-    fun upstream(factory: DataSource.Factory, prefetch: Boolean): DataSource.Factory {
+    fun upstream(factory: DataSource.Factory, prefetch: Boolean, cold: Boolean = false): DataSource.Factory {
         val counter = if (prefetch) prefetchUpstream else playbackUpstream
         return DataSource.Factory {
             val source = factory.createDataSource()
             object : DataSource by source {
                 override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                     val n = source.read(buffer, offset, length)
-                    if (n > 0) counter.addAndGet(n.toLong())
+                    if (n > 0) {
+                        counter.addAndGet(n.toLong())
+                        if (cold) coldBypass.addAndGet(n.toLong())
+                    }
                     return n
                 }
             }

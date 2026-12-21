@@ -26,7 +26,6 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalEnterPip
-import dev.margbug.mydouyin.tv.ui.shouldKeepScreenOn
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -44,7 +43,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.setBackgroundColor(Color.BLACK)
         WatchNextManager.parseDeepLink(intent)?.let(vm::openWatchNext)
         setContent {
-            val keepScreenOn = shouldKeepScreenOnForPlayer(
+            val keepScreenOn = vm.playback.player != null && shouldKeepScreenOnForPlayer(
                 sleepExpired = vm.sleepTimer.isExpired,
                 remote = vm.remote,
                 isPlaying = vm.playback.isPlaying,
