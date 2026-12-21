@@ -71,7 +71,14 @@ public struct MediaDetailView: View {
                     ContentUnavailableView {
                         Label("详情加载失败", systemImage: "exclamationmark.circle")
                     } description: { Text(loadError) } actions: {
-                        Button("重试") { Task { await loadDetail() } }
+                        Button {
+                            Task { await loadDetail() }
+                        } label: {
+                            Text("重试")
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 } else if let det = detail {
                     // Tab switcher
@@ -234,7 +241,7 @@ public struct MediaDetailView: View {
             .buttonStyle(.borderedProminent)
             .clipShape(Capsule())
 
-            HStack(spacing: 10) {
+            WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 8) {
                 if let det = detail, det.canCollect {
                     Button {
                         Task { await toggleCollect(det) }
@@ -444,6 +451,7 @@ public struct MediaDetailView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(isBatchDownloadMode ? (isChecked ? .isSelected : []) : (isResume ? .isSelected : []))
                 }
             }
         }
@@ -553,7 +561,7 @@ public struct MediaDetailView: View {
                         HStack(spacing: 14) {
                             Label("\(c.likeCount)", systemImage: c.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                                 .font(.caption)
-                                .foregroundStyle(c.liked ? Color.accentColor : .secondary)
+                                .foregroundStyle(.secondary)
                             if c.replyCount > 0 {
                                 Label("\(c.replyCount) 条回复", systemImage: "bubble.right")
                                     .font(.caption)
@@ -570,7 +578,14 @@ public struct MediaDetailView: View {
                 }
                 if mode == .youtube && !commentCursor.isEmpty {
                     if commentFailed {
-                        Button("重试加载评论") { loadCommentsIfNeeded(manual: true) }
+                        Button {
+                            loadCommentsIfNeeded(manual: true)
+                        } label: {
+                            Text("重试加载评论")
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
                     } else if commentTask == nil {
                         PageBoundary { loadCommentsIfNeeded(manual: true) }
                             .frame(height: 1).id(commentCursor)
@@ -635,6 +650,7 @@ public struct MediaDetailView: View {
             do {
                 var det = try await client.detail(card: card)
                 if det.card.cover.isEmpty { det.card.cover = card.cover }
+                store.cacheDetail(det, for: card)
                 detail = det
                 selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
                 if wideVideo && episodes.count <= 1 {
@@ -665,6 +681,9 @@ public struct MediaDetailView: View {
         do {
             let updated = try await client.interact(CoreInteraction(source: det.card.source, id: det.card.id, action: .collect, on: next))
             detail?.collected = updated.collected
+            if let updatedDetail = detail {
+                store.cacheDetail(updatedDetail, for: card)
+            }
         } catch {
             store.showToast(error.localizedDescription)
         }

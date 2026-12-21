@@ -5,9 +5,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"douyin/internal/dy"
-	"douyin/internal/tiktok"
 )
 
 // LiveContainer runs the iOS app with HOME unset (#953). dataDir, the app's
@@ -32,12 +29,6 @@ func TestIOSDataDirWithoutHOME(t *testing.T) {
 	}
 	if got != support {
 		t.Fatalf("os.UserConfigDir = %q, want %q", got, support)
-	}
-	if _, err := dy.New(); err != nil {
-		t.Fatalf("dy.New: %v", err)
-	}
-	if _, err := tiktok.New(); err != nil {
-		t.Fatalf("tiktok.New: %v", err)
 	}
 }
 

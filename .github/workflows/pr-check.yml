@@ -308,15 +308,12 @@ jobs:
             ./internal/plugin \
             ./internal/atomicfile \
             ./internal/davsync \
-            ./internal/dy \
             ./internal/fq/... \
             ./internal/hg/... \
             ./internal/bili \
             ./internal/yt \
             ./internal/rr \
             ./internal/xm \
-            ./internal/tiktok \
-            ./internal/live/... \
             ./internal/hub \
             ./internal/netproxy \
             ./internal/sign/...

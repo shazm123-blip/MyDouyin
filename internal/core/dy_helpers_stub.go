@@ -1,5 +1,3 @@
-//go:build applecore || tvcore
-
 package core
 
 const douyinLoginsPath = "Douyin/logins.json"

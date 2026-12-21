@@ -1,3 +1,5 @@
+//go:build !tvcore
+
 package core
 
 import (
@@ -1055,4 +1057,8 @@ func (c *Core) downloadHLS(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	_, _ = io.WriteString(w, b.String())
+}
+
+func closeDownloadIdleConnections() {
+	downloadClient.CloseIdleConnections()
 }

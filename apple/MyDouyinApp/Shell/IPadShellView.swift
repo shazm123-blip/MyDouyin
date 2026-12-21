@@ -76,9 +76,7 @@ public struct IPadShellView: View {
         ZStack(alignment: .bottom) {
             tabContent(hasActiveAudio: hasActiveAudio)
 
-            ToastOverlay(message: store.toastMessage)
-                .padding(.bottom, toastBottomInset)
-                .allowsHitTesting(false)
+            StoreToastHost(bottomInset: toastBottomInset)
         }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack {
@@ -89,7 +87,7 @@ public struct IPadShellView: View {
                         }
                     }
             }
-            .toastHost(store.toastMessage, bottomInset: 16)
+            .storeToastHost(bottomInset: 16)
         }
         .onChange(of: selectedTab) { _, tab in
             switch tab {
@@ -121,7 +119,7 @@ public struct IPadShellView: View {
                         }
                     }
             }
-            .toastHost(store.toastMessage, bottomInset: 16)
+            .storeToastHost(bottomInset: 16)
         }
         .onChange(of: store.showDownloadsDestination) { _, open in
             if open {
@@ -268,7 +266,14 @@ public struct IPadShellView: View {
                 HStack {
                     Label(message, systemImage: "exclamationmark.circle").font(.subheadline)
                     Spacer()
-                    Button("重连") { Task { await store.checkConnection() } }
+                    Button {
+                        Task { await store.checkConnection() }
+                    } label: {
+                        Text("重连")
+                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderedProminent)
                 }.padding().adaptiveChrome(.regularMaterial)
             }
         }

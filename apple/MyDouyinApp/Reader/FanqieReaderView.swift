@@ -25,6 +25,9 @@ public struct FanqieReaderView: View {
     @State private var officialTones: [CoreFanqieAudioTone] = []
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var resizeTask: Task<Void, Never>?
+    @State private var paginationTask: Task<Void, Never>?
+    @State private var paginationGeneration: UInt64 = 0
+    @State private var isDraggingTypographySlider = false
     @State private var pages: [ReaderPageSlice] = []
     // Keep the layout and its navigation stride together during debounced resizes.
     @State private var paginatedAsDual = false
@@ -193,6 +196,9 @@ public struct FanqieReaderView: View {
                             .padding(.bottom, 40)
                     }
                     .allowsHitTesting(false)
+                    .onAppear {
+                        AccessibilityNotification.Announcement(turnTipText).post()
+                    }
                     .task {
                         do { try await Task.sleep(for: .seconds(4)) } catch { return }
                         showTip = false
@@ -228,7 +234,7 @@ public struct FanqieReaderView: View {
                         .transition(.opacity)
                 }
             }
-            .toastHost(store.toastMessage, bottomInset: 24)
+            .storeToastHost(bottomInset: 24)
             .onChange(of: geo.size, initial: true) { _, newSize in
                 containerSize = newSize
                 safeAreaInsets = geo.safeAreaInsets
@@ -265,7 +271,7 @@ public struct FanqieReaderView: View {
                     } else if old.pageTurnMode == .verticalScroll {
                         pagePosition.index = pageIndex(forParagraph: position ?? 0)
                     }
-                } else {
+                } else if !isDraggingTypographySlider {
                     resizeTask = Task { @MainActor in
                         do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
                         repaginate(for: containerSize)
@@ -353,8 +359,8 @@ public struct FanqieReaderView: View {
             chapter = synced
             cachedChapterIDs.insert(synced.itemId)
             scrollParagraph = 0
-            repaginate(for: containerSize)
             pagePosition.index = 0
+            repaginate(for: containerSize, preserveAnchor: false)
             followTTSPosition(animated: false)
             schedulePrefetch()
         }
@@ -368,6 +374,8 @@ public struct FanqieReaderView: View {
         }
         .onDisappear {
             resizeTask?.cancel()
+            paginationTask?.cancel()
+            paginationTask = nil
             if !isTTSActiveForCurrentChapter {
                 store.cancelFanqiePrefetch()
             }
@@ -515,27 +523,74 @@ public struct FanqieReaderView: View {
         }
     }
 
-    private func pageTextView(_ slice: ReaderPageSlice) -> some View {
-        Text(pageAttributedText(slice))
-            .font(readerFont(size: effectiveFontSize, weight: .regular))
-            .lineSpacing(effectiveFontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
-            .foregroundStyle(theme.textColor)
-            .multilineTextAlignment(.leading)
-            .modifier(pageActions(from: slice.firstParagraphIndex))
+    private struct PageBlock: Identifiable {
+        let id: Int
+        let text: String
+        let utf16Location: Int
+        let utf16Length: Int
+        let isTitle: Bool
     }
 
-    private func pageAttributedText(_ slice: ReaderPageSlice) -> AttributedString {
-        var attributed = AttributedString(slice.text)
+    private func pageBlocks(for slice: ReaderPageSlice) -> [PageBlock] {
+        let parts = slice.text.split(separator: "\n", omittingEmptySubsequences: false)
+        var blocks: [PageBlock] = []
+        blocks.reserveCapacity(parts.count)
+        var cursor = 0
+        for (idx, part) in parts.enumerated() {
+            let str = String(part)
+            let len = (str as NSString).length
+            let isTitle = slice.titleUTF16Length > 0 && cursor < slice.titleUTF16Length
+            if !str.isEmpty {
+                blocks.append(PageBlock(
+                    id: idx,
+                    text: str,
+                    utf16Location: cursor,
+                    utf16Length: len,
+                    isTitle: isTitle
+                ))
+            }
+            cursor += len + 1
+        }
+        return blocks
+    }
+
+    private func pageTextView(_ slice: ReaderPageSlice) -> some View {
+        let blocks = pageBlocks(for: slice)
+        let lineSpacing = effectiveFontSize * max(0.2, settings.lineSpacingMultiplier - 1.0)
+        return VStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+            ForEach(blocks) { block in
+                if block.isTitle {
+                    Text(block.text)
+                        .font(readerFont(size: effectiveFontSize + 4, weight: .semibold))
+                        .lineSpacing(lineSpacing)
+                        .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? theme.ttsAccentColor : theme.textColor)
+                        .padding(.bottom, 8)
+                } else {
+                    Text(blockAttributedText(block, slice: slice))
+                        .font(readerFont(size: effectiveFontSize, weight: .regular))
+                        .lineSpacing(lineSpacing)
+                        .foregroundStyle(theme.textColor)
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(pageActions(from: slice.firstParagraphIndex))
+    }
+
+    private func blockAttributedText(_ block: PageBlock, slice: ReaderPageSlice) -> AttributedString {
+        var attributed = AttributedString(block.text)
         guard let activePara = activeTTSParagraph,
               let span = slice.paragraphSpans.first(where: { $0.paragraphIndex == activePara }),
               span.utf16Length > 0 else {
             return attributed
         }
-        let nsText = slice.text as NSString
-        let start = min(max(0, span.utf16Location), nsText.length)
-        let end = min(nsText.length, start + span.utf16Length)
-        guard end > start,
-              let strRange = Range(NSRange(location: start, length: end - start), in: slice.text),
+        let blockRange = NSRange(location: block.utf16Location, length: block.utf16Length)
+        let spanRange = NSRange(location: span.utf16Location, length: span.utf16Length)
+        let inter = NSIntersectionRange(blockRange, spanRange)
+        guard inter.length > 0 else { return attributed }
+        let localRange = NSRange(location: inter.location - block.utf16Location, length: inter.length)
+        guard let strRange = Range(localRange, in: block.text),
               let lower = AttributedString.Index(strRange.lowerBound, within: attributed),
               let upper = AttributedString.Index(strRange.upperBound, within: attributed) else {
             return attributed
@@ -816,7 +871,13 @@ public struct FanqieReaderView: View {
                         Slider(value: Binding(
                             get: { store.preferences.reader.lineSpacingMultiplier },
                             set: { store.preferences.reader.lineSpacingMultiplier = $0 }
-                        ), in: 1.2...2.2, step: 0.05) {
+                        ), in: 1.2...2.2, step: 0.05, onEditingChanged: { editing in
+                            isDraggingTypographySlider = editing
+                            if !editing {
+                                resizeTask?.cancel()
+                                repaginate(for: containerSize)
+                            }
+                        }) {
                             Text("行距 \(String(format: "%.2fx", settings.lineSpacingMultiplier))")
                         }
                     }
@@ -1034,10 +1095,15 @@ public struct FanqieReaderView: View {
         }
     }
 
-    private func repaginate(for size: CGSize) {
-        guard let chapter, size.width >= 100, size.height >= 160 else { return }
+    @discardableResult
+    private func repaginate(for size: CGSize, preserveAnchor: Bool = true) -> Task<Void, Never>? {
+        guard let chapter, size.width >= 100, size.height >= 160 else { return nil }
         let anchor = readingAnchor
         paginationRevision &+= 1
+        paginationGeneration &+= 1
+        let gen = paginationGeneration
+        paginationTask?.cancel()
+        paginationTask = nil
         guard settings.pageTurnMode != .verticalScroll else {
             pages = []
             paginatedAsDual = false
@@ -1045,7 +1111,7 @@ public struct FanqieReaderView: View {
             #if os(iOS)
             layout = nil
             #endif
-            return
+            return nil
         }
         let dual = settings.columnMode.isDual(width: size.width)
         paginatedAsDual = dual
@@ -1062,11 +1128,13 @@ public struct FanqieReaderView: View {
             )
             layout = next
             pages = next.pages
-            pagePosition.reflow(from: anchor) { next.pageIndex(forParagraph: $0, progress: $1) }
+            if preserveAnchor {
+                pagePosition.reflow(from: anchor) { next.pageIndex(forParagraph: $0, progress: $1) }
+            }
             if isTTSActiveForCurrentChapter {
                 followTTSPosition(animated: false)
             }
-            return
+            return nil
         }
         layout = nil
         #endif
@@ -1074,18 +1142,38 @@ public struct FanqieReaderView: View {
         let colWidth = dual ? (size.width - horizontalPad) / 2.0 : (size.width - horizontalPad)
         let colHeight = max(120, size.height - 80)
 
-        pages = CoreTextPaginator.paginate(
-            chapterTitle: chapter.title,
-            paragraphs: chapter.paragraphs,
-            pageSize: CGSize(width: colWidth, height: colHeight),
-            fontSize: effectiveFontSize,
-            lineSpacingMultiplier: settings.lineSpacingMultiplier,
-            paragraphSpacing: settings.paragraphSpacing
-        )
-        pagePosition.reflow(from: anchor) { CoreTextPaginator.pageIndex(in: pages, forParagraph: $0, progress: $1) }
-        if isTTSActiveForCurrentChapter {
-            followTTSPosition(animated: false)
+        let title = chapter.title
+        let paragraphs = chapter.paragraphs
+        let itemID = chapter.itemId
+        let pageSize = CGSize(width: colWidth, height: colHeight)
+        let fontSize = effectiveFontSize
+        let lineSpacingMultiplier = settings.lineSpacingMultiplier
+        let paragraphSpacing = settings.paragraphSpacing
+        let fontFamily = settings.fontFamily
+
+        let task = Task { @MainActor in
+            let computed = await Task.detached(priority: .userInitiated) {
+                CoreTextPaginator.paginate(
+                    chapterTitle: title,
+                    paragraphs: paragraphs,
+                    pageSize: pageSize,
+                    fontSize: fontSize,
+                    lineSpacingMultiplier: lineSpacingMultiplier,
+                    paragraphSpacing: paragraphSpacing,
+                    fontFamily: fontFamily
+                )
+            }.value
+            guard !Task.isCancelled, paginationGeneration == gen, self.chapter?.itemId == itemID else { return }
+            pages = computed
+            if preserveAnchor {
+                pagePosition.reflow(from: anchor) { CoreTextPaginator.pageIndex(in: computed, forParagraph: $0, progress: $1) }
+            }
+            if isTTSActiveForCurrentChapter {
+                followTTSPosition(animated: false)
+            }
         }
+        paginationTask = task
+        return task
     }
 
     private func turnPage(forward: Bool) {
@@ -1146,10 +1234,17 @@ public struct FanqieReaderView: View {
                 await loadChapter(itemID: itemID)
             }
         }
-        if let client = store.client {
+        if let cachedDet = store.cachedDetail(source: book.source, id: book.id) {
+            toc = cachedDet.routes.first?.episodes ?? []
+            schedulePrefetch()
+            if let client = store.client, let toneResp = try? await client.fanqieAudioTones(bookId: book.id) {
+                officialTones = toneResp.tones
+            }
+        } else if let client = store.client {
             async let detTask = try? client.detail(card: book)
             async let tonesTask = try? client.fanqieAudioTones(bookId: book.id)
             if let det = await detTask {
+                store.cacheDetail(det, for: book)
                 toc = det.routes.first?.episodes ?? []
                 schedulePrefetch()
             }
@@ -1227,7 +1322,8 @@ public struct FanqieReaderView: View {
                 cachedChapterIDs.insert(loaded.itemId)
             }
             chapter = loaded
-            repaginate(for: containerSize)
+            await repaginate(for: containerSize, preserveAnchor: false)?.value
+            guard ticket == loadID, !Task.isCancelled else { return }
             let key = "reader.position." + book.id
             let saved = UserDefaults.standard.dictionary(forKey: key)
             let sameChapter = saved?["item"] as? String == loaded.itemId

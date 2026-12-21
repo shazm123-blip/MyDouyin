@@ -286,6 +286,13 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         var alignmentTask: Task<Void, Never>?
         var streamPollTask: Task<Void, Never>?
         var localAudioFileURL: URL?
+        var streamPauseContinuation: CheckedContinuation<Void, Never>?
+
+        func wakeStreamPoll() {
+            let cont = streamPauseContinuation
+            streamPauseContinuation = nil
+            cont?.resume()
+        }
 
         func removeStreamObservers() {
             alignmentTask?.cancel()
@@ -316,6 +323,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             networkTask = nil
             streamPollTask?.cancel()
             streamPollTask = nil
+            wakeStreamPoll()
             removeStreamObservers()
             if let sid = activeOfficialSessionId, let client = activeClient {
                 activeOfficialSessionId = nil
@@ -330,6 +338,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     private var streamPlayer: AVPlayer?
     private let cleanupBox = CleanupBox()
     private var paragraphs: [String] = []
+    private var bookTitle: String = ""
     private var chapterTitle: String = ""
     private var settings = ReaderSettings()
     private var chapterTimeline = FanqieAudioTimeline(paragraphs: [], durationMs: 0)
@@ -350,13 +359,44 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     private var streamToneTitle = ""
     private(set) var waitingForNextSegment = false
     private var streamGeneration = 0
+    @ObservationIgnored private var pendingAlignment: PendingAlignment?
 
+    private struct PendingAlignment {
+        weak var player: AVPlayer?
+        let alignURL: URL
+        let predownloadedURL: URL?
+        let alignFileExt: String
+        let alignTitle: String
+        let alignParagraphs: [String]
+        let alignBookId: String
+        let alignItemId: String
+        let resolvedToneId: Int64
+        let alignSession: URLSession
+    }
+
+    private static var didSweepTempAudio = false
     private static let maxInitialEmptyStreamPolls = 12
     private static let maxInitialWarmupStreamPolls = 120
 
     public override init() {
         super.init()
         synthesizer.delegate = self
+        if !Self.didSweepTempAudio {
+            Self.didSweepTempAudio = true
+            Task.detached(priority: .utility) {
+                Self.sweepStaleChapterTempFiles()
+            }
+        }
+    }
+
+    nonisolated static func sweepStaleChapterTempFiles(in directory: URL = FileManager.default.temporaryDirectory) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for url in entries where url.lastPathComponent.hasPrefix("fq-chapter-") {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     deinit {
@@ -370,11 +410,13 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         client: CoreClient? = nil,
         bookId: String = "",
         itemId: String = "",
+        bookTitle: String = "",
         chapterTitle: String = ""
     ) {
         stop(deactivateSession: false)
         guard !paragraphs.isEmpty else { return }
         self.paragraphs = paragraphs
+        self.bookTitle = bookTitle
         self.chapterTitle = chapterTitle
         self.settings = settings
         self.cleanupBox.activeClient = client
@@ -389,6 +431,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
 
         if settings.ttsEngine == .fanqieOfficial, let client, !bookId.isEmpty, !itemId.isEmpty {
             activeEngineLabel = "番茄官方 AI 朗读"
+            updateLiveActivity(force: true)
             startOfficialChapterAudio(
                 client: client,
                 bookId: bookId,
@@ -397,6 +440,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 startParagraph: currentParagraphIndex
             )
         } else {
+            updateLiveActivity(force: true)
             speakCurrentParagraph()
         }
     }
@@ -409,15 +453,41 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
         audioPlayer?.pause()
         streamPlayer?.pause()
+        updateLiveActivity(force: true)
     }
 
     public func resume() {
         guard isSpeaking, isPaused else { return }
         isPaused = false
+        wakeStreamPoll()
+        updateLiveActivity(force: true)
         // The pending chapter request starts playback when it returns. Starting
         // a paragraph here would run system speech alongside the official audio.
         if settings.ttsEngine == .fanqieOfficial, cleanupBox.networkTask != nil { return }
         resumeCurrentAudio()
+    }
+
+    private func wakeStreamPoll() {
+        cleanupBox.wakeStreamPoll()
+    }
+
+    private func waitWhilePaused() async {
+        while isPaused && isSpeaking && isStreamMode && !Task.isCancelled {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    if !isPaused || !isSpeaking || !isStreamMode || Task.isCancelled {
+                        cont.resume()
+                        return
+                    }
+                    cleanupBox.wakeStreamPoll()
+                    cleanupBox.streamPauseContinuation = cont
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.wakeStreamPoll()
+                }
+            }
+        }
     }
 
     private func resumeCurrentAudio() {
@@ -456,6 +526,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
            pendingInitialSeekMs == nil, pendingInitialParagraph == nil, !isSeekingInitialPosition {
             streamPlayer.rate = Float(settings.fanqiePlaybackRate)
         }
+        if isSpeaking {
+            updateLiveActivity(force: true)
+        }
     }
 
     public func stop() {
@@ -479,12 +552,59 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         isSpeakingTitle = false
         if deactivateSession && wasSpeaking {
             AudioSessionCoordinator.shared.activate(.idle)
+            LiveActivityBridge.shared.endAudio()
         }
+    }
+
+    private func updateLiveActivity(force: Bool) {
+        guard isSpeaking else { return }
+        let totalCount = max(1, paragraphs.count)
+        let clampedIdx = max(0, min(currentParagraphIndex, totalCount - 1))
+        let paraProgress = min(1.0, max(0.0, (Double(clampedIdx) + currentParagraphProgress) / Double(totalCount)))
+
+        var progress = paraProgress
+        var timerStart: Date?
+        var timerEnd: Date?
+        var trailingText = "\(clampedIdx + 1)/\(totalCount)"
+
+        if !isStreamMode, chapterDurationMs > 0, let player = streamPlayer {
+            let totalSec = Double(chapterDurationMs) / 1000.0
+            let currentSec = player.currentTime().seconds
+            if totalSec > 0, currentSec.isFinite, currentSec >= 0 {
+                progress = min(1.0, max(0.0, currentSec / totalSec))
+                let remSec = max(0, Int(totalSec - currentSec))
+                let remMin = max(1, (remSec + 59) / 60)
+                trailingText = "\(remMin)m"
+                let rate = max(0.75, min(2.5, settings.fanqiePlaybackRate))
+                if !isPaused && rate > 0 {
+                    let now = Date()
+                    timerStart = now.addingTimeInterval(-currentSec / rate)
+                    timerEnd = now.addingTimeInterval(max(1.0, (totalSec - currentSec) / rate))
+                }
+            }
+        }
+
+        let title = bookTitle.isEmpty ? (chapterTitle.isEmpty ? "番茄听书" : chapterTitle) : bookTitle
+        let subtitle = chapterTitle.isEmpty ? activeEngineLabel : chapterTitle
+        LiveActivityBridge.shared.updateAudio(
+            source: AppleMode.fanqie.rawValue,
+            title: title,
+            subtitle: subtitle,
+            progress: progress,
+            isPlaying: !isPaused,
+            trailingText: trailingText,
+            accentHex: AppleMode.fanqie.darkAccentHex,
+            timerStartDate: timerStart,
+            timerEndDate: timerEnd,
+            force: force
+        )
     }
 
     private func teardownStreamPlayer() {
         cleanupBox.streamPollTask?.cancel()
         cleanupBox.streamPollTask = nil
+        wakeStreamPoll()
+        pendingAlignment = nil
         cleanupBox.removeStreamObservers()
         streamPlayer?.pause()
         streamPlayer?.replaceCurrentItem(with: nil)
@@ -578,6 +698,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         if mapped.paragraph != currentParagraphIndex {
             currentParagraphIndex = mapped.paragraph
             currentParagraphProgress = quantized
+            updateLiveActivity(force: false)
         } else if abs(quantized - currentParagraphProgress) >= 0.05 {
             currentParagraphProgress = quantized
         }
@@ -585,8 +706,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
 
     @ObservationIgnored private var inBackground = false
 
-    /// Removes the 4 Hz UI progress observer while backgrounded/locked to avoid
-    /// ~14,400/hr main-thread wakeups during screen-off TTS listening.
+    /// Removes the 4 Hz UI progress observer and defers heavy alignment while
+    /// backgrounded/locked to avoid main-thread wakeups and AVAssetReader CPU
+    /// spikes during screen-off TTS listening.
     public func setBackgroundMode(_ background: Bool) {
         guard inBackground != background else { return }
         inBackground = background
@@ -596,12 +718,25 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 cleanupBox.timeObserver = nil
                 cleanupBox.timeObserverPlayer = nil
             }
-        } else if let player = streamPlayer, cleanupBox.timeObserver == nil {
-            attachOfficialTimeObserver(to: player)
-            let seconds = player.currentTime().seconds
-            let durSec = player.currentItem?.duration.seconds ?? 0
-            if seconds.isFinite && seconds >= 0 {
-                syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
+            if cleanupBox.alignmentTask != nil {
+                cleanupBox.alignmentTask?.cancel()
+                cleanupBox.alignmentTask = nil
+            }
+        } else {
+            if let player = streamPlayer, cleanupBox.timeObserver == nil {
+                attachOfficialTimeObserver(to: player)
+                let seconds = player.currentTime().seconds
+                let durSec = player.currentItem?.duration.seconds ?? 0
+                if seconds.isFinite && seconds >= 0 {
+                    syncOfficialPlaybackProgress(positionSeconds: seconds, durationSeconds: durSec)
+                }
+            }
+            if let pending = pendingAlignment,
+               isSpeaking,
+               let player = pending.player,
+               streamPlayer === player,
+               cleanupBox.alignmentTask == nil {
+                startAlignmentTask(pending)
             }
         }
     }
@@ -957,10 +1092,17 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         var taskId = initialTaskId
         var gapMs = Self.clampedPollGapMs(initialGapMs)
         while isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd {
+            if isPaused {
+                await waitWhilePaused()
+                guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd else { return }
+            }
             do {
                 try await Task.sleep(for: .milliseconds(gapMs))
             } catch {
                 return
+            }
+            if isPaused {
+                await waitWhilePaused()
             }
             guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd else { return }
             do {
@@ -1030,6 +1172,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             if clamped != currentParagraphIndex {
                 currentParagraphIndex = clamped
                 currentParagraphProgress = 0
+                updateLiveActivity(force: false)
             }
             isSpeakingTitle = false
         }
@@ -1217,99 +1360,23 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         // Decode the chapter's audio envelope in the background and run Viterbi
         // silence-boundary alignment (~0.5s on Apple Silicon) using the already-
         // downloaded file when available (or best-effort fallback download).
+        // Defer heavy AVAssetReader + Viterbi work while backgrounded until foreground resume.
         if !hasDenseExact, spokenParaCount >= 2 {
-            let alignURL = url
-            let predownloadedURL = sharedLocalFileURL
-            let alignTitle = self.chapterTitle
-            let alignParagraphs = self.paragraphs
-            let alignBookId = bookId
-            let alignItemId = itemId
-            let alignSession = client.session
-            self.cleanupBox.alignmentTask = Task.detached(priority: .userInitiated) { [weak self, weak player] in
-                for attempt in 0..<2 {
-                    do {
-                        try Task.checkCancellation()
-                        let mediaFileURL: URL
-                        let ownsFile: Bool
-                        if let predownloadedURL, FileManager.default.fileExists(atPath: predownloadedURL.path) {
-                            mediaFileURL = predownloadedURL
-                            ownsFile = false
-                        } else {
-                            mediaFileURL = try await Self.downloadChapterAudio(
-                                from: alignURL,
-                                session: alignSession,
-                                fileExtension: alignFileExt
-                            )
-                            ownsFile = true
-                        }
-                        defer {
-                            if ownsFile {
-                                try? FileManager.default.removeItem(at: mediaFileURL)
-                            }
-                        }
-                        try Task.checkCancellation()
-                        guard let aligned = try await FanqieAudioAligner.alignFile(
-                            fileURL: mediaFileURL,
-                            chapterTitle: alignTitle,
-                            paragraphs: alignParagraphs
-                        ) else { return }
-                        try Task.checkCancellation()
-                        await FanqieAlignmentCache.shared.set(
-                            aligned,
-                            bookId: alignBookId,
-                            itemId: alignItemId,
-                            toneId: resolvedToneId
-                        )
-                        await MainActor.run { [weak self, weak player] in
-                            guard let self, let player, self.isSpeaking, self.streamPlayer === player else { return }
-                            let durSec = player.currentItem?.duration.seconds ?? 0
-                            let durMs = durSec.isFinite && durSec > 0
-                                ? Int64((durSec * 1000).rounded())
-                                : self.chapterDurationMs
-                            self.installOfficialTimeline(
-                                durationMs: max(self.chapterDurationMs, durMs),
-                                paraStartMs: aligned
-                            )
-                            // If the user started mid-chapter and our initial weighted seek landed
-                            // noticeably off the requested paragraph, snap cleanly once right after load.
-                            if self.officialRequestedStartParagraph > 0,
-                               let startedAt = self.officialStartedAt,
-                               Date().timeIntervalSince(startedAt) < 6.0,
-                               !self.isSeekingInitialPosition {
-                                let wantedPara = self.officialRequestedStartParagraph
-                                self.officialRequestedStartParagraph = 0
-                                let exactStartMs = self.chapterTimeline.startMs(forParagraph: wantedPara)
-                                let currentMs = Int64((max(0, player.currentTime().seconds) * 1000).rounded())
-                                if exactStartMs > 0 && abs(exactStartMs - currentMs) > 1_800 {
-                                    let target = CMTime(value: exactStartMs, timescale: 1000)
-                                    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] _ in
-                                        Task { @MainActor [weak self, weak player] in
-                                            guard let self, let player, self.streamPlayer === player else { return }
-                                            self.syncOfficialPlaybackProgress(
-                                                positionSeconds: player.currentTime().seconds,
-                                                durationSeconds: player.currentItem?.duration.seconds ?? 0
-                                            )
-                                        }
-                                    }
-                                    return
-                                }
-                            }
-                            self.syncOfficialPlaybackProgress(
-                                positionSeconds: player.currentTime().seconds,
-                                durationSeconds: durSec
-                            )
-                        }
-                        return
-                    } catch is CancellationError {
-                        return
-                    } catch {
-                        if attempt == 0 {
-                            try? await Task.sleep(for: .milliseconds(800))
-                            continue
-                        }
-                        // Best-effort alignment; keep phonetic+punctuation timeline.
-                    }
-                }
+            let job = PendingAlignment(
+                player: player,
+                alignURL: url,
+                predownloadedURL: sharedLocalFileURL,
+                alignFileExt: alignFileExt,
+                alignTitle: self.chapterTitle,
+                alignParagraphs: self.paragraphs,
+                alignBookId: bookId,
+                alignItemId: itemId,
+                resolvedToneId: resolvedToneId,
+                alignSession: client.session
+            )
+            self.pendingAlignment = job
+            if !self.inBackground {
+                self.startAlignmentTask(job)
             }
         }
 
@@ -1365,6 +1432,114 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
+    private func startAlignmentTask(_ job: PendingAlignment) {
+        cleanupBox.alignmentTask?.cancel()
+        guard let player = job.player else { return }
+        let alignURL = job.alignURL
+        let predownloadedURL = job.predownloadedURL
+        let alignFileExt = job.alignFileExt
+        let alignTitle = job.alignTitle
+        let alignParagraphs = job.alignParagraphs
+        let alignBookId = job.alignBookId
+        let alignItemId = job.alignItemId
+        let resolvedToneId = job.resolvedToneId
+        let alignSession = job.alignSession
+        cleanupBox.alignmentTask = Task.detached(priority: .userInitiated) { [weak self, weak player] in
+            for attempt in 0..<2 {
+                do {
+                    try Task.checkCancellation()
+                    let mediaFileURL: URL
+                    let ownsFile: Bool
+                    if let predownloadedURL, FileManager.default.fileExists(atPath: predownloadedURL.path) {
+                        mediaFileURL = predownloadedURL
+                        ownsFile = false
+                    } else {
+                        mediaFileURL = try await Self.downloadChapterAudio(
+                            from: alignURL,
+                            session: alignSession,
+                            fileExtension: alignFileExt
+                        )
+                        ownsFile = true
+                    }
+                    defer {
+                        if ownsFile {
+                            try? FileManager.default.removeItem(at: mediaFileURL)
+                        }
+                    }
+                    try Task.checkCancellation()
+                    guard let aligned = try await FanqieAudioAligner.alignFile(
+                        fileURL: mediaFileURL,
+                        chapterTitle: alignTitle,
+                        paragraphs: alignParagraphs
+                    ) else {
+                        await MainActor.run { [weak self, weak player] in
+                            if let self, let player, self.pendingAlignment?.player === player {
+                                self.pendingAlignment = nil
+                            }
+                        }
+                        return
+                    }
+                    try Task.checkCancellation()
+                    await FanqieAlignmentCache.shared.set(
+                        aligned,
+                        bookId: alignBookId,
+                        itemId: alignItemId,
+                        toneId: resolvedToneId
+                    )
+                    await MainActor.run { [weak self, weak player] in
+                        guard let self, let player, self.isSpeaking, self.streamPlayer === player else { return }
+                        self.pendingAlignment = nil
+                        let durSec = player.currentItem?.duration.seconds ?? 0
+                        let durMs = durSec.isFinite && durSec > 0
+                            ? Int64((durSec * 1000).rounded())
+                            : self.chapterDurationMs
+                        self.installOfficialTimeline(
+                            durationMs: max(self.chapterDurationMs, durMs),
+                            paraStartMs: aligned
+                        )
+                        // If the user started mid-chapter and our initial weighted seek landed
+                        // noticeably off the requested paragraph, snap cleanly once right after load.
+                        if self.officialRequestedStartParagraph > 0,
+                           let startedAt = self.officialStartedAt,
+                           Date().timeIntervalSince(startedAt) < 6.0,
+                           !self.isSeekingInitialPosition {
+                            let wantedPara = self.officialRequestedStartParagraph
+                            self.officialRequestedStartParagraph = 0
+                            let exactStartMs = self.chapterTimeline.startMs(forParagraph: wantedPara)
+                            let currentMs = Int64((max(0, player.currentTime().seconds) * 1000).rounded())
+                            if exactStartMs > 0 && abs(exactStartMs - currentMs) > 1_800 {
+                                let target = CMTime(value: exactStartMs, timescale: 1000)
+                                player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] _ in
+                                    Task { @MainActor [weak self, weak player] in
+                                        guard let self, let player, self.streamPlayer === player else { return }
+                                        self.syncOfficialPlaybackProgress(
+                                            positionSeconds: player.currentTime().seconds,
+                                            durationSeconds: player.currentItem?.duration.seconds ?? 0
+                                        )
+                                    }
+                                }
+                                return
+                            }
+                        }
+                        self.syncOfficialPlaybackProgress(
+                            positionSeconds: player.currentTime().seconds,
+                            durationSeconds: durSec
+                        )
+                    }
+                    return
+                } catch is CancellationError {
+                    return
+                } catch {
+                    if attempt == 0 {
+                        try? await Task.sleep(for: .milliseconds(800))
+                        continue
+                    }
+                    // Best-effort alignment; keep phonetic+punctuation timeline.
+                }
+            }
+        }
+    }
+
     private func fallbackFromOfficial(_ notice: String) {
         cleanupBox.networkTask?.cancel()
         cleanupBox.networkTask = nil
@@ -1382,6 +1557,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
         currentParagraphProgress = 0
         isSpeakingTitle = false
+        updateLiveActivity(force: false)
         let text = paragraphs[currentParagraphIndex].trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             advanceParagraph()

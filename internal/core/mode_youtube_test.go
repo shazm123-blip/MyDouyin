@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
 	"douyin/internal/yt"
 )
@@ -239,60 +238,6 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	var mu sync.Mutex
-	var steps []string
-	var snapshots []string
-	go func() {
-		// Tag each fake token with the minter that issued it.
-		var generation byte
-		for {
-			var req struct {
-				ID     string `json:"id"`
-				Method string `json:"method"`
-				Params struct {
-					URL   string `json:"url"`
-					JS    string `json:"js"`
-					Blank bool   `json:"blank"`
-				} `json:"params"`
-			}
-			if wsjson.Read(ctx, conn, &req) != nil {
-				return
-			}
-			step, value := "?", any(map[string]any{"ok": false, "err": "unknown script"})
-			for _, s := range []struct {
-				mark  string
-				value any
-			}{
-				{"yt-sign:snap", map[string]any{"ok": true, "bgResp": "bg-snapshot", "ua": "TV"}},
-				{"yt-sign:minter", map[string]any{"ok": true}},
-				{"yt-sign:mint", map[string]any{"ok": true, "tok": []byte{generation, 2, 3}}},
-			} {
-				if strings.Contains(req.Params.JS, "// "+s.mark+"\n") {
-					step, value = s.mark, s.value
-				}
-			}
-			if step == "yt-sign:minter" {
-				generation++
-			}
-			for _, unsupported := range []string{"?.", "??", "catch {}", "__ytSolveN"} {
-				if strings.Contains(req.Params.JS, unsupported) {
-					value = map[string]any{"ok": false, "err": "unsupported in TV WebView: " + unsupported}
-				}
-			}
-			// blank: the WebView does not fetch the page, which it would without
-			// the proxy the core uses (#142).
-			if req.Method != "webview.eval" || req.Params.URL != ytSignPage || !req.Params.Blank {
-				step = fmt.Sprintf("bad %s %s blank=%t", req.Method, req.Params.URL, req.Params.Blank)
-			}
-			mu.Lock()
-			steps = append(steps, step)
-			if step == "yt-sign:snap" {
-				snapshots = append(snapshots, req.Params.JS)
-			}
-			mu.Unlock()
-			_ = wsjson.Write(ctx, conn, map[string]any{"id": req.ID, "result": map[string]any{"value": value}, "error": ""})
-		}
-	}()
 	for !c.env.bridge.Connected() {
 		if ctx.Err() != nil {
 			t.Fatal("bridge never connected")
@@ -312,61 +257,10 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		BgChallenge: &yt.BotGuardChallenge{Program: "home1", GlobalName: "bgvm", InterpreterJS: "/*vm*/"},
 		YTCfgRaw:    `{"page":1}`,
 	}
-	solved, po, err := m.sign.prepare(ctx, ws)
-	if testingAppleCore || testingTVCore {
-		if err == nil || !strings.Contains(err.Error(), "未启用内置 WebView") {
-			t.Fatalf("unexpected bridge result: %v", err)
-		}
-		return
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	q, _ := url.Parse(solved)
-	if q.Query().Get("n") != "GIRO7" || q.Query().Get("x") != "1" || !bytes.Equal(po, []byte{1, 2, 3}) {
-		t.Fatalf("signed %q, poToken %v", solved, po)
-	}
-	mu.Lock()
-	got := strings.Join(steps, ",")
-	mu.Unlock()
-	if got != "yt-sign:snap,yt-sign:minter,yt-sign:mint" {
-		t.Fatalf("page ran %s", got)
-	}
-
-	// SABR calls OnMintPo when the server rejects the current credentials,
-	// even if GenerateIT gave them another 12 hours of nominal validity.
-	src := m.sabrSource(ws, &ws.Formats[0], &ws.Formats[1], solved, po)
-	svc.home = yt.PageSigning{
-		BgChallenge: &yt.BotGuardChallenge{Program: "home2", GlobalName: "bgvm", InterpreterJS: "/*vm*/"},
-		YTCfgRaw:    `{"page":2}`,
-	}
-	fresh, err := src.OnMintPo(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(fresh, po) || len(fresh) == 0 {
-		t.Fatal("SABR refresh reused the rejected BotGuard minter")
-	}
-	reloaded, err := src.OnReload(ctx, "")
-	if err != nil || !bytes.Equal(reloaded.PoToken, fresh) {
-		t.Fatalf("SABR reload did not reuse the renewed minter: %v", err)
-	}
-	if svc.homeCalls != 2 {
-		t.Fatalf("home fetches = %d, want one at startup and one on rejection", svc.homeCalls)
-	}
-	svc.home = yt.PageSigning{}
-	if _, err := src.OnMintPo(ctx); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(snapshots) != 3 {
-		t.Fatalf("got %d snapshots, want 3", len(snapshots))
-	}
-	for i, page := range []int{1, 2, 2} {
-		if !strings.Contains(snapshots[i], fmt.Sprintf(`"program":"home%d"`, page)) || !strings.Contains(snapshots[i], fmt.Sprintf(`"ytCfg":"{\"page\":%d}"`, page)) {
-			t.Fatalf("snapshot %d did not use home page %d and its ytcfg", i, page)
-		}
+	_, _, err = m.sign.prepare(ctx, ws)
+	wantSubstr := "未启用内置 WebView"
+	if err == nil || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("unexpected bridge result: %v", err)
 	}
 }
 

@@ -107,11 +107,9 @@ var (
 )
 
 // preinstalledBuiltins names embedded plugins that mount automatically on first
-// launch. Other directories under builtin/ (such as radio) serve as official
-// Plugin Market seed bundles installed on demand via SeedMarketItems/BuiltinBundle.
+// launch.
 var preinstalledBuiltins = map[string]bool{
 	"dongpian": true,
-	"weread":   true,
 }
 
 func loadBuiltinPlugins() ([]builtinBundle, error) {

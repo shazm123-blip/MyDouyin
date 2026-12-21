@@ -20,7 +20,7 @@ struct AuditR3Batch1Tests {
     }
 
     @Test func liveActivityLightModeAccentsMeetWCAGAA() {
-        let darkAccents: [UInt32] = [0xFF6347, 0x148CFF, 0x30D158, 0xFF9F0A, 0xFB7299, 0xFF5A52, 0xFF6947]
+        let darkAccents: [UInt32] = [0xFF755C, 0x2E9BFF, 0x30D158, 0xFF9F0A, 0xFF7EA3, 0xFF6B63, 0xFF7959]
         for dark in darkAccents {
             #expect(ActivityColorMath.accessibleHex(darkHex: dark, isDark: true) == dark)
             let light = ActivityColorMath.accessibleHex(darkHex: dark, isDark: false)

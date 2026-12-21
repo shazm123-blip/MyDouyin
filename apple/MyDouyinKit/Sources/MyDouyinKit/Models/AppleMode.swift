@@ -80,14 +80,14 @@ public enum AppleMode: String, CaseIterable, Codable, Sendable, Hashable, Identi
         }
     }
 
-    /// Restrained dark-mode brand accent hex (WCAG AA >= 5.8:1 with dark ink foreground).
+    /// Restrained dark-mode brand accent hex (WCAG AA >= 4.7:1 on #28282A and >= 5.8:1 with dark ink foreground).
     public var darkAccentHex: UInt32 {
         switch self {
-        case .bili: 0xFB7299
-        case .youtube: 0xFF5A52
-        case .hongguo: 0xFF6947
+        case .bili: 0xFF7EA3
+        case .youtube: 0xFF6B63
+        case .hongguo: 0xFF7959
         case .fanqie: 0xFF9F0A
-        case .ximalaya: 0xFF6347
+        case .ximalaya: 0xFF755C
         }
     }
 

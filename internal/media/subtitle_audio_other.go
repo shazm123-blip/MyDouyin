@@ -1,5 +1,3 @@
-//go:build android || coreheadless || ios || (linux && mydouyin_web) || (!darwin && !windows && !linux)
-
 package media
 
 import (

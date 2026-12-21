@@ -16,13 +16,13 @@ public enum ActivityColorMath {
         let rgb = darkHex & 0xFFFFFF
         guard !isDark else { return rgb }
         switch rgb {
-        case 0xFF6347: return 0xAD2E16 // Ximalaya vermilion (6.6:1 on white)
-        case 0x148CFF: return 0x005EC4 // Download blue (6.2:1 on white)
+        case 0xFF6347, 0xFF755C: return 0xAD2E16 // Ximalaya vermilion (6.6:1 on white)
+        case 0x148CFF, 0x2E9BFF: return 0x005EC4 // Download blue (6.2:1 on white)
         case 0x30D158: return 0x166E2E // Completed green (6.3:1 on white)
         case 0xFF9F0A: return 0x9E4600 // Fanqie amber (6.5:1 on white)
-        case 0xFB7299: return 0xB01D4C // Bilibili rose (6.4:1 on white)
-        case 0xFF5A52: return 0xB80012 // YouTube crimson (6.7:1 on white)
-        case 0xFF6947: return 0xAF280C // Hongguo coral (6.5:1 on white)
+        case 0xFB7299, 0xFF7EA3: return 0xB01D4C // Bilibili rose (6.4:1 on white)
+        case 0xFF5A52, 0xFF6B63: return 0xB80012 // YouTube crimson (6.7:1 on white)
+        case 0xFF6947, 0xFF7959: return 0xAF280C // Hongguo coral (6.5:1 on white)
         default:
             let r = UInt32(Double((rgb >> 16) & 0xFF) * 0.62)
             let g = UInt32(Double((rgb >> 8) & 0xFF) * 0.62)
@@ -31,6 +31,30 @@ public enum ActivityColorMath {
         }
     }
 }
+
+#if canImport(AppIntents) && os(iOS)
+import AppIntents
+
+public enum MyDouyinActivityNotifications {
+    public static let toggleAudioPlayback = Notification.Name("dev.margbug.mydouyin.liveactivity.toggleAudio")
+}
+
+/// Runs in the host app process in the background when tapped in Dynamic Island or Lock Screen
+/// without requiring App Groups or foregrounding the app.
+public struct ToggleAudioPlaybackIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "播放或暂停音频"
+    public static let description = IntentDescription("切换当前有声书或听书的播放与暂停状态。")
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            NotificationCenter.default.post(name: MyDouyinActivityNotifications.toggleAudioPlayback, object: nil)
+        }
+        return .result()
+    }
+}
+#endif
 
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit

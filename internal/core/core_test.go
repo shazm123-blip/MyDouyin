@@ -117,9 +117,6 @@ func TestAPIRequiresTheTokenAndAnswersTheEnvelope(t *testing.T) {
 	want := []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
 	if !testingAppleCore {
 		want = append(want, ModeDongpian)
-		if !testingTVCore {
-			want = append(want, ModeWeread)
-		}
 	}
 	if len(ms.Modes) != len(want) {
 		t.Fatalf("modes = %+v", ms.Modes)
@@ -128,7 +125,7 @@ func TestAPIRequiresTheTokenAndAnswersTheEnvelope(t *testing.T) {
 		if ms.Modes[i].ID != mode {
 			t.Fatalf("mode %d = %s, want %s", i, ms.Modes[i].ID, mode)
 		}
-		if (mode == ModeTVBox && ms.Modes[i].AccentColor != "#0EA5E9") || (mode == ModeWeread && ms.Modes[i].AccentColor != "#1B6FF2") {
+		if mode == ModeTVBox && ms.Modes[i].AccentColor != "#0EA5E9" {
 			t.Fatalf("unexpected accent %+v", ms.Modes[i])
 		}
 	}
@@ -141,26 +138,26 @@ func TestAPIRequiresTheTokenAndAnswersTheEnvelope(t *testing.T) {
 // mode still shows in the mode list and the accounts (#8).
 func TestSavedLoginShowsBeforeModeIsOpened(t *testing.T) {
 	c := startCore(t, Config{})
-	path := filepath.Join(filepath.Dir(c.env.profileDir), "Douyin", "cookies.json")
+	path := filepath.Join(filepath.Dir(c.env.profileDir), "Douyin", "bilibili-session.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`[{"name":"sessionid","value":"fixture"}]`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"SESSDATA":"fixture"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var ms struct{ Modes []ModeInfo }
 	call(t, c, "GET", "/api/v1/modes", nil, &ms)
 	for _, m := range ms.Modes {
-		if m.SignedIn != (!testingAppleCore && !testingTVCore && m.ID == ModeDouyin) {
+		if m.SignedIn != (m.ID == ModeBili) {
 			t.Fatalf("%s signedIn = %v", m.ID, m.SignedIn)
 		}
 	}
 	var auth struct{ Modes map[Mode]AuthState }
 	call(t, c, "GET", "/api/v1/auth/status", nil, &auth)
-	if auth.Modes[ModeDouyin].SignedIn == (testingAppleCore || testingTVCore) || auth.Modes[ModeBili].SignedIn {
+	if !auth.Modes[ModeBili].SignedIn || auth.Modes[ModeYouTube].SignedIn {
 		t.Fatalf("auth = %+v", auth.Modes)
 	}
-	if c.modes[ModeBili].loaded() != nil {
+	if c.modes[ModeYouTube].loaded() != nil {
 		t.Fatal("listing logins built a mode never signed in")
 	}
 }

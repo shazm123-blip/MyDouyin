@@ -1,5 +1,3 @@
-//go:build applecore || tvcore
-
 package core
 
 func (c *Core) importLiveFollows(string, []byte) error { return nil }

@@ -1,4 +1,4 @@
-//go:build tvcore
+//go:build !applecore
 
 package core
 

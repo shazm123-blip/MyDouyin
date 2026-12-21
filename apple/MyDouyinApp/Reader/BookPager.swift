@@ -12,6 +12,7 @@ final class BookLayout {
     private(set) var starts: [Int] = []
     private(set) var paragraphRanges: [NSRange] = []
     private(set) var highlightedParagraph: Int?
+    private var previousHighlightedRange: NSRange?
     private(set) var ttsBadge: String?
     let chapterTitle: String
     let safeSize: CGSize
@@ -150,11 +151,17 @@ final class BookLayout {
         guard highlightedParagraph != paragraph else { return false }
         highlightedParagraph = paragraph
         storage.beginEditing()
-        storage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: storage.length))
+        if let prev = previousHighlightedRange,
+           prev.length > 0,
+           NSMaxRange(prev) <= storage.length {
+            storage.removeAttribute(.backgroundColor, range: prev)
+        }
+        previousHighlightedRange = nil
         if let paragraph, paragraphRanges.indices.contains(paragraph) {
             let range = paragraphRanges[paragraph]
-            if range.length > 0 {
+            if range.length > 0, NSMaxRange(range) <= storage.length {
                 storage.addAttribute(.backgroundColor, value: color, range: range)
+                previousHighlightedRange = range
             }
         }
         storage.endEditing()

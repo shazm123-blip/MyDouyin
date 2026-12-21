@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import MyDouyinKit
 
@@ -483,5 +485,45 @@ struct MyDouyinKitTests {
         #expect(!engine.isMuted && abs(engine.volume - 0.25) < 0.001)
         engine.teardown(keepSessionMetadata: true)
         #expect(abs(engine.player.volume - 0.25) < 0.001)
+    }
+
+    @Test("FeedChannelState isolates @Observable invalidation per channel and ignores toast/other-platform writes")
+    @MainActor
+    func feedChannelStateObservationIsolation() {
+        let store = AppStore()
+        let biliKey = store.feedKey(mode: .bili, channel: "recommend")
+        let hongguoKey = store.feedKey(mode: .hongguo, channel: "discover")
+
+        let biliState = store.feedState(for: biliKey)
+        let hongguoState = store.feedState(for: hongguoKey)
+        #expect(store.feedState(for: biliKey) === biliState)
+        #expect(biliState !== hongguoState)
+
+        let biliInvalidated = Atomic<Bool>(false)
+        withObservationTracking {
+            _ = biliState.displayPage
+            _ = biliState.isLoading
+            _ = biliState.browseError
+            _ = biliState.loadMoreError
+            _ = biliState.filters
+            _ = biliState.filterGroups
+            _ = biliState.visit
+            _ = biliState.pausedForDuplicates
+        } onChange: {
+            biliInvalidated.store(true, ordering: .releasing)
+        }
+
+        // Mutating another platform's feed state or showing a toast must NOT invalidate biliState.
+        store.enterFeed(mode: .hongguo, channel: "discover")
+        store.showToast("Toast message")
+        #expect(biliInvalidated.load(ordering: .acquiring) == false)
+        #expect(hongguoState.visit != nil)
+        #expect(store.feedVisits[hongguoKey] == hongguoState.visit)
+
+        // Mutating biliState itself DOES invalidate its observer.
+        store.enterFeed(mode: .bili, channel: "recommend")
+        #expect(biliInvalidated.load(ordering: .acquiring) == true)
+        #expect(biliState.visit != nil)
+        #expect(store.feedVisits[biliKey] == biliState.visit)
     }
 }

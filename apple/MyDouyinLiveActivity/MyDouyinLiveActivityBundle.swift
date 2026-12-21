@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import MyDouyinActivityShared
 import SwiftUI
 import WidgetKit
@@ -31,20 +32,34 @@ struct MyDouyinLiveActivityWidget: Widget {
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(accentColor(context))
                         .frame(width: 34, height: 34)
-                        .background(accentColor(context).opacity(0.18), in: ContainerRelativeShape())
+                        .background(accentColor(context).opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    Link(destination: actionURL(for: context.attributes.kind)) {
-                        Image(systemName: actionIcon(for: context))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
-                            .frame(width: 34, height: 34)
-                            .background(accentColor(context), in: Circle())
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                    if context.attributes.kind == .audio {
+                        Button(intent: ToggleAudioPlaybackIntent()) {
+                            Image(systemName: actionIcon(for: context))
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
+                                .frame(width: 34, height: 34)
+                                .background(accentColor(context), in: Circle())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(actionAccessibilityLabel(for: context))
+                    } else {
+                        Link(destination: actionURL(for: context.attributes.kind)) {
+                            Image(systemName: actionIcon(for: context))
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.07, green: 0.07, blue: 0.08))
+                                .frame(width: 34, height: 34)
+                                .background(accentColor(context), in: Circle())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(actionAccessibilityLabel(for: context))
                     }
-                    .accessibilityLabel(actionAccessibilityLabel(for: context))
                 }
 
                 DynamicIslandExpandedRegion(.center) {
@@ -250,7 +265,7 @@ private struct LockScreenLiveActivityView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
-                .background(tint.opacity(isDark ? 0.2 : 0.14), in: ContainerRelativeShape())
+                .background(tint.opacity(isDark ? 0.2 : 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -296,7 +311,7 @@ private struct LockScreenLiveActivityView: View {
             }
 
             if context.attributes.kind == .audio {
-                Link(destination: URL(string: "mydouyin://audio/toggle")!) {
+                Button(intent: ToggleAudioPlaybackIntent()) {
                     Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(isDark ? Color(red: 0.07, green: 0.07, blue: 0.08) : .white)
@@ -305,6 +320,7 @@ private struct LockScreenLiveActivityView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(context.state.isPlaying ? "暂停播放" : "继续播放")
             }
         }

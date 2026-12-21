@@ -220,6 +220,8 @@ public struct MenuBarAudioPopover: View {
                         }
                     } label: {
                         Text(PlaybackSpeed.label(store.audioEngine.playbackRate))
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("播放倍速")
                     .accessibilityValue(PlaybackSpeed.label(store.audioEngine.playbackRate, spoken: true))

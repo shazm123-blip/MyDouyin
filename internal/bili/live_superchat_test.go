@@ -1,3 +1,5 @@
+//go:build !applecore
+
 package bili
 
 import (

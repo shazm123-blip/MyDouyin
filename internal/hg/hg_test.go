@@ -23,7 +23,6 @@ import (
 	"github.com/beilunyang/openhongguo/adapters/filestore"
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/beilunyang/openhongguo/sdk/model"
-	"github.com/egoist/mygo/ui/video"
 
 	"douyin/internal/netproxy"
 )
@@ -570,7 +569,7 @@ func TestClassifyError(t *testing.T) {
 			// What mygo's loadMediaFoundation returns on a Windows N without its
 			// Media Feature Pack: mfplat.dll is not there to load.
 			name:     "mf platform missing",
-			err:      fmt.Errorf("%w: %v", video.ErrUnsupported, errors.New("Failed to load mfplat.dll: The specified module could not be found.")),
+			err:      errors.New("video: the system has no media framework that plays video: Failed to load mfplat.dll: The specified module could not be found."),
 			wantKind: ErrKindCodecUnsupported,
 		},
 		{

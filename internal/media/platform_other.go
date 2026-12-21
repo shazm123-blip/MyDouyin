@@ -1,4 +1,4 @@
-//go:build android || (coreheadless && !ios) || (!darwin && !windows && !linux)
+//go:build !ios
 
 package media
 

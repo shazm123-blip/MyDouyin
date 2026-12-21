@@ -1,3 +1,5 @@
+//go:build !tvcore
+
 package core
 
 import (
@@ -241,5 +243,21 @@ func TestDownloadCancelRetryAndRestart(t *testing.T) {
 	}
 	if body := httpGet(t, it.FileURL); body != "SLOWDONE" {
 		t.Fatalf("saved %q", body)
+	}
+}
+
+func TestDownloadClientHasBoundedTimeouts(t *testing.T) {
+	tr, ok := downloadClient.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("downloadClient.Transport is not *http.Transport")
+	}
+	if tr.DialContext == nil {
+		t.Fatal("downloadClient.Transport missing DialContext timeout")
+	}
+	if tr.TLSHandshakeTimeout <= 0 {
+		t.Fatalf("downloadClient.Transport missing TLSHandshakeTimeout: %v", tr.TLSHandshakeTimeout)
+	}
+	if tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("downloadClient.Transport missing ResponseHeaderTimeout: %v", tr.ResponseHeaderTimeout)
 	}
 }

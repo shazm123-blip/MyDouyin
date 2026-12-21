@@ -1,4 +1,4 @@
-//go:build !applecore && !tvcore
+//go:build !applecore
 
 package core
 
@@ -48,9 +48,34 @@ func bundleZip(t *testing.T, id string) ([]byte, string) {
 	return buf.Bytes(), m.Version
 }
 
+func syntheticRadioZip(t *testing.T) ([]byte, string) {
+	t.Helper()
+	const ver = "0.1.0"
+	manifest := `{"id":"radio","name":"MyRadio","label":"网络电台","version":"0.1.0","entry":"plugin.ts","capabilities":["home","search"],"network":{"baseUrl":"https://radio.example","proxyPolicy":"direct","allowedHosts":["radio.example"]}}`
+	script := `export async function homeFeed() { return { sections: [], has_more: false }; }`
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range map[string][]byte{
+		"manifest.json": []byte(manifest),
+		"plugin.ts":     []byte(script),
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), ver
+}
+
 func TestPluginMarketListsInstallsUpdatesAndUninstalls(t *testing.T) {
 	t.Cleanup(func() { hub.UnregisterSource("radio") })
-	radioZip, radioVer := bundleZip(t, "radio")
+	radioZip, radioVer := syntheticRadioZip(t)
 	dongpianZip, dongpianVer := bundleZip(t, "dongpian")
 
 	var mu sync.Mutex

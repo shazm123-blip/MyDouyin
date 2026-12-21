@@ -223,8 +223,8 @@ fun parseHex(hex: String): Color? {
     }
 }
 
-/** Large-screen type scale: explicit CJK-safe line heights across all roles, meta never under 13sp. */
-private val TvType = Typography(
+/** Large-screen type scale: explicit CJK-safe line heights across all roles, meta never under 14sp. */
+internal val TvType = Typography(
     displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold),
     headlineLarge = TextStyle(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold),
     headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
@@ -237,7 +237,7 @@ private val TvType = Typography(
     bodySmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
     labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     labelMedium = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
 )
 
 @Composable

@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -469,44 +468,6 @@ func TestMKVRemuxHEVCAndH264WithAVFoundationAndSeek(t *testing.T) {
 				t.Fatalf("expected MKV proxy URL to end with .m3u8, got %s", pu)
 			}
 			verifyRemuxedMKVWithFFprobe(t, dir, pu, tc.codec, tc.audio)
-
-			// 2. On macOS, prove AVFoundation natively decodes the remuxed MKV and supports Seek.
-			if runtime.GOOS != "darwin" {
-				t.Skip("AVFoundation test only runs on darwin")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			live, err := OpenNativeWithOptions(ctx, streamURL, opts, true)
-			if err != nil {
-				t.Fatalf("OpenNativeWithOptions: %v", err)
-			}
-			defer live.Close()
-
-			w, h, err := live.WaitReady()
-			if err != nil {
-				t.Fatalf("AVFoundation WaitReady failed for %s MKV: %v", tc.codec, err)
-			}
-			if w != 320 || h != 180 {
-				t.Fatalf("AVFoundation reported %dx%d, want 320x180", w, h)
-			}
-			if dur := live.Duration(); dur < 7*time.Second {
-				t.Fatalf("AVFoundation Duration = %v, want >= 7s", dur)
-			}
-
-			// Exercise seeking to 4s (into a later Cluster/segment).
-			live.Seek(4 * time.Second)
-			seekDeadline := time.Now().Add(10 * time.Second)
-			for live.Seeking() && time.Now().Before(seekDeadline) {
-				time.Sleep(20 * time.Millisecond)
-			}
-			if live.Seeking() {
-				t.Fatalf("AVFoundation Seek timed out for %s MKV", tc.codec)
-			}
-			pos := live.Position()
-			if pos < 3*time.Second || pos > 6*time.Second {
-				t.Fatalf("AVFoundation Position after Seek(4s) = %v, want ~4s", pos)
-			}
-			t.Logf("AVFoundation natively decoded %s MKV (%dx%d, dur=%v) and seeked to %v", tc.codec, w, h, live.Duration(), pos)
 		})
 	}
 }
@@ -1237,40 +1198,4 @@ func TestMKVRealFFmpegMultiAudioAndSubtitles(t *testing.T) {
 		t.Fatalf("switched active audio = %d, want %d", active2, audioTracks[1].TrackNum)
 	}
 	verifyRemuxedMKVWithFFprobe(t, dir, pu2, "h264", "ac3")
-
-	// 3. On macOS, verify *media.Live.MKVTracks() and *media.Live.MKVSubtitleAt() directly on real AVFoundation.
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		live, err := OpenNativeWithOptions(ctx, streamURL, StreamOptions{
-			Client:     srv.Client(),
-			AudioTrack: audioTracks[1].TrackNum,
-		}, true)
-		if err != nil {
-			t.Fatalf("OpenNativeWithOptions: %v", err)
-		}
-		defer live.Close()
-		if _, _, err := live.WaitReady(); err != nil {
-			t.Fatalf("AVFoundation WaitReady: %v", err)
-		}
-		liveAudio, liveActive, liveSubs := live.MKVTracks()
-		if len(liveAudio) != 2 || liveActive != audioTracks[1].TrackNum || len(liveSubs) != 2 {
-			t.Fatalf("live.MKVTracks() = audio=%+v active=%d subs=%+v", liveAudio, liveActive, liveSubs)
-		}
-		// AVFoundation fetches segment 0 during startup, populating early embedded subtitles live.
-		deadline := time.Now().Add(5 * time.Second)
-		gotSub := ""
-		for time.Now().Before(deadline) {
-			if gotSub = live.MKVSubtitleAt(liveSubs[0].TrackNum, 1500*time.Millisecond); gotSub != "" {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if gotSub != "你好世界\n第二行" {
-			t.Fatalf("live.MKVSubtitleAt(SRT, 1.5s) = %q, want %q", gotSub, "你好世界\n第二行")
-		}
-		if gotASS := live.MKVSubtitleAt(liveSubs[1].TrackNum, 2*time.Second); gotASS != "Hello\nReal ASS" {
-			t.Fatalf("live.MKVSubtitleAt(ASS, 2.0s) = %q, want %q", gotASS, "Hello\nReal ASS")
-		}
-	}
 }

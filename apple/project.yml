@@ -171,6 +171,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
+      configs:
+        Release:
+          STRIP_STYLE: all
     info:
       path: MyDouyinLiveActivity/Info.plist
       properties:

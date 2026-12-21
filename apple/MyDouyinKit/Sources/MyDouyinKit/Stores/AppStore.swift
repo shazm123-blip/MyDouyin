@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import MyDouyinActivityShared
 import Network
 import Observation
 #if canImport(UIKit)
@@ -11,6 +12,26 @@ public enum AppDestination: Hashable, Sendable {
     case search
     case mode(AppleMode)
     case downloads
+}
+
+/// Per-feed observable state container so background warmup or pagination on one
+/// platform/channel never triggers SwiftUI invalidation for another mounted channel.
+@Observable
+@MainActor
+public final class FeedChannelState {
+    public internal(set) var page: CoreFeedPage?
+    public internal(set) var preview: CoreFeedPage?
+    public internal(set) var isLoading: Bool = false
+    public internal(set) var browseError: String?
+    public internal(set) var loadMoreError: String?
+    public internal(set) var filters: [String: String] = [:]
+    public internal(set) var filterGroups: [CoreFilterGroup] = []
+    public internal(set) var visit: UUID?
+    public internal(set) var pausedForDuplicates: Bool = false
+
+    public var displayPage: CoreFeedPage? { page ?? preview }
+
+    public init() {}
 }
 
 /// Root @Observable application store shared across macOS 15+, iPadOS 18+, and iOS 18+.
@@ -26,8 +47,8 @@ public final class AppStore {
     public private(set) var runtimeState: CoreRuntimeState = .stopped
     public private(set) var client: CoreClient?
 
-    public private(set) var browseErrors: [String: String] = [:]
-    public private(set) var loadMoreErrors: [String: String] = [:]
+    @ObservationIgnored public private(set) var browseErrors: [String: String] = [:]
+    @ObservationIgnored public private(set) var loadMoreErrors: [String: String] = [:]
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var checkingConnection = false
 
@@ -47,16 +68,17 @@ public final class AppStore {
     // Mode browsing state (lazy per mode)
     public private(set) var channelsByMode: [AppleMode: [CoreChannelTab]] = [:]
     public private(set) var activeChannelByMode: [AppleMode: String] = [:]
-    public private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
-    public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
+    @ObservationIgnored private var feedStates: [String: FeedChannelState] = [:]
+    @ObservationIgnored public private(set) var activeFiltersByFeed: [String: [String: String]] = [:]
+    @ObservationIgnored public private(set) var feedByModeChannel: [String: CoreFeedPage] = [:]
     // A preview can be displayed, but never counts as a completed request or a pagination source.
-    public private(set) var feedPreviews: [String: CoreFeedPage] = [:]
+    @ObservationIgnored public private(set) var feedPreviews: [String: CoreFeedPage] = [:]
     public private(set) var recommendationRevision: [AppleMode: UUID] = [:]
     // Keep the controls available while a new filter has no results yet.
-    public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
+    @ObservationIgnored public private(set) var filterGroupsByFeed: [String: [CoreFilterGroup]] = [:]
     @ObservationIgnored var feedNow: () -> Date = { Date() }
     @ObservationIgnored private var feedLoadedAt: [String: Date] = [:]
-    private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
+    @ObservationIgnored private var feedRequests: [String: (id: UUID, task: Task<Void, Never>, speculative: Bool)] = [:]
     // Detached heads are placeholders only. Their cursors may already be spent.
     private struct HeadKey: Hashable {
         let feed: String
@@ -64,10 +86,148 @@ public final class AppStore {
     }
     @ObservationIgnored private var heads: [(HeadKey, CoreFeedPage)] = []
     @ObservationIgnored private var protectedRequests: Set<UUID> = []
-    public private(set) var feedVisits: [String: UUID] = [:]
+    @ObservationIgnored public private(set) var feedVisits: [String: UUID] = [:]
     public private(set) var accountEpoch = UUID()
     public private(set) var subscriptionID = ""
     public var loadingFeedKeys: Set<String> { Set(feedRequests.keys) }
+
+    public func feedState(for key: String) -> FeedChannelState {
+        if let existing = feedStates[key] { return existing }
+        let state = FeedChannelState()
+        feedStates[key] = state
+        return state
+    }
+
+    private func syncPausedForDuplicates(for key: String, state: FeedChannelState) {
+        let paused = (state.page?.hasMore == true && lastPageSizes[key] == 0)
+        if state.pausedForDuplicates != paused { state.pausedForDuplicates = paused }
+    }
+
+    private func setFeedPage(_ page: CoreFeedPage?, for key: String) {
+        feedByModeChannel[key] = page
+        if let page {
+            let state = feedState(for: key)
+            state.page = page
+            syncPausedForDuplicates(for: key, state: state)
+        } else if let state = feedStates[key] {
+            if state.page != nil { state.page = nil }
+            if state.pausedForDuplicates { state.pausedForDuplicates = false }
+        }
+    }
+
+    private func setFeedPreview(_ preview: CoreFeedPage?, for key: String) {
+        feedPreviews[key] = preview
+        if let preview {
+            feedState(for: key).preview = preview
+        } else if let state = feedStates[key], state.preview != nil {
+            state.preview = nil
+        }
+    }
+
+    private func clearAllFeedPreviews() {
+        for key in feedPreviews.keys {
+            if let state = feedStates[key], state.preview != nil { state.preview = nil }
+        }
+        feedPreviews.removeAll()
+    }
+
+    private func setBrowseError(_ error: String?, for key: String) {
+        browseErrors[key] = error
+        if let error {
+            let state = feedState(for: key)
+            if state.browseError != error { state.browseError = error }
+        } else if let state = feedStates[key], state.browseError != nil {
+            state.browseError = nil
+        }
+    }
+
+    private func clearAllBrowseErrors() {
+        for key in browseErrors.keys {
+            if let state = feedStates[key], state.browseError != nil { state.browseError = nil }
+        }
+        browseErrors.removeAll()
+    }
+
+    private func setLoadMoreError(_ error: String?, for key: String) {
+        loadMoreErrors[key] = error
+        if let error {
+            let state = feedState(for: key)
+            if state.loadMoreError != error { state.loadMoreError = error }
+        } else if let state = feedStates[key], state.loadMoreError != nil {
+            state.loadMoreError = nil
+        }
+    }
+
+    private func setActiveFilters(_ filters: [String: String]?, for key: String) {
+        activeFiltersByFeed[key] = filters
+        let resolved = filters ?? [:]
+        if !resolved.isEmpty {
+            let state = feedState(for: key)
+            if state.filters != resolved { state.filters = resolved }
+        } else if let state = feedStates[key], !state.filters.isEmpty {
+            state.filters = [:]
+        }
+    }
+
+    private func setFilterGroups(_ groups: [CoreFilterGroup]?, for key: String) {
+        filterGroupsByFeed[key] = groups
+        let resolved = groups ?? []
+        if !resolved.isEmpty {
+            feedState(for: key).filterGroups = resolved
+        } else if let state = feedStates[key], !state.filterGroups.isEmpty {
+            state.filterGroups = []
+        }
+    }
+
+    private func setFeedVisit(_ visit: UUID?, for key: String) {
+        feedVisits[key] = visit
+        if let visit {
+            let state = feedState(for: key)
+            if state.visit != visit { state.visit = visit }
+        } else if let state = feedStates[key], state.visit != nil {
+            state.visit = nil
+        }
+    }
+
+    private func setLastPageSize(_ size: Int?, for key: String) {
+        lastPageSizes[key] = size
+        if let state = feedStates[key] {
+            syncPausedForDuplicates(for: key, state: state)
+        }
+    }
+
+    private func setFeedRequest(_ request: (id: UUID, task: Task<Void, Never>, speculative: Bool)?, for key: String) {
+        let previous = feedRequests[key]
+        feedRequests[key] = request
+        if request != nil {
+            let state = feedState(for: key)
+            if !state.isLoading { state.isLoading = true }
+        } else {
+            if let state = feedStates[key], state.isLoading { state.isLoading = false }
+            if previous != nil && !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
+                idleGate.wake()
+            }
+        }
+    }
+
+    private func cancelAndRemoveFeedRequest(for key: String) {
+        guard let removed = feedRequests.removeValue(forKey: key) else { return }
+        removed.task.cancel()
+        if let state = feedStates[key], state.isLoading { state.isLoading = false }
+        if !feedRequests.keys.contains(where: { launchRequests[$0] == nil }) {
+            idleGate.wake()
+        }
+    }
+
+    private func cancelAllFeedRequests() {
+        let keys = Array(feedRequests.keys)
+        for (_, req) in feedRequests { req.task.cancel() }
+        feedRequests.removeAll()
+        for key in keys {
+            if let state = feedStates[key], state.isLoading { state.isLoading = false }
+        }
+        if !keys.isEmpty { idleGate.wake() }
+    }
 
     // Fanqie TTS continuation state (survives dismissing FanqieReaderView)
     public private(set) var activeTTSBookID: String = ""
@@ -122,38 +282,56 @@ public final class AppStore {
     public var activeReaderInitialItemID: String = ""
     public var activeAudioExpanded: Bool = false
     public var showDownloadsDestination: Bool = false
+    public var requestedDestination: AppDestination?
+    public var requestedDestinationNonce: Int = 0
     public var playerSidePaneToggleNonce: Int = 0
     public var cacheClearedNonce: Int = 0
     public var toastMessage: String?
 
-    private var eventTask: Task<Void, Never>?
+    public func requestDestination(_ destination: AppDestination) {
+        requestedDestination = destination
+        requestedDestinationNonce &+= 1
+    }
+
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundTrimTask: Task<Void, Never>?
-    private var fanqiePrefetchTask: Task<Void, Never>?
-    private var toastTask: Task<Void, Never>?
-    private var pendingDeepLinkURL: URL?
-    private var pendingHandoffPayload: HandoffPayload?
-    private var accountRevision: UUID?
-    private var uploadingAccounts = false
-    private var lastWebDAVUploadAt: Date = .distantPast
-    private var feedLRUOrder: [String] = []
-    private var reusedFeeds: [String] = []
+    @ObservationIgnored private var fanqiePrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingDeepLinkURL: URL?
+    @ObservationIgnored private var pendingHandoffPayload: HandoffPayload?
+    @ObservationIgnored private var accountRevision: UUID?
+    @ObservationIgnored private var uploadingAccounts = false
+    @ObservationIgnored private var lastWebDAVUploadAt: Date = .distantPast
+    @ObservationIgnored private var feedLRUOrder: [String] = []
+    @ObservationIgnored private var reusedFeeds: [String] = []
     @ObservationIgnored private var lastPageSizes: [String: Int] = [:]
     @ObservationIgnored private let browsingNetwork = NWPathMonitor()
-    private var lastNetworkPolicy: CatalogNetworkPolicy?
+    @ObservationIgnored private var lastNetworkPolicy: CatalogNetworkPolicy?
     @ObservationIgnored private var runningLaunchBatch = false
-    private var preparedModes: Set<AppleMode> = []
+    @ObservationIgnored private var preparedModes: Set<AppleMode> = []
     @ObservationIgnored private var launchWarmup: Task<Void, Never>?
     @ObservationIgnored private var launchWarmupID: UUID?
     @ObservationIgnored private var lastWarmupCompletedAt: Date?
     @ObservationIgnored private var activeForegroundRPCs = 0
     @ObservationIgnored private let idleGate = CatalogIdleGate()
     @ObservationIgnored private var auxiliaryWarmups: [UUID: Task<Void, Never>] = [:]
-    private var launchRequests: [String: UUID] = [:]
+    @ObservationIgnored private var launchRequests: [String: UUID] = [:]
     @ObservationIgnored private var inBackground = false
+
+    public nonisolated static let memoryPressureNotification = Notification.Name("MyDouyin.memoryPressure")
 
     private static let preferencesKey = "MyDouyinApple.localPreferences.v1"
     private static let maxCachedFeeds = 8
+    private static let maxDetailCacheEntries = 8
+    private static let detailCacheTTL: TimeInterval = 60
     private nonisolated static let maxItemsPerFeed = 300
+
+    private struct DetailCacheEntry {
+        let key: String
+        let detail: CoreDetail
+        let cachedAt: Date
+    }
+    @ObservationIgnored private var detailCache: [DetailCacheEntry] = []
 
     private let preferenceDefaults: UserDefaults
 
@@ -183,23 +361,94 @@ public final class AppStore {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.evictInactiveFeeds()
+                guard let self else { return }
+                self.evictInactiveFeeds()
+                await self.catalogImages.clearMemory()
             }
         }
+        liveActivityToggleObserver = NotificationCenter.default.addObserver(
+            forName: MyDouyinActivityNotifications.toggleAudioPlayback,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.audioEngine.hasActiveSession {
+                    self.audioEngine.togglePlayPause()
+                } else if self.ttsEngine.isSpeaking {
+                    self.ttsEngine.togglePause()
+                }
+            }
+        }
+        #elseif os(macOS)
+        let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressureSource.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.evictInactiveFeeds()
+                NotificationCenter.default.post(name: Self.memoryPressureNotification, object: nil)
+                Task { await self.catalogImages.clearMemory() }
+            }
+        }
+        pressureSource.resume()
+        memoryPressureSource = pressureSource
         #endif
     }
 
     @ObservationIgnored private nonisolated(unsafe) var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
     @ObservationIgnored private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+    @ObservationIgnored private nonisolated(unsafe) var liveActivityToggleObserver: NSObjectProtocol?
+    #if os(macOS)
+    @ObservationIgnored private nonisolated(unsafe) var memoryPressureSource: DispatchSourceMemoryPressure?
+    #endif
 
     deinit {
         browsingNetwork.cancel()
         if let obs = memoryWarningObserver {
             NotificationCenter.default.removeObserver(obs)
         }
+        if let obs = liveActivityToggleObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        #if os(macOS)
+        memoryPressureSource?.cancel()
+        #endif
         for (command, target) in remoteCommandTargets {
             command.removeTarget(target)
         }
+    }
+
+    public func cacheDetail(_ detail: CoreDetail, for card: CoreMediaCard? = nil) {
+        let source = card?.source.isEmpty == false ? card!.source : detail.card.source
+        let id = card?.id.isEmpty == false ? card!.id : detail.card.id
+        let key = detailCacheKey(source: source, id: id)
+        guard !key.isEmpty else { return }
+        let now = feedNow()
+        detailCache.removeAll { $0.key == key || now.timeIntervalSince($0.cachedAt) >= Self.detailCacheTTL }
+        detailCache.append(DetailCacheEntry(key: key, detail: detail, cachedAt: now))
+        if detailCache.count > Self.maxDetailCacheEntries {
+            detailCache.removeFirst(detailCache.count - Self.maxDetailCacheEntries)
+        }
+    }
+
+    public func cachedDetail(source: String, id: String) -> CoreDetail? {
+        let key = detailCacheKey(source: source, id: id)
+        guard !key.isEmpty else { return nil }
+        let now = feedNow()
+        detailCache.removeAll { now.timeIntervalSince($0.cachedAt) >= Self.detailCacheTTL }
+        guard let idx = detailCache.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = detailCache.remove(at: idx)
+        detailCache.append(entry)
+        return entry.detail
+    }
+
+    public func clearDetailCache() {
+        detailCache.removeAll()
+    }
+
+    private func detailCacheKey(source: String, id: String) -> String {
+        guard !source.isEmpty, !id.isEmpty else { return "" }
+        return "\(source)::\(id)"
     }
 
     // These requests are not owned by a feed. Keep them cancellable when
@@ -470,7 +719,7 @@ public final class AppStore {
               let page = try? await client.recommendations(mode: .youtube, channel: channel, filter: [:],
                                                          previewOnly: true, prefetch: true),
               !page.items.isEmpty || !page.shelves.isEmpty, vacant() else { return }
-        feedPreviews[key] = page
+        setFeedPreview(page, for: key)
         touchFeedLRU(key)
     }
 
@@ -639,9 +888,18 @@ public final class AppStore {
     }
 
     // A disk snapshot should appear with the covers already available locally.
+    nonisolated static func viewportPrimeLimit(isMacOS: Bool) -> Int {
+        isMacOS ? 16 : 12
+    }
+
     // Never wait for the network or decode the whole catalog before publishing it.
     private func primeViewport(_ page: CoreFeedPage, mode: AppleMode) async {
-        let count = min(36, CatalogWindow.count(mode: mode, size: catalogSize, light: true))
+        #if os(macOS)
+        let cap = Self.viewportPrimeLimit(isMacOS: true)
+        #else
+        let cap = Self.viewportPrimeLimit(isMacOS: false)
+        #endif
+        let count = min(cap, CatalogWindow.count(mode: mode, size: catalogSize, light: true))
         let cards = CatalogWindow.cards(page, count: count)
         await CatalogBatch.run(cards, limit: 4) { [catalogImages] card in
             guard let local = ImagePipeline.localCover(card.cover) else { return true }
@@ -836,14 +1094,14 @@ public final class AppStore {
         runningLaunchBatch = false
         launchCategoryReady = false
         for (key, id) in launchRequests where feedRequests[key]?.id == id {
-            feedRequests.removeValue(forKey: key)?.task.cancel()
-            feedPreviews[key] = nil
+            cancelAndRemoveFeedRequest(for: key)
+            setFeedPreview(nil, for: key)
         }
         launchRequests.removeAll()
         if !preferences.warmCatalogsOnLaunch || catalogNetworkPolicy == .paused {
             preparedModes.removeAll()
             for (key, request) in feedRequests where request.speculative {
-                feedRequests.removeValue(forKey: key)?.task.cancel()
+                cancelAndRemoveFeedRequest(for: key)
             }
         }
     }
@@ -869,10 +1127,12 @@ public final class AppStore {
         let oldClient = client
         stopLaunchWarmup()
         preparedModes.removeAll()
-        feedPreviews.removeAll()
+        clearAllFeedPreviews()
         let filters = activeFiltersByFeed
         clearFeedCache()
-        activeFiltersByFeed = filters
+        for (key, value) in filters {
+            setActiveFilters(value, for: key)
+        }
         client = newClient
         oldClient?.invalidate()
     }
@@ -986,6 +1246,7 @@ public final class AppStore {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
         flushPreferences()
+        videoEngine.setBackgroundMode(true)
         audioEngine.setBackgroundMode(true)
         ttsEngine.setBackgroundMode(true)
         stopLaunchWarmup()
@@ -1047,6 +1308,7 @@ public final class AppStore {
 
     public func handleEnterForeground() {
         inBackground = false
+        videoEngine.setBackgroundMode(false)
         audioEngine.setBackgroundMode(false)
         ttsEngine.setBackgroundMode(false)
         backgroundTrimTask?.cancel()
@@ -1120,12 +1382,12 @@ public final class AppStore {
             return
         }
         let key = feedKey(mode: mode, channel: "")
-        browseErrors[key] = nil
+        setBrowseError(nil, for: key)
         do {
             let channels = try await client.channels(mode: mode)
             guard !Task.isCancelled, self.client === client, channelsByMode[mode] == nil else { return }
             guard !channels.isEmpty else {
-                browseErrors[key] = "暂无可用频道，请稍后刷新。"
+                setBrowseError("暂无可用频道，请稍后刷新。", for: key)
                 return
             }
             channelsByMode[mode] = channels
@@ -1135,8 +1397,8 @@ public final class AppStore {
             }
         } catch {
             guard !Task.isCancelled, self.client === client, channelsByMode[mode] == nil else { return }
-            browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
-                ? "无法连接本机服务，请重新连接。" : error.localizedDescription
+            setBrowseError((error as? URLError)?.code == .cannotConnectToHost
+                ? "无法连接本机服务，请重新连接。" : error.localizedDescription, for: key)
         }
     }
 
@@ -1146,9 +1408,14 @@ public final class AppStore {
             .union(feedByModeChannel.keys)
             .union(feedPreviews.keys)
             .union(browseErrors.keys)
+            .union(loadMoreErrors.keys)
+            .union(activeFiltersByFeed.keys)
+            .union(filterGroupsByFeed.keys)
+            .union(feedVisits.keys)
         for key in allKeys { evictFeed(key) }
         launchFallbacks.removeAll()
         heads.removeAll()
+        detailCache.removeAll()
         protectedRequests.removeAll()
         feedVisits.removeAll()
         subscriptionID = ""
@@ -1174,8 +1441,7 @@ public final class AppStore {
         // Cancel ALL in-flight feed requests (foreground + continuation + launch)
         // before calling Go's DELETE /api/v1/cache so none race back onto disk.
         if scope == "all" || scope == "pages" {
-            for (_, req) in feedRequests { req.task.cancel() }
-            feedRequests.removeAll()
+            cancelAllFeedRequests()
             launchRequests.removeAll()
             protectedRequests.removeAll()
         }
@@ -1197,7 +1463,7 @@ public final class AppStore {
             clearFeedCache(bumpAccountEpoch: false)
             FeedPositionStore(defaults: .standard).clear()
             preparedModes.removeAll()
-            browseErrors.removeAll()
+            clearAllBrowseErrors()
             cacheClearedNonce &+= 1
         }
         // Keep launch warmup cooled down after an explicit wipe so closing
@@ -1276,14 +1542,14 @@ public final class AppStore {
         catalogInteraction()
         launchRequests[key] = nil
         if !keepFilters {
-            if !(activeFiltersByFeed[key] ?? [:]).isEmpty { feedPreviews[key] = nil }
-            activeFiltersByFeed[key] = [:]
+            if !(activeFiltersByFeed[key] ?? [:]).isEmpty { setFeedPreview(nil, for: key) }
+            setActiveFilters([:], for: key)
         }
         let head = cachedHead(feed: key, filters: activeFiltersByFeed[key] ?? [:])
         // A toolbar refresh or pull should not rebuild the scroll view, cancel
         // an append or replace a paginated catalog with its first page.
         let sameCatalog = catalog && previousFilters == (activeFiltersByFeed[key] ?? [:])
-        if !(forceRefresh && sameCatalog) { feedVisits[key] = UUID() }
+        if !(forceRefresh && sameCatalog) { setFeedVisit(UUID(), for: key) }
         // Keep the current window and continuation together on re-entry.
         if reuse, previousFilters == (activeFiltersByFeed[key] ?? [:]) {
             let window = feedByModeChannel[key]
@@ -1291,7 +1557,7 @@ public final class AppStore {
             if intact, hasFeedRequest(key) {
                 feedRequests[key]?.speculative = false
                 if let existingPreview = feedPreviews[key] {
-                    feedPreviews[key] = existingPreview.upgradingPreviewCovers()
+                    setFeedPreview(existingPreview.upgradingPreviewCovers(), for: key)
                 }
                 return feedRequests[key]?.task
             }
@@ -1307,16 +1573,16 @@ public final class AppStore {
         // A detached head may point at a spent cursor. Reload its scoped
         // disk window, including pages received before the LRU eviction.
         let checkDisk = catalog && head?.positionKey.isEmpty == false
-        feedByModeChannel[key] = checkDisk ? nil : head
+        setFeedPage(checkDisk ? nil : head, for: key)
         if checkDisk {
             var placeholder = head
             placeholder?.hasMore = false
             placeholder?.nextCursor = ""
-            feedPreviews[key] = placeholder
+            setFeedPreview(placeholder, for: key)
             feedLoadedAt[key] = nil
-        } else if head != nil { feedPreviews[key] = nil }
-        if let first = head ?? feedPreviews[key] { filterGroupsByFeed[key] = first.filters }
-        else if !keepFilters { filterGroupsByFeed[key] = nil }
+        } else if head != nil { setFeedPreview(nil, for: key) }
+        if let first = head ?? feedPreviews[key] { setFilterGroups(first.filters, for: key) }
+        else if !keepFilters { setFilterGroups(nil, for: key) }
         return startFeedRequest(mode: mode, channel: channel, refresh: forceRefresh, checkDisk: checkDisk)
     }
 
@@ -1364,11 +1630,11 @@ public final class AppStore {
         }
         filters[key] = value.isEmpty ? nil : value
         if filters != (activeFiltersByFeed[fKey] ?? [:]) {
-            activeFiltersByFeed[fKey] = filters
-            feedRequests.removeValue(forKey: fKey)?.task.cancel()
+            setActiveFilters(filters, for: fKey)
+            cancelAndRemoveFeedRequest(for: fKey)
             // A failed refresh must never leave an old cursor usable with the new filters.
-            feedByModeChannel[fKey] = nil
-            feedPreviews[fKey] = nil
+            setFeedPage(nil, for: fKey)
+            setFeedPreview(nil, for: fKey)
         }
         return enterFeed(mode: mode, channel: channel, keepFilters: true)
     }
@@ -1483,15 +1749,15 @@ public final class AppStore {
         let id = UUID()
         touchFeedLRU(key)
         feedRequests[key]?.task.cancel()
-        if current == nil { browseErrors[key] = nil }
-        loadMoreErrors[key] = nil
+        if current == nil { setBrowseError(nil, for: key) }
+        setLoadMoreError(nil, for: key)
 
         let task = Task(priority: prefetch ? .utility : nil) { [weak self] in
             defer {
                 if self?.launchRequests[key] == id { self?.launchRequests[key] = nil }
                 // A cancelled request may finish while its replacement is still loading.
                 self?.protectedRequests.remove(id)
-                if self?.feedRequests[key]?.id == id { self?.feedRequests[key] = nil }
+                if self?.feedRequests[key]?.id == id { self?.setFeedRequest(nil, for: key) }
             }
             guard !Task.isCancelled else { return }
             if needsPreview, var preview = try? await client.recommendations(mode: mode, channel: channel, filter: filters, previewOnly: true, prefetch: prefetch),
@@ -1508,6 +1774,7 @@ public final class AppStore {
                         preview = preview.upgradingPreviewCovers()
                     }
                 }
+                let shouldPrimeViewport: Bool
                 if self?.launchRequests[key] != id, let self {
                     preview = preview.upgradingPreviewCovers()
                     // Compatibility with older native-only snapshots. The new
@@ -1517,18 +1784,26 @@ public final class AppStore {
                             if let url = client.dramaCoverURL(preview.items[i]) { preview.items[i].cover = url }
                         }
                     }
-                    if self.feedPreviews[key] == nil || self.feedPreviews[key]?.warmFresh == true {
-                        await self.primeViewport(preview, mode: mode)
-                        guard !Task.isCancelled, self.client === client, self.feedRequests[key]?.id == id else { return }
-                    }
+                    shouldPrimeViewport = self.feedPreviews[key] == nil || self.feedPreviews[key]?.warmFresh == true
                     self.fillPosters(preview)
+                } else {
+                    shouldPrimeViewport = false
                 }
                 if catalog && preview.warmFresh && !preview.positionKey.isEmpty && self?.launchRequests[key] != id {
                     self?.saveHead(preview, feed: key, filters: filters)
                 }
-                self?.feedPreviews[key] = preview
-                if !preview.filters.isEmpty { self?.filterGroupsByFeed[key] = preview.filters }
+                self?.setFeedPreview(preview, for: key)
+                if !preview.filters.isEmpty { self?.setFilterGroups(preview.filters, for: key) }
                 self?.touchFeedLRU(key)
+                if shouldPrimeViewport, let self {
+                    let snapshot = preview
+                    let primeID = UUID()
+                    let primeTask = Task(priority: .userInitiated) { [weak self] in
+                        defer { self?.releasePrefetch(primeID) }
+                        await self?.primeViewport(snapshot, mode: mode)
+                    }
+                    self.trackPrefetch(primeTask, id: primeID)
+                }
                 if !refresh, preview.warmFresh, let self {
                     // Missing artwork and short lists never trigger a live
                     // first-page fetch in a background warmup.
@@ -1546,7 +1821,7 @@ public final class AppStore {
                 bookPreview = Task { [weak self] in
                     guard let page = try? await client.publicBookRecommendations(prefetch: prefetch), !page.items.isEmpty,
                           !Task.isCancelled, self?.client === client, self?.feedRequests[key]?.id == id else { return }
-                    self?.feedPreviews[key] = page
+                    self?.setFeedPreview(page, for: key)
                     self?.touchFeedLRU(key)
                 }
             }
@@ -1616,7 +1891,7 @@ public final class AppStore {
                 // Do not replace a usable snapshot or start the 24-hour reuse
                 // period for a skipped warmup or an empty upstream response.
                 if self.launchRequests[key] != id {
-                    self.browseErrors[key] = mode == .youtube ? "YouTube 首页暂时没有返回视频，请稍后重试。" : "\(mode.displayName) 暂时没有返回内容，请稍后重试。"
+                    self.setBrowseError(mode == .youtube ? "YouTube 首页暂时没有返回视频，请稍后重试。" : "\(mode.displayName) 暂时没有返回内容，请稍后重试。", for: key)
                 }
             case .success(let result):
                 let previous = current == nil && catalog
@@ -1650,19 +1925,19 @@ public final class AppStore {
                             if kept.positionKey.isEmpty && !page.positionKey.isEmpty {
                                 kept.positionKey = page.positionKey
                             }
-                            self.feedByModeChannel[key] = kept
+                            self.setFeedPage(kept, for: key)
                             self.feedLoadedAt[key] = page.cachedAtDate ?? self.feedNow()
                         }
-                        self.feedPreviews[key] = nil
+                        self.setFeedPreview(nil, for: key)
                         return
                     }
                     self.feedLoadedAt[key] = page.cachedAtDate ?? self.feedNow()
                 }
-                self.feedPreviews[key] = nil
+                self.setFeedPreview(nil, for: key)
                 if let current {
                     let previous = Set(current.items.map(\.stableKey))
-                    self.lastPageSizes[key] = page.items.count { !previous.contains($0.stableKey) }
-                    self.loadMoreErrors[key] = continuationError
+                    self.setLastPageSize(page.items.count { !previous.contains($0.stableKey) }, for: key)
+                    self.setLoadMoreError(continuationError, for: key)
                     if catalog && !page.positionKey.isEmpty {
                         // Copy-on-write keeps the existing bounded window
                         // available during the filter-specific disk lookup.
@@ -1670,33 +1945,33 @@ public final class AppStore {
                     }
                     if !prefetch { self.touchFeedLRU(key, reused: true) }
                 } else {
-                    self.lastPageSizes[key] = nil
+                    self.setLastPageSize(nil, for: key)
                 }
-                self.feedByModeChannel[key] = page
+                self.setFeedPage(page, for: key)
                 if self.launchRequests[key] != id { self.fillPosters(page) }
                 // Fanqie returns the directory only before a category is selected.
                 if mode != .fanqie || channel != "category" || filters["category"] == nil || !page.filters.isEmpty {
-                    self.filterGroupsByFeed[key] = page.filters
+                    self.setFilterGroups(page.filters, for: key)
                 }
                 self.touchFeedLRU(key)
             case .failure where current != nil && self.launchRequests[key] == id:
                 // A failed idle top-up must not block a later visible refill.
                 break
             case .failure(let error) where current != nil:
-                self.loadMoreErrors[key] = error.localizedDescription
+                self.setLoadMoreError(error.localizedDescription, for: key)
                 if !prefetch { self.showToast(error.localizedDescription) }
             case .failure where self.launchRequests[key] == id:
-                if !protectFirstPage { self.feedPreviews[key] = nil }
+                if !protectFirstPage { self.setFeedPreview(nil, for: key) }
             case .failure(let error):
                 if let currentPreview = self.feedPreviews[key] {
-                    self.feedPreviews[key] = currentPreview.upgradingPreviewCovers()
+                    self.setFeedPreview(currentPreview.upgradingPreviewCovers(), for: key)
                 }
                 if self.protectedRequests.contains(id) { return }
-                self.browseErrors[key] = (error as? URLError)?.code == .cannotConnectToHost
-                    ? "无法连接本机服务，请重新连接。" : error.localizedDescription
+                self.setBrowseError((error as? URLError)?.code == .cannotConnectToHost
+                    ? "无法连接本机服务，请重新连接。" : error.localizedDescription, for: key)
             }
         }
-        feedRequests[key] = (id, task, prefetch)
+        setFeedRequest((id, task, prefetch), for: key)
         // Visible-window continuations retain retry UI even when requested early.
         if prefetch && current == nil { launchRequests[key] = id }
         return task
@@ -1753,17 +2028,17 @@ public final class AppStore {
     }
 
     private func evictFeed(_ key: String) {
-        lastPageSizes[key] = nil
+        setLastPageSize(nil, for: key)
         feedLoadedAt[key] = nil
-        feedRequests.removeValue(forKey: key)?.task.cancel()
+        cancelAndRemoveFeedRequest(for: key)
         // The short first-page cache is bounded separately from the larger paginated windows.
-        feedVisits[key] = nil
-        activeFiltersByFeed[key] = nil
-        feedByModeChannel[key] = nil
-        feedPreviews[key] = nil
-        filterGroupsByFeed[key] = nil
-        browseErrors[key] = nil
-        loadMoreErrors[key] = nil
+        setFeedVisit(nil, for: key)
+        setActiveFilters(nil, for: key)
+        setFeedPage(nil, for: key)
+        setFeedPreview(nil, for: key)
+        setFilterGroups(nil, for: key)
+        setBrowseError(nil, for: key)
+        setLoadMoreError(nil, for: key)
         feedLRUOrder.removeAll { $0 == key }
         reusedFeeds.removeAll { $0 == key }
     }
@@ -1797,6 +2072,7 @@ public final class AppStore {
     func evictInactiveFeeds() {
         let activeKeys = visibleFeedKeys
         heads.removeAll { !activeKeys.contains($0.0.feed) }
+        detailCache.removeAll()
         for key in Set(feedLRUOrder).union(feedRequests.keys).subtracting(activeKeys) {
             evictFeed(key)
         }
@@ -1810,6 +2086,7 @@ public final class AppStore {
         activeTTSBookID = resolvedBookID
         activeTTSChapter = chapter
         audioEngine.pause()
+        let resolvedBookTitle = chapter.bookTitle.isEmpty ? (activeReaderCard?.title ?? "") : chapter.bookTitle
         ttsEngine.start(
             paragraphs: chapter.paragraphs,
             fromParagraph: fromParagraph,
@@ -1817,6 +2094,7 @@ public final class AppStore {
             client: client,
             bookId: resolvedBookID,
             itemId: chapter.itemId,
+            bookTitle: resolvedBookTitle,
             chapterTitle: chapter.title
         )
     }
@@ -1866,6 +2144,7 @@ public final class AppStore {
                 paragraph: 0
             ))
         }
+        let resolvedNextBookTitle = next.bookTitle.isEmpty ? (activeReaderCard?.title ?? "") : next.bookTitle
         ttsEngine.start(
             paragraphs: next.paragraphs,
             fromParagraph: 0,
@@ -1873,6 +2152,7 @@ public final class AppStore {
             client: client,
             bookId: activeTTSBookID,
             itemId: next.itemId,
+            bookTitle: resolvedNextBookTitle,
             chapterTitle: next.title
         )
         let prefetchCount = preferences.reader.prefetchChapterCount
@@ -2197,10 +2477,6 @@ public final class AppStore {
         }
     }
 
-    public func reportAudioProgress(flush: Bool, closeSession: Bool) async {
-        await enqueueAudioProgress(flush: flush, closeSession: closeSession)?.value
-    }
-
     // Snapshot the player and enqueue synchronously on the main actor. An
     // immediate stop or track change must not replace a pending pause report.
     private func enqueueAudioProgress(flush: Bool, closeSession: Bool) -> Task<Void, Never>? {
@@ -2519,7 +2795,7 @@ public final class AppStore {
                 clearFeedCache()
                 channelsByMode.removeAll()
                 preparedModes.removeAll()
-                browseErrors.removeAll()
+                clearAllBrowseErrors()
                 await catalogImages.clearMemory()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
                 await refreshAuthAndSettings()
@@ -2539,7 +2815,7 @@ public final class AppStore {
             clearFeedCache()
             channelsByMode.removeAll()
             preparedModes.removeAll()
-            browseErrors.removeAll()
+            clearAllBrowseErrors()
             await catalogImages.clearMemory()
             lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
             await refreshAuthAndSettings()
@@ -2775,13 +3051,14 @@ public final class AppStore {
                 guard stage == "tab",
                       page.extendsHongguoPreview(previous) else { return }
             }
-            feedPreviews[key] = page
+            setFeedPreview(page, for: key)
             touchFeedLRU(key)
         case .downloadUpdated(let item):
             upsertDownload(item)
         case .authUpdated(let raw):
             stopLaunchWarmup()
             if let raw, let mode = AppleMode(rawValue: raw) {
+                detailCache.removeAll { $0.key.hasPrefix(raw + "::") }
                 for key in Set(feedLRUOrder).union(feedRequests.keys) where key.hasPrefix(raw + "::") || (mode == .fanqie && key == "hongguo::track") {
                     evictFeed(key)
                 }
@@ -2789,14 +3066,14 @@ public final class AppStore {
                 channelsByMode[mode] = nil
                 preparedModes.remove(mode)
                 launchFallbacks[mode] = nil
-                browseErrors.removeValue(forKey: feedKey(mode: mode, channel: ""))
+                setBrowseError(nil, for: feedKey(mode: mode, channel: ""))
                 if mode == .youtube { subscriptionID = "" }
                 recommendationRevision[mode] = UUID()
             } else {
                 clearFeedCache()
                 channelsByMode.removeAll()
                 preparedModes.removeAll()
-                browseErrors.removeAll()
+                clearAllBrowseErrors()
             }
             await catalogImages.clearMemory()
             accountRevision = UUID()

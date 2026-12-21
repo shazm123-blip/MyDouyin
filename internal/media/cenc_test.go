@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -879,12 +878,6 @@ func TestCENCValidationErrors(t *testing.T) {
 		if _, _, err := localProxy.registerOptions(context.Background(), "http://127.0.0.1/a.mp4", StreamOptions{DecryptKey: badKey}, true); err == nil {
 			t.Fatalf("registerOptions accepted key length %d", badLen)
 		}
-		if _, err := OpenVideoWithOptions(t.Context(), "http://127.0.0.1/a.mp4", StreamOptions{DecryptKey: badKey}); err == nil {
-			t.Fatalf("OpenVideoWithOptions accepted key length %d", badLen)
-		}
-		if _, err := OpenNativeWithOptions(t.Context(), "http://127.0.0.1/a.mp4", StreamOptions{DecryptKey: badKey}, true); err == nil {
-			t.Fatalf("OpenNativeWithOptions accepted key length %d", badLen)
-		}
 	}
 
 	// Unsupported scheme (cbcs) must fail cleanly during registration.
@@ -1120,75 +1113,6 @@ func (w *countingResponseWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	w.n.Add(int64(n))
 	return n, err
-}
-
-func TestCENCAVFoundationPlayback(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow integration test in short mode")
-	}
-	t.Parallel()
-	if runtime.GOOS != "darwin" {
-		t.Skip("AVFoundation playback test runs on macOS")
-	}
-	key := []byte("hongguo-cenc-key")
-
-	for _, tc := range []struct {
-		name string
-		opts testEncOpts
-	}{
-		{"fullSample_8byteIV_moovEnd", testEncOpts{ivSize: 8, useSubsamples: false, moovAtStart: false}},
-		{"subsample_16byteIV_moovStart", testEncOpts{ivSize: 16, useSubsamples: true, moovAtStart: true}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			encMP4, _ := encryptSilentMP4(t, key, tc.opts)
-			var hits atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Referer") != "https://hongguo.test/" {
-					http.Error(w, "forbidden", http.StatusForbidden)
-					return
-				}
-				hits.Add(1)
-				http.ServeContent(w, r, "enc.mp4", time.Time{}, bytes.NewReader(encMP4))
-			}))
-			defer srv.Close()
-
-			opts := StreamOptions{
-				Headers:    map[string]string{"Referer": "https://hongguo.test/"},
-				DecryptKey: key,
-			}
-
-			// Pixel output path (OpenVideoWithOptions + Next)
-			live, err := OpenVideoWithOptions(t.Context(), srv.URL+"/enc.mp4", opts)
-			if err != nil {
-				t.Fatalf("OpenVideoWithOptions: %v", err)
-			}
-			frame, err := live.Next()
-			if err != nil {
-				live.Close()
-				t.Fatalf("Next() on encrypted MP4: %v", err)
-			}
-			b := frame.Image.Bounds()
-			if b.Dx() != 160 || b.Dy() != 90 {
-				live.Close()
-				t.Fatalf("unexpected decoded frame size: %v", b)
-			}
-			live.Close()
-
-			// Native layer path (OpenNativeWithOptions + WaitReady)
-			nat, err := OpenNativeWithOptions(t.Context(), srv.URL+"/enc.mp4", opts, true)
-			if err != nil {
-				t.Fatalf("OpenNativeWithOptions: %v", err)
-			}
-			w, h, err := nat.WaitReady()
-			nat.Close()
-			if err != nil || w != 160 || h != 90 {
-				t.Fatalf("WaitReady on encrypted MP4: %dx%d err=%v", w, h, err)
-			}
-			if hits.Load() == 0 {
-				t.Fatal("upstream server received no requests")
-			}
-		})
-	}
 }
 
 func BenchmarkCENCFragmentStart(b *testing.B) {

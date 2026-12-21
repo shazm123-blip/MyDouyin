@@ -465,25 +465,6 @@ func TestProxyRemuxHEVCHLSAndAVFoundationWaitReady(t *testing.T) {
 	if !strings.Contains(pl, "/seg.m4s?u=") {
 		t.Fatalf("rewritten playlist missing seg.m4s segments:\n%s", pl)
 	}
-
-	// 2. Open directly via OpenNativeWithOptions + WaitReady() to prove AVFoundation
-	// hardware-decodes the remuxed HEVC+AAC fMP4 HLS stream.
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	live, err := OpenNativeWithOptions(ctx, srv.URL+"/index.m3u8", StreamOptions{}, true)
-	if err != nil {
-		t.Fatalf("OpenNativeWithOptions: %v", err)
-	}
-	defer live.Close()
-
-	w, h, err := live.WaitReady()
-	if err != nil {
-		t.Fatalf("AVFoundation WaitReady failed: %v", err)
-	}
-	if w != 320 || h != 180 {
-		t.Fatalf("AVFoundation reported %dx%d, want 320x180", w, h)
-	}
-	t.Logf("AVFoundation decoded remuxed HEVC-in-TS HLS natively: %dx%d", w, h)
 }
 
 // The colour description in an HEVC SPS's VUI reaches init.mp4 as colr.

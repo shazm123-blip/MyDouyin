@@ -784,11 +784,8 @@ export async function resolvePlayable(token: string, _preferredProviderId: strin
 		t.Fatalf("POST /api/v1/plugins: st=%d resp=%+v", st, installResp)
 	}
 
-	// TV ships only the Dongpian bundle, without WeRead.
-	builtins := 12
-	if testingTVCore {
-		builtins = 11
-	}
+	// Only the Dongpian builtin bundle is preinstalled alongside the 10 builtin modes.
+	builtins := 11
 	var ms struct {
 		Modes []ModeInfo `json:"modes"`
 	}

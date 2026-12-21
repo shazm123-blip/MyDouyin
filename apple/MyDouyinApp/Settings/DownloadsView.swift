@@ -37,6 +37,7 @@ public struct DownloadsView: View {
                         Text("仅 Wi-Fi")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
 
                     HStack(spacing: 16) {

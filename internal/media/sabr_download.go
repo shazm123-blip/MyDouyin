@@ -1,3 +1,5 @@
+//go:build !tvcore
+
 package media
 
 import (

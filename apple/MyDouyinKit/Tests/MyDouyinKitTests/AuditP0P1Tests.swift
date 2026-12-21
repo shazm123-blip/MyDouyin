@@ -42,7 +42,10 @@ private func contrastRatio(_ fg: UInt32, _ bg: UInt32) -> Double {
         #expect(contrastRatio(mode.lightAccentHex, onWhitePill) >= 4.5, "\(mode) light pill on white < 4.5")
         #expect(contrastRatio(mode.lightAccentHex, onGroupedPill) >= 4.5, "\(mode) light pill on grouped < 4.5")
         #expect(contrastRatio(mode.onAccentHex(isDark: true), mode.darkAccentHex) >= 4.5, "\(mode) dark filled pill < 4.5")
+        #expect(contrastRatio(mode.darkAccentHex, 0x28282A) >= 4.7, "\(mode) dark accent on #28282A < 4.7")
     }
+    #expect(contrastRatio(0xFF5A50, 0x28282A) >= 4.7, "semanticError(.dark) on #28282A < 4.7")
+    #expect(contrastRatio(0x2E9BFF, 0x28282A) >= 4.7, "AccentColor dark on #28282A < 4.7")
 
     for theme in ReaderPaperTheme.allCases {
         #expect(contrastRatio(theme.secondaryHex, theme.backgroundHex) >= 4.5, "\(theme) secondary < 4.5")

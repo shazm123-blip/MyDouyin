@@ -1,5 +1,3 @@
-//go:build !darwin || ios || coreheadless
-
 package media
 
 // boostLive leaves the sound as it is: these players take a volume over 1

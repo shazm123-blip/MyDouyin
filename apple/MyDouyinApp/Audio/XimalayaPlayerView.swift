@@ -91,7 +91,7 @@ public struct XimalayaPlayerView: View {
             .navigationDestination(isPresented: $showEpisodes) {
                 episodesList
             }
-            .toastHost(store.toastMessage, bottomInset: 16)
+            .storeToastHost(bottomInset: 16)
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)

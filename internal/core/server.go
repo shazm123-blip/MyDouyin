@@ -114,10 +114,6 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/fanqie/bookmarks", c.fqBookmarks)
 	mode("POST /api/v1/fanqie/bookmarks", c.fqBookmarks)
 	mode("DELETE /api/v1/fanqie/bookmarks", c.fqBookmarks)
-	// Legacy pre-plugin weread routes: forward to the generic chapter endpoints
-	// so older TV clients keep working once the weread plugin is installed.
-	mode("GET /api/v1/weread/chapter", c.legacyWeReadChapter)
-	mode("POST /api/v1/weread/progress", c.legacyWeReadProgress)
 	mode("GET /api/v1/modes/{mode}/chapter", c.modeChapter)
 	mode("POST /api/v1/modes/{mode}/progress", c.modeProgress)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
@@ -456,26 +452,10 @@ type ReadProgress struct {
 }
 
 // chapterServer is implemented by adapters serving long-form text chapters
-// (fanqie/weread built-ins and reader-capable plugins).
+// (fanqie built-in and reader-capable plugins).
 type chapterServer interface {
 	Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error)
 	SaveProgress(ctx context.Context, p ReadProgress) error
-}
-
-// legacyWeReadChapter serves the pre-plugin /api/v1/weread/chapter route by
-// forwarding to the weread mode's generic chapter handler.
-func (c *Core) legacyWeReadChapter(r *http.Request) (any, error) {
-	r2 := r.Clone(r.Context())
-	*r2.URL = *r.URL
-	r2.SetPathValue("mode", "weread")
-	return c.modeChapter(r2)
-}
-
-func (c *Core) legacyWeReadProgress(r *http.Request) (any, error) {
-	r2 := r.Clone(r.Context())
-	*r2.URL = *r.URL
-	r2.SetPathValue("mode", "weread")
-	return c.modeProgress(r2)
 }
 
 // modeChapter serves GET /api/v1/modes/{mode}/chapter for any text mode.

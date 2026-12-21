@@ -86,9 +86,9 @@ public extension Color {
         scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
     }
 
-    /// WCAG AA (>= 5.0:1) semantic error ink safe on Light (#FFFFFF/#F2F2F7) & Dark surfaces.
+    /// WCAG AA (>= 4.7:1 on #28282A dark surfaces and >= 5.0:1 on Light #FFFFFF/#F2F2F7) semantic error ink.
     static func semanticError(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xFF453A) : Color(hex: 0xC41E15)
+        scheme == .dark ? Color(hex: 0xFF5A50) : Color(hex: 0xC41E15)
     }
 }
 
@@ -121,6 +121,20 @@ public enum MediaFormatting {
         return String(format: "%02d:%02d", m, s)
     }
 
+    public static func spokenDuration(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let h = clamped / 3600
+        let m = (clamped % 3600) / 60
+        let s = clamped % 60
+        if h > 0 {
+            return m > 0 ? "\(h) 小时 \(m) 分" : "\(h) 小时"
+        }
+        if m > 0 {
+            return s > 0 ? "\(m) 分 \(s) 秒" : "\(m) 分钟"
+        }
+        return "\(s) 秒"
+    }
+
     public static func byteCount(_ bytes: Int64) -> String {
         guard bytes > 0 else { return "0 KB" }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -139,26 +153,36 @@ public enum PlatformMetrics {
 
 private struct AdaptiveChromeShapeModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let material: Material
     let opaqueColor: Color
     let shape: S
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.background(opaqueColor, in: shape)
+        let highContrast = contrast == .increased
+        let base = Group {
+            if reduceTransparency || highContrast {
+                content.background(opaqueColor, in: shape)
+            } else {
+                content.background(material, in: shape)
+            }
+        }
+        if highContrast {
+            base.overlay(shape.strokeBorder(Color.primary.opacity(0.42), lineWidth: 1.0))
         } else {
-            content.background(material, in: shape)
+            base
         }
     }
 }
 
 private struct AdaptiveChromeFillModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let material: Material
     let opaqueColor: Color
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
+        if reduceTransparency || contrast == .increased {
             content.background(opaqueColor)
         } else {
             content.background(material)

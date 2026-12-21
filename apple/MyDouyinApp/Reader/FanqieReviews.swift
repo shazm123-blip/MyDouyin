@@ -46,7 +46,14 @@ struct FanqieReviews: View {
             if busy { ProgressView() }
             else if failed {
                 Text("暂时无法获取番茄评论").foregroundStyle(.secondary)
-                Button("重试") { Task { await load(next) } }
+                Button {
+                    Task { await load(next) }
+                } label: {
+                    Text("重试")
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.bordered)
             } else if reviews.isEmpty {
                 ContentUnavailableView("暂无评论", systemImage: "text.bubble")
             }

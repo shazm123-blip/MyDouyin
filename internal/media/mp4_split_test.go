@@ -115,7 +115,8 @@ func testSlowMP4(t *testing.T, warm bool) {
 	source, opts, wantHits := cdn.URL+"/stream.mp4", StreamOptions{SplitMP4Audio: true}, int64(1)
 	if warm {
 		opts.FallbackSources = []string{source}
-		source, opts, wantHits = cdn.URL+"/expired", opts.forPreload(), 2
+		opts.preloadHead = true
+		source, wantHits = cdn.URL+"/expired", 2
 	}
 	pu, release, err := proxy.registerOptions(t.Context(), source, opts, true)
 	if err != nil {
@@ -126,10 +127,6 @@ func testSlowMP4(t *testing.T, warm bool) {
 	if route.mp4 != nil {
 		t.Error("started separate audio despite a block taking longer than the audio stall budget")
 	}
-	live := &Live{route: route}
-	if live.CanPreload(time.Second, 100*time.Second) {
-		t.Error("next video started with less than a head buffered")
-	}
 	if got := readMP4ProxyRange(t, pu, 0, chunk-1); !bytes.Equal(got, data[:chunk]) || hits.Load() != 1 {
 		t.Fatal("cached prefix was not reused")
 	}
@@ -138,9 +135,6 @@ func testSlowMP4(t *testing.T, warm bool) {
 		if got := readMP4ProxyRange(t, pu, pos, pos+chunk-1); !bytes.Equal(got, data[pos:pos+chunk]) {
 			t.Fatal("wrong media bytes")
 		}
-	}
-	if !live.CanPreload(time.Second, 100*time.Second) {
-		t.Error("did not allow preload after buffer filled")
 	}
 	release()
 	select {

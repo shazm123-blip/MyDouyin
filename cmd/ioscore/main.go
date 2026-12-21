@@ -1,9 +1,5 @@
 //go:build darwin
 
-// The CA store an app may read on iOS varies by sandbox: Go's HTTPS clients
-// verify against the bundled roots when the system ones fail.
-//go:debug x509usefallbackroots=1
-
 // Command ioscore is libmydouyin_core.a, the Apple apps' (iOS, iPadOS and
 // Apple Silicon macOS) Go core: C functions start, stop and trim
 // internal/core in the app's process. Build it with scripts/build-apple-core.sh
@@ -31,8 +27,6 @@ import (
 
 	"douyin/internal/core"
 	"douyin/internal/privacy"
-
-	_ "golang.org/x/crypto/x509roots/fallback" // Registers the CA bundle used by Go HTTPS clients.
 )
 
 func init() {

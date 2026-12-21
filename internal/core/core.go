@@ -371,7 +371,7 @@ func (c *Core) closeModeIdleConnections() {
 func closeSharedIdleConnections() {
 	closeDefaultIdleConnections()
 	closeIdleImageConnections()
-	downloadClient.CloseIdleConnections()
+	closeDownloadIdleConnections()
 	webdavHTTP.CloseIdleConnections()
 	updateClient.CloseIdleConnections()
 	netproxy.CloseIdleConnections()
