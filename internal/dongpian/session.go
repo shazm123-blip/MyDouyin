@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"douyin/internal/atomicfile"
+	"douyin/internal/textutil"
 )
 
 const sessionCookieName = "ai_movie_session"
@@ -413,14 +414,7 @@ func defaultCookiePath(reqPath string) string {
 }
 
 func isLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	if ip, err := netip.ParseAddr(h); err == nil {
-		return ip.Unmap().IsLoopback()
-	}
-	return false
+	return textutil.IsLoopbackHost(host)
 }
 
 func isPrivateOrLocalIP(ip netip.Addr) bool {

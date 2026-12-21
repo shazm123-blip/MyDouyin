@@ -310,20 +310,6 @@ func serveMKVFile(t *testing.T, mkvPath string) *httptest.Server {
 	}))
 }
 
-func getText(t *testing.T, u string) string {
-	t.Helper()
-	resp, err := http.Get(u)
-	if err != nil {
-		t.Fatalf("GET %s: %v", u, err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s: HTTP %d: %s", u, resp.StatusCode, b)
-	}
-	return string(b)
-}
-
 // fetchMKVPlaylists follows the master playlist at masterURL to its one
 // variant, and returns the master and the variant's init and segment URLs.
 func fetchMKVPlaylists(t *testing.T, masterURL string) (master, initURL string, segURLs []string) {

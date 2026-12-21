@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -420,4 +421,18 @@ func TestNativeDongpianEndToEnd(t *testing.T) {
 	if st := a2.Auth(context.Background()); !st.SignedIn || st.Account != "原生懂片帝" {
 		t.Fatalf("auth after restart = %+v", st)
 	}
+}
+
+func TestR7DongpianDirectClientLifecycle(t *testing.T) {
+	var d dongpianMode
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(d.CloseIdleConnections)
+		wg.Go(func() {
+			if got := dongpianDirectClient(); got == nil || got != dongpianDirectInst.Load() {
+				t.Error("direct client was not safely published")
+			}
+		})
+	}
+	wg.Wait()
 }

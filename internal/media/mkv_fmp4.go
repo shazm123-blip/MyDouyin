@@ -226,6 +226,20 @@ func isMKVHeader(head []byte) bool {
 	return len(head) >= 4 && head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3
 }
 
+func openMKV(ctx context.Context, r *proxyRoute, audio uint64) (mkvStream, error) {
+	if !isMKVHeader(r.headData) {
+		return nil, nil
+	}
+	// A netdisk MKV's Tracks and Cues may need longer than the preflight has left.
+	probe, cancel := context.WithTimeout(ctx, mkvProbeTimeout)
+	defer cancel()
+	plan, err := newMKVPlanWithAudio(probe, r.ctx, r.client, r.currentSource(), r.headers, r.headData, r.headTotal, audio)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
 // newMKVPlan parses the EBML/Matroska structure from head (fetching Tracks or
 // Cues via HTTP Range when they lie beyond head), builds init.mp4, and plans
 // Cluster-aligned VOD HLS segments using the default audio track.

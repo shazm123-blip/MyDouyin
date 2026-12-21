@@ -328,7 +328,7 @@ class ContractJsonTest {
         assertEquals(CoreEvent.RemoteSearch("三体", "all"), CoreEvent.parse(raw("eventRemoteSearch")))
         val req = fixture("bridgeRequest", BridgeRequest.serializer())
         assertEquals("webview.eval", req.method)
-        assertEquals("15000", (req.params as JsonObject)["timeoutMs"]!!.jsonPrimitive.content)
+        assertEquals("15000", req.params["timeoutMs"]!!.jsonPrimitive.content)
         val resp = fixture("bridgeReply", BridgeResponse.serializer())
         assertEquals("req-1", resp.id)
         assertEquals("2", (resp.result as JsonObject)["value"]!!.jsonPrimitive.content)

@@ -30,7 +30,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +38,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -399,10 +397,7 @@ internal fun DynamicPostModal(vm: AppViewModel) {
 
     LaunchedEffect(ui.card.id, images.isNotEmpty(), body != null) {
         val target = if (body != null || images.isNotEmpty()) stageFocus else closeFocus
-        repeat(3) {
-            withFrameNanos { }
-            if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-        }
+        target.retryFocus(afterLayout = true)
     }
 }
 
@@ -822,10 +817,7 @@ internal fun FullscreenImageOverlay(
     }
 
     LaunchedEffect(Unit) {
-        repeat(3) {
-            withFrameNanos { }
-            if (runCatching { closeFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-        }
+        closeFocus.retryFocus(afterLayout = true)
     }
 }
 

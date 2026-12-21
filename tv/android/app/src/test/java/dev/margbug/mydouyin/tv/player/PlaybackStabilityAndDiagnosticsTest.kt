@@ -16,7 +16,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -893,7 +893,7 @@ class PlaybackStabilityAndDiagnosticsTest {
             .setWidth(1922).setHeight(1080).build()
         val failure = ExoPlaybackException.createForRenderer(
             IllegalStateException("configure 0x80001001"), "MediaCodecVideoRenderer", 0, format,
-            C.FORMAT_EXCEEDS_CAPABILITIES, false, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            C.FORMAT_EXCEEDS_CAPABILITIES, null, false, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         )
         pb.handlePlayerError(failure)
         waitFor { pb.session?.sessionId == "sid-dy-1-720P" }

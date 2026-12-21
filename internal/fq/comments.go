@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	fqsign "douyin/internal/sign/fq"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -81,14 +82,7 @@ func isValidCommentImageURL(s string) bool {
 }
 
 func truncateCommentRunes(s string, maxRunes int) string {
-	if len(s) <= maxRunes {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
+	return textutil.TruncateRunes(s, maxRunes)
 }
 
 func validateCommentCursor(cursor string) (offset int64, hasOffset bool, err error) {

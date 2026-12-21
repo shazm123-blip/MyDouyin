@@ -1365,24 +1365,15 @@ func (m *ytMode) Trim() {
 	clear(m.devCodes)
 	clear(m.windows)
 	m.mu.Unlock()
-	if tr, ok := m.svc.(interface{ Trim() }); ok {
-		tr.Trim()
-	}
+	trimService(m.svc)
 	if m.sign != nil {
 		m.sign.local.trim()
 	}
 }
 
-func (m *ytMode) CloseIdleConnections() {
-	if closer, ok := m.svc.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
-	}
-}
-
-func (m *ytMode) Close() {
-	m.Trim()
-	m.CloseIdleConnections()
-}
+func (m *ytMode) CloseIdleConnections() { closeIdle(m.svc) }
+func (m *ytMode) Flush() error          { return flushState(m.svc) }
+func (m *ytMode) Close()                { closeCachedMode(m) }
 
 // WebM has a cue index, not an MP4 sidx. Never feed it to the DASH remuxer.
 func isWebMVideo(f yt.Format) bool {

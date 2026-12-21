@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -59,23 +59,9 @@ type Client struct {
 
 // New constructs a Renren Video client using cfg.
 func New(cfg Config) *Client {
-	var proxyFn func(*http.Request) (*url.URL, error)
-	if !cfg.Direct {
-		proxyFn = netproxy.EnvProxyFunc
-	}
-	tr := netproxy.NewTransport(proxyFn)
-	tr.DialContext = (&net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}).DialContext
-	tr.ResponseHeaderTimeout = 15 * time.Second
-	hc := &http.Client{
-		Transport: tr,
-		Timeout:   20 * time.Second,
-	}
 	// Media streaming omits a total request timeout so long episodes stream
 	// cleanly through internal/media's loopback proxy.
-	mediaHC := &http.Client{Transport: tr}
+	hc, mediaHC := netproxy.NewAPIMediaClients(netproxy.ProxyFunc(cfg.Direct), netproxy.ClientOptions{})
 
 	apiBase := strings.TrimRight(strings.TrimSpace(cfg.APIBase), "/")
 	if apiBase == "" {
@@ -130,12 +116,7 @@ func (c *Client) CloseIdleConnections() {
 }
 
 func isLoopbackURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	h := strings.ToLower(u.Hostname())
-	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	return textutil.IsLoopbackURL(raw)
 }
 
 func (c *Client) now() time.Time {
@@ -196,17 +177,7 @@ func (c *Client) waitPlaySlot(ctx context.Context) error {
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return netproxy.SleepContext(ctx, d)
 }
 
 type apiEnvelope struct {

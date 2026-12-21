@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -36,61 +37,40 @@ const (
 // newDongpianMode at a local httptest server.
 var newDongpianClient = dongpian.NewClient
 
-var (
-	dongpianDirectOnce sync.Once
-	dongpianDirectInst *http.Client
-)
+// Idle cleanup can race the first playback and must not create a transport.
+var dongpianDirectInst atomic.Pointer[http.Client]
 
-func dongpianCipherSuites() []uint16 {
-	base := tls.CipherSuites()
-	out := make([]uint16, 0, len(base)+2)
-	for _, cs := range base {
-		out = append(out, cs.ID)
-	}
-	out = append(out,
-		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
-	)
-	return out
-}
-
-func dongpianDirectClient() *http.Client {
-	dongpianDirectOnce.Do(func() {
-		dongpianDirectInst = &http.Client{
-			Transport: &http.Transport{
-				Proxy: nil,
-				DialContext: (&net.Dialer{
-					Timeout:   5 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}).DialContext,
-				TLSClientConfig: &tls.Config{
-					CipherSuites: dongpianCipherSuites(),
-				},
-				ForceAttemptHTTP2:     true,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ResponseHeaderTimeout: 10 * time.Second,
-				MaxIdleConns:          32,
-				MaxIdleConnsPerHost:   32,
-				MaxConnsPerHost:       32,
-				IdleConnTimeout:       60 * time.Second,
+var dongpianDirectClient = sync.OnceValue(func() *http.Client {
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: (&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSClientConfig: &tls.Config{
+				CipherSuites: dongpian.MediaCipherSuites(),
 			},
-		}
-	})
-	return dongpianDirectInst
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   32,
+			MaxConnsPerHost:       32,
+			IdleConnTimeout:       60 * time.Second,
+		},
+	}
+	dongpianDirectInst.Store(client)
+	return client
+})
+
+func closeDongpianDirect() {
+	if c := dongpianDirectInst.Load(); c != nil {
+		c.CloseIdleConnections()
+	}
 }
 
-func isDomesticDongpianMediaHost(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "" || host == "localhost" {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return false
-	}
+func isDomesticDongpianMediaHost(host string) bool {
 	if host == "cn" || strings.HasSuffix(host, ".cn") {
 		return true
 	}
@@ -115,29 +95,18 @@ func isDomesticDongpianMediaHost(rawURL string) bool {
 	return false
 }
 
-func isLoopbackDongpianMediaURL(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
-}
-
 func openDongpianCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool, timeout time.Duration) (string, error) {
 	opts := media.StreamOptions{Headers: headers, Client: base, FilterAds: seekable}
-	if isLoopbackDongpianMediaURL(rawURL) {
+	var host string
+	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil {
+		host = strings.ToLower(strings.TrimSpace(u.Hostname()))
+	}
+	if host == "localhost" || net.ParseIP(host).IsLoopback() {
 		return scope.Stream(ctx, rawURL, opts, seekable)
 	}
 	direct := dongpianDirectClient()
 	var clients []*http.Client
-	if isDomesticDongpianMediaHost(rawURL) {
+	if isDomesticDongpianMediaHost(host) {
 		clients = []*http.Client{direct}
 		if base != nil && base != direct {
 			clients = append(clients, base)
@@ -240,21 +209,20 @@ type dongpianMode struct {
 	activePlays map[string]dongpianPlayMeta
 }
 
-func newDongpianMode(e *env) (adapter, error) {
-	proxyURL := ""
-	if e != nil && e.settings != nil {
-		proxyURL = strings.TrimSpace(e.settings.Get().ProxyURL)
-	}
-	profileDir := ""
+func dongpianConfig(e *env, proxy string) dongpian.Config {
+	cfg := dongpian.Config{BaseURL: dongpian.DefaultBaseURL, ProxyURL: strings.TrimSpace(proxy)}
 	if e != nil {
-		profileDir = e.profileDir
+		cfg.ProfileDir = e.profileDir
 	}
-	cl, err := newDongpianClient(dongpian.Config{
-		BaseURL:    dongpian.DefaultBaseURL,
-		ProfileDir: profileDir,
-		ProxyURL:   proxyURL,
-		Direct:     false, // manifest proxyPolicy == "system"
-	})
+	return cfg
+}
+
+func newDongpianMode(e *env) (adapter, error) {
+	var proxy string
+	if e != nil && e.settings != nil {
+		proxy = e.settings.Get().ProxyURL
+	}
+	cl, err := newDongpianClient(dongpianConfig(e, proxy))
 	if err != nil {
 		return nil, err
 	}
@@ -284,16 +252,7 @@ func (d *dongpianMode) Info(ctx context.Context) ModeInfo {
 }
 
 func (d *dongpianMode) SetProxy(raw string) error {
-	profileDir := ""
-	if d.e != nil {
-		profileDir = d.e.profileDir
-	}
-	return d.cl.Reconfigure(dongpian.Config{
-		BaseURL:    dongpian.DefaultBaseURL,
-		ProfileDir: profileDir,
-		ProxyURL:   strings.TrimSpace(raw),
-		Direct:     false,
-	})
+	return d.cl.Reconfigure(dongpianConfig(d.e, raw))
 }
 
 func (d *dongpianMode) Trim() {
@@ -305,25 +264,23 @@ func (d *dongpianMode) Trim() {
 }
 
 func (d *dongpianMode) CloseIdleConnections() {
-	if dongpianDirectInst != nil {
-		dongpianDirectInst.CloseIdleConnections()
-	}
-	if d != nil && d.cl != nil {
+	closeDongpianDirect()
+	if d != nil {
 		d.cl.CloseIdleConnections()
 	}
 }
 
 func (d *dongpianMode) Flush() error {
-	if d == nil || d.cl == nil {
+	if d == nil {
 		return nil
 	}
 	return d.cl.Flush()
 }
 
 func (d *dongpianMode) Close() {
-	d.CloseIdleConnections()
-	if d != nil && d.cl != nil {
-		_ = d.cl.Close()
+	closeDongpianDirect()
+	if d != nil {
+		_ = d.cl.Close() // Closes its own pools and flushes history.
 	}
 }
 
@@ -992,23 +949,18 @@ func (d *dongpianMode) resolveAndOpenStream(ctx context.Context, scope *PlayScop
 	triedLabel := strings.TrimSpace(res.Label)
 	triedDirect := isDongpianDirectLine(triedProvider, res.Lines)
 
-	var directCands, officialCands []dongpian.LineOption
-	for _, ln := range res.Lines {
-		if ln.ResolveRequired {
-			officialCands = append(officialCands, ln)
-		} else {
-			directCands = append(directCands, ln)
+	directOnly := strings.EqualFold(strings.TrimSpace(preferredProvider), "direct")
+	directFirst := triedDirect || directOnly
+	ordered := make([]dongpian.LineOption, 0, len(res.Lines))
+	for _, resolve := range []bool{!directFirst, directFirst} {
+		if directOnly && resolve {
+			break
 		}
-	}
-	var ordered []dongpian.LineOption
-	if triedDirect || strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
-		ordered = append(ordered, directCands...)
-		if !strings.EqualFold(strings.TrimSpace(preferredProvider), "direct") {
-			ordered = append(ordered, officialCands...)
+		for _, ln := range res.Lines {
+			if ln.ResolveRequired == resolve {
+				ordered = append(ordered, ln)
+			}
 		}
-	} else {
-		ordered = append(ordered, officialCands...)
-		ordered = append(ordered, directCands...)
 	}
 
 	maxAttempts := 8

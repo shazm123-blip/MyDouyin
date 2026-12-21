@@ -33,7 +33,7 @@ final class CoverResponseCache: @unchecked Sendable {
     let urlCache: URLCache
     private let directory: URL?
     private let persistClearFloor: Bool
-    private let entriesState = Atomic<UInt8>(0)
+    private let entriesState = Atomic<UInt8>(CoverResponseCache.stateUnknown)
     private var state: State // Access only under Self.lock.
 
     init(urlCache: URLCache, directory: URL? = nil, persistClearFloor: Bool = false) {

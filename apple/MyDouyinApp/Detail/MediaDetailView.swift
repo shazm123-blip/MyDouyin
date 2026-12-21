@@ -63,24 +63,10 @@ public struct MediaDetailView: View {
                 headerSection
 
                 if isLoading && detail == nil {
-                    HStack {
-                        Spacer()
-                        ProgressView("正在加载详情…")
-                        Spacer()
-                    }
-                    .padding(.vertical, 40)
+                    AsyncLoadStateView(.loading("正在加载详情…"), topPadding: 40)
                 } else if let loadError {
-                    ContentUnavailableView {
-                        Label("详情加载失败", systemImage: "exclamationmark.circle")
-                    } description: { Text(loadError) } actions: {
-                        Button {
-                            Task { await loadDetail(forceRefresh: true) }
-                        } label: {
-                            Text("重试")
-                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderedProminent)
+                    AsyncLoadStateView(.error(title: "详情加载失败", message: loadError, retryTitle: "重试"), topPadding: 20) {
+                        Task { await loadDetail(forceRefresh: true) }
                     }
                 } else if let det = detail {
                     // Tab switcher
@@ -575,19 +561,13 @@ public struct MediaDetailView: View {
     @ViewBuilder
     private var commentsSection: some View {
         if isLoadingInitialComments && comments.isEmpty {
-            HStack {
-                Spacer()
-                ProgressView("正在加载评论…")
-                Spacer()
-            }
-            .padding(.vertical, 30)
+            AsyncLoadStateView(.loading("正在加载评论…"), topPadding: 30)
         } else if commentFailed && comments.isEmpty {
             AsyncLoadStateView(.error(title: "评论加载失败", message: "请检查网络后重试", retryTitle: "重试"), topPadding: 20) {
                 loadInitialCommentsIfNeeded(force: true)
             }
         } else if comments.isEmpty {
-            ContentUnavailableView("暂无评论", systemImage: "text.bubble")
-                .padding(.vertical, 30)
+            AsyncLoadStateView(.empty(title: "暂无评论", systemImage: "text.bubble", description: ""), topPadding: 30)
         } else {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(comments, id: \.stableID) { c in

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"douyin/internal/atomicfile"
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -176,21 +176,7 @@ func New(cfg Config) *Client {
 	hc := cfg.Client
 	var mediaHC *http.Client
 	if hc == nil {
-		var proxyFn func(*http.Request) (*url.URL, error)
-		if !cfg.Direct {
-			proxyFn = netproxy.EnvProxyFunc
-		}
-		tr := netproxy.NewTransport(proxyFn)
-		tr.DialContext = (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext
-		tr.ResponseHeaderTimeout = 15 * time.Second
-		hc = &http.Client{
-			Transport: tr,
-			Timeout:   20 * time.Second,
-		}
-		mediaHC = &http.Client{Transport: tr}
+		hc, mediaHC = netproxy.NewAPIMediaClients(netproxy.ProxyFunc(cfg.Direct), netproxy.ClientOptions{})
 	} else {
 		cp := *hc
 		cp.Timeout = 0
@@ -440,7 +426,6 @@ func (c *Client) getRecordDesc(albumID string) (bool, bool) {
 
 var (
 	reBareImagePath = regexp.MustCompile(`^/?(?:group\d+|storages)/`)
-	reHTMLTag       = regexp.MustCompile(`<[^>]+>`)
 	reHighlightTag  = regexp.MustCompile(`(?i)</?em\b[^>]*>`)
 	reAlbumURLID    = regexp.MustCompile(`/album/(\d+)`)
 )
@@ -450,9 +435,6 @@ func NormalizeImageURL(raw string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.HasPrefix(s, "//") {
-		return "https:" + s
-	}
 	if reBareImagePath.MatchString(s) {
 		return "https://imagev2.xmcdn.com/" + strings.TrimPrefix(s, "/")
 	}
@@ -460,20 +442,7 @@ func NormalizeImageURL(raw string) string {
 }
 
 func upgradeCDNHTTPS(raw string) string {
-	s := strings.TrimSpace(raw)
-	if !strings.HasPrefix(strings.ToLower(s), "http://") {
-		return s
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return s
-	}
-	h := strings.ToLower(u.Hostname())
-	if h == "xmcdn.com" || strings.HasSuffix(h, ".xmcdn.com") {
-		u.Scheme = "https"
-		return u.String()
-	}
-	return s
+	return textutil.UpgradeHostHTTPS(raw, "xmcdn.com")
 }
 
 func stripHighlight(s string) string {
@@ -485,24 +454,7 @@ func stripHighlight(s string) string {
 }
 
 func cleanHTMLText(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	r := strings.NewReplacer(
-		"<br>", "\n", "<br/>", "\n", "<br />", "\n",
-		"</p>", "\n", "</div>", "\n", "</li>", "\n",
-	)
-	s = r.Replace(s)
-	s = reHTMLTag.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	var lines []string
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines, "\n")
+	return textutil.CleanHTMLText(s)
 }
 
 // unwrapJSON unquotes one level when mobile responses double-encode an inner

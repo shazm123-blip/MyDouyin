@@ -1,4 +1,4 @@
-// Package core is MyDouyin's headless core for the Android TV app: the seven
+// Package core is MyDouyin's headless core for the Android TV app: the configured
 // modes' pure-Go clients behind an authenticated HTTP/WebSocket API on
 // 127.0.0.1, the loopback media proxy, the phone's web remote on the LAN,
 // and the paired desktop companion. Wire types and routes are verified by
@@ -340,19 +340,61 @@ func probeCoreAPIHealth(apiBase, token string, timeout time.Duration) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func (c *Core) closeModeIdleConnections() {
-	if c.comp != nil {
-		c.comp.closeIdleConnections()
+// Built-ins expose the same lifecycle even when their clients implement
+// only some operations. Lazy adapters supplied by other callers can also
+// have a void Flush or lack idle connections altogether.
+type modeLifecycle interface {
+	adapter
+	CloseIdleConnections()
+	Flush() error
+}
+
+func closeIdle(v any) {
+	if c, ok := v.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
 	}
+}
+
+func flushState(v any) error {
+	switch f := v.(type) {
+	case interface{ Flush() error }:
+		return f.Flush()
+	case interface{ Flush() }:
+		f.Flush()
+	}
+	return nil
+}
+
+func trimService(v any) {
+	if t, ok := v.(interface{ Trim() }); ok {
+		t.Trim()
+	}
+}
+
+// Clients with their own Close own the final flush and transport teardown.
+func closeCachedMode(m modeLifecycle) {
+	m.Trim()
+	_ = m.Flush()
+	m.CloseIdleConnections()
+}
+
+// Hold the profile read lock through each visit so a reset cannot close
+// services in use. Never hold the registry or lazy slot locks during I/O.
+func (c *Core) visitLoadedModes(visit func(adapter)) {
 	c.profileMu.RLock()
 	defer c.profileMu.RUnlock()
 	for _, l := range c.snapshotLazyModes() {
 		if a := l.loaded(); a != nil {
-			if closer, ok := a.(interface{ CloseIdleConnections() }); ok {
-				closer.CloseIdleConnections()
-			}
+			visit(a)
 		}
 	}
+}
+
+func (c *Core) closeModeIdleConnections() {
+	if c.comp != nil {
+		c.comp.closeIdleConnections()
+	}
+	c.visitLoadedModes(func(a adapter) { closeIdle(a) })
 }
 
 func closeSharedIdleConnections() {
@@ -362,20 +404,6 @@ func closeSharedIdleConnections() {
 	webdavHTTP.CloseIdleConnections()
 	updateClient.CloseIdleConnections()
 	netproxy.CloseIdleConnections()
-}
-
-func (c *Core) flushModeState() {
-	c.profileMu.RLock()
-	defer c.profileMu.RUnlock()
-	for _, l := range c.snapshotLazyModes() {
-		if a := l.loaded(); a != nil {
-			if flusher, ok := a.(interface{ Flush() error }); ok {
-				_ = flusher.Flush()
-			} else if flusher, ok := a.(interface{ Flush() }); ok {
-				flusher.Flush()
-			}
-		}
-	}
 }
 
 // CheckpointCaches drains cache metadata without changing active playback,
@@ -415,7 +443,7 @@ func (c *Core) Suspend() {
 	if c.env != nil && c.env.hub != nil {
 		_ = c.env.hub.Flush()
 	}
-	c.flushModeState()
+	c.visitLoadedModes(func(a adapter) { _ = flushState(a) })
 }
 
 // Resume recovers the core after OS background suspension or network changes:
@@ -531,15 +559,11 @@ func (c *Core) invalidatePortBoundCaches() {
 	if c.env != nil {
 		c.env.catalog.trim()
 	}
-	c.profileMu.RLock()
-	for _, l := range c.snapshotLazyModes() {
-		if a := l.loaded(); a != nil {
-			if inv, ok := a.(portBoundCacheInvalidator); ok {
-				inv.invalidatePortBoundCaches()
-			}
+	c.visitLoadedModes(func(a adapter) {
+		if inv, ok := a.(portBoundCacheInvalidator); ok {
+			inv.invalidatePortBoundCaches()
 		}
-	}
-	c.profileMu.RUnlock()
+	})
 }
 
 // Plugins returns the core's dynamic plugin registry.
@@ -592,6 +616,11 @@ func (c *Core) Stop() {
 	}
 	c.profileMu.Lock()
 	c.resetModes()
+	// A terminal reset must not allow late requests to rebuild a client.
+	// Profile imports also reset the modes but keep their lazy slots.
+	c.modesMu.Lock()
+	clear(c.modes)
+	c.modesMu.Unlock()
 	c.profileMu.Unlock()
 	unregisterEnvCore(c.env)
 	if c.env.hub != nil {
@@ -667,14 +696,7 @@ func (c *Core) Trim(_ int) {
 	if c.env != nil {
 		c.env.catalog.trim()
 	}
-	c.profileMu.RLock()
-	for _, l := range c.snapshotLazyModes() {
-		if a := l.loaded(); a != nil {
-			a.Trim()
-		}
-	}
-	c.profileMu.RUnlock()
-
+	c.visitLoadedModes(adapter.Trim)
 	media.TrimCaches()
 	closeSharedIdleConnections()
 	c.closeModeIdleConnections()

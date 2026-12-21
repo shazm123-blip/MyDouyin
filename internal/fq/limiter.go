@@ -400,11 +400,7 @@ func shouldRetryStatus(code int) bool {
 }
 
 func backoffDelay(base time.Duration, attempt int, capDelay time.Duration) time.Duration {
-	d := base << attempt
-	if d > capDelay || d <= 0 {
-		return capDelay
-	}
-	return d
+	return netproxy.BackoffDelay(base, attempt, capDelay)
 }
 
 func parseRetryAfter(val string, now time.Time, capDelay time.Duration) time.Duration {
@@ -445,17 +441,7 @@ func parseRetryAfter(val string, now time.Time, capDelay time.Duration) time.Dur
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+	return netproxy.SleepContext(ctx, d)
 }
 
 func readBodyBounded(r io.Reader, limit int64) ([]byte, error) {

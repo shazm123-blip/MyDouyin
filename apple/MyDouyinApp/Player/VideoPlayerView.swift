@@ -325,53 +325,36 @@ public struct VideoPlayerView: View {
                     // Live gesture feedback overlays (brightness / volume / seek / 2x-3x boost)
                     gestureIndicatorOverlay
 
-                    if let errMsg = engine.errorMessage, !errMsg.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.largeTitle)
-                                .foregroundStyle(.yellow)
-                            Text("播放失败")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            Text(errMsg)
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.82))
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 360)
-                            if session.qualities.count > 1 {
-                                Button("切换画质") { showControlsSheet = true }.buttonStyle(.bordered)
-                            }
-                            if session.source == "youtube",
-                               let link = URL(string: "https://www.youtube.com/watch?v=" + session.id + "&t=" + String(Int(engine.currentTimeSec))) {
-                                if !session.isLive && !session.sessionId.hasPrefix("offline-") {
-                                    Button("用官方播放器续播") { engine.useYouTubePlayer(sessionID: session.sessionId) }
-                                }
-                                Link("用 YouTube 继续播放", destination: link).foregroundStyle(.white)
-                            }
-                            Button("重试") {
-                                let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
-                                let activeRoute = session.routes.first(where: \.active)?.id ?? ""
-                                let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
-                                Task {
-                                    await store.playVideo(
-                                        card: session.asCard,
-                                        episodeIndex: session.currentEpisodeIndex,
-                                        episodeId: activeEp?.id ?? "",
-                                        routeId: activeRoute,
-                                        quality: activeQuality,
-                                        replacingSessionID: session.sessionId
-                                    )
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
+                    PlayerStatusOverlay(
+                        errorMessage: engine.errorMessage,
+                        isBuffering: engine.isBuffering || engine.waitingForVideo
+                    ) {
+                        if session.qualities.count > 1 {
+                            Button("切换画质") { showControlsSheet = true }.buttonStyle(.bordered)
                         }
-                        .padding(24)
-                        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    } else if engine.isBuffering || engine.waitingForVideo {
-                        ProgressView()
-                            .controlSize(.large)
-                            .tint(.white)
-                            .accessibilityLabel("正在缓冲")
+                        if session.source == "youtube",
+                           let link = URL(string: "https://www.youtube.com/watch?v=" + session.id + "&t=" + String(Int(engine.currentTimeSec))) {
+                            if !session.isLive && !session.sessionId.hasPrefix("offline-") {
+                                Button("用官方播放器续播") { engine.useYouTubePlayer(sessionID: session.sessionId) }
+                            }
+                            Link("用 YouTube 继续播放", destination: link).foregroundStyle(.white)
+                        }
+                        Button("重试") {
+                            let activeEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+                            let activeRoute = session.routes.first(where: \.active)?.id ?? ""
+                            let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
+                            Task {
+                                await store.playVideo(
+                                    card: session.asCard,
+                                    episodeIndex: session.currentEpisodeIndex,
+                                    episodeId: activeEp?.id ?? "",
+                                    routeId: activeRoute,
+                                    quality: activeQuality,
+                                    replacingSessionID: session.sessionId
+                                )
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
 
                     if hudController.showHUD || engine.errorMessage != nil {

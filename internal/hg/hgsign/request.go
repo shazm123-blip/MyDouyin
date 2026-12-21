@@ -1,11 +1,8 @@
 package hgsign
 
 import (
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,7 +97,7 @@ func signRequestWithEnv(path string, pairs [][2]string, nowMillis int64, deviceI
 		"x-argus":                   base64.StdEncoding.EncodeToString(le32(khronos)),
 		"x-gorgon":                  xGorgonFlags(query, body, hasBody, khronos, ent.GorgonRandom, flags),
 		"x-helios":                  heliosV5(khronos, ent.HeliosRandom),
-		"x-medusa":                  assembleMedusaV5WithFlags(medusaIn, deviceID, env, ent.medusaRandom(), flags),
+		"x-medusa":                  assembleMedusaV5WithFlags(medusaIn, deviceID, env, medusaRandom(ent), flags),
 		"x-tt-dt":                   "",
 	}
 	if hasBody {
@@ -111,30 +108,9 @@ func signRequestWithEnv(path string, pairs [][2]string, nowMillis int64, deviceI
 	return query, headers, khronos
 }
 
-func encodeQuery(pairs [][2]string) string {
-	parts := make([]string, len(pairs))
-	for i, pair := range pairs {
-		parts[i] = encodeComponent(pair[0]) + "=" + encodeComponent(pair[1])
-	}
-	return strings.Join(parts, "&")
-}
-
-func encodeComponent(s string) string {
-	const unreserved = "-_.!~*'()"
-	var b strings.Builder
-	for _, c := range []byte(s) {
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || strings.ContainsRune(unreserved, rune(c)) {
-			b.WriteByte(c)
-			continue
-		}
-		fmt.Fprintf(&b, "%%%02X", c)
-	}
-	return b.String()
-}
-
 // medusaRandom maps the drawn entropy onto the three rand() values the SDK
 // uses. rand() returns 31-bit values.
-func (e Entropy) medusaRandom() MedusaRandom {
+func medusaRandom(e Entropy) MedusaRandom {
 	return MedusaRandom{Message: e.MessageRandom & 0x7fffffff, Key: e.Random & 0x7fffffff, Packed: e.PackedRandom & 0x7fffffff}
 }
 
@@ -162,20 +138,4 @@ func requestMedusaEnv(query, deviceID string) MedusaEnv {
 	env := processMedusaEnv()
 	env.Device = medusaDeviceOf(query, deviceID)
 	return env
-}
-
-func drawEntropy(nowMillis int64) Entropy {
-	var buf [16]byte
-	_, _ = rand.Read(buf[:])
-	n := binary.LittleEndian.Uint64(buf[:8])
-	return Entropy{
-		EnvLaunch:     100 + int64(n%21),
-		EnvPID:        10001 + int64(binary.LittleEndian.Uint16(buf[8:10])%2000),
-		NowSecs:       nowMillis / 1000,
-		MessageRandom: binary.LittleEndian.Uint32(buf[0:4]),
-		Random:        binary.LittleEndian.Uint32(buf[4:8]),
-		PackedRandom:  binary.LittleEndian.Uint32(buf[8:12]),
-		GorgonRandom:  uint32(binary.LittleEndian.Uint16(buf[12:14])),
-		HeliosRandom:  binary.LittleEndian.Uint32(buf[12:16]),
-	}
 }

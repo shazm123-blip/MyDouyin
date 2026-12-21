@@ -186,16 +186,10 @@ func (t *tvboxMode) Trim() {
 	t.liveData.clear()
 	t.disc.clear()
 	t.mu.Unlock()
-	if t.svc != nil {
-		t.svc.Trim()
-	}
+	t.svc.Trim()
 }
 
-func (t *tvboxMode) CloseIdleConnections() {
-	if t.svc != nil {
-		t.svc.CloseIdleConnections()
-	}
-}
+func (t *tvboxMode) CloseIdleConnections() { t.svc.CloseIdleConnections() }
 
 func (t *tvboxMode) Flush() error {
 	if t.store != nil {
@@ -206,7 +200,7 @@ func (t *tvboxMode) Flush() error {
 
 func (t *tvboxMode) Close() {
 	t.svc.SetAndroidSpider(nil, nil)
-	_ = t.store.Flush()
+	_ = t.Flush()
 	_ = t.svc.Close()
 }
 

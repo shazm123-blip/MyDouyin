@@ -1,9 +1,7 @@
 package dev.margbug.mydouyin.tv.player
 
-import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -94,11 +92,9 @@ import dev.margbug.mydouyin.tv.ui.tvPointerClick
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.abs
@@ -314,15 +310,8 @@ internal fun shouldShowTvPlayerClock(
     TvPlayerClockMode.ALWAYS -> true
 }
 
-@RequiresApi(26)
 internal fun formatWallClockHm(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
-
-private fun localClockTime(now: Long): String = if (Build.VERSION.SDK_INT >= 26) {
-    formatWallClockHm(now)
-} else {
-    SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(now))
-}
 
 @Composable
 internal fun TvPlayerClockBadge(visible: Boolean, modifier: Modifier = Modifier) {
@@ -335,7 +324,7 @@ internal fun TvPlayerClockBadge(visible: Boolean, modifier: Modifier = Modifier)
             }
         }
         Text(
-            remember(now) { localClockTime(now) },
+            remember(now) { formatWallClockHm(now) },
             modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -369,7 +358,39 @@ internal fun shouldPinPlayerChrome(
     return !isPlaying && (!playWhenReady || ended)
 }
 
+internal fun AppViewModel.pinsPlayerChrome(overlayPinned: Boolean = false): Boolean =
+    shouldPinPlayerChrome(
+        overlayPinned = overlayPinned,
+        isPlaying = playback.isPlaying,
+        buffering = playback.buffering,
+        switching = playback.switching,
+        isAutoAdvancing = isAutoAdvancing,
+        playWhenReady = playback.playWhenReady,
+        ended = playback.ended,
+        hasError = playback.error != null,
+    )
+
 // The player root receives remote keys even when the controls are hidden.
+@Composable
+internal fun PlayerRootFocus(root: FocusRequester, active: Boolean) {
+    LaunchedEffect(root, active) {
+        if (active) {
+            withFrameNanos { }
+            root.requestFocusSafely()
+        }
+    }
+}
+
+@Composable
+internal fun PlayerErrorMessage(message: String, modifier: Modifier) {
+    Text(
+        message,
+        color = TvColors.danger,
+        modifier = modifier.background(Color(0xD91A1210), RoundedCornerShape(12.dp))
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    )
+}
+
 @Composable
 internal fun Modifier.trackControlsFocus(focused: MutableState<Boolean>): Modifier {
     DisposableEffect(focused) { onDispose { focused.value = false } }
@@ -555,29 +576,15 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                         modifier = Modifier.align(Alignment.Center),
                     )
                 } else {
-                    Text(
-                        it,
-                        color = TvColors.danger,
-                        modifier = Modifier.align(Alignment.Center)
-                            .padding(top = 60.dp)
-                            .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                    )
+                    PlayerErrorMessage(it, Modifier.align(Alignment.Center).padding(top = 60.dp))
                 }
             }
             val controlsFocused = remember { mutableStateOf(false) }
             val chrome = rememberChromeVisible(
                 vm,
                 controlsFocused = controlsFocused.value,
-                pinned = shouldPinPlayerChrome(
+                pinned = vm.pinsPlayerChrome(
                     overlayPinned = (phase != LongPhase.Playing && phase != LongPhase.Boost2x) || pointerSeekMs != null,
-                    isPlaying = pb.isPlaying,
-                    buffering = pb.buffering,
-                    switching = pb.switching,
-                    isAutoAdvancing = vm.isAutoAdvancing,
-                    playWhenReady = pb.playWhenReady,
-                    ended = pb.ended,
-                    hasError = pb.error != null,
                 ),
             )
             val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer || phase == LongPhase.QuickBar
@@ -618,12 +625,8 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             }
         }
     }
-    LaunchedEffect(phase == LongPhase.Playing || phase is LongPhase.SeekPreview || phase == LongPhase.Boost2x, overlayBlocking) {
-        if (!overlayBlocking && (phase == LongPhase.Playing || phase is LongPhase.SeekPreview || phase == LongPhase.Boost2x)) {
-            withFrameNanos { }
-            runCatching { root.requestFocus() }
-        }
-    }
+    val onStage = phase == LongPhase.Playing || phase is LongPhase.SeekPreview || phase == LongPhase.Boost2x
+    PlayerRootFocus(root, active = onStage && !overlayBlocking)
 }
 
 @Composable
@@ -678,6 +681,6 @@ private fun LiveErrorOverlay(
     }
     LaunchedEffect(message) {
         withFrameNanos { }
-        runCatching { retryFocus.requestFocus() }
+        retryFocus.requestFocusSafely()
     }
 }

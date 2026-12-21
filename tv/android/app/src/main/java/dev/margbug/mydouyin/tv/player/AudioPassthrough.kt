@@ -252,7 +252,7 @@ object PassthroughPolicy {
         MimeTypes.AUDIO_TRUEHD -> C.ENCODING_DOLBY_TRUEHD
         MimeTypes.AUDIO_DTS -> C.ENCODING_DTS
         MimeTypes.AUDIO_DTS_HD -> C.ENCODING_DTS_HD
-        MimeTypes.AUDIO_DTS_X -> C.ENCODING_DTS_UHD_P2
+        MimeTypes.AUDIO_DTS_UHD_P2 -> C.ENCODING_DTS_UHD_P2
         else -> null
     }
 
@@ -393,7 +393,7 @@ internal class HdmiAudioCapabilitiesMonitor(
         val appCtx = appContextOrNull() ?: return AudioCapabilitiesSnapshot()
         if (registered) {
             return runCatching {
-                AudioCapabilitiesSnapshot.from(AudioCapabilities.getCapabilities(appCtx, audioAttrs, null))
+                AudioCapabilitiesSnapshot.from(AudioCapabilities.getCapabilities(appCtx, audioAttrs, null, emptyList()))
             }.getOrDefault(AudioCapabilitiesSnapshot())
         }
         val initial = runCatching {

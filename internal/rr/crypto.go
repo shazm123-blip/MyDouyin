@@ -10,11 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"douyin/internal/textutil"
 )
 
 const (
@@ -26,8 +26,6 @@ const (
 
 	imgResizeQuery = "imageMogr2/thumbnail/400x/strip/quality/70/format/webp"
 )
-
-var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
 
 // SignRequest computes the x-ca-sign header value for a Renren Video API request.
 // sortedQuery must match the exact encoded query string sent in the HTTP URL.
@@ -155,34 +153,23 @@ func newDeviceUUID() string {
 // resizeWebP is true and no query string is present, appends the Renren WebP
 // thumbnail transformation query.
 func NormalizeImageURL(raw string, resizeWebP bool) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if strings.HasPrefix(s, "//") {
-		s = "https:" + s
+	s := textutil.UpgradeHostHTTPS(raw, "img.bwcgee.cn")
+	if !resizeWebP || s == "" {
+		return s
 	}
 	u, err := url.Parse(s)
 	if err != nil {
 		return s
 	}
-	if strings.EqualFold(u.Hostname(), "img.bwcgee.cn") {
-		if strings.EqualFold(u.Scheme, "http") {
-			u.Scheme = "https"
-		}
-		if resizeWebP && u.RawQuery == "" {
-			u.RawQuery = imgResizeQuery
-		}
+	if strings.EqualFold(u.Hostname(), "img.bwcgee.cn") && u.RawQuery == "" {
+		u.RawQuery = imgResizeQuery
 		return u.String()
 	}
 	return s
 }
 
 func stripHTML(s string) string {
-	if s == "" {
-		return ""
-	}
-	return strings.TrimSpace(html.UnescapeString(htmlTagRe.ReplaceAllString(s, "")))
+	return textutil.StripHTML(s)
 }
 
 // Flexible JSON boundary types handle endpoints that mix strings and numbers

@@ -16,9 +16,22 @@ mkdir -p "$android"/{drawable-xhdpi,drawable-xxxhdpi}
 bash scripts/build-ios-icon.sh
 [[ ! -e ios ]]
 [[ ! -e resources/icon.png ]]
-for file in "$apple"/AppIcon-mac-{16,32,64,128,256,512,1024}.png \
+for file in "$apple"/AppIcon-iOS-{120,152,167,180}.jpg \
+    "$apple"/AppIcon-mac-{16,32,64,128,256,512,1024}.png \
     "$android"/drawable-{xxxhdpi/ic_launcher_foreground,xhdpi/tv_banner}.webp; do
     [[ -s "$file" ]] || { echo "Missing icon $file" >&2; exit 1; }
+done
+for size in 120 152 167 180; do
+    jpg="$apple/AppIcon-iOS-${size}.jpg"
+    [[ "$(od -An -tx1 -N3 "$jpg" | tr -d ' \n')" == "ffd8ff" ]] || {
+        echo "Invalid JPEG header in $jpg" >&2
+        exit 1
+    }
+    props="$(sips -g pixelWidth -g pixelHeight -g hasAlpha -g format "$jpg")"
+    grep -q "pixelWidth: ${size}$" <<<"$props" || { echo "Unexpected width in $jpg: $props" >&2; exit 1; }
+    grep -q "pixelHeight: ${size}$" <<<"$props" || { echo "Unexpected height in $jpg: $props" >&2; exit 1; }
+    grep -q "hasAlpha: no$" <<<"$props" || { echo "Unexpected alpha channel in $jpg: $props" >&2; exit 1; }
+    grep -q "format: jpeg$" <<<"$props" || { echo "Unexpected format in $jpg: $props" >&2; exit 1; }
 done
 for webp in "$android"/drawable-{xxxhdpi/ic_launcher_foreground,xhdpi/tv_banner}.webp; do
     [[ "$(od -An -tx1 -N4 "$webp" | tr -d ' \n')" == "52494646" && \

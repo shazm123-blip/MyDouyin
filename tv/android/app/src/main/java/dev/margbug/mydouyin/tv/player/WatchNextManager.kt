@@ -151,7 +151,7 @@ object WatchNextManager {
         runCatching {
             val resolver = context.contentResolver
             val cached = getRawCachedProgramId(contentId)
-            val totalEps = report.card?.totalEpisodes ?: 0
+            val totalEps = report.card.totalEpisodes
             val publish = shouldPublish(report.positionSec, report.durationSec, report.finished, report.episodeIndex, totalEps)
             if (!publish && cached == PROGRAM_ID_ABSENT) {
                 return
@@ -173,12 +173,12 @@ object WatchNextManager {
                 return
             }
             val safePoster = sanitizePosterUri(posterUri)
-            val title = report.card?.title?.takeIf { it.isNotBlank() } ?: report.id
+            val title = report.card.title.ifBlank { report.id }
             val desc = buildString {
                 append(report.source.fallbackLabel)
-                val ep = report.card?.episode ?: 0
+                val ep = report.card.episode
                 if (ep > 0) append(" · 第 $ep 集")
-                val author = report.card?.author.orEmpty()
+                val author = report.card.author
                 if (author.isNotBlank()) append(" · $author")
             }
             val values = ContentValues().apply {
@@ -195,17 +195,11 @@ object WatchNextManager {
                 if (!safePoster.isNullOrBlank()) put(WatchNextPrograms.COLUMN_POSTER_ART_URI, safePoster)
             }
             if (existingId != null) {
-                val updated = resolver.update(TvContract.buildWatchNextProgramUri(existingId), values, null, null)
-                if (updated <= 0) {
-                    removeCachedProgramId(contentId)
-                    resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
-                        runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { putCachedProgramId(contentId, it) }
-                    }
-                }
-            } else {
-                resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
-                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { putCachedProgramId(contentId, it) }
-                }
+                if (resolver.update(TvContract.buildWatchNextProgramUri(existingId), values, null, null) > 0) return
+                removeCachedProgramId(contentId)
+            }
+            resolver.insert(WatchNextPrograms.CONTENT_URI, values)?.let { uri ->
+                runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }?.let { putCachedProgramId(contentId, it) }
             }
         }.onFailure {
             removeCachedProgramId(contentId)

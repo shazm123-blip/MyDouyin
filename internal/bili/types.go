@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"douyin/internal/media"
+	"douyin/internal/textutil"
 )
 
 // flexInt64 unmarshals Bilibili JSON integer fields that may arrive as a JSON
@@ -935,17 +936,7 @@ func ExtractBVID(raw string) string {
 // NormalizeImageURL converts protocol-relative and http:// Bilibili image URLs
 // to https://.
 func NormalizeImageURL(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if strings.HasPrefix(s, "//") {
-		return "https:" + s
-	}
-	if strings.HasPrefix(s, "http://") {
-		return "https://" + strings.TrimPrefix(s, "http://")
-	}
-	return s
+	return textutil.NormalizeImageURL(raw)
 }
 
 // ResizeImageURL appends a Bilibili CDN resize suffix for hdslb.com/bfs/ images

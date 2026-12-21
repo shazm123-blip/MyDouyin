@@ -39,7 +39,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +88,7 @@ import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.Cover
 import dev.margbug.mydouyin.tv.ui.KeyHint
 import dev.margbug.mydouyin.tv.ui.rememberCoverUrl
+import dev.margbug.mydouyin.tv.ui.retryFocus
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.VideoDownload
@@ -241,11 +241,6 @@ internal fun shortStageOverlay(
     }
 }
 
-@Composable
-fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
-    TvShortFeed(vm, state)
-}
-
 /**
  * Pure Android TV stage for vertical 9:16 dramas (红果短剧):
  * - Always pure `#000000` canvas (zero 4K blur, optimal Sony BRAVIA 7 Mini LED local dimming).
@@ -253,7 +248,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
  *   (选集 / 相关原著 / 评论), with one-click / Menu toggle to Pure Black Centered mode.
  */
 @Composable
-private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
+fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val pb = vm.playback
     val session = pb.session
     val card = vm.playbackQueue?.current
@@ -317,16 +312,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 pb.seekTo(targetMs)
                 seekRevision++
             }
-            val shortUserPaused = shouldPinPlayerChrome(
-                overlayPinned = false,
-                isPlaying = pb.isPlaying,
-                buffering = pb.buffering,
-                switching = pb.switching,
-                isAutoAdvancing = vm.isAutoAdvancing,
-                playWhenReady = pb.playWhenReady,
-                ended = pb.ended,
-                hasError = pb.error != null,
-            )
+            val shortUserPaused = vm.pinsPlayerChrome()
             val controlsFocused = remember { mutableStateOf(false) }
             val autoChrome = rememberChromeVisible(
                 vm,
@@ -487,12 +473,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
         }
     }
-    LaunchedEffect(state.phase == ShortPhase.FEED_PLAYING || state.phase == ShortPhase.SPEED_2X, overlayBlocking) {
-        if (!overlayBlocking && (state.phase == ShortPhase.FEED_PLAYING || state.phase == ShortPhase.SPEED_2X)) {
-            withFrameNanos { }
-            runCatching { root.requestFocus() }
-        }
-    }
+    val onStage = state.phase == ShortPhase.FEED_PLAYING || state.phase == ShortPhase.SPEED_2X
+    PlayerRootFocus(root, active = onStage && !overlayBlocking)
 }
 
 @Composable
@@ -708,15 +690,7 @@ private fun ShortVideoStage(
             )
         }
         pb.error?.let {
-            Text(
-                it,
-                color = TvColors.danger,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-            )
+            PlayerErrorMessage(it, Modifier.align(Alignment.Center).padding(horizontal = 24.dp))
         }
         if (tvProgress != null) {
             TvShortProgressBar(
@@ -1066,10 +1040,7 @@ private fun ActionDock(
     }
     LaunchedEffect(buttons.size, canSeek) {
         if ((buttons.isEmpty() && !canSeek) || hasFocus) return@LaunchedEffect
-        repeat(3) {
-            withFrameNanos { }
-            if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-        }
+        first.retryFocus(afterLayout = true)
     }
 }
 

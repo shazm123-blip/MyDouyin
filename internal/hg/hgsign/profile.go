@@ -84,7 +84,7 @@ func SignPlaybackV5(pairs [][2]string, nowMillis int64, body []byte, prof SignPr
 		headers = map[string]string{
 			"x-khronos": strconv.FormatUint(uint64(ts), 10),
 			"x-helios":  heliosV5(ts, ent.HeliosRandom),
-			"x-medusa":  assembleMedusaV5WithFlags(medusaIn, deviceID, env, ent.medusaRandom(), flags),
+			"x-medusa":  assembleMedusaV5WithFlags(medusaIn, deviceID, env, medusaRandom(ent), flags),
 		}
 		if body != nil {
 			headers["Content-Type"] = "application/json; charset=utf-8"

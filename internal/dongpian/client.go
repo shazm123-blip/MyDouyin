@@ -30,6 +30,7 @@ import (
 
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -135,17 +136,10 @@ func dongpianDialContext(ctx context.Context, network, addr string) (net.Conn, e
 	return baseDialer.DialContext(ctx, network, addr)
 }
 
-func mediaCipherSuites() []uint16 {
-	base := tls.CipherSuites()
-	out := make([]uint16, 0, len(base)+2)
-	for _, cs := range base {
-		out = append(out, cs.ID)
-	}
-	out = append(out,
-		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
-	)
-	return out
+// MediaCipherSuites returns the TLS cipher suite list used for Dongpian media
+// CDNs (Go defaults plus TLS 1.2 RSA-GCM suites for legacy domestic edges).
+func MediaCipherSuites() []uint16 {
+	return netproxy.LegacyCipherSuites()
 }
 
 func stripSensitiveCrossHostHeaders(next *http.Request, via []*http.Request) {
@@ -206,17 +200,18 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, err
 	}
 
-	c.tr = netproxy.NewTransport(c.proxyFor)
-	c.tr.DialContext = dongpianDialContext
-
-	c.mediaTr = netproxy.NewTransport(c.proxyFor)
-	c.mediaTr.DialContext = dongpianDialContext
-	c.mediaTr.ForceAttemptHTTP2 = false
-	c.mediaTr.MaxIdleConnsPerHost = 32
-	c.mediaTr.MaxConnsPerHost = 32
-	c.mediaTr.TLSClientConfig = &tls.Config{
-		CipherSuites: mediaCipherSuites(),
-	}
+	h2Off := false
+	c.tr, c.mediaTr = netproxy.NewAPIMediaTransports(c.proxyFor, netproxy.ClientOptions{
+		ResponseHeaderTimeout:    20 * time.Second,
+		DialContext:              dongpianDialContext,
+		SeparateMediaTransport:   true,
+		MediaForceHTTP2:          &h2Off,
+		MediaMaxIdleConnsPerHost: 32,
+		MediaMaxConnsPerHost:     32,
+		MediaTLSClientConfig: &tls.Config{
+			CipherSuites: MediaCipherSuites(),
+		},
+	})
 
 	c.httpClient = &http.Client{
 		Transport: &apiRoundTripper{c: c},
@@ -672,14 +667,7 @@ func parseAPIError(status int, rawText string) error {
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return netproxy.SleepContext(ctx, d)
 }
 
 func isRetryableGatewayStatus(status int) bool {
@@ -765,39 +753,12 @@ func (c *Client) doSignedJSON(ctx context.Context, method, pathAndQuery string, 
 
 // --- JSON coercion helpers matching plugin.ts ---
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-func asMap(v any) map[string]any {
-	m, _ := v.(map[string]any)
-	return m
-}
-
-func asSlice(v any) []any {
-	s, _ := v.([]any)
-	return s
-}
-
-func asString(v any) string {
-	s, _ := v.(string)
-	return strings.TrimSpace(s)
-}
-
-func asBool(v any) (bool, bool) {
-	b, ok := v.(bool)
-	return b, ok
-}
-
-func asBoolVal(v any) bool {
-	b, _ := v.(bool)
-	return b
-}
+func firstNonEmpty(vals ...string) string { return textutil.FirstNonEmpty(vals...) }
+func asMap(v any) map[string]any          { return textutil.AsMap(v) }
+func asSlice(v any) []any                 { return textutil.AsSlice(v) }
+func asString(v any) string               { return textutil.AsTrimmedString(v) }
+func asBool(v any) (bool, bool)           { return textutil.AsBool(v) }
+func asBoolVal(v any) bool                { return textutil.AsBoolValue(v) }
 
 func compactStrings(v any) []string {
 	list, ok := v.([]any)
@@ -813,24 +774,7 @@ func compactStrings(v any) []string {
 	return out
 }
 
-func parseFlexibleInt(v any) int {
-	switch x := v.(type) {
-	case float64:
-		if !math.IsNaN(x) && !math.IsInf(x, 0) {
-			return int(x)
-		}
-	case int:
-		return x
-	case int64:
-		return int(x)
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(x))
-		if err == nil {
-			return n
-		}
-	}
-	return 0
-}
+func parseFlexibleInt(v any) int { return textutil.AsInt(v) }
 
 func parseFlexibleFloat(v any) float64 {
 	switch x := v.(type) {

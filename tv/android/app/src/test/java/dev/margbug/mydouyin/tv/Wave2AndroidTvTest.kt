@@ -1,7 +1,5 @@
 package dev.margbug.mydouyin.tv
 
-import android.content.ContentUris
-import android.provider.MediaStore.Video.Media
 import coil3.request.ImageRequest
 import coil3.request.transitionFactory
 import coil3.transition.Transition
@@ -18,6 +16,7 @@ import dev.margbug.mydouyin.tv.core.SpiderJar
 import dev.margbug.mydouyin.tv.core.SpiderPins
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.player.MediaDiskCache
+import dev.margbug.mydouyin.tv.player.recordVideoWrites
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.buildSaveVideoRequest
 import dev.margbug.mydouyin.tv.player.saveVideo
@@ -66,7 +65,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -267,10 +265,7 @@ class Wave2AndroidTvTest {
             assertEquals("Bearer secret-tok", buildSaveVideoRequest(core, coreSession).header("Authorization"))
             assertNull(buildSaveVideoRequest(core, externalSession).header("Authorization"))
 
-            val resolver = shadowOf(app.contentResolver)
-            resolver.setNextDatabaseIdForInserts(0)
-            val out = ByteArrayOutputStream()
-            resolver.registerOutputStream(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, 1), out)
+            val out = recordVideoWrites().output
 
             saveVideo(app, core, coreSession, "redirected") {}
             assertArrayEquals(payload, out.toByteArray())

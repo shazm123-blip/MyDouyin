@@ -4,59 +4,16 @@
 package fq
 
 import (
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"strings"
+
+	"douyin/internal/sign/bdprim"
 )
-
-const unreserved = "-_.!~*'()"
-
-// encodeComponent percent-encodes like the app's signer: RFC 3986 unreserved
-// characters plus the JS-specific extras in unreserved stay literal.
-func encodeComponent(value string) string {
-	var out strings.Builder
-	for _, c := range []byte(value) {
-		alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-		if alpha || strings.IndexByte(unreserved, c) >= 0 {
-			out.WriteByte(c)
-		} else {
-			fmt.Fprintf(&out, "%%%02X", c)
-		}
-	}
-	return out.String()
-}
-
-func encodeQuery(pairs [][2]string) string {
-	var parts []string
-	for _, kv := range pairs {
-		parts = append(parts, encodeComponent(kv[0])+"="+encodeComponent(kv[1]))
-	}
-	return strings.Join(parts, "&")
-}
-
-func drawEntropy(nowMillis int64) entropy {
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		panic(err)
-	}
-	n := binary.LittleEndian.Uint64(buf[0:8])
-	return entropy{
-		EnvLaunch:     100 + int64(n%21),
-		EnvPID:        10001 + int64(binary.LittleEndian.Uint16(buf[8:10])%2000),
-		NowSecs:       nowMillis / 1000,
-		MessageRandom: binary.LittleEndian.Uint32(buf[0:4]),
-		Random:        binary.LittleEndian.Uint32(buf[4:8]),
-		PackedRandom:  binary.LittleEndian.Uint32(buf[8:12]),
-		GorgonRandom:  uint32(binary.LittleEndian.Uint16(buf[12:14])),
-		HeliosRandom:  binary.LittleEndian.Uint32(buf[12:16]),
-	}
-}
 
 func copyEntropy(ent *entropy, nowMillis int64) entropy {
 	if ent == nil {
-		return drawEntropy(nowMillis)
+		return bdprim.DrawEntropy(nowMillis)
 	}
 	return *ent
 }
@@ -89,9 +46,9 @@ func signRequestWithContentType(path string, pairs [][2]string, nowMillis int64,
 		copy(withTicket, pairs)
 		withTicket = append(withTicket, [2]string{"ts", fmt.Sprint(khronos)})
 		withTicket = append(withTicket, [2]string{"_rticket", fmt.Sprint(ticket)})
-		query = encodeQuery(withTicket)
+		query = bdprim.EncodeQuery(withTicket)
 		sum := sm3([]byte(query))
-		if branchOf(sum, bodyMD5, le32(khronos)) != 1 {
+		if branchOf(sum, bodyMD5, bdprim.LE32(khronos)) != 1 {
 			break
 		}
 	}
@@ -108,8 +65,8 @@ func signRequestWithContentType(path string, pairs [][2]string, nowMillis int64,
 		"passport-sdk-version":      "50561",
 		"x-vc-bdturing-sdk-version": "3.7.2.cn",
 		"x-khronos":                 fmt.Sprint(khronos),
-		"x-ladon":                   base64.StdEncoding.EncodeToString(be32(khronos)),
-		"x-argus":                   base64.StdEncoding.EncodeToString(le32(khronos)),
+		"x-ladon":                   base64.StdEncoding.EncodeToString(bdprim.BE32(khronos)),
+		"x-argus":                   base64.StdEncoding.EncodeToString(bdprim.LE32(khronos)),
 		"x-gorgon":                  xGorgon(query, body, hasBody, khronos, e.GorgonRandom),
 		"x-helios":                  assembleHelios(khronos, e.HeliosRandom),
 		"x-medusa":                  assembleMedusa(rawURL, body, hasBody, khronos, deviceID, versionName, e),
@@ -128,7 +85,7 @@ func signRequestWithContentType(path string, pairs [][2]string, nowMillis int64,
 // EncodeForm encodes ordered key/value pairs using the signer's percent-encoding
 // rules (spaces as %20, '+' as %2B) for application/x-www-form-urlencoded bodies.
 func EncodeForm(pairs [][2]string) string {
-	return encodeQuery(pairs)
+	return bdprim.EncodeQuery(pairs)
 }
 
 // SignGET signs a GET. The medusa x-medusa path is fixed to the search tab

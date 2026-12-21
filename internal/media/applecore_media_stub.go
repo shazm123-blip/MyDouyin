@@ -3,9 +3,7 @@
 package media
 
 import (
-	"context"
 	"errors"
-	"net/http"
 	"time"
 )
 
@@ -42,26 +40,6 @@ type SubtitleCue struct {
 	Text  string
 }
 
-const mkvProbeTimeout = 10 * time.Second
-
-type mkvPlan struct{}
-
-func isMKVHeader([]byte) bool { return false }
-
-func newMKVPlanWithAudio(context.Context, context.Context, *http.Client, string, map[string]string, []byte, int64, uint64) (*mkvPlan, error) {
-	return nil, errors.New("mkv remux unsupported in applecore")
-}
-
-func (p *mkvPlan) trackInfo() ([]AudioTrack, uint64, []SubtitleTrack) { return nil, 0, nil }
-
-func (p *mkvPlan) subtitleAt(uint64, time.Duration) string { return "" }
-
-func (p *mkvPlan) subtitleCues(uint64) []SubtitleCue { return nil }
-
-func (p *mkvPlan) serve(_ context.Context, w http.ResponseWriter, _ *http.Request, _ string) {
-	http.Error(w, "mkv unavailable", http.StatusNotImplemented)
-}
-
-func (p *mkvPlan) trimCache() {}
+var openMKV mkvProbe // No Matroska parser in the Apple build.
 
 func filterM3U8Ads(body string) (string, int) { return body, 0 }

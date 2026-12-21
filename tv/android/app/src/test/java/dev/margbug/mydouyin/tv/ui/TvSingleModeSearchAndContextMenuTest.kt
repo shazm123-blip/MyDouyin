@@ -19,7 +19,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -261,6 +261,7 @@ class TvSingleModeSearchAndContextMenuTest {
         composeRule.runOnIdle {
             assertEquals("/films/2", vm.disk?.restorePath)
             vm.onStop()
+            @Suppress("DEPRECATION") // API 28 TV firmware still sends foreground memory pressure.
             vm.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
             assertEquals("nas", vm.disk?.sourceId)
             assertEquals(listOf("/", "/films"), vm.disk?.path)

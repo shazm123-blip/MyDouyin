@@ -136,6 +136,18 @@ const (
 	segmentAudioMax   = 192 << 10
 )
 
+// Only remux-capable players need to open an MKV. Keep the concrete
+// parser, segmenter and subtitle code out of passthrough binaries.
+type mkvProbe func(context.Context, *proxyRoute, uint64) (mkvStream, error)
+
+type mkvStream interface {
+	trackInfo() ([]AudioTrack, uint64, []SubtitleTrack)
+	subtitleAt(uint64, time.Duration) string
+	subtitleCues(uint64) []SubtitleCue
+	serve(context.Context, http.ResponseWriter, *http.Request, string)
+	trimCache()
+}
+
 type proxyRoute struct {
 	rangeChunk     int64
 	mediaDuration  time.Duration
@@ -167,7 +179,7 @@ type proxyRoute struct {
 	plan        *cencPlan
 	dash        *dashPlan
 	sabr        *sabrPlan
-	mkvPlan     *mkvPlan
+	mkvPlan     mkvStream
 	flv         *flvPlan
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -1765,12 +1777,12 @@ var errNotMuxable = errors.New("media: tracks cannot be muxed into one stream")
 func ExposeProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
 	opts.passthrough = true
 	if muxed, ok := muxedForExternal(opts); ok {
-		u, release, err := localProxy.registerOptions(ctx, source, muxed, vod)
+		u, release, err := localProxy.registerAt(ctx, "", source, muxed, vod, nil)
 		if !errors.Is(err, errNotMuxable) {
 			return u, release, err
 		}
 	}
-	return localProxy.registerOptions(ctx, source, opts, vod)
+	return localProxy.registerAt(ctx, "", source, opts, vod, nil)
 }
 
 // PlaylistURLs lets mpv scope --start to one file between two playlists.
@@ -1908,13 +1920,13 @@ func ExposePlaylist(titles []string, start int, at time.Duration, open func(cont
 
 // coreVODPassthrough is true for core API clients whose player handles raw
 // hev1 MP4 and MKV directly (e.g. Android TV Media3). Apple AVFoundation on
-// iOS needs hev1->hvc1 renaming and MKV-to-fMP4 remuxing, so passthrough stays
-// false on iOS while DASH/SABR still mux into single fMP4.
+// iOS needs hev1->hvc1 renaming, so passthrough stays false there. Only
+// builds with an MKV probe can also remux Matroska to fMP4.
 var coreVODPassthrough = runtime.GOOS != "ios"
 
 // ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
 // Android TV Media3 and iOS AVFoundation. Non-iOS VOD streams delegate to
-// ExposeProxy passthrough, while iOS VOD keeps hev1->hvc1 and MKV remuxing
+// ExposeProxy passthrough, while iOS VOD keeps hev1->hvc1 rewriting
 // active (and still muxes split DASH/SABR into a single fMP4); live streams
 // keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
 func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
@@ -1932,15 +1944,15 @@ func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod
 		}
 		opts.passthrough = false
 		if muxed, ok := muxedForExternal(opts); ok {
-			u, release, err := localProxy.registerOptions(ctx, source, muxed, true)
+			u, release, err := localProxy.registerAt(ctx, "", source, muxed, true, coreMKVProbe())
 			if !errors.Is(err, errNotMuxable) {
 				return u, release, err
 			}
 		}
-		return localProxy.registerOptions(ctx, source, opts, true)
+		return localProxy.registerAt(ctx, "", source, opts, true, coreMKVProbe())
 	}
 	opts.passthrough = false
-	return localProxy.registerOptions(ctx, source, opts, false)
+	return localProxy.registerAt(ctx, "", source, opts, false, nil)
 }
 
 // muxedForExternal is opts with its DASH or SABR tracks muxed into one fMP4
@@ -1970,7 +1982,7 @@ func ExposeLANProxy(ctx context.Context, source string, opts StreamOptions, vod 
 		return "", nil, err
 	}
 	opts.passthrough = true
-	return lanProxy.registerAt(ctx, ip, source, opts, vod)
+	return lanProxy.registerAt(ctx, ip, source, opts, vod, nil)
 }
 
 // lanIPFor returns this machine's IPv4 address on the route to targetHost (a
@@ -2005,13 +2017,13 @@ func (p *streamProxy) register(ctx context.Context, source string, headers map[s
 }
 
 func (p *streamProxy) registerOptions(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
-	return p.registerAt(ctx, "", source, opts, vod)
+	return p.registerAt(ctx, "", source, opts, vod, openMKV)
 }
 
 // registerAt registers a route whose URLs, its playlists' included, name the
 // proxy as host (an IP the player reaches it at) instead of its listen
 // address; "" keeps the listen address.
-func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts StreamOptions, vod bool) (string, func(), error) {
+func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts StreamOptions, vod bool, probeMKV mkvProbe) (string, func(), error) {
 	if len(opts.DecryptKey) != 0 && len(opts.DecryptKey) != 16 {
 		return "", nil, errors.New("media: decrypt key must be 16 bytes")
 	}
@@ -2578,18 +2590,14 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				routeCancel()
 				return "", nil, errors.New("media: upstream returned non-media text instead of video")
 			}
-			if !route.passthrough && isMKVHeader(route.headData) {
-				// A deadline of its own: a netdisk MKV's Tracks and Cues can
-				// take more than what the preflight's has left.
-				mkvCtx, mkvCancel := context.WithTimeout(ctx, mkvProbeTimeout)
-				plan, merr := newMKVPlanWithAudio(mkvCtx, routeCtx, client, route.currentSource(), hdrs, route.headData, route.headTotal, opts.AudioTrack)
-				mkvCancel()
+			if !route.passthrough && probeMKV != nil {
+				plan, merr := probeMKV(ctx, route, opts.AudioTrack)
 				if errors.Is(merr, ErrNeedsExternalPlayer) {
 					route.dropHeadRest()
 					routeCancel()
 					return "", nil, merr
 				}
-				if merr == nil {
+				if merr == nil && plan != nil {
 					route.mkvPlan = plan
 					route.dropHeadRest()
 					route.headData = nil

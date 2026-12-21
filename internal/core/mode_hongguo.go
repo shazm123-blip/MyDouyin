@@ -116,12 +116,8 @@ func newHongguoMode(e *env) (adapter, error) {
 func (h *hongguoMode) signedIn() bool { return h.acct != nil && h.acct.LoggedIn() }
 
 func (h *hongguoMode) CloseIdleConnections() {
-	if closer, ok := h.svc.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
-	}
-	if closer, ok := h.acct.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
-	}
+	closeIdle(h.svc)
+	closeIdle(h.acct)
 }
 
 func (h *hongguoMode) isFavorited(seriesID string) bool {
@@ -2050,12 +2046,7 @@ func (h *hongguoMode) Trim() {
 	}
 }
 
-func (h *hongguoMode) Flush() error {
-	if h.hist != nil {
-		return h.hist.Flush()
-	}
-	return nil
-}
+func (h *hongguoMode) Flush() error { return h.hist.Flush() }
 
 func (h *hongguoMode) Close() {
 	h.mu.Lock()
@@ -2078,7 +2069,7 @@ func (h *hongguoMode) Close() {
 		}
 		cancel()
 	}
-	_ = h.hist.Flush()
+	_ = h.Flush()
 	h.CloseIdleConnections()
 }
 

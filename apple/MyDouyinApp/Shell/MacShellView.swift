@@ -369,33 +369,18 @@ private struct AuxiliaryVideoSurface: View {
                 revealHUD()
             }
 
-            if let errMsg = engine.errorMessage, !errMsg.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(.yellow)
-                    Text("播放失败")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    Text(errMsg)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.82))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 320)
-                    HStack(spacing: 10) {
-                        Button("播放设置") { showOptionsSheet = true }
-                            .buttonStyle(.bordered)
-                        Button("重试") { onRetry() }
-                            .buttonStyle(.borderedProminent)
-                    }
+            PlayerStatusOverlay(
+                errorMessage: engine.errorMessage,
+                isBuffering: engine.isBuffering || engine.waitingForVideo,
+                maxMessageWidth: 320,
+                cardPadding: 20
+            ) {
+                HStack(spacing: 10) {
+                    Button("播放设置") { showOptionsSheet = true }
+                        .buttonStyle(.bordered)
+                    Button("重试") { onRetry() }
+                        .buttonStyle(.borderedProminent)
                 }
-                .padding(20)
-                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            } else if engine.isBuffering || engine.waitingForVideo {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .accessibilityLabel("正在缓冲")
             }
 
             if hudController.showHUD || !engine.isPlaying || engine.errorMessage != nil {

@@ -1,99 +1,56 @@
 package hgsign
 
 import (
-	"crypto/md5"
-	"encoding/binary"
 	"net/url"
+
+	"douyin/internal/sign/bdprim"
 )
 
-func rol32(value, count uint32) uint32 {
-	n := count & 31
-	if n == 0 {
-		return value
-	}
-	return (value << n) | (value >> (32 - n))
+const appID = "8662"
+
+type Entropy = bdprim.Entropy
+
+func sm3Sum(msg []byte) [32]byte                  { return bdprim.SM3Sum(msg) }
+func rol32(value, count uint32) uint32            { return bdprim.Rol32(value, count) }
+func ror32(value, count uint32) uint32            { return bdprim.Ror32(value, count) }
+func le32(value uint32) []byte                    { return bdprim.LE32(value) }
+func be32(value uint32) []byte                    { return bdprim.BE32(value) }
+func md5Raw(value []byte) [16]byte                { return bdprim.MD5Raw(value) }
+func getIV(iv uint32, data []byte) uint32         { return bdprim.GetIV(iv, data) }
+func concat(parts ...[]byte) []byte               { return bdprim.Concat(parts...) }
+func mustHex(s string) []byte                     { return bdprim.MustHex(s) }
+func varint(value uint64) []byte                  { return bdprim.Varint(value) }
+func protoKey(tag uint32, wire byte) []byte       { return bdprim.ProtoKey(tag, wire) }
+func protoBytes(tag uint32, body []byte) []byte   { return bdprim.ProtoBytes(tag, body) }
+func protoString(tag uint32, s string) []byte     { return bdprim.ProtoString(tag, s) }
+func protoSInt(tag uint32, value int64) []byte    { return bdprim.ProtoSInt(tag, value) }
+func protoFloat(tag uint32, value float32) []byte { return bdprim.ProtoFloat(tag, value) }
+func xmxor(data, key []byte) []byte               { return bdprim.Xmxor(data, key) }
+func keyHash(signKey []byte, random uint32) ([32]byte, [4]byte) {
+	return bdprim.KeyHash(signKey, random)
+}
+func expandWords(data []byte) []uint32 { return bdprim.ExpandWords(data) }
+func mixRounds(state []uint32, rounds [11]uint32, di, tt []uint32, ivV1 uint32) []uint32 {
+	return bdprim.MixRounds(state, rounds, di, tt, ivV1)
+}
+func encodeQuery(pairs [][2]string) string { return bdprim.EncodeQuery(pairs) }
+func drawEntropy(nowMillis int64) Entropy  { return bdprim.DrawEntropy(nowMillis) }
+
+var (
+	branch0TT   = bdprim.Branch0TT
+	branch0Init = bdprim.Branch0Init
+)
+
+func xGorgon(query string, body []byte, hasBody bool, khronos, random uint32) string {
+	return xGorgonFlags(query, body, hasBody, khronos, random, medusaEmulatorFlags)
 }
 
-func ror32(value, count uint32) uint32 {
-	n := count & 31
-	if n == 0 {
-		return value
-	}
-	return (value >> n) | (value << (32 - n))
+func xGorgonFlags(query string, body []byte, hasBody bool, khronos, random uint32, flags []byte) string {
+	return bdprim.XGorgonFlags(query, body, hasBody, khronos, random, medusaV5SDKCode, flags)
 }
 
-func ror64(value, count uint64) uint64 {
-	n := count & 63
-	if n == 0 {
-		return value
-	}
-	return (value >> n) | (value << (64 - n))
-}
-
-func reverseBits(value byte) byte {
-	var result byte
-	for i := 0; i < 8; i++ {
-		result = (result << 1) | ((value >> i) & 1)
-	}
-	return result
-}
-
-func zigzag(value int64) uint64 {
-	return uint64((value << 1) ^ (value >> 63))
-}
-
-func le32(value uint32) []byte {
-	var b [4]byte
-	binary.LittleEndian.PutUint32(b[:], value)
-	return b[:]
-}
-
-func be32(value uint32) []byte {
-	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], value)
-	return b[:]
-}
-
-func md5Raw(value []byte) [16]byte {
-	return md5.Sum(value)
-}
-
-func getIV(iv uint32, data []byte) uint32 {
-	value := iv
-	for i, b := range data {
-		if i&1 == 0 {
-			value = (value >> 4) ^ value ^ (value << 6) ^ uint32(b)
-			continue
-		}
-		inner := (value >> 7) ^ value ^ (uint32(b) | (value << 12))
-		value = ^inner
-	}
-	return value
-}
-
-func sumMD5(data []byte) uint32 {
-	check := uint32(0x20220420)
-	for i := 0; i < 12; i++ {
-		var temp uint32
-		if i&1 == 0 {
-			temp = (check >> 3) ^ check
-			check = uint32(data[i]) ^ (check << 7)
-		} else {
-			temp = (check >> 5) ^ check
-			check = uint32(data[i]) | (check << 11)
-			check = ^check
-		}
-		check ^= temp
-	}
-	return (check | 4) ^ 0x01000000
-}
-
-func concat(parts ...[]byte) []byte {
-	var out []byte
-	for _, p := range parts {
-		out = append(out, p...)
-	}
-	return out
+func heliosV5(ts, random uint32) string {
+	return bdprim.Helios(ts, random, playbackV5License, appID)
 }
 
 func queryValue(query, name string) string {

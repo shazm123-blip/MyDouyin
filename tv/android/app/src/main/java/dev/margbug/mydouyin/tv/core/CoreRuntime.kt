@@ -251,7 +251,7 @@ internal fun supportedDolbyAudioCodecs(context: Context): List<String> {
     var hasEac3 = false
     var hasAc3 = false
     runCatching {
-        val caps = AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null)
+        val caps = AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null, emptyList())
         if (caps.supportsEncoding(C.ENCODING_E_AC3) || caps.supportsEncoding(C.ENCODING_E_AC3_JOC)) {
             hasEac3 = true
         }

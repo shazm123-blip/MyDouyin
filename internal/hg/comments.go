@@ -25,6 +25,7 @@ import (
 	"github.com/beilunyang/openhongguo/sdk"
 
 	"douyin/internal/httpbody"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -470,14 +471,7 @@ func parseTimestamp(ts int64) time.Time {
 }
 
 func truncateRunes(s string, maxRunes int) string {
-	if len(s) <= maxRunes {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
+	return textutil.TruncateRunes(s, maxRunes)
 }
 
 func validateJSONCursor(cursor string) (int64, error) {

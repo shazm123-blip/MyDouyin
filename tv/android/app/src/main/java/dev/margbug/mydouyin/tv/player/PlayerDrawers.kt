@@ -98,6 +98,7 @@ import dev.margbug.mydouyin.tv.ui.commentSessionKey
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.replyThreadKey
 import dev.margbug.mydouyin.tv.ui.requestFocusSafely
+import dev.margbug.mydouyin.tv.ui.retryFocus
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.stableSlot
 import dev.margbug.mydouyin.tv.ui.valueOrNull
@@ -272,12 +273,7 @@ internal fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, 
                 LaunchedEffect(s.sessionId, activeTab, currentEpPos, episodeFocusTick) {
                     if (list.episodes.isEmpty()) return@LaunchedEffect
                     episodeListState.scrollToItem(currentEpPos)
-                    repeat(3) {
-                        withFrameNanos { }
-                        if (runCatching { currentEpisodeFocus.requestFocus() }.getOrDefault(false)) {
-                            return@LaunchedEffect
-                        }
-                    }
+                    currentEpisodeFocus.retryFocus(afterLayout = true)
                 }
                 LazyRow(
                     state = episodeListState,
@@ -315,12 +311,7 @@ internal fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, 
                     selectedGroup = initialGroup
                     groupRowState.scrollToItem(initialGroup)
                     gridState.scrollToItem((currentEpPos - initialGroup * DRAWER_EPISODE_GROUP_SIZE).coerceAtLeast(0))
-                    repeat(3) {
-                        withFrameNanos { }
-                        if (runCatching { currentEpisodeFocus.requestFocus() }.getOrDefault(false)) {
-                            return@LaunchedEffect
-                        }
-                    }
+                    currentEpisodeFocus.retryFocus(afterLayout = true)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LazyRow(
@@ -376,12 +367,7 @@ internal fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, 
             LaunchedEffect(s.id) { vm.loadRelatedWorks() }
             LaunchedEffect(s.sessionId, activeTab, vm.relatedWorks is Load.Ready, seasonFocusTick) {
                 if (requested == DrawerTab.SEASONS || seasonFocusTick > 0) {
-                    repeat(3) {
-                        withFrameNanos { }
-                        if (runCatching { firstSeasonFocus.requestFocus() }.getOrDefault(false)) {
-                            return@LaunchedEffect
-                        }
-                    }
+                    firstSeasonFocus.retryFocus(afterLayout = true)
                 }
             }
             when (val rel = vm.relatedWorks) {
@@ -591,7 +577,7 @@ internal fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, 
             (activeTab == DrawerTab.SEASONS && requested == DrawerTab.SEASONS)
         if (!autoFocusedInside) {
             withFrameNanos { }
-            runCatching { first.requestFocus() }
+            first.requestFocusSafely()
         }
     }
 }
@@ -953,7 +939,7 @@ internal fun SideDrawer(
         if (!drawerHasFocus || panelFocused) {
             withFrameNanos { }
             if (!runCatching { first.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {
-                runCatching { panel.requestFocus() }
+                panel.requestFocusSafely()
             }
         }
     }
@@ -1023,10 +1009,7 @@ private fun CommentsListContent(
     }
     if (firstFocus != null && focusFirstTick > 0 && hasFocusableChild) {
         LaunchedEffect(focusFirstTick, hasFocusableChild) {
-            repeat(3) {
-                withFrameNanos { }
-                if (runCatching { firstFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-            }
+            firstFocus.retryFocus(afterLayout = true)
         }
     }
     Column(modifier) {
@@ -1311,9 +1294,6 @@ internal fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mo
         }
     }
     LaunchedEffect(s.sessionId) {
-        repeat(3) {
-            withFrameNanos { }
-            if (first.requestFocusSafely()) return@LaunchedEffect
-        }
+        first.retryFocus(afterLayout = true)
     }
 }

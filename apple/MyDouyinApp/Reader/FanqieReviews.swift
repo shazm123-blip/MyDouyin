@@ -43,19 +43,14 @@ struct FanqieReviews: View {
                 }
                 Divider()
             }
-            if busy { ProgressView() }
-            else if failed {
-                Text("暂时无法获取番茄评论").foregroundStyle(.secondary)
-                Button {
+            if busy {
+                PaginationFooterView(isLoading: true, loadingAccessibilityLabel: "正在加载评论")
+            } else if failed {
+                AsyncLoadStateView(.error(title: "评论加载失败", message: "暂时无法获取番茄评论", retryTitle: "重试"), topPadding: 12) {
                     Task { await load(next) }
-                } label: {
-                    Text("重试")
-                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
             } else if reviews.isEmpty {
-                ContentUnavailableView("暂无评论", systemImage: "text.bubble")
+                AsyncLoadStateView(.empty(title: "暂无评论", systemImage: "text.bubble", description: ""), topPadding: 16)
             }
         }
         .task(id: sort) { await load("") }

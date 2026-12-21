@@ -10,7 +10,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"mime"
 	"net/http"
@@ -33,6 +32,7 @@ import (
 
 	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -799,12 +799,7 @@ func downgrade(u *url.URL) {
 }
 
 func isLoopbackHost(host string) bool {
-	host = strings.ToLower(host)
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.Unmap().IsLoopback()
+	return textutil.IsLoopbackHost(host)
 }
 
 // tlsOrReset reports handshake, certificate, and connection-reset failures:
@@ -2275,17 +2270,8 @@ func parseEpisodes(s string) []Episode {
 	return eps
 }
 
-var (
-	htmlBreakRe = regexp.MustCompile(`(?i)<br\s*/?>|</p>`)
-	htmlTagRe   = regexp.MustCompile(`<[^>]*>`)
-	blankRunRe  = regexp.MustCompile(`\n{3,}`)
-)
-
 func stripHTML(s string) string {
-	s = htmlBreakRe.ReplaceAllString(s, "\n")
-	s = htmlTagRe.ReplaceAllString(s, "")
-	s = strings.ReplaceAll(html.UnescapeString(s), "\u00a0", " ")
-	return strings.TrimSpace(blankRunRe.ReplaceAllString(s, "\n\n"))
+	return textutil.CleanHTMLParagraphs(s)
 }
 
 func mergeHeaders(base, over map[string]string) map[string]string {

@@ -21,6 +21,12 @@ import (
 	"time"
 )
 
+// Shared by proxy, iOS and MKV tests, including builds without the remuxer.
+func getText(t *testing.T, u string) string {
+	t.Helper()
+	return string(get(t, u))
+}
+
 func TestStreamProxyNetdiskChunkedZeroRange(t *testing.T) {
 	payload := bytes.Repeat([]byte("abcdefghijklm"), 48<<10)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -85,7 +84,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
@@ -344,9 +342,10 @@ fun TvSurface(
 internal fun FocusRequester.requestFocusSafely(): Boolean =
     runCatching { requestFocus() }.getOrDefault(false)
 
-internal suspend fun FocusRequester.retryFocus(): Boolean {
+/** Drawers opened or scrolled this frame need layout before the first attempt. */
+internal suspend fun FocusRequester.retryFocus(afterLayout: Boolean = false): Boolean {
     repeat(3) { attempt ->
-        if (attempt > 0) withFrameNanos { }
+        if (afterLayout || attempt > 0) withFrameNanos { }
         if (requestFocusSafely()) return true
     }
     return false
@@ -1123,8 +1122,7 @@ fun StatusMessage(
     }
     if (actionLabel != null && focusAction) {
         LaunchedEffect(actionLabel, focusAction) {
-            withFrameNanos { }
-            requester.retryFocus()
+            requester.retryFocus(afterLayout = true)
         }
     }
 }

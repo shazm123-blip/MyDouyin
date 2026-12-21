@@ -3,8 +3,6 @@ package dev.margbug.mydouyin.tv.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -31,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -263,10 +260,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
             }
         }
         LaunchedEffect(Unit) {
-            repeat(3) {
-                withFrameNanos { }
-                if (runCatching { focus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-            }
+            focus.retryFocus(afterLayout = true)
         }
     }
 }

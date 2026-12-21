@@ -18,6 +18,31 @@ private extension Color {
     }
 }
 
+private extension ActivityViewContext<MyDouyinActivityAttributes> {
+    var statusSymbol: String {
+        switch attributes.kind {
+        case .audio: state.isPlaying ? "waveform" : "headphones"
+        case .download: "arrow.down.circle.fill"
+        }
+    }
+
+    var compactAccessibilityLabel: String {
+        switch attributes.kind {
+        case .audio: "\(state.title)，\(state.isPlaying ? "正在播放" : "已暂停")"
+        case .download: "\(state.title)，下载进度 \(Int(round(state.progress * 100)))%"
+        }
+    }
+
+    var activeAudioTimerRange: ClosedRange<Date>? {
+        guard attributes.kind == .audio,
+              state.isPlaying,
+              let start = state.timerStartDate,
+              let end = state.timerEndDate,
+              end > start else { return nil }
+        return start...end
+    }
+}
+
 /// Zero-App-Groups Live Activity supporting Dynamic Island (Compact, Minimal + 28pt landscape circle, Expanded)
 /// and Lock Screen / StandBy for Ximalaya / Fanqie TTS audio and Bilibili / Fanqie offline downloads.
 struct MyDouyinLiveActivityWidget: Widget {
@@ -28,7 +53,7 @@ struct MyDouyinLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: leadingIcon(for: context))
+                    Image(systemName: context.statusSymbol)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(accentColor(context))
                         .frame(width: 34, height: 34)
@@ -78,18 +103,14 @@ struct MyDouyinLiveActivityWidget: Widget {
 
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 8) {
-                        if context.attributes.kind == .audio,
-                           context.state.isPlaying,
-                           let start = context.state.timerStartDate,
-                           let end = context.state.timerEndDate,
-                           end > start {
-                            ProgressView(timerInterval: start...end, countsDown: false) {
+                        if let range = context.activeAudioTimerRange {
+                            ProgressView(timerInterval: range, countsDown: false) {
                                 EmptyView()
                             } currentValueLabel: {
                                 EmptyView()
                             }
                             .tint(accentColor(context))
-                            Text(timerInterval: start...end, countsDown: true)
+                            Text(timerInterval: range, countsDown: true)
                                 .font(.caption2.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(minWidth: 36, alignment: .trailing)
@@ -112,15 +133,6 @@ struct MyDouyinLiveActivityWidget: Widget {
             }
             .keylineTint(accentColor(context))
             .widgetURL(deepLinkURL(for: context.attributes.kind))
-        }
-    }
-
-    private func leadingIcon(for context: ActivityViewContext<MyDouyinActivityAttributes>) -> String {
-        switch context.attributes.kind {
-        case .audio:
-            context.state.isPlaying ? "waveform" : "headphones"
-        case .download:
-            "arrow.down.circle.fill"
         }
     }
 
@@ -164,21 +176,12 @@ struct MyDouyinLiveActivityWidget: Widget {
 private struct CompactLeadingView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
-    private var accessibilityText: String {
-        switch context.attributes.kind {
-        case .audio:
-            "\(context.state.title)，\(context.state.isPlaying ? "正在播放" : "已暂停")"
-        case .download:
-            "\(context.state.title)，下载进度 \(Int(round(context.state.progress * 100)))%"
-        }
-    }
-
     var body: some View {
         let tint = Color(activityHex: context.state.accentHex)
-        Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
+        Image(systemName: context.statusSymbol)
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
-            .accessibilityLabel(accessibilityText)
+            .accessibilityLabel(context.compactAccessibilityLabel)
     }
 }
 
@@ -213,12 +216,8 @@ private struct CompactTrailingContent: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
     var body: some View {
-        if context.attributes.kind == .audio,
-           context.state.isPlaying,
-           let start = context.state.timerStartDate,
-           let end = context.state.timerEndDate,
-           end > start {
-            Text(timerInterval: start...end, countsDown: true)
+        if let range = context.activeAudioTimerRange {
+            Text(timerInterval: range, countsDown: true)
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -236,15 +235,6 @@ private struct CompactTrailingContent: View {
 private struct MinimalLiveActivityView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
-    private var accessibilityText: String {
-        switch context.attributes.kind {
-        case .audio:
-            "\(context.state.title)，\(context.state.isPlaying ? "正在播放" : "已暂停")"
-        case .download:
-            "\(context.state.title)，下载进度 \(Int(round(context.state.progress * 100)))%"
-        }
-    }
-
     var body: some View {
         let tint = Color(activityHex: context.state.accentHex)
         ZStack {
@@ -260,7 +250,7 @@ private struct MinimalLiveActivityView: View {
         }
         .frame(width: 24, height: 24)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(context.compactAccessibilityLabel)
     }
 }
 
@@ -272,7 +262,7 @@ private struct LockScreenLiveActivityView: View {
         let isDark = scheme == .dark
         let tint = Color(activityHex: ActivityColorMath.accessibleHex(darkHex: context.state.accentHex, isDark: isDark))
         HStack(spacing: 12) {
-            Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
+            Image(systemName: context.statusSymbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
@@ -285,12 +275,8 @@ private struct LockScreenLiveActivityView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer()
-                    if context.attributes.kind == .audio,
-                       context.state.isPlaying,
-                       let start = context.state.timerStartDate,
-                       let end = context.state.timerEndDate,
-                       end > start {
-                        Text(timerInterval: start...end, countsDown: true)
+                    if let range = context.activeAudioTimerRange {
+                        Text(timerInterval: range, countsDown: true)
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(minWidth: 42, alignment: .trailing)
@@ -304,12 +290,8 @@ private struct LockScreenLiveActivityView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if context.attributes.kind == .audio,
-                   context.state.isPlaying,
-                   let start = context.state.timerStartDate,
-                   let end = context.state.timerEndDate,
-                   end > start {
-                    ProgressView(timerInterval: start...end, countsDown: false) {
+                if let range = context.activeAudioTimerRange {
+                    ProgressView(timerInterval: range, countsDown: false) {
                         EmptyView()
                     } currentValueLabel: {
                         EmptyView()

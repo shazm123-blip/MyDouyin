@@ -2225,21 +2225,12 @@ func (b *biliMode) Trim() {
 	svc := b.svc
 	b.mu.Unlock()
 	b.shots.clear()
-	if tr, ok := svc.(interface{ Trim() }); ok {
-		tr.Trim()
-	}
+	trimService(svc)
 }
 
-func (b *biliMode) CloseIdleConnections() {
-	if closer, ok := b.service().(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
-	}
-}
-
-func (b *biliMode) Close() {
-	b.Trim()
-	b.CloseIdleConnections()
-}
+func (b *biliMode) CloseIdleConnections() { closeIdle(b.service()) }
+func (b *biliMode) Flush() error          { return flushState(b.service()) }
+func (b *biliMode) Close()                { closeCachedMode(b) }
 
 func (b *biliMode) invalidatePortBoundCaches() {
 	b.collections.clear()

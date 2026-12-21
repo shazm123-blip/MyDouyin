@@ -43,7 +43,7 @@ class AudioPassthroughTest {
         val badge = PassthroughPolicy.evaluateAudio(
             passthroughEnabled = true,
             playbackSpeed = 1.0f,
-            audioMimeType = MimeTypes.AUDIO_DTS_X,
+            audioMimeType = MimeTypes.AUDIO_DTS_UHD_P2,
             channelCount = 8,
             capabilities = sonyBraviaSoundbar,
             loudnessNormEnabled = true,

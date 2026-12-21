@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -23,6 +20,7 @@ import (
 	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
+	"douyin/internal/textutil"
 )
 
 const (
@@ -54,8 +52,6 @@ const (
 // handshake and the response's headers. Two dead hosts and a live third fit
 // in the player's 12 s per stream; Windows resends a lost SYN at 3 s.
 const mediaHostTimeout = 5 * time.Second
-
-var htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
 
 // Client calls Bilibili's public and authenticated Web APIs over pure Go net/http.
 type Client struct {
@@ -95,27 +91,12 @@ func New(cfg Config) *Client {
 	hc := cfg.HTTPClient
 	var mediaHC *http.Client
 	if hc == nil {
-		var proxyFn func(*http.Request) (*url.URL, error)
-		if !cfg.Direct {
-			proxyFn = netproxy.EnvProxyFunc
-		}
-		tr := netproxy.NewTransport(proxyFn)
-		tr.DialContext = (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext
-		tr.ResponseHeaderTimeout = 15 * time.Second
-		hc = &http.Client{
-			Transport: tr,
-			Timeout:   20 * time.Second,
-		}
 		// Media streaming uses no whole-request Timeout so long videos can stream
 		// continuously through the loopback proxy (which applies per-read idle timeouts).
-		mtr := tr.Clone()
-		mtr.DialContext = (&net.Dialer{Timeout: mediaHostTimeout, KeepAlive: 30 * time.Second}).DialContext
-		mtr.TLSHandshakeTimeout = mediaHostTimeout
-		mtr.ResponseHeaderTimeout = mediaHostTimeout
-		mediaHC = &http.Client{Transport: mtr}
+		hc, mediaHC = netproxy.NewAPIMediaClients(
+			netproxy.ProxyFunc(cfg.Direct),
+			netproxy.ClientOptions{MediaDialTimeout: mediaHostTimeout},
+		)
 	} else {
 		mediaHC = hc
 	}
@@ -199,15 +180,7 @@ func (c *Client) sleepBackoff(ctx context.Context, attempt int) error {
 	if c.backoffFn != nil {
 		return c.backoffFn(ctx, attempt)
 	}
-	d := time.Duration(attempt) * 1500 * time.Millisecond
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return netproxy.SleepContext(ctx, time.Duration(attempt)*1500*time.Millisecond)
 }
 
 func (c *Client) cookieHeader(ctx context.Context) string {
@@ -2377,11 +2350,7 @@ func commentSegments(msg string, emotes map[string]string, emoteSizes map[string
 }
 
 func cleanHTMLText(s string) string {
-	if s == "" {
-		return ""
-	}
-	s = htmlTagPattern.ReplaceAllString(s, "")
-	return strings.TrimSpace(html.UnescapeString(s))
+	return textutil.StripHTML(s)
 }
 
 func parseClockDuration(s string) time.Duration {

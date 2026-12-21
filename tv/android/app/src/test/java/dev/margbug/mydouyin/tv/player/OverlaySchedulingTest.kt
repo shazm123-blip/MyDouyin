@@ -57,6 +57,7 @@ class OverlaySchedulingTest {
     }
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun idleWaitWakesOnSegmentsAndLiveMessagesWithoutPolling() = runTest {
         val s = DanmakuScheduler()
         val segment = async(start = CoroutineStart.UNDISPATCHED) { s.awaitChange(null) }

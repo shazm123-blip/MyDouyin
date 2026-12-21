@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/textutil"
 )
 
 // extractJSONObject extracts the first balanced JSON object starting after marker.
@@ -169,38 +171,10 @@ func extractBotGuardChallenge(htmlStr string) *BotGuardChallenge {
 
 // --- Defensive JSON traversal helpers ---
 
-func asMap(v any) map[string]any {
-	m, _ := v.(map[string]any)
-	return m
-}
-
-func asSlice(v any) []any {
-	s, _ := v.([]any)
-	return s
-}
-
-func asString(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case float64:
-		return strconv.FormatInt(int64(x), 10)
-	}
-	return ""
-}
-
-func asInt(v any) int {
-	switch x := v.(type) {
-	case float64:
-		return int(x)
-	case int:
-		return x
-	case string:
-		n, _ := strconv.Atoi(strings.TrimSpace(x))
-		return n
-	}
-	return 0
-}
+func asMap(v any) map[string]any { return textutil.AsMap(v) }
+func asSlice(v any) []any        { return textutil.AsSlice(v) }
+func asString(v any) string      { return textutil.AsString(v) }
+func asInt(v any) int            { return textutil.AsInt(v) }
 
 func asUint64(v any) uint64 {
 	switch x := v.(type) {

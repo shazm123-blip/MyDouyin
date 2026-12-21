@@ -500,6 +500,41 @@ final class PlayerHUDAutoHideController {
     }
 }
 
+/// Shared dark-theater playback failure card & buffering indicator used by both main and auxiliary video players.
+struct PlayerStatusOverlay<Actions: View>: View {
+    let errorMessage: String?
+    let isBuffering: Bool
+    var maxMessageWidth: CGFloat = 360
+    var cardPadding: CGFloat = 24
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        if let errMsg = errorMessage, !errMsg.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.yellow)
+                Text("播放失败")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text(errMsg)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.82))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: maxMessageWidth)
+                actions()
+            }
+            .padding(cardPadding)
+            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else if isBuffering {
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+                .accessibilityLabel("正在缓冲")
+        }
+    }
+}
+
 /// Reusable video playback-rate picker shared across compact menus and HUD pills.
 struct PlayerSpeedPicker: View {
     let engine: VideoPlaybackEngine

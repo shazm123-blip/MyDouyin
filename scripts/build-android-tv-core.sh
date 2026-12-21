@@ -144,7 +144,7 @@ build() {
 	align="$("$READELF" -lW "$so" | awk '$1=="LOAD" {print $NF}' | sort -u)"
 	[[ "$align" == "0x4000" ]] || { echo "$so LOAD alignment $align, want 0x4000" >&2; exit 1; }
 	[[ "$goarch" != arm ]] || check_no_time64_syscalls "$so"
-	echo "    $(du -h "$so" | cut -f1)  $so  (3 JNI symbols, 16 KB aligned)"
+	echo "    $(du -h "$so" | cut -f1)  $so  (${#SYMBOLS[@]} JNI symbols, 16 KB aligned)"
 
 	if [[ $COPY == 1 ]]; then
 		local dst="$ROOT/tv/android/app/src/main/jniLibs/$abi"

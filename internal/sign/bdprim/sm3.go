@@ -1,9 +1,13 @@
-package hgsign
+// Package bdprim holds shared pure-Go ByteDance request-signing primitives
+// (SM3, custom AES-v3, RC4-Gorgon, Helios ARX, Medusa xmxor/keyHash, protobuf
+// varint helpers, and Branch0 word/round expansion) reused by internal/hg/hgsign
+// and internal/sign/fq without introducing any external dependencies.
+package bdprim
 
 import "encoding/binary"
 
-// sm3Sum is GM/T 0004-2012. The digest of "abc" is the published test vector.
-func sm3Sum(msg []byte) [32]byte {
+// SM3Sum computes the GM/T 0004-2012 (GB/T 32905-2016) SM3 digest of msg.
+func SM3Sum(msg []byte) [32]byte {
 	h := [8]uint32{
 		0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600,
 		0xa96f30bc, 0x163138aa, 0xe38dee4d, 0xb0fb0e4e,
@@ -17,8 +21,8 @@ func sm3Sum(msg []byte) [32]byte {
 			w[i] = binary.BigEndian.Uint32(block[i*4 : i*4+4])
 		}
 		for j := 16; j < 68; j++ {
-			x := w[j-16] ^ w[j-9] ^ rol32(w[j-3], 15)
-			w[j] = sm3P1(x) ^ rol32(w[j-13], 7) ^ w[j-6]
+			x := w[j-16] ^ w[j-9] ^ Rol32(w[j-3], 15)
+			w[j] = sm3P1(x) ^ Rol32(w[j-13], 7) ^ w[j-6]
 		}
 		for j := 0; j < 64; j++ {
 			wp[j] = w[j] ^ w[j+4]
@@ -30,16 +34,16 @@ func sm3Sum(msg []byte) [32]byte {
 			if j < 16 {
 				tj = 0x79cc4519
 			}
-			ss1 := rol32(rol32(a, 12)+e+rol32(tj, uint32(j)), 7)
-			ss2 := ss1 ^ rol32(a, 12)
+			ss1 := Rol32(Rol32(a, 12)+e+Rol32(tj, uint32(j)), 7)
+			ss2 := ss1 ^ Rol32(a, 12)
 			tt1 := sm3FF(j, a, b, c) + d + ss2 + wp[j]
 			tt2 := sm3GG(j, e, f, g) + hh + ss1 + w[j]
 			d = c
-			c = rol32(b, 9)
+			c = Rol32(b, 9)
 			b = a
 			a = tt1
 			hh = g
-			g = rol32(f, 19)
+			g = Rol32(f, 19)
 			f = e
 			e = sm3P0(tt2)
 		}
@@ -86,6 +90,5 @@ func sm3GG(j int, x, y, z uint32) uint32 {
 	return (x & y) | (^x & z)
 }
 
-func sm3P0(x uint32) uint32 { return x ^ rol32(x, 9) ^ rol32(x, 17) }
-
-func sm3P1(x uint32) uint32 { return x ^ rol32(x, 15) ^ rol32(x, 23) }
+func sm3P0(x uint32) uint32 { return x ^ Rol32(x, 9) ^ Rol32(x, 17) }
+func sm3P1(x uint32) uint32 { return x ^ Rol32(x, 15) ^ Rol32(x, 23) }

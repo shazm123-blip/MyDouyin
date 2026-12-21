@@ -879,18 +879,12 @@ func (r *renrenMode) Recent(ctx context.Context) ([]hub.Item, error) {
 func (r *renrenMode) Trim() {
 	r.details.clear()
 	r.danmaku.clear()
+	trimService(r.svc)
 }
 
-func (r *renrenMode) CloseIdleConnections() {
-	if closer, ok := r.svc.(interface{ CloseIdleConnections() }); ok {
-		closer.CloseIdleConnections()
-	}
-}
-
-func (r *renrenMode) Close() {
-	r.Trim()
-	r.CloseIdleConnections()
-}
+func (r *renrenMode) CloseIdleConnections() { closeIdle(r.svc) }
+func (r *renrenMode) Flush() error          { return flushState(r.svc) }
+func (r *renrenMode) Close()                { closeCachedMode(r) }
 
 func (r *renrenMode) previewAccount(channel string) (string, bool) {
 	if channel != rrChHome && channel != rrChFilter && channel != rrChRank {

@@ -50,12 +50,25 @@ const (
 	mkvDefaultSubDuration = 4 * time.Second
 )
 
+// Keep regexp compilation out of startup and out of passthrough-only binaries.
+type mkvSubtitlePatterns struct {
+	override, drawOn, drawOff, htmlTag *regexp.Regexp
+}
+
 var (
-	mkvASSOverrideRe = regexp.MustCompile(`\{[^}]*\}`)
-	mkvASSDrawOnRe   = regexp.MustCompile(`\\p[1-9]\d*`)
-	mkvASSDrawOffRe  = regexp.MustCompile(`\\p0\b`)
-	mkvHTMLTagRe     = regexp.MustCompile(`<[^>]*>`)
+	mkvPatternsOnce sync.Once
+	mkvPatterns     mkvSubtitlePatterns
 )
+
+func subtitlePatterns() *mkvSubtitlePatterns {
+	mkvPatternsOnce.Do(func() {
+		mkvPatterns.override = regexp.MustCompile(`\{[^}]*\}`)
+		mkvPatterns.drawOn = regexp.MustCompile(`\\p[1-9]\d*`)
+		mkvPatterns.drawOff = regexp.MustCompile(`\\p0\b`)
+		mkvPatterns.htmlTag = regexp.MustCompile(`<[^>]*>`)
+	})
+	return &mkvPatterns
+}
 
 // isSupportedMKVTextSubtitleCodec reports whether codecID is a Matroska text
 // subtitle codec that can be decoded into timed UTF-8 cues.
@@ -342,7 +355,7 @@ func decodeMKVASSBlockText(s string, textIdx int) string {
 		return ""
 	}
 	body := stripMKVASSDrawings(parts[textIdx])
-	body = mkvASSOverrideRe.ReplaceAllString(body, "")
+	body = subtitlePatterns().override.ReplaceAllString(body, "")
 	body = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ", "\r\n", "\n", "\r", "\n").Replace(body)
 	return normalizeMKVSubtitleLines(body)
 }
@@ -353,6 +366,7 @@ func stripMKVASSDrawings(s string) string {
 	if !strings.Contains(s, `\p`) {
 		return s
 	}
+	patterns := subtitlePatterns()
 	var out strings.Builder
 	drawing := false
 	for i := 0; i < len(s); {
@@ -360,9 +374,9 @@ func stripMKVASSDrawings(s string) string {
 			end := strings.IndexByte(s[i:], '}')
 			if end >= 0 {
 				tag := s[i : i+end+1]
-				if mkvASSDrawOffRe.MatchString(tag) {
+				if patterns.drawOff.MatchString(tag) {
 					drawing = false
-				} else if mkvASSDrawOnRe.MatchString(tag) {
+				} else if patterns.drawOn.MatchString(tag) {
 					drawing = true
 				}
 				if !drawing {
@@ -382,9 +396,10 @@ func stripMKVASSDrawings(s string) string {
 
 func cleanMKVPlainSubtitleText(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-	s = mkvASSOverrideRe.ReplaceAllString(s, "")
+	patterns := subtitlePatterns()
+	s = patterns.override.ReplaceAllString(s, "")
 	s = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(s)
-	s = html.UnescapeString(mkvHTMLTagRe.ReplaceAllString(s, ""))
+	s = html.UnescapeString(patterns.htmlTag.ReplaceAllString(s, ""))
 	return normalizeMKVSubtitleLines(s)
 }
 

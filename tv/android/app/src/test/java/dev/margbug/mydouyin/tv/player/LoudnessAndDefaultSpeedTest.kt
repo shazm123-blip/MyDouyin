@@ -80,7 +80,7 @@ class LoudnessAndDefaultSpeedTest {
         val processor = LoudnessAudioProcessor().apply { targetGain = 1.5f }
         val pipeline = AudioProcessingPipeline(ImmutableList.of(processor))
         pipeline.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertTrue(pipeline.isOperational)
         assertFalse(pipeline.output.hasRemaining())
     }
@@ -92,26 +92,26 @@ class LoudnessAndDefaultSpeedTest {
         pipeline.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
 
         // Default unity gain (1.0) -> inactive, pipeline skips PCM full-frame copies.
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive)
         assertFalse(pipeline.isOperational)
 
         // Near-unity gain (< 0.01 delta) stays inactive.
         processor.targetGain = 1.005f
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive)
         assertFalse(pipeline.isOperational)
 
         // Non-unity gain with bypassed=true stays inactive.
         processor.targetGain = 1.5f
         processor.bypassed = true
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive)
         assertFalse(pipeline.isOperational)
 
         // Un-bypassed non-unity gain activates after flush and scales samples.
         processor.bypassed = false
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertTrue(processor.isActive)
         assertTrue(pipeline.isOperational)
         val input = ByteBuffer.allocateDirect(2).order(ByteOrder.nativeOrder())
@@ -123,7 +123,7 @@ class LoudnessAndDefaultSpeedTest {
 
         // Re-bypassing and flushing deactivates the pipeline cleanly.
         processor.bypassed = true
-        pipeline.flush()
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive)
         assertFalse(pipeline.isOperational)
     }
@@ -134,7 +134,7 @@ class LoudnessAndDefaultSpeedTest {
             val processor = LoudnessAudioProcessor()
             processor.targetGain = gain
             processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             processor.queueInput(AudioProcessor.EMPTY_BUFFER)
             assertFalse(processor.output.hasRemaining())
             processor.queueInput(ByteBuffer.allocateDirect(0))
@@ -148,7 +148,7 @@ class LoudnessAndDefaultSpeedTest {
             val processor = LoudnessAudioProcessor()
             processor.targetGain = gain
             processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             val input = ByteBuffer.allocateDirect(2).order(ByteOrder.nativeOrder())
             input.putShort(1000).flip()
             processor.queueInput(input)
@@ -163,7 +163,7 @@ class LoudnessAndDefaultSpeedTest {
     fun requeuedOutputConsumesOnlyItsRemainingSamples() {
         val processor = LoudnessAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val input = ByteBuffer.allocateDirect(6).order(ByteOrder.nativeOrder())
         input.putShort(100).putShort(200).putShort(300).flip()
         processor.queueInput(input)
@@ -183,7 +183,7 @@ class LoudnessAndDefaultSpeedTest {
         val processor = LoudnessAudioProcessor()
         fun passThrough(encoding: Int) {
             processor.configure(AudioFormat(48_000, 1, encoding))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             assertFalse(processor.isEnded)
             val input = ByteBuffer.allocateDirect(12).order(ByteOrder.nativeOrder())
             input.putFloat(0f).putFloat(-0.75f).flip()
@@ -208,7 +208,7 @@ class LoudnessAndDefaultSpeedTest {
     fun pcm16AttenuatesBoostsAndBypassesWithoutReconfiguring() {
         val processor = LoudnessAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         fun samples(gain: Float, vararg values: Int): List<Int> {
             processor.targetGain = gain
             val input = ByteBuffer.allocateDirect(values.size * 2).order(ByteOrder.nativeOrder())
@@ -228,7 +228,7 @@ class LoudnessAndDefaultSpeedTest {
     fun floatPcmLimitsPeaksAtMaximumBoost() {
         val processor = LoudnessAudioProcessor()
         processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         processor.targetGain = 2.81838f
         val input = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
         input.putFloat(0.1f).putFloat(-1f).flip()

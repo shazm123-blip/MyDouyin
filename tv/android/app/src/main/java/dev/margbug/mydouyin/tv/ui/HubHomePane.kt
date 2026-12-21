@@ -85,11 +85,12 @@ fun HubHomePane(vm: AppViewModel) {
     val restorePrimary = retrying && retryFocused && !loading && failure == null
     LaunchedEffect(loading, failure, retrying) {
         if (!loading) {
-            retrying = false
             if (restorePrimary) {
+                // Clearing retrying before the frame cancels this effect during recomposition.
                 withFrameNanos { }
                 resumeFocus.requestFocusSafely()
             }
+            retrying = false
         }
     }
     val ground = TvColors.ground

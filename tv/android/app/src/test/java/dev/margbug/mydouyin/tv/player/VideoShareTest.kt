@@ -1,6 +1,5 @@
 package dev.margbug.mydouyin.tv.player
 
-import android.content.ContentUris
 import android.content.Intent
 import android.provider.MediaStore.Video.Media
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -13,7 +12,6 @@ import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CoreUi
 import dev.margbug.mydouyin.tv.ui.VideoDownload
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.encodeToString
@@ -33,7 +31,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
@@ -141,20 +138,19 @@ class VideoShareTest {
     @Test
     fun downloadPlaysItsOwnSessionStreamsToMoviesAndClosesIt() {
         val vm = readyVm()
-        val resolver = shadowOf(RuntimeEnvironment.getApplication().contentResolver)
-        resolver.setNextDatabaseIdForInserts(0)
-        val output = ByteArrayOutputStream()
-        resolver.registerOutputStream(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, 1), output)
+        val store = recordVideoWrites()
         val request = PlayRequest(Mode.BILI, "BV1xx411c7mD")
         vm.playback.applyOpenedState(session(), request, startAtSec = 0)
 
         vm.toggleVideoDownload()
         waitFor { vm.toast?.message?.startsWith("已保存视频") == true }
         assertEquals("已保存视频：Movies/MyDouyin/街头 夜景 合集.mp4", vm.toast!!.message)
-        assertArrayEquals(video, output.toByteArray())
-        val values = resolver.insertStatements.single().contentValues
+        assertArrayEquals(video, store.output.toByteArray())
+        val values = store.inserts.single()
         assertEquals("video/mp4", values.getAsString(Media.MIME_TYPE))
-        assertEquals(0, resolver.updateStatements.last().contentValues.getAsInteger(Media.IS_PENDING))
+        assertEquals(1, values.getAsInteger(Media.IS_PENDING))
+        assertEquals(0, store.updates.single().getAsInteger(Media.IS_PENDING))
+        assertTrue(store.deletes.isEmpty())
         assertEquals(listOf(request), plays.toList())
         waitFor { closed.contains("dl-1") }
         assertNull(vm.videoDownload)
@@ -169,9 +165,7 @@ class VideoShareTest {
     fun aSecondTapCancelsAndLeavesNoPartialFile() {
         slowStream = true
         val vm = readyVm()
-        val resolver = shadowOf(RuntimeEnvironment.getApplication().contentResolver)
-        resolver.setNextDatabaseIdForInserts(0)
-        resolver.registerOutputStream(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, 1), ByteArrayOutputStream())
+        val store = recordVideoWrites()
         vm.playback.applyOpenedState(session(), PlayRequest(Mode.BILI, "BV1xx411c7mD"), startAtSec = 0)
 
         vm.toggleVideoDownload()
@@ -179,7 +173,8 @@ class VideoShareTest {
         vm.toggleVideoDownload()
         waitFor { vm.videoDownload == null }
         assertEquals("已取消下载", vm.toast!!.message)
-        assertEquals(1, resolver.deleteStatements.size)
+        assertEquals(listOf(store.row), store.deletes)
+        assertTrue(store.updates.isEmpty())
         waitFor { closed.contains("dl-1") }
     }
 }

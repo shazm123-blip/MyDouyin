@@ -14,17 +14,16 @@ import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 
 internal fun resolveMeasuredVideoAspect(size: VideoSize, session: PlaySession?): Float? {
-    if (size.width <= 0 || size.height <= 0) return null
-    val swapped = size.unappliedRotationDegrees % 180 != 0
-    val w = if (swapped) size.height else size.width
-    val h = if (swapped) size.width else size.height
+    // Media3 reports dimensions and pixel aspect ratio after applying rotation.
+    val w = size.width
+    val h = size.height
+    if (w <= 0 || h <= 0) return null
     val rawRatio = w.toFloat() / h
     val sar = size.pixelWidthHeightRatio
     // Some TV decoders report a wide SAR for HD portrait streams. Require both portrait signals.
     val portrait = h > w && session?.isVertical == true && session.aspectRatio < 1f
     if (!sar.isFinite() || sar <= 0f || (portrait && sar > 1.05f)) return rawRatio
-    val effectiveSar = if (swapped) 1f / sar else sar
-    return (rawRatio * effectiveSar).takeIf { it.isFinite() && it > 0f }
+    return (rawRatio * sar).takeIf { it.isFinite() && it > 0f }
 }
 
 internal fun tvVideoSurfaceSize(width: Dp, height: Dp, aspect: Float, mode: VideoScaleMode): DpSize =

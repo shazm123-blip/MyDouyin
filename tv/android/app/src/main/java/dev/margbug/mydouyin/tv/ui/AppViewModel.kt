@@ -4,10 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ComponentCallbacks2
 import android.content.SharedPreferences
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -3866,7 +3863,7 @@ class AppViewModel internal constructor(
         val missingFeed = dest == Page.FEED && tab != null &&
             tab.kind != ChannelKind.DISK && tab.kind != ChannelKind.SOURCES &&
             !(mode == Mode.TVBOX && tab.kind == ChannelKind.LIVE) && feeds[feedKey(mode, tab.id)] == null
-        if (missingFeed && tab != null) ensureFeed(mode, tab.id)
+        if (missingFeed) ensureFeed(mode, tab.id)
         restoreFocusKey = if (missingFeed) FOCUS_FIRST else restore
         returningToFeed = dest == Page.FEED && !missingFeed
         if (!returningToFeed) _focus.tryEmit(Effect.FocusContent)
@@ -5063,7 +5060,8 @@ class AppViewModel internal constructor(
             client?.evictIdleConnections()
             CoverImages.evictIdleConnections()
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        val plan = planMemoryTrim(level)
+        if (plan.clearPrefetched) {
             bridge?.releaseSpiderNow()
             cancelCatalogWarmup()
             stagedHistory = null
@@ -5082,9 +5080,8 @@ class AppViewModel internal constructor(
                 relatedWorks = null
                 relatedWorksForId = null
             }
+            clearPrefetched()
         }
-        val plan = planMemoryTrim(level)
-        if (plan.clearPrefetched) clearPrefetched()
         when (plan.imageCache) {
             ImageTrimAction.NONE -> Unit
             ImageTrimAction.HALF -> imageLoader?.memoryCache?.let { mc -> mc.trimToSize(mc.size / 2) }

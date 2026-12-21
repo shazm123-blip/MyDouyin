@@ -31,6 +31,18 @@ func writePNG(_ cgImage: CGImage, to path: String) throws {
     try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
 }
 
+func writeJPEG(_ cgImage: CGImage, to path: String, quality: CGFloat = 0.92) throws {
+    let bitmap = NSBitmapImageRep(cgImage: cgImage)
+    guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
+        throw NSError(
+            domain: "export-icons",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "JPEG encoding failed for \(path)"]
+        )
+    }
+    try data.write(to: URL(fileURLWithPath: path))
+}
+
 func writeWebP(_ cgImage: CGImage, to path: String, quality: Int = 90) throws {
     let fm = FileManager.default
     let tmpPNG = fm.temporaryDirectory.appendingPathComponent("mydouyin-icon-\(UUID().uuidString).png")
@@ -139,6 +151,19 @@ func exportAdaptiveForeground(_ path: String, size: Int, inset: CGFloat) throws 
     try writeImage(ctx.makeImage()!, to: path)
 }
 
+func exportOpaqueSquareJPEG(_ path: String, size: Int, quality: CGFloat = 0.92) throws {
+    let dim = CGFloat(size)
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+    try writeJPEG(ctx.makeImage()!, to: path, quality: quality)
+}
+
+for size in [120, 152, 167, 180] {
+    try exportOpaqueSquareJPEG("\(apple)/AppIcon-iOS-\(size).jpg", size: size, quality: 0.92)
+}
 for size in [16, 32, 64, 128, 256, 512, 1024] {
     try export("\(apple)/AppIcon-mac-\(size).png", size: size, inset: 0.09)
 }
