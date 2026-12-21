@@ -2,6 +2,7 @@ package xm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,14 +20,16 @@ import (
 	"time"
 
 	"douyin/internal/atomicfile"
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
 const (
-	maxBodyBytes     = 8 << 20
-	maxQRJars        = 16
-	qrJarTTL         = 5 * time.Minute
-	maxRecordDescMap = 256
+	maxBodyBytes        = 8 << 20
+	maxQRJars           = 16
+	qrJarTTL            = 5 * time.Minute
+	maxRecordDescMap    = 256
+	historySaveDebounce = 2 * time.Second
 )
 
 var _ Service = (*Client)(nil)
@@ -144,6 +147,9 @@ type Client struct {
 	subs        []Album
 	cloudSubIDs map[string]bool
 	history     []HistoryEntry
+	histSaveMu  sync.Mutex
+	histDirty   bool
+	histTimer   *time.Timer
 	recordDesc  map[string]bool
 	pageCatID   map[int]int
 	qrMu        sync.Mutex
@@ -305,16 +311,60 @@ func (c *Client) saveSubsLocked() error {
 	return writeAtomic0600(subP, raw)
 }
 
-func (c *Client) saveHistoryLocked() error {
+func (c *Client) scheduleHistorySaveLocked() {
+	c.histDirty = true
+	if c.historyPath() == "" {
+		return
+	}
+	if c.histTimer != nil {
+		c.histTimer.Reset(historySaveDebounce)
+		return
+	}
+	c.histTimer = time.AfterFunc(historySaveDebounce, func() {
+		_ = c.Flush()
+	})
+}
+
+// Flush writes any pending debounced local history changes to disk synchronously.
+func (c *Client) Flush() error {
+	if c == nil {
+		return nil
+	}
 	hp := c.historyPath()
 	if hp == "" {
 		return nil
 	}
-	raw, err := json.MarshalIndent(c.history, "", "  ")
+	c.histSaveMu.Lock()
+	defer c.histSaveMu.Unlock()
+
+	c.mu.Lock()
+	if c.histTimer != nil {
+		c.histTimer.Stop()
+		c.histTimer = nil
+	}
+	if !c.histDirty {
+		c.mu.Unlock()
+		return nil
+	}
+	snap := make([]HistoryEntry, len(c.history))
+	copy(snap, c.history)
+	c.histDirty = false
+	c.mu.Unlock()
+
+	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
+		c.mu.Lock()
+		c.histDirty = true
+		c.mu.Unlock()
 		return err
 	}
-	return writeAtomic0600(hp, raw)
+	if err := writeAtomic0600(hp, raw); err != nil {
+		c.mu.Lock()
+		c.histDirty = true
+		c.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (c *Client) now() time.Time {
@@ -351,9 +401,10 @@ func (c *Client) CloseIdleConnections() {
 }
 
 func (c *Client) Close() error {
+	err := c.Flush()
 	c.Trim()
 	c.CloseIdleConnections()
-	return nil
+	return err
 }
 
 func (c *Client) LoggedIn() bool {
@@ -591,15 +642,6 @@ func parseIsFinished(raw json.RawMessage) bool {
 	}
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 type requestSpec struct {
 	Host        string
 	Method      string
@@ -726,7 +768,7 @@ func (c *Client) doRaw(ctx context.Context, spec requestSpec) ([]byte, *http.Res
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	body, err := httpbody.Read(resp, maxBodyBytes)
 	if err != nil {
 		return nil, resp, err
 	}
@@ -757,7 +799,7 @@ func (c *Client) doJSON(ctx context.Context, spec requestSpec) (rawEnvelope, *ht
 	env.Data = unwrapJSON(env.Data)
 
 	pol, _, _ := policyFor(spec.Host, spec.Method, spec.Path)
-	msg := firstNonEmpty(env.Msg, env.Message)
+	msg := strings.TrimSpace(cmp.Or(strings.TrimSpace(env.Msg), strings.TrimSpace(env.Message)))
 
 	switch pol.ret {
 	case retMobileZero:
@@ -825,4 +867,13 @@ func (c *Client) finalizePlayURL(ctx context.Context, rawURL string) (string, er
 		}
 	}
 	return upgradeCDNHTTPS(u), nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

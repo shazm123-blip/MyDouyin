@@ -251,9 +251,26 @@ func (s *Service) CloseIdleConnections() {
 
 // Close waits briefly for in-flight cloud progress uploads and releases idle
 // connections held by underlying HTTP transports.
+func (s *Service) Flush() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	if s.store != nil {
+		err = s.store.Flush()
+	}
+	if s.scoreCache != nil {
+		s.scoreCache.Flush()
+	}
+	return err
+}
+
 func (s *Service) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.waitProgressUploads(1500 * time.Millisecond)
-	s.scoreCache.Flush()
+	_ = s.Flush()
 	s.CloseIdleConnections()
 	return nil
 }

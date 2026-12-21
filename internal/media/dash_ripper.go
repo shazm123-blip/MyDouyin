@@ -776,6 +776,27 @@ type aheadEntry struct {
 	held   bool // counted in DASHAccel.ready; guarded by aheadCache.mu
 }
 
+func (c *aheadCache) clear(a *DASHAccel) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.entries {
+		if e.urgent.Load() {
+			continue
+		}
+		if a != nil {
+			c.dropLocked(a, k, e)
+		} else {
+			if e.cancel != nil {
+				e.cancel()
+			}
+			delete(c.entries, k)
+		}
+	}
+}
+
 func (c *aheadCache) dropLocked(a *DASHAccel, k int, e *aheadEntry) {
 	e.cancel()
 	if e.held {

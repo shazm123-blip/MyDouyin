@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -412,4 +413,136 @@ func TestProxyPoolLimitsAndPrewarmConnection(t *testing.T) {
 	if gotMethod != http.MethodHead || gotRef != "https://www.douyin.com/" || bodySent.Load() != 0 {
 		t.Fatalf("prewarm request: method=%q referer=%q bodySent=%d", gotMethod, gotRef, bodySent.Load())
 	}
+}
+
+func TestTrimCachesEmptiesSABRDASHAndFLV(t *testing.T) {
+	// 1. VOD SABR plan with video + audio segCache and audio sampleCache.
+	vodSABR := &sabrPlan{
+		video: newSABRTrackState(SABRTrack{Itag: 137}),
+		audio: newSABRTrackState(SABRTrack{Itag: 140}),
+	}
+	vodSABR.video.putSeg(1, make([]byte, 4096))
+	vodSABR.video.putSeg(2, make([]byte, 8192))
+	vodSABR.audio.putSeg(1, make([]byte, 2048))
+	vodSABR.audio.mu.Lock()
+	vodSABR.audio.sampleOrder = []int{1}
+	vodSABR.audio.sampleCache[1] = []fMP4Sample{{Data: []byte("audio-sample")}}
+	vodSABR.audio.mu.Unlock()
+
+	// 2. Live SABR plan with one expired segment and one grace-protected segment.
+	liveSABR := &sabrPlan{
+		video: newSABRTrackState(SABRTrack{Itag: 137}),
+	}
+	liveSABR.video.live = true
+	liveSABR.video.putSegAt(10, make([]byte, 1024), 10000, 2000)
+	liveSABR.video.putSegAt(11, make([]byte, 2048), 12000, 2000)
+	liveSABR.video.mu.Lock()
+	liveSABR.video.livePublishedThrough = 11
+	liveSABR.video.liveUntil[10] = time.Now().Add(-time.Minute) // expired
+	liveSABR.video.liveUntil[11] = time.Now().Add(time.Minute)  // active grace window
+	liveSABR.video.mu.Unlock()
+
+	// 3. DASH plan with audio segCache and video aheadCache.
+	dash := &dashPlan{
+		video: &dashTrackState{
+			segCache: make(map[int][]fMP4Sample),
+			ahead: &aheadCache{
+				entries: map[int]*aheadEntry{
+					0: {},
+					1: {},
+				},
+			},
+		},
+		audio: &dashTrackState{
+			segOrder: []int{0, 1},
+			segCache: map[int][]fMP4Sample{
+				0: {{Data: []byte("a0")}},
+				1: {{Data: []byte("a1")}},
+			},
+		},
+	}
+
+	// 4. FLV VOD plan with muxed segment cache.
+	flv := &flvPlan{
+		cache: []flvSeg{
+			{seq: 0, data: make([]byte, 4096)},
+			{seq: 1, data: make([]byte, 4096)},
+		},
+	}
+
+	// Register routes on localProxy so TrimCaches() exercises trimRouteCaches().
+	keys := []string{"test-trim-vod-sabr", "test-trim-live-sabr", "test-trim-dash", "test-trim-flv"}
+	localProxy.mu.Lock()
+	localProxy.routes[keys[0]] = &proxyRoute{sabr: vodSABR}
+	localProxy.routes[keys[1]] = &proxyRoute{sabr: liveSABR}
+	localProxy.routes[keys[2]] = &proxyRoute{dash: dash}
+	localProxy.routes[keys[3]] = &proxyRoute{flv: flv}
+	localProxy.mu.Unlock()
+	t.Cleanup(func() {
+		localProxy.mu.Lock()
+		for _, k := range keys {
+			delete(localProxy.routes, k)
+		}
+		localProxy.mu.Unlock()
+	})
+
+	// Run TrimCaches concurrently with cache reads to verify race safety.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 8 {
+			_, _ = vodSABR.video.getSeg(1)
+			_, _ = liveSABR.video.getSeg(11)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 4 {
+			TrimCaches()
+		}
+	}()
+	wg.Wait()
+
+	// Verify VOD SABR caches are completely emptied and counters reset.
+	vodSABR.video.mu.Lock()
+	if len(vodSABR.video.segCache) != 0 || len(vodSABR.video.segOrder) != 0 || vodSABR.video.segBytes != 0 {
+		t.Fatalf("VOD SABR video cache not emptied: len=%d order=%d bytes=%d", len(vodSABR.video.segCache), len(vodSABR.video.segOrder), vodSABR.video.segBytes)
+	}
+	vodSABR.video.mu.Unlock()
+	vodSABR.audio.mu.Lock()
+	if len(vodSABR.audio.segCache) != 0 || vodSABR.audio.segBytes != 0 || len(vodSABR.audio.sampleCache) != 0 || len(vodSABR.audio.sampleOrder) != 0 {
+		t.Fatalf("VOD SABR audio cache not emptied: seg=%d bytes=%d sample=%d", len(vodSABR.audio.segCache), vodSABR.audio.segBytes, len(vodSABR.audio.sampleCache))
+	}
+	vodSABR.audio.mu.Unlock()
+
+	// Verify Live SABR evicted expired seg 10 while keeping active grace seg 11.
+	liveSABR.video.mu.Lock()
+	if _, ok := liveSABR.video.segCache[10]; ok {
+		t.Fatal("live SABR expired segment 10 was not evicted")
+	}
+	if _, ok := liveSABR.video.segCache[11]; !ok {
+		t.Fatal("live SABR grace-protected segment 11 was unexpectedly evicted")
+	}
+	if liveSABR.video.segBytes != 2048 {
+		t.Fatalf("live SABR segBytes = %d, want 2048", liveSABR.video.segBytes)
+	}
+	liveSABR.video.mu.Unlock()
+
+	// Verify DASH audio segCache and video aheadCache are emptied.
+	dash.audio.segMu.Lock()
+	if len(dash.audio.segCache) != 0 || len(dash.audio.segOrder) != 0 {
+		t.Fatalf("DASH audio segCache not emptied: len=%d order=%d", len(dash.audio.segCache), len(dash.audio.segOrder))
+	}
+	dash.audio.segMu.Unlock()
+	if len(dash.video.ahead.entries) != 0 {
+		t.Fatalf("DASH video aheadCache not emptied: len=%d", len(dash.video.ahead.entries))
+	}
+
+	// Verify FLV cache is emptied.
+	flv.mu.Lock()
+	if len(flv.cache) != 0 {
+		t.Fatalf("FLV cache not emptied: len=%d", len(flv.cache))
+	}
+	flv.mu.Unlock()
 }

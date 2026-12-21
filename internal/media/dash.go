@@ -135,6 +135,27 @@ type dashPlan struct {
 	onBytes   func(int)
 }
 
+func (ts *dashTrackState) trimCache(a *DASHAccel) {
+	if ts == nil {
+		return
+	}
+	ts.segMu.Lock()
+	clear(ts.segCache)
+	ts.segOrder = nil
+	ts.segMu.Unlock()
+	if ts.ahead != nil {
+		ts.ahead.clear(a)
+	}
+}
+
+func (p *dashPlan) trimCache() {
+	if p == nil {
+		return
+	}
+	p.video.trimCache(p.accel)
+	p.audio.trimCache(p.accel)
+}
+
 func (p *dashPlan) setOnBytes(fn func(int)) {
 	p.onBytesMu.Lock()
 	p.onBytes = fn

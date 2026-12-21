@@ -552,3 +552,90 @@ func TestColdPromoteReplacesStaleWAL(t *testing.T) {
 	get(t, s3, 1, nil, "warm-stale-wal")
 	miss(t, s3, 99)
 }
+
+func TestCheckpointCleansDirtyAndSurvivesJetsam(t *testing.T) {
+	// Nil store Checkpoint is a safe no-op.
+	var nilStore *Store
+	nilStore.Checkpoint()
+
+	dir := t.TempDir()
+	p := policy()
+	p.Limit = 20 * 4096
+	s := New(dir, p)
+	defer s.Close()
+
+	if !s.Put(key(1), []byte("alpha")) || !s.Put(key(2), []byte("beta")) {
+		t.Fatal("initial puts failed")
+	}
+	dirtyFile := filepath.Join(dir, indexSubdir, "dirty")
+	if _, err := os.Stat(dirtyFile); err != nil {
+		t.Fatalf("expected .index/dirty after Put: %v", err)
+	}
+
+	// Checkpoint flushes persistent index and clears .index/dirty without closing s.
+	s.Checkpoint()
+	if _, err := os.Stat(dirtyFile); !os.IsNotExist(err) {
+		t.Fatalf("expected .index/dirty removed after Checkpoint, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, indexSubdir, snapFileName)); err != nil {
+		t.Fatalf("expected .index/snap created by Checkpoint: %v", err)
+	}
+
+	// Simulate iOS jetsam: reopen on dir WITHOUT calling s.Close().
+	// ensureSnapshotIndex must succeed cleanly without falling back to scanDisk().
+	s2 := New(dir, p)
+	defer s2.Close()
+	if !s2.ensureSnapshotIndex() {
+		t.Fatal("reopened store failed to load persistent index after Checkpoint (would fall back to scanDisk)")
+	}
+	if !s2.Contains(key(1)) || !s2.Contains(key(2)) {
+		t.Fatal("reopened store missing keys after Checkpoint")
+	}
+	if st := s2.Stats(); st.Used != 2*4096 {
+		t.Fatalf("reopened stats Used = %d, want %d", st.Used, 2*4096)
+	}
+
+	// Simulate post-resume mutation on the live store s: .index/dirty must be recreated.
+	if !s.Put(key(3), []byte("gamma")) {
+		t.Fatal("post-checkpoint Put failed")
+	}
+	if _, err := os.Stat(dirtyFile); err != nil {
+		t.Fatalf("expected .index/dirty recreated on post-checkpoint mutation: %v", err)
+	}
+
+	// Concurrent Checkpoint with reads/writes must be race-free.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 4; i <= 8; i++ {
+			_ = s.Put(key(i), []byte("concurrent"))
+			_, _ = s.Get(t.Context(), key(1), nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 5 {
+			s.Checkpoint()
+		}
+	}()
+	wg.Wait()
+
+	// Final Checkpoint clears dirty again and persists all mutations cleanly.
+	s.Checkpoint()
+	if _, err := os.Stat(dirtyFile); !os.IsNotExist(err) {
+		t.Fatalf("expected .index/dirty removed after final Checkpoint, got err=%v", err)
+	}
+	s3 := New(dir, p)
+	defer s3.Close()
+	if !s3.ensureSnapshotIndex() {
+		t.Fatal("s3 failed to load persistent index after second Checkpoint")
+	}
+	if !s3.Contains(key(3)) || !s3.Contains(key(8)) {
+		t.Fatal("s3 missing post-resume keys after second Checkpoint")
+	}
+
+	// Checkpoint on a closed store is a safe no-op.
+	s.Close()
+	s.Checkpoint()
+}

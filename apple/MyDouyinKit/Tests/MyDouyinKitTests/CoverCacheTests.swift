@@ -2,6 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 @testable import MyDouyinKit
 
@@ -125,7 +126,9 @@ func coverTestDirectory() throws -> URL {
 }
 
 @Test func pixelBucketQuantizesStandardSizes() {
-    #expect(ImagePipeline.pixelBucket(100) == 256)
+    #expect(ImagePipeline.pixelBucket(100) == 128)
+    #expect(ImagePipeline.pixelBucket(128) == 128)
+    #expect(ImagePipeline.pixelBucket(129) == 256)
     #expect(ImagePipeline.pixelBucket(240) == 256)
     #expect(ImagePipeline.pixelBucket(360) == 520)
     #expect(ImagePipeline.pixelBucket(520) == 520)
@@ -393,4 +396,58 @@ func makeSamplePNG(width: Int = 8, height: Int = 8) throws -> Data {
     let upgradedBili = ImagePipeline.displayCoverURL(biliPreview)
     #expect(upgradedBili.contains("repair=1"))
     #expect(upgradedBili.contains("preview=1"))
+}
+
+private final class CountingURLCache: URLCache, @unchecked Sendable {
+    private let lookupCounter = Atomic<Int>(0)
+
+    var cachedResponseLookupCount: Int {
+        lookupCounter.load(ordering: .acquiring)
+    }
+
+    override func cachedResponse(for request: URLRequest) -> CachedURLResponse? {
+        lookupCounter.add(1, ordering: .relaxed)
+        return super.cachedResponse(for: request)
+    }
+}
+
+@Test func coverResponseCacheFastSkipsEmptyLookupsAndTracksTransitions() throws {
+    let dir = try coverTestDirectory()
+    let spy = CountingURLCache(memoryCapacity: 1024 * 1024, diskCapacity: 1024 * 1024, directory: dir)
+    let cache = CoverResponseCache(urlCache: spy, directory: dir)
+    let key = String(repeating: "7", count: 64)
+    let now = Date()
+    let payload = Data("poster-bytes".utf8)
+
+    // Empty cache initializes as empty and fast-skips URLCache/SQLite lookups completely.
+    #expect(cache.isEmpty == true)
+    #expect(cache.data(key: key, now: now) == nil)
+    #expect(cache.data(key: key, now: now) == nil)
+    #expect(spy.cachedResponseLookupCount == 0)
+
+    // Storing an entry flips isEmpty -> false and serves the stored bytes.
+    let preClearGen = cache.generation
+    cache.store(payload, key: key, now: now)
+    #expect(cache.isEmpty == false)
+    #expect(cache.data(key: key, now: now) == payload)
+    #expect(spy.cachedResponseLookupCount == 1)
+
+    // Clearing flips isEmpty -> true and subsequent misses skip URLCache completely.
+    cache.clear(now: now.addingTimeInterval(1))
+    #expect(cache.isEmpty == true)
+    let afterClear = now.addingTimeInterval(2)
+    #expect(cache.data(key: key, now: afterClear) == nil)
+    #expect(spy.cachedResponseLookupCount == 1)
+
+    // A stale pre-clear store is rejected without flipping isEmpty back to false.
+    cache.store(payload, key: key, now: afterClear, expectedClearGen: preClearGen)
+    #expect(cache.isEmpty == true)
+    #expect(cache.data(key: key, now: afterClear) == nil)
+    #expect(spy.cachedResponseLookupCount == 1)
+
+    // A fresh store with the current generation flips isEmpty -> false again.
+    cache.store(payload, key: key, now: afterClear, expectedClearGen: cache.generation)
+    #expect(cache.isEmpty == false)
+    #expect(cache.data(key: key, now: afterClear) == payload)
+    #expect(spy.cachedResponseLookupCount == 2)
 }

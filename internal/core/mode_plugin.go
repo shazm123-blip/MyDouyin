@@ -339,11 +339,16 @@ func (p *pluginMode) CloseIdleConnections() {
 	}
 }
 
+func (p *pluginMode) Flush() error {
+	if h := p.hist(); h != nil {
+		return h.Flush()
+	}
+	return nil
+}
+
 func (p *pluginMode) Close() {
 	p.CloseIdleConnections()
-	if h := p.hist(); h != nil {
-		_ = h.Flush()
-	}
+	_ = p.Flush()
 }
 
 func (p *pluginMode) channelSpecs(ctx context.Context) ([]plugin.ChannelSpec, error) {
@@ -1685,7 +1690,10 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		DurationSec:  durSec,
 		UpdatedAt:    time.Now().UTC(),
 	})
-	return hStore.Flush()
+	if r.Finished || r.Flush {
+		return hStore.Flush()
+	}
+	return nil
 }
 
 func (p *pluginMode) Recent(context.Context) ([]hub.Item, error) {

@@ -3,7 +3,9 @@
 package core
 
 import (
+	"bytes"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -75,6 +77,11 @@ func importPath(p string) (string, bool) {
 }
 
 func (c *Core) importFiles(files []davsync.File) (int, error) {
+	n, _, err := c.importFilesCheckUnchanged(files)
+	return n, err
+}
+
+func (c *Core) importFilesCheckUnchanged(files []davsync.File) (int, bool, error) {
 	root := filepath.Dir(c.env.profileDir)
 	valid := make([]davsync.File, 0, len(files))
 	for _, f := range files {
@@ -83,9 +90,21 @@ func (c *Core) importFiles(files []davsync.File) (int, error) {
 		}
 	}
 	if len(valid) == 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	c.profileMu.Lock()
+	allMatch := true
+	for _, f := range valid {
+		existing, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
+		if err != nil || !bytes.Equal(existing, f.Data) {
+			allMatch = false
+			break
+		}
+	}
+	if allMatch {
+		c.profileMu.Unlock()
+		return len(valid), true, nil
+	}
 	defer func() {
 		c.reloadPlugins()
 		c.profileMu.Unlock()
@@ -93,22 +112,27 @@ func (c *Core) importFiles(files []davsync.File) (int, error) {
 	c.resetModes()
 	n := 0
 	for _, f := range valid {
+		dest := filepath.Join(root, filepath.FromSlash(f.Path))
+		if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, f.Data) {
+			n++
+			continue
+		}
 		if f.Path == douyinLoginsPath {
 			if err := mergeDouyinLoginsData(root, f.Data); err != nil {
-				return n, err
+				return n, false, err
 			}
 			n++
 			continue
 		}
 		if f.Path == "Douyin/cookies.json" {
 			if err := keepDouyinLogin(root, f.Data); err != nil {
-				return n, err
+				return n, false, err
 			}
 		}
-		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(f.Path)), f.Data); err != nil {
-			return n, err
+		if err := writeFileAtomic(dest, f.Data); err != nil {
+			return n, false, err
 		}
 		n++
 	}
-	return n, nil
+	return n, false, nil
 }

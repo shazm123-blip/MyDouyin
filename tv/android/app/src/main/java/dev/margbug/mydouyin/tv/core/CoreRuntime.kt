@@ -73,6 +73,17 @@ object CoreRuntime {
     }
 
     /**
+     * Reads [previousCrash] off the main thread without blocking startup UI on disk I/O.
+     */
+    suspend fun readPreviousCrash(
+        dataDir: File,
+        device: String,
+        nativeLines: List<String>?,
+    ): String? = withContext(Dispatchers.IO) {
+        previousCrash(dataDir, device, nativeLines)
+    }
+
+    /**
      * What to show for a start the process did not survive, or null when the last start returned.
      * [nativeLines] is [NativeCrash.readCrashBuffer]'s, null while it is still being read.
      */

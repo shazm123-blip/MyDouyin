@@ -137,6 +137,62 @@ func (ts *sabrTrackState) getSeg(segNum int) ([]byte, bool) {
 	return b, ok
 }
 
+func (ts *sabrTrackState) trimCache() {
+	if ts == nil {
+		return
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if !ts.live {
+		clear(ts.segCache)
+		clear(ts.segTime)
+		clear(ts.liveUntil)
+		ts.segOrder = nil
+		ts.segBytes = 0
+	} else {
+		now := time.Now()
+		var kept []int
+		var totalBytes int
+		for _, n := range ts.segOrder {
+			if n > ts.livePublishedThrough || now.Before(ts.liveUntil[n]) {
+				if b, ok := ts.segCache[n]; ok {
+					kept = append(kept, n)
+					totalBytes += len(b)
+					continue
+				}
+			}
+			delete(ts.segCache, n)
+			delete(ts.segTime, n)
+			delete(ts.liveUntil, n)
+		}
+		if len(ts.segCache) != len(kept) {
+			keepSet := make(map[int]struct{}, len(kept))
+			for _, n := range kept {
+				keepSet[n] = struct{}{}
+			}
+			for n := range ts.segCache {
+				if _, ok := keepSet[n]; !ok {
+					delete(ts.segCache, n)
+					delete(ts.segTime, n)
+					delete(ts.liveUntil, n)
+				}
+			}
+		}
+		ts.segOrder = kept
+		ts.segBytes = totalBytes
+	}
+	clear(ts.sampleCache)
+	ts.sampleOrder = nil
+}
+
+func (p *sabrPlan) trimCache() {
+	if p == nil {
+		return
+	}
+	p.video.trimCache()
+	p.audio.trimCache()
+}
+
 func (ts *sabrTrackState) putSeg(segNum int, data []byte) {
 	ts.putSegAt(segNum, data, 0, 0)
 }

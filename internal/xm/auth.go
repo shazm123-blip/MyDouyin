@@ -2,6 +2,7 @@ package xm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,7 +153,7 @@ func (c *Client) QRPoll(ctx context.Context, qrID string) (QRPollResult, error) 
 		return QRPollResult{Status: QRWaiting, Message: env.Msg}, nil
 	case 32001:
 		c.deleteQRJar(id)
-		return QRPollResult{Status: QRExpired, Message: firstNonEmpty(env.Msg, "二维码已过期")}, nil
+		return QRPollResult{Status: QRExpired, Message: cmp.Or(strings.TrimSpace(env.Msg), "二维码已过期")}, nil
 	case 0:
 	default:
 		return QRPollResult{}, &apiError{Host: HostPassport, Path: path, StatusCode: resp.StatusCode, Ret: int(env.Ret), Msg: env.Msg}
@@ -163,8 +164,8 @@ func (c *Client) QRPoll(ctx context.Context, qrID string) (QRPollResult, error) 
 		jsonUID := env.UID.String()
 		jsonTok := strings.TrimSpace(env.Token)
 		if env.Data != nil {
-			jsonUID = firstNonEmpty(jsonUID, env.Data.UID.String())
-			jsonTok = firstNonEmpty(jsonTok, env.Data.Token)
+			jsonUID = cmp.Or(jsonUID, env.Data.UID.String())
+			jsonTok = cmp.Or(jsonTok, strings.TrimSpace(env.Data.Token))
 		}
 		if strings.Contains(jsonTok, "&") || strings.Contains(jsonTok, "%26") {
 			rawTok = jsonTok
@@ -179,11 +180,11 @@ func (c *Client) QRPoll(ctx context.Context, qrID string) (QRPollResult, error) 
 	}
 
 	sess := c.buildCandidateSession(uid, tok, rawDev)
-	sess.Nickname = firstNonEmpty(env.Nickname, env.NickName)
+	sess.Nickname = cmp.Or(strings.TrimSpace(env.Nickname), strings.TrimSpace(env.NickName))
 	sess.AvatarURL = NormalizeImageURL(env.Avatar)
 	sess.IsVIP = bool(env.IsVIP)
 	if env.Data != nil {
-		sess.Nickname = firstNonEmpty(sess.Nickname, env.Data.Nickname, env.Data.NickName)
+		sess.Nickname = cmp.Or(sess.Nickname, strings.TrimSpace(env.Data.Nickname), strings.TrimSpace(env.Data.NickName))
 		if sess.AvatarURL == "" {
 			sess.AvatarURL = NormalizeImageURL(env.Data.Avatar)
 		}
@@ -485,12 +486,12 @@ func (c *Client) fetchProfile(ctx context.Context, sess Session) (Session, error
 			IsLogin  *flexBool  `json:"isLogin"`
 		}
 		if unmarshalDataOrRoot(env, &basic) == nil {
-			nick := firstNonEmpty(basic.NickName, basic.Nickname)
+			nick := cmp.Or(strings.TrimSpace(basic.NickName), strings.TrimSpace(basic.Nickname))
 			if nick != "" || (basic.IsLogin != nil && bool(*basic.IsLogin)) {
 				if nick != "" {
 					sess.Nickname = nick
 				}
-				if av := NormalizeImageURL(firstNonEmpty(basic.LogoPic, basic.Avatar)); av != "" {
+				if av := NormalizeImageURL(cmp.Or(basic.LogoPic, basic.Avatar)); av != "" {
 					sess.AvatarURL = av
 				}
 				sess.IsVIP = sess.IsVIP || bool(basic.IsVIP) || basic.VIPType > 0
@@ -531,12 +532,12 @@ func (c *Client) fetchProfile(ctx context.Context, sess Session) (Session, error
 	if err := unmarshalDataOrRoot(env, &mobileUser); err != nil {
 		return sess, err
 	}
-	nick := firstNonEmpty(mobileUser.Nickname, mobileUser.NickName)
-	avatar := firstNonEmpty(mobileUser.MobileLargeLogo, mobileUser.LogoPic, mobileUser.SmallLogo, mobileUser.Avatar)
+	nick := cmp.Or(strings.TrimSpace(mobileUser.Nickname), strings.TrimSpace(mobileUser.NickName))
+	avatar := cmp.Or(strings.TrimSpace(mobileUser.MobileLargeLogo), strings.TrimSpace(mobileUser.LogoPic), strings.TrimSpace(mobileUser.SmallLogo), strings.TrimSpace(mobileUser.Avatar))
 	isVIP := bool(mobileUser.IsVIP) || mobileUser.VIPType > 0
 	if ui := mobileUser.UserInfo; ui != nil {
-		nick = firstNonEmpty(nick, ui.Nickname, ui.NickName)
-		avatar = firstNonEmpty(avatar, ui.MobileLargeLogo, ui.LogoPic, ui.SmallLogo)
+		nick = cmp.Or(nick, strings.TrimSpace(ui.Nickname), strings.TrimSpace(ui.NickName))
+		avatar = cmp.Or(avatar, strings.TrimSpace(ui.MobileLargeLogo), strings.TrimSpace(ui.LogoPic), strings.TrimSpace(ui.SmallLogo))
 		isVIP = isVIP || bool(ui.IsVIP) || ui.VIPType > 0
 	}
 	if nick != "" {
@@ -971,11 +972,11 @@ func (c *Client) fetchLegacyCloudHistory(ctx context.Context, page, pageSize int
 		}
 		out = append(out, HistoryEntry{
 			AlbumID:     aid,
-			AlbumTitle:  firstNonEmpty(rh.AlbumTitle, rh.AlbumName),
-			CoverURL:    NormalizeImageURL(firstNonEmpty(rh.CoverLarge, rh.CoverPath, rh.Cover, rh.CoverSmall)),
-			Author:      firstNonEmpty(rh.AnchorName, rh.Nickname),
+			AlbumTitle:  cmp.Or(strings.TrimSpace(rh.AlbumTitle), strings.TrimSpace(rh.AlbumName)),
+			CoverURL:    NormalizeImageURL(cmp.Or(rh.CoverLarge, rh.CoverPath, rh.Cover, rh.CoverSmall)),
+			Author:      cmp.Or(strings.TrimSpace(rh.AnchorName), strings.TrimSpace(rh.Nickname)),
 			TrackID:     tid,
-			TrackTitle:  firstNonEmpty(rh.TrackTitle, rh.Title),
+			TrackTitle:  cmp.Or(strings.TrimSpace(rh.TrackTitle), strings.TrimSpace(rh.Title)),
 			OrderNo:     int(firstPositive(rh.OrderNo, rh.OrderNum)),
 			PositionSec: int(firstPositive(rh.BreakSecond, rh.Position)),
 			DurationSec: int(firstPositive(rh.Length, rh.Duration)),
@@ -1005,7 +1006,7 @@ func (c *Client) ReportHistory(ctx context.Context, entry HistoryEntry) error {
 	if c.cloudHistLookup.albumID == entry.AlbumID {
 		c.cloudHistLookup = cloudHistLookup{}
 	}
-	_ = c.saveHistoryLocked()
+	c.scheduleHistorySaveLocked()
 	sess := c.session
 	c.mu.Unlock()
 

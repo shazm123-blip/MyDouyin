@@ -24,6 +24,7 @@ const (
 	shelfSchemaVersion = 1
 	maxShelfImportSize = 8 << 20
 	maxShelfEntries    = 50000
+	shelfSaveDebounce  = 2 * time.Second
 )
 
 type shelfDiskState struct {
@@ -38,12 +39,15 @@ type shelfDiskState struct {
 // fanqie-shelf.json (or stays purely in memory when dir is empty).
 type Store struct {
 	mu                    sync.RWMutex
+	saveMu                sync.Mutex
 	path                  string
 	now                   func() time.Time
 	autoSyncCloudProgress bool
 	items                 map[string]ShelfItem
 	bookmarks             map[string]Bookmark
 	videoFavs             map[string]CloudVideoFavorite
+	dirty                 bool
+	timer                 *time.Timer
 }
 
 // NewStore opens or initializes a Store under dir (memory-only if dir == "").
@@ -127,23 +131,84 @@ func (s *Store) load() error {
 	return nil
 }
 
-func (s *Store) saveLocked() error {
-	if s.path == "" {
-		return nil
-	}
+func (s *Store) snapshotStateLocked() shelfDiskState {
 	autoSync := s.autoSyncCloudProgress
-	st := shelfDiskState{
+	return shelfDiskState{
 		Version:               shelfSchemaVersion,
 		AutoSyncCloudProgress: &autoSync,
 		Items:                 s.snapshotItemsLocked(),
 		Bookmarks:             s.snapshotBookmarksLocked(""),
 		VideoFavorites:        s.snapshotVideoFavoritesLocked(),
 	}
+}
+
+func (s *Store) writeDiskState(st shelfDiskState) error {
+	if s.path == "" {
+		return nil
+	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.path, data, 0o600)
+	return atomicfile.Write(s.path, data, 0o600)
+}
+
+func (s *Store) scheduleSaveLocked() {
+	s.dirty = true
+	if s.path == "" {
+		return
+	}
+	if s.timer != nil {
+		s.timer.Reset(shelfSaveDebounce)
+		return
+	}
+	s.timer = time.AfterFunc(shelfSaveDebounce, func() {
+		_ = s.Flush()
+	})
+}
+
+func (s *Store) prepareSaveLocked() (shelfDiskState, bool) {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if s.path == "" {
+		s.dirty = false
+		return shelfDiskState{}, false
+	}
+	st := s.snapshotStateLocked()
+	s.dirty = false
+	return st, true
+}
+
+// Flush persists any pending debounced shelf/progress updates to disk.
+func (s *Store) Flush() error {
+	if s == nil || s.path == "" {
+		return nil
+	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	s.mu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if !s.dirty {
+		s.mu.Unlock()
+		return nil
+	}
+	st := s.snapshotStateLocked()
+	s.dirty = false
+	s.mu.Unlock()
+
+	if err := s.writeDiskState(st); err != nil {
+		s.mu.Lock()
+		s.dirty = true
+		s.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func cloneCloudProgress(cp *CloudProgress) *CloudProgress {
@@ -321,9 +386,10 @@ func (s *Store) ReplaceCloudVideoFavorites(incoming []CloudVideoFavorite) (int, 
 		}
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	for id, vf := range nextMap {
 		if existing, ok := s.videoFavs[id]; ok {
 			fillVideoFavoriteMeta(&vf, existing)
@@ -331,13 +397,22 @@ func (s *Store) ReplaceCloudVideoFavorites(incoming []CloudVideoFavorite) (int, 
 		}
 	}
 	if videoFavoriteMapEqual(s.videoFavs, nextMap) {
+		s.mu.Unlock()
 		return len(nextMap), nil
 	}
 	prev := s.videoFavs
 	s.videoFavs = nextMap
-	if err := s.saveLocked(); err != nil {
-		s.videoFavs = prev
-		return 0, err
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.videoFavs = prev
+			s.dirty = true
+			s.mu.Unlock()
+			return 0, err
+		}
 	}
 	return len(nextMap), nil
 }
@@ -348,9 +423,10 @@ func (s *Store) HydrateVideoFavorites(patches []CloudVideoFavorite) int {
 	if len(patches) == 0 {
 		return 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	var prev map[string]CloudVideoFavorite
 	for _, p := range patches {
 		id := strings.TrimSpace(p.SeriesID)
@@ -375,29 +451,49 @@ func (s *Store) HydrateVideoFavorites(patches []CloudVideoFavorite) int {
 		s.videoFavs[id] = next
 	}
 	if len(prev) == 0 {
+		s.mu.Unlock()
 		return 0
 	}
-	if err := s.saveLocked(); err != nil {
-		for id, old := range prev {
-			s.videoFavs[id] = old
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			for id, old := range prev {
+				s.videoFavs[id] = old
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			return 0
 		}
-		return 0
 	}
 	return len(prev)
 }
 
 // ClearCloudVideoFavorites removes all cached cloud video favorites.
 func (s *Store) ClearCloudVideoFavorites() error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.videoFavs) == 0 {
+		s.mu.Unlock()
 		return nil
 	}
 	prev := s.videoFavs
 	s.videoFavs = make(map[string]CloudVideoFavorite)
-	if err := s.saveLocked(); err != nil {
-		s.videoFavs = prev
-		return err
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.videoFavs = prev
+			s.dirty = true
+			s.mu.Unlock()
+			return err
+		}
 	}
 	return nil
 }
@@ -412,9 +508,10 @@ func (s *Store) AddToShelf(item ShelfItem) (ShelfItem, error) {
 	item.Score = NormalizeBookScore(item.Score)
 	key := shelfBookKey(item.SourceID, item.BookID)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	now := s.now().UTC()
 	existing, exists := s.items[key]
 	if exists {
@@ -426,13 +523,21 @@ func (s *Store) AddToShelf(item ShelfItem) (ShelfItem, error) {
 	}
 	item.UpdatedAt = now
 	s.items[key] = item
-	if err := s.saveLocked(); err != nil {
-		if exists {
-			s.items[key] = existing
-		} else {
-			delete(s.items, key)
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			if exists {
+				s.items[key] = existing
+			} else {
+				delete(s.items, key)
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			return ShelfItem{}, err
 		}
-		return ShelfItem{}, err
 	}
 	return item, nil
 }
@@ -446,11 +551,13 @@ func (s *Store) RemoveFromShelf(sourceID, bookID string) error {
 	}
 	key := shelfBookKey(sourceID, bookID)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	existing, exists := s.items[key]
 	if !exists {
+		s.mu.Unlock()
 		return nil
 	}
 	if existing.LastReadAt.IsZero() {
@@ -461,9 +568,17 @@ func (s *Store) RemoveFromShelf(sourceID, bookID string) error {
 		updated.UpdatedAt = s.now().UTC()
 		s.items[key] = updated
 	}
-	if err := s.saveLocked(); err != nil {
-		s.items[key] = existing
-		return err
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.items[key] = existing
+			s.dirty = true
+			s.mu.Unlock()
+			return err
+		}
 	}
 	return nil
 }
@@ -489,9 +604,10 @@ func (s *Store) MergeCloudShelf(cloud []ShelfItem) (added, removed, kept int, er
 		}
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	prevItems := make(map[string]ShelfItem, len(s.items))
 	for k, v := range s.items {
 		prevItems[k] = v
@@ -618,9 +734,21 @@ func (s *Store) MergeCloudShelf(cloud []ShelfItem) (added, removed, kept int, er
 		}
 	}
 
+	var (
+		st        shelfDiskState
+		needWrite bool
+	)
 	if dirty {
-		if err := s.saveLocked(); err != nil {
+		st, needWrite = s.prepareSaveLocked()
+	}
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
 			s.items = prevItems
+			s.dirty = true
+			s.mu.Unlock()
 			return 0, 0, 0, err
 		}
 	}
@@ -682,16 +810,27 @@ func (s *Store) AutoSyncCloudProgress() bool {
 }
 
 func (s *Store) SetAutoSyncCloudProgress(enabled bool) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.autoSyncCloudProgress == enabled {
+		s.mu.Unlock()
 		return nil
 	}
 	prev := s.autoSyncCloudProgress
 	s.autoSyncCloudProgress = enabled
-	if err := s.saveLocked(); err != nil {
-		s.autoSyncCloudProgress = prev
-		return err
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.autoSyncCloudProgress = prev
+			s.dirty = true
+			s.mu.Unlock()
+			return err
+		}
 	}
 	return nil
 }
@@ -723,9 +862,10 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 		return 0, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	prevItems := make(map[string]ShelfItem, len(s.items))
 	for k, v := range s.items {
 		prevItems[k] = cloneShelfItem(v)
@@ -811,9 +951,21 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 			updated++
 		}
 	}
+	var (
+		st        shelfDiskState
+		needWrite bool
+	)
 	if updated > 0 {
-		if err := s.saveLocked(); err != nil {
+		st, needWrite = s.prepareSaveLocked()
+	}
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
 			s.items = prevItems
+			s.dirty = true
+			s.mu.Unlock()
 			return 0, err
 		}
 	}
@@ -830,11 +982,13 @@ func (s *Store) HydrateProgressFromDirectory(bookID string, dir *Directory) bool
 	}
 	key := shelfBookKey(BuiltinSourceID, bookID)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	existing, exists := s.items[key]
 	if !exists || normalizeSourceID(existing.SourceID) != BuiltinSourceID {
+		s.mu.Unlock()
 		return false
 	}
 	next := cloneShelfItem(existing)
@@ -860,12 +1014,21 @@ func (s *Store) HydrateProgressFromDirectory(bookID string, dir *Directory) bool
 		}
 	}
 	if shelfItemEqual(existing, next) {
+		s.mu.Unlock()
 		return false
 	}
 	s.items[key] = next
-	if err := s.saveLocked(); err != nil {
-		s.items[key] = existing
-		return false
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.items[key] = existing
+			s.dirty = true
+			s.mu.Unlock()
+			return false
+		}
 	}
 	return true
 }
@@ -903,9 +1066,10 @@ func (s *Store) ApplyCloudProgress(bookID string, raw CloudProgress) (ShelfItem,
 	}
 	key := shelfBookKey(BuiltinSourceID, id)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	now := s.now().UTC()
 	existing, exists := s.items[key]
 	next := cloneShelfItem(existing)
@@ -938,18 +1102,27 @@ func (s *Store) ApplyCloudProgress(bookID string, raw CloudProgress) (ShelfItem,
 	next.CloudProgress = &cpCopy
 
 	s.items[key] = next
-	if err := s.saveLocked(); err != nil {
-		if exists {
-			s.items[key] = existing
-		} else {
-			delete(s.items, key)
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			if exists {
+				s.items[key] = existing
+			} else {
+				delete(s.items, key)
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			return ShelfItem{}, err
 		}
-		return ShelfItem{}, err
 	}
 	return cloneShelfItem(next), nil
 }
 
-// SetProgress updates a book's reading position and recent-read timestamp.
+// SetProgress updates a book's reading position and recent-read timestamp,
+// persisting asynchronously via a debounced save timer.
 func (s *Store) SetProgress(item ShelfItem) (ShelfItem, error) {
 	item.BookID = strings.TrimSpace(item.BookID)
 	if item.BookID == "" {
@@ -999,14 +1172,7 @@ func (s *Store) SetProgress(item ShelfItem) (ShelfItem, error) {
 	merged.UpdatedAt = now
 
 	s.items[key] = cloneShelfItem(merged)
-	if err := s.saveLocked(); err != nil {
-		if exists {
-			s.items[key] = existing
-		} else {
-			delete(s.items, key)
-		}
-		return ShelfItem{}, err
-	}
+	s.scheduleSaveLocked()
 	return cloneShelfItem(merged), nil
 }
 
@@ -1083,9 +1249,10 @@ func (s *Store) UpdateBookScores(sourceID string, scores map[string]string) int 
 		return 0
 	}
 	src := normalizeSourceID(sourceID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	var prev map[string]ShelfItem
 	updated := 0
 	for rawID, rawScore := range scores {
@@ -1109,13 +1276,22 @@ func (s *Store) UpdateBookScores(sourceID string, scores map[string]string) int 
 		updated++
 	}
 	if updated == 0 {
+		s.mu.Unlock()
 		return 0
 	}
-	if err := s.saveLocked(); err != nil {
-		for key, old := range prev {
-			s.items[key] = old
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			for key, old := range prev {
+				s.items[key] = old
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			return 0
 		}
-		return 0
 	}
 	return updated
 }
@@ -1197,9 +1373,10 @@ func (s *Store) AddBookmark(bm Bookmark) (Bookmark, error) {
 		bm.ID = newRandomID()
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	now := s.now().UTC()
 	prev, existed := s.bookmarks[bm.ID]
 	if bm.CreatedAt.IsZero() {
@@ -1211,13 +1388,21 @@ func (s *Store) AddBookmark(bm Bookmark) (Bookmark, error) {
 	}
 	bm.UpdatedAt = now
 	s.bookmarks[bm.ID] = bm
-	if err := s.saveLocked(); err != nil {
-		if existed {
-			s.bookmarks[bm.ID] = prev
-		} else {
-			delete(s.bookmarks, bm.ID)
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			if existed {
+				s.bookmarks[bm.ID] = prev
+			} else {
+				delete(s.bookmarks, bm.ID)
+			}
+			s.dirty = true
+			s.mu.Unlock()
+			return Bookmark{}, err
 		}
-		return Bookmark{}, err
 	}
 	return bm, nil
 }
@@ -1228,16 +1413,27 @@ func (s *Store) DeleteBookmark(id string) error {
 	if id == "" {
 		return ErrInvalidID
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	prev, existed := s.bookmarks[id]
 	if !existed {
+		s.mu.Unlock()
 		return nil
 	}
 	delete(s.bookmarks, id)
-	if err := s.saveLocked(); err != nil {
-		s.bookmarks[id] = prev
-		return err
+	st, needWrite := s.prepareSaveLocked()
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
+			s.bookmarks[id] = prev
+			s.dirty = true
+			s.mu.Unlock()
+			return err
+		}
 	}
 	return nil
 }
@@ -1312,9 +1508,10 @@ func (s *Store) ImportJSON(data []byte) (importedItems, importedBookmarks int, e
 		}
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
+	s.mu.Lock()
 	prevItems := make(map[string]ShelfItem, len(s.items))
 	for k, v := range s.items {
 		prevItems[k] = v
@@ -1392,11 +1589,23 @@ func (s *Store) ImportJSON(data []byte) (importedItems, importedBookmarks int, e
 		}
 	}
 
+	var (
+		st        shelfDiskState
+		needWrite bool
+	)
 	if importedItems > 0 || importedBookmarks > 0 || importedVideoFavs > 0 {
-		if err := s.saveLocked(); err != nil {
+		st, needWrite = s.prepareSaveLocked()
+	}
+	s.mu.Unlock()
+
+	if needWrite {
+		if err := s.writeDiskState(st); err != nil {
+			s.mu.Lock()
 			s.items = prevItems
 			s.bookmarks = prevBookmarks
 			s.videoFavs = prevVideoFavs
+			s.dirty = true
+			s.mu.Unlock()
 			return 0, 0, err
 		}
 	}

@@ -3,6 +3,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -886,7 +887,7 @@ func (c *Core) applyCompanionFilesLocked(peerID string, files []companion.File, 
 			stale = append(stale, rel)
 		}
 	}
-	n, managed, setProxy, setTTS, err := c.importFilesWithCleanup(files, ds, stale, prev.ManagedProxy, prev.ManagedTTS)
+	n, managed, setProxy, setTTS, _, err := c.importFilesWithCleanup(files, ds, stale, prev.ManagedProxy, prev.ManagedTTS)
 	if err != nil {
 		return n, err
 	}
@@ -900,11 +901,25 @@ func (c *Core) applyCompanionFilesLocked(peerID string, files []companion.File, 
 }
 
 func (c *Core) importFiles(files []companion.File) (int, error) {
-	n, _, _, _, err := c.importFilesWithCleanup(files, companionDesktopSettings{}, nil, false, false)
+	n, _, err := c.importFilesCheckUnchanged(files)
 	return n, err
 }
 
-func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy, clearManagedTTS bool) (int, []string, bool, bool, error) {
+func (c *Core) importFilesCheckUnchanged(files []companion.File) (int, bool, error) {
+	n, _, _, _, unchanged, err := c.importFilesWithCleanup(files, companionDesktopSettings{}, nil, false, false)
+	return n, unchanged, err
+}
+
+func isDirectFileImportPath(rel string) bool {
+	switch rel {
+	case "Douyin/settings.json", "Douyin/live-follows.json", "Douyin/fanqie/fanqie-shelf.json", tvboxStatePath:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy, clearManagedTTS bool) (int, []string, bool, bool, bool, error) {
 	root := filepath.Dir(c.env.profileDir) // the TV's os.UserConfigDir()
 	valid := make([]companion.File, 0, len(files))
 	for _, f := range files {
@@ -913,11 +928,35 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		}
 	}
 	if len(valid) == 0 && len(staleManaged) == 0 && !ds.HasSettings && !clearManagedProxy && !clearManagedTTS {
-		return 0, nil, false, false, nil
+		return 0, nil, false, false, false, nil
 	}
 
 	// Close may flush local state. Do it before mutating any profile file.
 	c.profileMu.Lock()
+	if len(valid) > 0 && len(staleManaged) == 0 && !ds.HasSettings && !clearManagedProxy && !clearManagedTTS {
+		allMatch := true
+		for _, f := range valid {
+			if !isDirectFileImportPath(f.Path) {
+				allMatch = false
+				break
+			}
+			existing, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path)))
+			if err != nil || !bytes.Equal(existing, f.Data) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			managed := make([]string, 0, len(valid))
+			for _, f := range valid {
+				if f.Path != douyinLoginsPath {
+					managed = append(managed, f.Path)
+				}
+			}
+			c.profileMu.Unlock()
+			return len(valid), managed, false, false, true, nil
+		}
+	}
 	defer func() {
 		c.reloadPlugins()
 		c.profileMu.Unlock()
@@ -942,11 +981,11 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		if rel == "Douyin/settings.json" {
 			parsed, err := parseDesktopSettings(f.Data)
 			if err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 			sp, st, err := c.applyDesktopSettings(parsed, clearManagedProxy, clearManagedTTS)
 			if err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 			setProxy = sp
 			setTTS = st
@@ -956,28 +995,36 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		}
 		if rel == "Douyin/live-follows.json" {
 			if err := c.importLiveFollows(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 			n++
 			continue
 		}
 		if rel == "Douyin/fanqie/fanqie-shelf.json" {
 			if err := c.importFanqieShelf(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 			n++
 			continue
 		}
 		if rel == tvboxStatePath {
 			if err := importTVBoxState(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
+			}
+			n++
+			continue
+		}
+		dest := filepath.Join(root, filepath.FromSlash(rel))
+		if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, f.Data) {
+			if rel != douyinLoginsPath {
+				managed = append(managed, rel)
 			}
 			n++
 			continue
 		}
 		if rel == douyinLoginsPath {
 			if err := mergeDouyinLoginsData(root, f.Data); err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 			n++
 			continue
@@ -985,11 +1032,11 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		if rel == "Douyin/cookies.json" {
 			// The login in use here stays one tap away once another replaces it.
 			if err := keepDouyinLogin(root, f.Data); err != nil {
-				return n, managed, setProxy, setTTS, err
+				return n, managed, setProxy, setTTS, false, err
 			}
 		}
-		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
-			return n, managed, setProxy, setTTS, err
+		if err := writeFileAtomic(dest, f.Data); err != nil {
+			return n, managed, setProxy, setTTS, false, err
 		}
 		managed = append(managed, rel)
 		n++
@@ -997,12 +1044,12 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 	if !sawSettings && (ds.HasSettings || clearManagedProxy || clearManagedTTS) {
 		sp, st, err := c.applyDesktopSettings(ds, clearManagedProxy, clearManagedTTS)
 		if err != nil {
-			return n, managed, setProxy, setTTS, err
+			return n, managed, setProxy, setTTS, false, err
 		}
 		setProxy = sp
 		setTTS = st
 	}
-	return n, managed, setProxy, setTTS, nil
+	return n, managed, setProxy, setTTS, false, nil
 }
 
 // importPath allows only the desktop's own data: a clean relative path in

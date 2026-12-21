@@ -1782,7 +1782,7 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 		uploadPos = dur
 	}
 	scope := previewScope(h, hgChRecommend)
-	if err := h.hist.RecordProgress(s, ep, uploadPos); err != nil {
+	if err := h.hist.RecordProgressAsync(s, ep, uploadPos); err != nil {
 		return err
 	}
 	if uploadPos > 0 || r.Finished {
@@ -1794,6 +1794,8 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 		} else {
 			h.hist.FinishEpisodeAsync(s.ID, ep)
 		}
+	}
+	if r.Finished || r.Flush {
 		if err := h.hist.Flush(); err != nil {
 			return err
 		}
@@ -2046,6 +2048,13 @@ func (h *hongguoMode) Trim() {
 	if h.related != nil {
 		h.related.clear()
 	}
+}
+
+func (h *hongguoMode) Flush() error {
+	if h.hist != nil {
+		return h.hist.Flush()
+	}
+	return nil
 }
 
 func (h *hongguoMode) Close() {

@@ -979,13 +979,19 @@ func TestHongguoReportRetriesThrottledAndCoolingUploadsAndPersistsDisk(t *testin
 		t.Fatal(err)
 	}
 
-	// Disk already has 25s synchronously before Close().
-	reopened, err := hg.NewHistoryStore(filepath.Join(c.env.profileDir, "hongguo-history.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e, ok := reopened.Get("7300002"); !ok || e.Position != 25*time.Second {
-		t.Fatalf("disk entry immediately after Report = %+v, ok=%v; want 25s", e, ok)
+	// Disk persists 25s asynchronously before Close().
+	diskDeadline := time.Now().Add(2 * time.Second)
+	for {
+		reopened, err := hg.NewHistoryStore(filepath.Join(c.env.profileDir, "hongguo-history.json"))
+		if err == nil {
+			if e, ok := reopened.Get("7300002"); ok && e.Position == 25*time.Second {
+				break
+			}
+		}
+		if time.Now().After(diskDeadline) {
+			t.Fatalf("disk entry after Report did not reach 25s (err=%v)", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)

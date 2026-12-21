@@ -85,7 +85,5 @@ func (s *Service) RememberBookCover(id, old, fresh string) {
 	next := it
 	next.CoverURL = fresh
 	store.items[key] = next
-	if err := store.saveLocked(); err != nil {
-		store.items[key] = it
-	}
+	store.scheduleSaveLocked()
 }

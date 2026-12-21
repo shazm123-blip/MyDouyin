@@ -28,13 +28,17 @@ func newDefaultVODCachePool() *vodCachePool {
 	return newVODCachePool(vodGlobalCacheLimit, vodRouteCacheLimit, vodCacheChunkSize)
 }
 
-// TrimCaches evicts all buffered VOD proxy chunks and active MKV segment caches,
-// and drops idle upstream proxy connections to return memory promptly under
-// mobile/TV memory pressure.
+// TrimCaches evicts all buffered VOD proxy chunks and active MKV, SABR, DASH,
+// and FLV segment caches, and drops idle upstream proxy connections to return
+// memory promptly under mobile/TV memory pressure.
 func TrimCaches() {
 	defaultVODCache.clearAll()
 	localProxy.trimRouteCaches()
 	DropIdleConnections()
+}
+
+type cacheTrimmer interface {
+	trimCache()
 }
 
 func (p *streamProxy) trimRouteCaches() {
@@ -42,15 +46,27 @@ func (p *streamProxy) trimRouteCaches() {
 		return
 	}
 	p.mu.RLock()
-	plans := make([]*mkvPlan, 0, len(p.routes))
+	trimmers := make([]cacheTrimmer, 0, len(p.routes))
 	for _, r := range p.routes {
-		if r != nil && r.mkvPlan != nil {
-			plans = append(plans, r.mkvPlan)
+		if r == nil {
+			continue
+		}
+		if r.mkvPlan != nil {
+			trimmers = append(trimmers, r.mkvPlan)
+		}
+		if r.sabr != nil {
+			trimmers = append(trimmers, r.sabr)
+		}
+		if r.dash != nil {
+			trimmers = append(trimmers, r.dash)
+		}
+		if r.flv != nil {
+			trimmers = append(trimmers, r.flv)
 		}
 	}
 	p.mu.RUnlock()
-	for _, plan := range plans {
-		plan.trimCache()
+	for _, t := range trimmers {
+		t.trimCache()
 	}
 }
 

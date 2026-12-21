@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Keep the clear barrier and the responses it protects on the same lifetime.
 final class CoverResponseCache: @unchecked Sendable {
@@ -6,6 +7,15 @@ final class CoverResponseCache: @unchecked Sendable {
     // during a pipeline restart. Serialize their calls, keeping state per owner.
     private static let lock = NSLock()
     private static let floorKey = "MyDouyinKit.ImagePipeline.clearFloor"
+    // Tracks directories written in this process so a restarted pipeline on the
+    // same directory does not prematurely latch `.empty` while SQLite flushes.
+    // Access only under Self.lock.
+    private nonisolated(unsafe) static var populatedDirectories: Set<URL> = []
+
+    private static let stateUnknown: UInt8 = 0
+    private static let stateEmpty: UInt8 = 1
+    private static let statePopulated: UInt8 = 2
+
     private struct State {
         var floor: TimeInterval
         var generation: UInt64 = 0
@@ -13,11 +23,14 @@ final class CoverResponseCache: @unchecked Sendable {
     }
 
     let urlCache: URLCache
+    private let directory: URL?
     private let persistClearFloor: Bool
+    private let entriesState = Atomic<UInt8>(0)
     private var state: State // Access only under Self.lock.
 
-    init(urlCache: URLCache, persistClearFloor: Bool = false) {
+    init(urlCache: URLCache, directory: URL? = nil, persistClearFloor: Bool = false) {
         self.urlCache = urlCache
+        self.directory = directory?.standardizedFileURL
         self.persistClearFloor = persistClearFloor
         let saved = persistClearFloor ? UserDefaults.standard.double(forKey: Self.floorKey) : 0
         state = State(floor: max(0, saved))
@@ -28,11 +41,38 @@ final class CoverResponseCache: @unchecked Sendable {
         Self.lock.withLock { state.emptyAfterClear ? 0 : Int64(urlCache.currentDiskUsage) }
     }
 
+    /// Lock-free fast check once initialized from `urlCache` usage or `store`/`clear`.
+    var isEmpty: Bool {
+        switch entriesState.load(ordering: .acquiring) {
+        case Self.stateEmpty: return true
+        case Self.statePopulated: return false
+        default:
+            return Self.lock.withLock {
+                switch entriesState.load(ordering: .relaxed) {
+                case Self.stateEmpty: return true
+                case Self.statePopulated: return false
+                default: break
+                }
+                if state.emptyAfterClear {
+                    entriesState.store(Self.stateEmpty, ordering: .releasing)
+                    return true
+                }
+                let populated = urlCache.currentDiskUsage > 0
+                    || urlCache.currentMemoryUsage > 0
+                    || directory.map { Self.populatedDirectories.contains($0) } == true
+                entriesState.store(populated ? Self.statePopulated : Self.stateEmpty, ordering: .releasing)
+                return !populated
+            }
+        }
+    }
+
     func clear(now: Date = Date()) {
         Self.lock.withLock {
             state.floor = max(state.floor, now.timeIntervalSince1970)
             state.generation &+= 1
             state.emptyAfterClear = true
+            if let directory { Self.populatedDirectories.remove(directory) }
+            entriesState.store(Self.stateEmpty, ordering: .releasing)
             if persistClearFloor { UserDefaults.standard.set(state.floor, forKey: Self.floorKey) }
             urlCache.removeAllCachedResponses()
         }
@@ -53,6 +93,7 @@ final class CoverResponseCache: @unchecked Sendable {
     }
 
     func data(key: String, now: Date? = nil) -> Data? {
+        if isEmpty { return nil }
         guard let url = URL(string: "https://covers.invalid/\(key)") else { return nil }
         let request = URLRequest(url: url)
         return Self.lock.withLock {
@@ -73,10 +114,13 @@ final class CoverResponseCache: @unchecked Sendable {
         Self.lock.withLock {
             if let expectedClearGen, state.generation != expectedClearGen { return }
             guard ts > state.floor else { return }
-            if let old = urlCache.cachedResponse(for: request),
+            if entriesState.load(ordering: .relaxed) != Self.stateEmpty,
+               let old = urlCache.cachedResponse(for: request),
                valid(old, floor: state.floor, at: ts), old.data == data {
                 // An identical completion must not extend the original TTL.
                 state.emptyAfterClear = false
+                if let directory { Self.populatedDirectories.insert(directory) }
+                entriesState.store(Self.statePopulated, ordering: .releasing)
                 return
             }
             guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
@@ -84,6 +128,8 @@ final class CoverResponseCache: @unchecked Sendable {
             else { return }
             urlCache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
             state.emptyAfterClear = false
+            if let directory { Self.populatedDirectories.insert(directory) }
+            entriesState.store(Self.statePopulated, ordering: .releasing)
         }
     }
 }

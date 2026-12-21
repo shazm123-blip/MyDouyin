@@ -2,6 +2,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO
+import Synchronization
 
 enum PosterWarmResult: Sendable {
     case stored, refreshing, quota, failed
@@ -51,9 +52,25 @@ public actor ImagePipeline {
         var consumers = Set<UUID>()
         var prefetch: Bool
     }
+    private final class EncodedFetch: Sendable {
+        let data: Data
+        let clearGen: UInt64
+        private let pendingPersist: Atomic<Bool>
+
+        init(data: Data, clearGen: UInt64, needsPersist: Bool) {
+            self.data = data
+            self.clearGen = clearGen
+            self.pendingPersist = Atomic(needsPersist)
+        }
+
+        func claimPersist() -> Bool {
+            pendingPersist.exchange(false, ordering: .acquiringAndReleasing)
+        }
+    }
+
     private struct DataFlight {
         let id = UUID()
-        let task: Task<Data?, Never>
+        let task: Task<EncodedFetch?, Never>
         var consumers = Set<UUID>()
         var prefetch: Bool
     }
@@ -80,7 +97,7 @@ public actor ImagePipeline {
             diskCapacity: 50 * 1024 * 1024,
             directory: cachesDir
         )
-        encodedCache = CoverResponseCache(urlCache: responses, persistClearFloor: cacheDirectory == nil)
+        encodedCache = CoverResponseCache(urlCache: responses, directory: cachesDir, persistClearFloor: cacheDirectory == nil)
         cfg.urlCache = responses
         self.session = URLSession(configuration: cfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
         // Loopback fetches carry ephemeral ports, Bearer tokens, and prefetch=1
@@ -183,14 +200,15 @@ public actor ImagePipeline {
     // A fresh native snapshot can outlive the cover bytes. Check only
     // the requested window, without decoding or following any URLs.
     func hasLocalCovers(_ covers: [String]) -> Bool {
-        !covers.isEmpty && covers.allSatisfy { raw in
+        guard !covers.isEmpty, !encodedCache.isEmpty else { return false }
+        return covers.allSatisfy { raw in
             guard !Task.isCancelled, raw.hasPrefix("cached-cover:") else { return false }
             let key = String(raw.dropFirst("cached-cover:".count))
             return Self.isCoverKey(key) && encodedCache.data(key: key) != nil
         }
     }
 
-    private nonisolated static func memoryDigest(rawURL: String, source: String) -> String {
+    nonisolated static func memoryDigest(rawURL: String, source: String) -> String {
         if rawURL.hasPrefix("cached-cover:") {
             return String(rawURL.dropFirst("cached-cover:".count))
         }
@@ -201,7 +219,7 @@ public actor ImagePipeline {
         if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
             return cdn
         }
-        return rawURL
+        return Self.unwrapProxyURL(rawURL)
     }
 
     public nonisolated func memoryCover(rawURL: String, source: String, maxPixels: Int) -> CGImage? {
@@ -266,7 +284,7 @@ public actor ImagePipeline {
               let items = parts.queryItems, items.contains(URLQueryItem(name: "token", value: endpoint.token)),
               items.contains(URLQueryItem(name: "source", value: card.source)),
               items.contains(URLQueryItem(name: "cover", value: card.id)) else { return .failed }
-        if let legacy = Self.legacyKey(url), encodedCache.data(key: legacy) != nil { return .stored }
+        if let legacy = Self.legacyKey(url), !encodedCache.isEmpty, encodedCache.data(key: legacy) != nil { return .stored }
         parts.queryItems = items.filter { ["cache", "ck", "token", "source", "cover"].contains($0.name) }
             + [URLQueryItem(name: "prefetch", value: "1"), URLQueryItem(name: "warm", value: "1")]
         guard let target = parts.url else { return .failed }
@@ -281,6 +299,7 @@ public actor ImagePipeline {
 
     nonisolated static func pixelBucket(_ maxPixelDimension: Int) -> Int {
         let clamped = max(120, min(maxPixelDimension, 1440))
+        if clamped <= 128 { return 128 }
         if clamped <= 256 { return 256 }
         if clamped <= 520 { return 520 }
         if clamped <= 640 { return 640 }
@@ -291,7 +310,7 @@ public actor ImagePipeline {
     // Prefer the smallest sufficient decoded cover. Larger views still
     // decode at their own resolution and previews never start a live fetch.
     private nonisolated func decodedCover(source: String, digest: String, minimum: Int) -> CGImage? {
-        for size in [256, 520, 640, 1024, 1440] where size >= minimum {
+        for size in [128, 256, 520, 640, 1024, 1440] where size >= minimum {
             if let hit = cache.object(forKey: "\(source)|\(size)|\(digest)" as NSString) {
                 return hit.image
             }
@@ -344,7 +363,7 @@ public actor ImagePipeline {
         let nativeDigest = mode == nil ? digest : nil
         let legacy = mode != nil ? Self.legacyKey(targetURL) : nil
         // Share decoded CGImage across preview and live hits for the same key and pixel bucket.
-        let cacheID = digest ?? rawURL
+        let cacheID = digest ?? Self.unwrapProxyURL(rawURL)
         let memoryKey = "\(source)|\(bucketPx)|\(cacheID)"
         if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
             return image
@@ -385,49 +404,38 @@ public actor ImagePipeline {
             // Only tag our own loopback requests. Never forward credentials to a CDN.
             guard !prefetch || local else { return nil }
             let requestURL = prefetch ? targetURL.appending(queryItems: [URLQueryItem(name: "prefetch", value: "1")]) : targetURL
-            let fetchTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> Data? in
+            let fetchTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> EncodedFetch? in
                 guard !Task.isCancelled else { return nil }
                 var req = URLRequest(url: requestURL)
                 req.setValue("image/heic, image/heif, image/webp, image/*;q=0.8", forHTTPHeaderField: "Accept")
                 if !token.isEmpty {
                     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 }
-                if local, let key = nativeDigest ?? legacy,
+                if local, let key = nativeDigest ?? (encodedCache.isEmpty ? nil : legacy),
                    let data = encodedCache.data(key: key) {
-                    return data
+                    return EncodedFetch(data: data, clearGen: clearGen, needsPersist: false)
                 }
                 #if canImport(MyDouyinCore)
                 if direct {
                     guard !Task.isCancelled, let (data, status) = try? await CoreClient.embeddedData(for: req),
                           (200..<300).contains(status), !data.isEmpty, !Task.isCancelled else { return nil }
-                    // Validate decodability before persisting to encoded cache.
-                    guard Self.isValidEncodedImage(data) else { return nil }
-                    if let digest = nativeDigest, !Task.isCancelled {
-                        encodedCache.store(data, key: digest, expectedClearGen: clearGen)
-                    }
-                    return data
+                    return EncodedFetch(data: data, clearGen: clearGen, needsPersist: true)
                 }
                 #endif
                 guard let (data, response) = try? await session.data(for: req),
                       let http = response as? HTTPURLResponse,
                       (200..<300).contains(http.statusCode),
-                      !data.isEmpty, !Task.isCancelled,
-                      Self.isValidEncodedImage(data) else {
+                      !data.isEmpty, !Task.isCancelled else {
                     return nil
                 }
-                if local, let digest = nativeDigest, !Task.isCancelled {
-                    encodedCache.store(data, key: digest, expectedClearGen: clearGen)
-                } else if !local, !Task.isCancelled {
-                    encodedCache.markPopulated(expectedClearGen: clearGen)
-                }
-                return data
+                return EncodedFetch(data: data, clearGen: clearGen, needsPersist: true)
             }
             let created = DataFlight(task: fetchTask, prefetch: prefetch)
             dataInFlight[dataFlightKey] = created
             dataFlight = created
         }
 
-        guard let encodedData = await receiveData(dataFlight, flightKey: dataFlightKey), !Task.isCancelled else {
+        guard let fetched = await receiveData(dataFlight, flightKey: dataFlightKey), !Task.isCancelled else {
             // If the embedded Go core rebound its port/token while a foreground
             // image request was in flight, re-resolve once against the new endpoint.
             if direct, !prefetch, mode != .preview, !Task.isCancelled,
@@ -445,9 +453,21 @@ public actor ImagePipeline {
             }
             return await receive(existing, flightKey: flightKey, memoryKey: memoryKey)
         }
+        let encodedCache = self.encodedCache
         let decodeTask = Task.detached(priority: prefetch ? .utility : .userInitiated) { () -> CGImage? in
             guard !Task.isCancelled else { return nil }
-            return Self.downsample(data: encodedData, maxPixelDimension: bucketPx)
+            // Decode/downsample directly via a single CGImageSource and persist only if valid.
+            guard let image = Self.downsample(data: fetched.data, maxPixelDimension: bucketPx) else {
+                return nil
+            }
+            if !Task.isCancelled, fetched.claimPersist() {
+                if local, let digest = nativeDigest {
+                    encodedCache.store(fetched.data, key: digest, expectedClearGen: fetched.clearGen)
+                } else if !local {
+                    encodedCache.markPopulated(expectedClearGen: fetched.clearGen)
+                }
+            }
+            return image
         }
         let flight = Flight(task: decodeTask, prefetch: prefetch)
         inFlight[flightKey] = flight
@@ -462,7 +482,7 @@ public actor ImagePipeline {
         }
     }
 
-    private func receiveData(_ flight: DataFlight, flightKey: String) async -> Data? {
+    private func receiveData(_ flight: DataFlight, flightKey: String) async -> EncodedFetch? {
         let consumer = UUID()
         dataInFlight[flightKey]?.consumers.insert(consumer)
         let data = await withTaskCancellationHandler {
@@ -474,13 +494,6 @@ public actor ImagePipeline {
             dataInFlight[flightKey] = nil
         }
         return Task.isCancelled || flight.task.isCancelled ? nil : data
-    }
-
-    private nonisolated static func isValidEncodedImage(_ data: Data) -> Bool {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return false
-        }
-        return CGImageSourceGetCount(source) > 0
     }
 
     private func release(_ consumer: UUID, key: String, flightID: UUID) {

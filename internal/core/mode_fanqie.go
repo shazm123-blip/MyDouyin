@@ -281,6 +281,13 @@ func parseNetscapeCookieLines(raw string) map[string]string {
 	return out
 }
 
+func (f *fanqieMode) Flush() error {
+	if f.svc != nil {
+		return f.svc.Flush()
+	}
+	return nil
+}
+
 func (f *fanqieMode) Close() { _ = f.svc.Close() }
 
 func (f *fanqieMode) CloseIdleConnections() {

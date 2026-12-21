@@ -61,7 +61,8 @@ type WebDAVPatch struct {
 // WebDAVResult is POST /api/v1/webdav/upload and /restore: how many login
 // files the folder holds after the upload, or this device took in.
 type WebDAVResult struct {
-	Logins int `json:"logins"`
+	Logins    int  `json:"logins"`
+	Unchanged bool `json:"unchanged,omitempty"`
 }
 
 func (c *Core) webdavPath() string { return filepath.Join(c.env.profileDir, "webdav.json") }
@@ -146,8 +147,8 @@ func (c *Core) webdavRestore(r *http.Request) (any, error) {
 	if !ok || len(acc.Files) == 0 {
 		return nil, errors.New("云端还没有登录账号备份，先在电脑或另一台设备上传")
 	}
-	n, err := c.importFiles(acc.Files)
-	return WebDAVResult{Logins: n}, err
+	n, unchanged, err := c.importFilesCheckUnchanged(acc.Files)
+	return WebDAVResult{Logins: n, Unchanged: unchanged}, err
 }
 
 // accountFiles are this device's logins, by their paths on the desktop.

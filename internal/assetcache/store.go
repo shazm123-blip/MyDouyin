@@ -254,6 +254,7 @@ type Store struct {
 	hasSnapshot   bool
 	snapChecked   bool
 	closing       chan struct{}
+	flushWake     chan struct{}
 	indexDirty    bool
 	indexFlushing bool
 	indexWg       sync.WaitGroup
@@ -267,12 +268,13 @@ type Store struct {
 
 func New(dir string, policy Policy) *Store {
 	return &Store{
-		dir:     dir,
-		policy:  policy,
-		now:     time.Now,
-		closing: make(chan struct{}),
-		stats:   Stats{Limit: policy.Limit},
-		pending: make(map[[32]byte]*flight),
+		dir:       dir,
+		policy:    policy,
+		now:       time.Now,
+		closing:   make(chan struct{}),
+		flushWake: make(chan struct{}, 1),
+		stats:     Stats{Limit: policy.Limit},
+		pending:   make(map[[32]byte]*flight),
 	}
 }
 
@@ -1650,6 +1652,85 @@ func (s *Store) Clear() error {
 	s.hasSnapshot, s.indexDirty = true, false
 	s.mu.Unlock()
 	return nil
+}
+
+// Checkpoint flushes pending index/WAL metadata to disk and removes the
+// .index/dirty marker without closing the Store, so an OS kill while suspended
+// (e.g. iOS jetsam) leaves a clean persistent index that loads without a full
+// disk scan. A subsequent post-resume mutation will recreate .index/dirty.
+func (s *Store) Checkpoint() {
+	if s == nil {
+		return
+	}
+	s.files.Lock()
+	defer s.files.Unlock()
+
+	s.mu.Lock()
+	if s.closed || s.dir == "" {
+		s.mu.Unlock()
+		return
+	}
+	if s.flushWake != nil {
+		select {
+		case s.flushWake <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
+
+	s.indexWg.Wait()
+
+	s.mu.Lock()
+	if s.closed || s.dir == "" {
+		s.mu.Unlock()
+		return
+	}
+	indexed := s.indexed
+	hasSnap := s.hasSnapshot
+	indexDirty := s.indexDirty
+	preWAL := s.walPending
+	if !indexed {
+		s.walPending = nil
+	} else if !hasSnap && (indexDirty || len(s.index) > 0 || s.marked.Load()) {
+		s.indexDirty = true
+		indexDirty = true
+	}
+	s.mu.Unlock()
+
+	if indexed {
+		ok := true
+		if indexDirty {
+			ok = s.flushSnapSync()
+		}
+		if ok {
+			s.persistMu.Lock()
+			if s.marked.Load() {
+				if err := os.Remove(s.dirtyPath()); err == nil || os.IsNotExist(err) {
+					s.marked.Store(false)
+					s.createdMarker.Store(false)
+				}
+			}
+			s.persistMu.Unlock()
+		}
+		return
+	}
+
+	if len(preWAL) > 0 {
+		s.persistMu.Lock()
+		if snapGen, ok := readSnapGen(s.snapPath()); ok {
+			if err := s.appendWALFile(preWAL, snapGen); err != nil {
+				s.mu.Lock()
+				s.stats.WriteErrors++
+				s.mu.Unlock()
+			} else if s.createdMarker.Load() {
+				if err := os.Remove(s.dirtyPath()); err == nil || os.IsNotExist(err) {
+					s.marked.Store(false)
+					s.createdMarker.Store(false)
+				}
+			}
+		}
+		s.persistMu.Unlock()
+	}
 }
 
 func (s *Store) Close() {

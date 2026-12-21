@@ -84,6 +84,13 @@ func (x *ximalayaMode) CloseIdleConnections() {
 	}
 }
 
+func (x *ximalayaMode) Flush() error {
+	if f, ok := x.svc.(interface{ Flush() error }); ok {
+		return f.Flush()
+	}
+	return nil
+}
+
 func (x *ximalayaMode) Close() { _ = x.svc.Close() }
 
 func (x *ximalayaMode) Trim() {

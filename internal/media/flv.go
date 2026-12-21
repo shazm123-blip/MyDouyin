@@ -804,6 +804,16 @@ func (p *flvPlan) scan(d *flvReader, pending []flvFrame, body io.ReadCloser) {
 	}
 }
 
+func (p *flvPlan) trimCache() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	clear(p.cache)
+	p.cache = nil
+	p.mu.Unlock()
+}
+
 func (p *flvPlan) setBoost(g float64) { p.boost.Store(math.Float64bits(g)) }
 
 func (p *flvPlan) boostGain() float64 { return math.Float64frombits(p.boost.Load()) }

@@ -40,6 +40,13 @@ type aheadCache struct {
 	entries map[int]*aheadEntry
 }
 
+func (c *aheadCache) clear(*DASHAccel) {
+	if c == nil {
+		return
+	}
+	clear(c.entries)
+}
+
 func NewDASHAccel(DASHAccelConfig) *DASHAccel { return nil }
 
 func (a *DASHAccel) Close() {}

@@ -12,14 +12,20 @@ import (
 	"douyin/internal/atomicfile"
 )
 
-const maxHistoryEntries = 300
+const (
+	maxHistoryEntries   = 300
+	historySaveDebounce = 1500 * time.Millisecond
+)
 
 // HistoryStore is a thread-safe JSON watch-history store persisted on disk or
 // kept in memory when path == "".
 type HistoryStore struct {
 	mu      sync.Mutex
+	saveMu  sync.Mutex
 	path    string
 	entries []HistoryEntry
+	dirty   bool
+	timer   *time.Timer
 }
 
 func NewHistoryStore(path string) (*HistoryStore, error) {
@@ -92,7 +98,6 @@ func (s *HistoryStore) Put(e HistoryEntry) {
 		e.UpdatedAt = time.Now().UTC()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	replaced := false
 	for i := range s.entries {
 		if s.entries[i].VariantID == e.VariantID {
@@ -105,7 +110,8 @@ func (s *HistoryStore) Put(e HistoryEntry) {
 		s.entries = append(s.entries, e)
 	}
 	sortAndCapHistory(&s.entries)
-	_ = s.flushLocked()
+	s.scheduleSaveLocked()
+	s.mu.Unlock()
 }
 
 func (s *HistoryStore) Remove(variantID string) {
@@ -117,7 +123,6 @@ func (s *HistoryStore) Remove(variantID string) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	n := 0
 	for _, e := range s.entries {
 		if e.VariantID != variantID {
@@ -126,30 +131,64 @@ func (s *HistoryStore) Remove(variantID string) {
 		}
 	}
 	if n == len(s.entries) {
+		s.mu.Unlock()
 		return
 	}
 	s.entries = s.entries[:n]
-	_ = s.flushLocked()
+	s.dirty = true
+	s.mu.Unlock()
+	_ = s.Flush()
+}
+
+func (s *HistoryStore) scheduleSaveLocked() {
+	s.dirty = true
+	if s.path == "" {
+		return
+	}
+	if s.timer != nil {
+		s.timer.Reset(historySaveDebounce)
+		return
+	}
+	s.timer = time.AfterFunc(historySaveDebounce, func() {
+		_ = s.Flush()
+	})
 }
 
 func (s *HistoryStore) Flush() error {
-	if s == nil {
+	if s == nil || s.path == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.flushLocked()
-}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
-func (s *HistoryStore) flushLocked() error {
-	if s.path == "" {
+	s.mu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if !s.dirty {
+		s.mu.Unlock()
 		return nil
 	}
-	raw, err := json.MarshalIndent(s.entries, "", "  ")
+	snap := make([]HistoryEntry, len(s.entries))
+	copy(snap, s.entries)
+	s.dirty = false
+	s.mu.Unlock()
+
+	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
+		s.mu.Lock()
+		s.dirty = true
+		s.mu.Unlock()
 		return err
 	}
-	return writeFileAtomic0600(s.path, raw)
+	if err := writeFileAtomic0600(s.path, raw); err != nil {
+		s.mu.Lock()
+		s.dirty = true
+		s.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func sortAndCapHistory(entries *[]HistoryEntry) {

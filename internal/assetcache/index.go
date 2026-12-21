@@ -669,12 +669,13 @@ func (s *Store) runIndexFlush() {
 			return
 		}
 		// Coalesce a burst into one open/write/close. No periodic wakeups
-		// when idle, and Close drains outstanding work immediately.
+		// when idle, and Close/Checkpoint drain outstanding work immediately.
 		if !s.closed && !s.needCompact && len(s.walPending) < 128 {
 			s.mu.Unlock()
 			select {
 			case <-time.After(walFlushCoalesce):
 			case <-s.closing:
+			case <-s.flushWake:
 			}
 			s.mu.Lock()
 		}
@@ -827,6 +828,10 @@ func (s *Store) flushSnapSync() bool {
 		return false
 	}
 	_ = os.Remove(s.walPath())
+	s.walVerified = false
+	s.mu.Lock()
+	s.hasSnapshot = true
+	s.mu.Unlock()
 	return true
 }
 

@@ -377,9 +377,24 @@ func closeSharedIdleConnections() {
 	netproxy.CloseIdleConnections()
 }
 
+func (c *Core) flushModeState() {
+	c.profileMu.RLock()
+	defer c.profileMu.RUnlock()
+	for _, l := range c.snapshotLazyModes() {
+		if a := l.loaded(); a != nil {
+			if flusher, ok := a.(interface{ Flush() error }); ok {
+				_ = flusher.Flush()
+			} else if flusher, ok := a.(interface{ Flush() }); ok {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
 // Suspend prepares the core for OS background suspension (iOS): closes pooled
-// idle upstream connections and drops active media headRest streams while
-// keeping registered routes intact for fresh Range requests on resume.
+// idle upstream connections, drops active media headRest streams while keeping
+// registered routes intact for fresh Range requests on resume, and checkpoints
+// persistent disk caches and dirty mode state so jetsam leaves clean indexes.
 func (c *Core) Suspend() {
 	if c.comp != nil {
 		c.comp.setSuspended(true)
@@ -387,6 +402,18 @@ func (c *Core) Suspend() {
 	media.SuspendLoopback()
 	closeSharedIdleConnections()
 	c.closeModeIdleConnections()
+	if c.env != nil {
+		if c.env.thumbnails != nil {
+			c.env.thumbnails.Checkpoint()
+		}
+		if c.env.catalog != nil && c.env.catalog.disk != nil {
+			c.env.catalog.disk.Checkpoint()
+		}
+		if c.env.hub != nil {
+			_ = c.env.hub.Flush()
+		}
+	}
+	c.flushModeState()
 }
 
 // Resume recovers the core after OS background suspension or network changes:
