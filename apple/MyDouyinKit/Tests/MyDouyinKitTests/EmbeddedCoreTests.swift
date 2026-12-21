@@ -26,6 +26,19 @@ func embeddedBridge() async throws {
     var endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(String(cString: info).utf8))
     #expect(endpoint.error.isEmpty)
     let client = try CoreClient(endpoint: endpoint, embedded: true)
+    if ProcessInfo.processInfo.environment["MYDOUYIN_SNAPSHOT_PROBE"] == "1" {
+        let images = ImagePipeline(cacheDirectory: directory.appendingPathComponent("NativeCovers"))
+        await images.configure(endpoint: endpoint, embedded: true)
+        for (mode, channel) in [(AppleMode.bili, "home"), (.bili, "pgc"), (.youtube, "home"),
+                                (.hongguo, "discover"), (.fanqie, "discover"), (.ximalaya, "home")] {
+            do {
+                try await probeMissingCovers(mode, channel, client: client, images: images)
+            } catch {
+                Issue.record("Snapshot probe unavailable for \(mode.rawValue) \(channel)")
+            }
+        }
+        return
+    }
     if ProcessInfo.processInfo.environment["MYDOUYIN_MOBILE_BOOK_PROBE"] == "1" {
         try await probeMobileBookDirectories(client)
         return
@@ -143,6 +156,30 @@ func embeddedBridge() async throws {
         Issue.record("An invalid token was accepted")
     } catch CoreClientError.server(let status, _) {
         #expect(status == 401)
+    }
+}
+
+// Use a guest directory. Keep the page but discard artwork before each pass.
+// Exercise both a promoted page and a warmup that reaches the view first.
+private func probeMissingCovers(_ mode: AppleMode, _ channel: String, client: CoreClient, images: ImagePipeline) async throws {
+    _ = try await client.recommendations(mode: mode, channel: channel, filter: [:], previewOnly: false)
+    let page = try await client.recommendations(mode: mode, channel: channel, filter: [:],
+                                                previewOnly: true, prefetch: true)
+    for (phase, snapshot) in [("promoted", page.upgradingPreviewCovers()), ("direct", page)] {
+        let cards = (snapshot.items + snapshot.shelves.flatMap(\.items)).filter { !$0.cover.isEmpty }.prefix(3)
+        guard !cards.isEmpty else { throw CoreClientError.invalidResponse }
+        await images.clearDiskCache()
+        _ = try await client.clearCache(scope: "covers")
+        var count = 0
+        for card in cards {
+            let local = try #require(ImagePipeline.localCover(card.cover))
+            #expect(await images.loadImage(rawURL: local, source: card.source, prefetch: true) == nil)
+            let image = await images.loadCover(rawURL: card.cover, source: card.source, mediaID: card.id,
+                                               previous: "", maxPixels: 640, allowSnapshotRepair: true)
+            if image != nil { count += 1 }
+        }
+        print("SNAPSHOT", mode.rawValue, channel, phase, count, "/", cards.count, "legacy", cards.filter { $0.cover.hasPrefix("cached-cover:") }.count)
+        #expect(count == cards.count)
     }
 }
 

@@ -106,6 +106,88 @@ func coverTestDirectory() throws -> URL {
     #expect(ImagePipeline.coverCandidates(live, source: "youtube", mediaID: "0SXVsOH_HLw", previous: "").count == 3)
 }
 
+@Test func youtubeDigestOnlyPreviewRepairsWhenAdoptedOrCarriedIntoLiveFeed() throws {
+    let id = "0SXVsOH_HLw"
+    let key = String(repeating: "a", count: 64)
+    let raw = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&ck=\(key)&preview=1&token=test"
+    let card = CoreMediaCard(source: "youtube", id: id, cover: raw)
+    var preview = CoreFeedPage()
+    preview.positionKey = "home"
+    preview.items = [card]
+    var live = CoreFeedPage()
+    live.positionKey = preview.positionKey
+    live.items = [CoreMediaCard(source: "youtube", id: "M7lc1UVf-VE")]
+
+    let promoted = preview.upgradingPreviewCovers()
+    let display = try #require(promoted.items.first?.cover)
+    let items = try #require(URLComponents(string: display)?.queryItems)
+    #expect(items.contains(URLQueryItem(name: "source", value: "youtube")))
+    #expect(items.contains(URLQueryItem(name: "cover", value: id)))
+    #expect(items.contains(URLQueryItem(name: "repair", value: "1")))
+    #expect(items.contains(URLQueryItem(name: "ck", value: key)))
+    #expect(items.contains(URLQueryItem(name: "preview", value: "1")))
+    #expect(promoted.upgradingPreviewCovers().items.first?.cover == display)
+    #expect(live.preservingOrder(of: preview, keepRows: true).items.first?.cover == display)
+    #expect(live.recoveringCatalogTail(from: preview)?.items.last?.cover == display)
+    #expect(preview.items.first?.cover == raw)
+    let local = try #require(ImagePipeline.localCover(display))
+    #expect(!local.contains("repair="))
+    #expect(ImagePipeline.coverCandidates(local, source: "youtube", mediaID: id, previous: "") == [local])
+
+    func visible(_ url: String, video: String = id) -> [String] {
+        ImagePipeline.coverCandidates(url, source: "youtube", mediaID: video, previous: "obsolete",
+                                      displayEndpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1:8111"))
+    }
+    #expect(visible(raw + "&prefetch=1&url=https%3A%2F%2Fexample.org") == [display])
+    #expect(visible(raw, video: "../bad/path") == [raw])
+    let mismatched = raw + "&source=youtube&cover=M7lc1UVf-VE"
+    #expect(visible(mismatched) == [mismatched])
+    let legacy = "cached-cover:" + key
+    #expect(visible(legacy) == [legacy, "https://i.ytimg.com/vi/\(id)/hqdefault.jpg", "https://i.ytimg.com/vi/\(id)/mqdefault.jpg"])
+    #expect(visible("cached-cover:bad") == ["cached-cover:bad"])
+}
+
+@Test func displayedPreviewRepairsByProviderWithoutChangingLocalReads() throws {
+    let key = String(repeating: "b", count: 64)
+    let base = "http://127.0.0.1:8111"
+    let preview = "\(base)/api/v1/image?cache=thumb-v1&ck=\(key)&preview=1&token=test"
+    let endpoint = CoreEndpoint(apiBaseUrl: base, token: "test")
+    func display(_ raw: String, _ source: String, _ id: String) throws -> String {
+        try #require(ImagePipeline.coverCandidates(raw, source: source, mediaID: id, previous: "",
+                                                   displayEndpoint: endpoint).first)
+    }
+    let bili = try display(preview, "bili", "BV1xx411c7mD")
+    #expect(bili.contains("repair=1") && bili.contains("cover=BV1xx411c7mD") && bili.contains("preview=1"))
+    #expect(try display(preview, "bili", "live:123") == preview)
+    for source in ["hongguo", "fanqie", "ximalaya"] {
+        let local = preview + "&source=\(source)&cover=123&legacy=\(key)"
+        let url = try display(local, source, "123")
+        #expect(!url.contains("preview=") && url.contains("legacy=" + key))
+        #expect(try display(local, source, "124") == local)
+        #expect(ImagePipeline.coverCandidates(local, source: source, mediaID: "123", previous: "") == [local])
+    }
+}
+
+@Test func biliSeasonSnapshotKeepsItsNativeCacheKeyDuringRepair() async throws {
+    let key = String(repeating: "f", count: 64)
+    let local = "cached-cover:" + key
+    let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:8111", token: "test")
+    let binding = try #require(ImagePipeline.coverCandidates(local, source: "bili", mediaID: "ss123", previous: "",
+                                                            displayEndpoint: endpoint).first)
+    let components = try #require(URLComponents(string: binding))
+    #expect(components.path == "/api/v1/image")
+    #expect(components.queryItems?.contains(URLQueryItem(name: "repair", value: "1")) == true)
+    #expect(ImagePipeline.localCover(binding) == local)
+    #expect(ImagePipeline.coverCandidates(local, source: "bili", mediaID: "ss123", previous: "") == [local])
+    let images = ImagePipeline(cacheDirectory: try coverTestDirectory())
+    await images.configure(endpoint: endpoint)
+    await images.storeEncodedCover(try makeSamplePNG(), key: key)
+    let image = await images.loadCover(rawURL: local, source: "bili", mediaID: "ss123", previous: "", maxPixels: 640,
+                                       allowSnapshotRepair: true)
+    #expect(image != nil)
+    #expect(images.memoryCover(rawURL: local, source: "bili", maxPixels: 640) === image)
+}
+
 @Test func prefetchedPostersSurvivePipelineReplacementWithoutDisplay() async throws {
     let dir = try coverTestDirectory()
     let key = String(repeating: "e", count: 64)

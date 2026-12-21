@@ -252,7 +252,7 @@ public struct AsyncCoverImage: View {
             }
             if cached != nil { return }
             let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
-                                                              previous: previous, maxPixels: maxPixels)
+                                                              previous: previous, maxPixels: maxPixels, allowSnapshotRepair: true)
             guard !Task.isCancelled else { return }
             if let result, image !== result { image = result }
         }

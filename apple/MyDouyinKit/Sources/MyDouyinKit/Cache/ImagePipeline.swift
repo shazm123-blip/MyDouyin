@@ -158,18 +158,61 @@ public actor ImagePipeline {
         encodedCache.clear()
     }
 
-    nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String) -> [String] {
-        // A recommendation snapshot is cache-only, including on YouTube.
-        if rawURL.hasPrefix("cached-cover:") || URL(string: rawURL).map({ thumbnailMode($0) == .preview }) == true {
-            return [rawURL]
+    private nonisolated static func isYouTubeVideo(_ source: String, _ id: String) -> Bool {
+        source == AppleMode.youtube.rawValue && id.utf8.count == 11 &&
+            id.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
+    }
+
+    private nonisolated static func isBiliVideo(_ id: String) -> Bool {
+        id.utf8.count == 12 && id.hasPrefix("BV1") &&
+            id.utf8.dropFirst(3).allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) }
+    }
+
+    // This matches the core's displaySnapshot binding for native cache keys.
+    // loadImage checks the original encoded bytes before asking for metadata.
+    private nonisolated static func nativeDisplayURL(_ key: String, source: String, mediaID: String,
+                                                     endpoint: CoreEndpoint) -> String? {
+        switch AppleMode(rawValue: source) {
+        case .bili:
+            let season = (mediaID.hasPrefix("ss") || mediaID.hasPrefix("ep")) &&
+                (Int64(mediaID.dropFirst(2)) ?? 0) > 0
+            guard isBiliVideo(mediaID) || season else { return nil }
+        case .hongguo, .fanqie, .ximalaya:
+            guard UInt64(mediaID) != nil else { return nil }
+        default: return nil
+        }
+        guard let base = URL(string: endpoint.apiBaseUrl), NetworkPrivacy.isCoreAddress(base),
+              var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = "/api/v1/image"
+        parts.queryItems = [
+            URLQueryItem(name: "ck", value: key), URLQueryItem(name: "token", value: endpoint.token),
+            URLQueryItem(name: "source", value: source), URLQueryItem(name: "cover", value: mediaID),
+            URLQueryItem(name: "repair", value: "1"),
+        ]
+        return parts.url?.absoluteString
+    }
+
+    nonisolated static func coverCandidates(_ rawURL: String, source: String, mediaID: String, previous: String,
+                                            displayEndpoint: CoreEndpoint? = nil) -> [String] {
+        let youtube = isYouTubeVideo(source, mediaID)
+        let native = rawURL.hasPrefix("cached-cover:")
+        if native {
+            let key = String(rawURL.dropFirst("cached-cover:".count))
+            guard let displayEndpoint, isCoverKey(key) else { return [rawURL] }
+            if !youtube {
+                return [nativeDisplayURL(key, source: source, mediaID: mediaID, endpoint: displayEndpoint) ?? rawURL]
+            }
+        } else if let url = URL(string: rawURL), thumbnailMode(url) == .preview {
+            // A view can adopt a warmup before the foreground page arrives.
+            guard displayEndpoint != nil else { return [rawURL] }
+            return [displayCoverURL(rawURL, source: source, mediaID: mediaID)]
         }
         var result: [String] = []
-        for value in [rawURL, previous] {
+        for value in [rawURL, native ? "" : previous] {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty && !result.contains(trimmed) { result.append(trimmed) }
         }
-        if source == AppleMode.youtube.rawValue, mediaID.utf8.count == 11,
-           mediaID.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) {
+        if youtube {
             for size in ["hqdefault", "mqdefault"] {
                 let url = "https://i.ytimg.com/vi/\(mediaID)/\(size).jpg"
                 if !result.contains(where: { unwrapProxyURL($0) == url }) { result.append(url) }
@@ -178,8 +221,11 @@ public actor ImagePipeline {
         return result
     }
 
-    public func loadCover(rawURL: String, source: String, mediaID: String, previous: String, maxPixels: Int) async -> CGImage? {
-        let candidates = Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous)
+    /// Only a foreground view may opt into repairing a cache-only snapshot.
+    public func loadCover(rawURL: String, source: String, mediaID: String, previous: String, maxPixels: Int,
+                          allowSnapshotRepair: Bool = false) async -> CGImage? {
+        let candidates = Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous,
+                                              displayEndpoint: allowSnapshotRepair ? endpoint : nil)
         for (idx, candidate) in candidates.enumerated() {
             guard !Task.isCancelled else { return nil }
             if let image = await loadImage(rawURL: candidate, source: source, maxPixelDimension: maxPixels) {
@@ -249,7 +295,7 @@ public actor ImagePipeline {
     // Upgrade a local-only preview binding (from background bindPreview) into
     // a foreground display binding so uncached covers repair on demand instead
     // of sticking on 404 placeholders when carried over into live feeds.
-    nonisolated static func displayCoverURL(_ raw: String) -> String {
+    nonisolated static func displayCoverURL(_ raw: String, source cardSource: String = "", mediaID: String = "") -> String {
         guard let url = URL(string: raw),
               thumbnailMode(url) == .preview,
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -258,19 +304,27 @@ public actor ImagePipeline {
         }
         let source = items.first(where: { $0.name == "source" })?.value ?? ""
         let cover = items.first(where: { $0.name == "cover" })?.value ?? ""
-        guard !cover.isEmpty else { return raw }
-        if ["hongguo", "fanqie", "ximalaya"].contains(source) {
-            items.removeAll { $0.name == "preview" }
+        guard cardSource.isEmpty || source.isEmpty || source == cardSource,
+              mediaID.isEmpty || cover.isEmpty || cover == mediaID else { return raw }
+        let mode = cardSource.isEmpty ? source : cardSource
+        let id = mediaID.isEmpty ? cover : mediaID
+        // Public posters already carry an ID-scoped key. Keep the legacy key
+        // for installed clients, but never promote a mismatched binding.
+        if ["hongguo", "fanqie", "ximalaya"].contains(mode) {
+            guard source == mode, !cover.isEmpty else { return raw }
+            items.removeAll { ["preview", "prefetch", "warm", "url", "repair"].contains($0.name) }
             parts.queryItems = items
             return parts.url?.absoluteString ?? raw
         }
-        if (source == "bili" || source == "youtube"),
-           !items.contains(where: { $0.name == "repair" && $0.value == "1" }) {
-            items.append(URLQueryItem(name: "repair", value: "1"))
-            parts.queryItems = items
-            return parts.url?.absoluteString ?? raw
-        }
-        return raw
+        // Video warmups carry only cache, ck, token and preview. Keep preview
+        // so Go checks the original variant before resolving a missing cover.
+        guard isYouTubeVideo(mode, id) || (mode == "bili" && isBiliVideo(id)) else { return raw }
+        parts.queryItems = items.filter { ["cache", "ck", "token", "preview"].contains($0.name) } + [
+            URLQueryItem(name: "source", value: mode),
+            URLQueryItem(name: "cover", value: id),
+            URLQueryItem(name: "repair", value: "1"),
+        ]
+        return parts.url?.absoluteString ?? raw
     }
 
     // Fill encoded storage only. The foreground decodes just the viewport.
@@ -438,7 +492,7 @@ public actor ImagePipeline {
         guard let fetched = await receiveData(dataFlight, flightKey: dataFlightKey), !Task.isCancelled else {
             // If the embedded Go core rebound its port/token while a foreground
             // image request was in flight, re-resolve once against the new endpoint.
-            if direct, !prefetch, mode != .preview, !Task.isCancelled,
+            if direct, !prefetch, mode != .preview || repairs, !Task.isCancelled,
                let current = endpoint, current != initialEndpoint {
                 return await loadImage(rawURL: rawURL, source: source, maxPixelDimension: maxPixelDimension, prefetch: false)
             }

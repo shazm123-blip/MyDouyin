@@ -3304,6 +3304,12 @@ public final class AppStore {
     }
 }
 
+private extension CoreMediaCard {
+    var displayCover: String {
+        ImagePipeline.displayCoverURL(cover, source: source, mediaID: id)
+    }
+}
+
 extension CoreFeedPage {
     func nextDrama(after card: CoreMediaCard) -> CoreMediaCard? {
         guard card.appleMode == .hongguo,
@@ -3328,7 +3334,7 @@ extension CoreFeedPage {
         let ranks = items.first?.badge == "TOP 1" ? Set(items.map(\.badge)) : []
         for card in cached.items where !ranks.contains(card.badge) && !card.isLive && card.source == items.first?.source && seen.insert(card.stableKey).inserted {
             var row = card
-            row.cover = ImagePipeline.displayCoverURL(row.cover)
+            row.cover = card.displayCover
             if !ranks.isEmpty && card.source == "hongguo" && card.badge.hasPrefix("TOP ") {
                 row.badge = "TOP \(result.items.count + 1)"
             }
@@ -3344,11 +3350,11 @@ extension CoreFeedPage {
         var freshCovers: [String: String] = [:]
         if let live {
             for card in live.items where !card.cover.isEmpty {
-                freshCovers[card.stableKey] = ImagePipeline.displayCoverURL(card.cover)
+                freshCovers[card.stableKey] = card.displayCover
             }
             for shelf in live.shelves {
                 for card in shelf.items where !card.cover.isEmpty {
-                    freshCovers[card.stableKey] = ImagePipeline.displayCoverURL(card.cover)
+                    freshCovers[card.stableKey] = card.displayCover
                 }
             }
         }
@@ -3357,7 +3363,7 @@ extension CoreFeedPage {
             if let fresh = freshCovers[card.stableKey], !fresh.isEmpty {
                 copy.cover = fresh
             } else {
-                copy.cover = ImagePipeline.displayCoverURL(card.cover)
+                copy.cover = card.displayCover
             }
             return copy
         }
@@ -3394,7 +3400,7 @@ extension CoreFeedPage {
                 guard seen.insert(card.stableKey).inserted else { return nil }
                 if let liveCard = fresh[card.stableKey] { return liveCard }
                 var upgraded = card
-                upgraded.cover = ImagePipeline.displayCoverURL(card.cover)
+                upgraded.cover = card.displayCover
                 return upgraded
             }
             updated.items += items.filter { seen.insert($0.stableKey).inserted }
