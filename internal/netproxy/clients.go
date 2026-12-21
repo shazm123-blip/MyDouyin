@@ -93,10 +93,20 @@ func NewAPIMediaTransports(proxyFn func(*http.Request) (*url.URL, error), opts C
 
 	mediaTr = apiTr.Clone()
 	if opts.MediaDialTimeout > 0 {
-		mediaTr.DialContext = (&net.Dialer{
-			Timeout:   opts.MediaDialTimeout,
-			KeepAlive: keepAlive,
-		}).DialContext
+		if opts.DialContext != nil {
+			baseDial := opts.DialContext
+			timeout := opts.MediaDialTimeout
+			mediaTr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dctx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				return baseDial(dctx, network, addr)
+			}
+		} else {
+			mediaTr.DialContext = (&net.Dialer{
+				Timeout:   opts.MediaDialTimeout,
+				KeepAlive: keepAlive,
+			}).DialContext
+		}
 		mediaTr.TLSHandshakeTimeout = opts.MediaDialTimeout
 		mediaTr.ResponseHeaderTimeout = opts.MediaDialTimeout
 	}

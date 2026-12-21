@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"slices"
 	"testing"
@@ -70,6 +71,59 @@ func TestNewAPIMediaClientsSharedAndSeparate(t *testing.T) {
 	}
 	if mtr.MaxIdleConnsPerHost != 32 || mtr.MaxConnsPerHost != 32 || mtr.TLSClientConfig != tlsCfg {
 		t.Fatalf("media transport config mismatch: %+v", mtr)
+	}
+}
+
+func TestNewAPIMediaTransportsPreservesCustomDialContextWithMediaTimeout(t *testing.T) {
+	sentinel := errors.New("blocked by custom dial guard")
+	var (
+		calls        int
+		gotHasDL     bool
+		gotRemaining time.Duration
+	)
+	customDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		calls++
+		dl, ok := ctx.Deadline()
+		gotHasDL = ok
+		if ok {
+			gotRemaining = time.Until(dl)
+		}
+		return nil, sentinel
+	}
+
+	const mediaTimeout = 250 * time.Millisecond
+	apiTr, mediaTr := NewAPIMediaTransports(nil, ClientOptions{
+		DialContext:      customDial,
+		MediaDialTimeout: mediaTimeout,
+	})
+	if apiTr == mediaTr {
+		t.Fatal("expected distinct media transport when MediaDialTimeout is set")
+	}
+
+	// API transport preserves custom DialContext without adding MediaDialTimeout.
+	if _, err := apiTr.DialContext(context.Background(), "tcp", "example.com:443"); !errors.Is(err, sentinel) {
+		t.Fatalf("apiTr.DialContext err = %v, want sentinel", err)
+	}
+	if calls != 1 || gotHasDL {
+		t.Fatalf("apiTr.DialContext calls=%d hasDeadline=%v, want 1/false", calls, gotHasDL)
+	}
+
+	// Media transport preserves custom DialContext AND applies MediaDialTimeout.
+	if _, err := mediaTr.DialContext(context.Background(), "tcp", "example.com:443"); !errors.Is(err, sentinel) {
+		t.Fatalf("mediaTr.DialContext err = %v, want sentinel", err)
+	}
+	if calls != 2 || !gotHasDL || gotRemaining <= 0 || gotRemaining > mediaTimeout+50*time.Millisecond {
+		t.Fatalf("mediaTr.DialContext calls=%d hasDeadline=%v remaining=%v, want 2/true/(0..%v]", calls, gotHasDL, gotRemaining, mediaTimeout)
+	}
+
+	// Shorter parent deadline takes precedence over MediaDialTimeout.
+	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if _, err := mediaTr.DialContext(shortCtx, "tcp", "example.com:443"); !errors.Is(err, sentinel) {
+		t.Fatalf("mediaTr.DialContext(short) err = %v, want sentinel", err)
+	}
+	if calls != 3 || !gotHasDL || gotRemaining > 80*time.Millisecond {
+		t.Fatalf("mediaTr.DialContext(short) calls=%d hasDeadline=%v remaining=%v, want <=80ms", calls, gotHasDL, gotRemaining)
 	}
 }
 

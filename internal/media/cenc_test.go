@@ -541,7 +541,7 @@ func buildSyntheticFragmentedMP4(t testing.TB, key []byte, withSIDX bool, useSAI
 		vEnc := make([][]byte, len(vClear))
 		for i, s := range vClear {
 			var iv [16]byte
-			binary.BigEndian.PutUint64(iv[0:8], uint64(0xfeed0000+fragIdx*100+i))
+			binary.BigEndian.PutUint64(iv[0:8], uint64(0xfeed0000)+uint64(fragIdx*100+i))
 			entries[i] = sencEntry{
 				iv: iv,
 				subsamples: []cencSubsample{
