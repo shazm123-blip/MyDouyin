@@ -251,31 +251,45 @@ func (s *catalogCache) matchesPack(m Mode, page *diskPage, compare *packComparis
 	return true
 }
 
-func (s *catalogCache) readSnapshotFor(ctx context.Context, m Mode, key, scope string, verified map[string]bool, allowPartial bool, compare *packComparison) (feedPreview, error) {
+// The warm planner only consumes filters. Keep manifest validation shared
+// with readers, but leave card pack verification to actual consumers.
+func (s *catalogCache) readManifest(ctx context.Context, m Mode, key, scope string) (diskPage, error) {
 	raw, err := s.disk.Get(ctx, key, nil)
 	if err != nil {
-		return feedPreview{}, err
+		return diskPage{}, err
 	}
 	raw = decodeManifest(raw)
 	var page diskPage
 	if decodeCatalog(raw, &page) != nil {
-		return feedPreview{}, errIncompleteSnapshot
+		return diskPage{}, errIncompleteSnapshot
 	}
 	if page.Version == 0 {
 		var old feedPreview
 		if decodeCatalog(raw, &old) == nil && old.Scope == scope {
 			normalizeDramaRanks(m, &old)
-			return old, nil
+			return diskPage{Header: old}, nil
 		}
-		return feedPreview{}, errIncompleteSnapshot
+		return diskPage{}, errIncompleteSnapshot
 	}
 	h := page.Header
 	if page.Version != 3 || h.Scope != scope || len(page.Shelves) != len(h.Shelves) || len(page.Batches) > maxCatalogPacks || len(page.Items) > 300 || len(h.Shelves) > 24 {
-		return feedPreview{}, errIncompleteSnapshot
+		return diskPage{}, errIncompleteSnapshot
 	}
 	age := s.now().Sub(h.Saved)
 	if age < 0 || age >= 24*time.Hour {
-		return feedPreview{}, errIncompleteSnapshot
+		return diskPage{}, errIncompleteSnapshot
+	}
+	return page, nil
+}
+
+func (s *catalogCache) readSnapshotFor(ctx context.Context, m Mode, key, scope string, verified map[string]bool, allowPartial bool, compare *packComparison) (feedPreview, error) {
+	page, err := s.readManifest(ctx, m, key, scope)
+	if err != nil {
+		return feedPreview{}, err
+	}
+	h := page.Header
+	if page.Version == 0 {
+		return h, nil
 	}
 	batches := make([][]MediaCard, len(page.Batches))
 	// Cold eviction can remove one shared batch before its parent. Only

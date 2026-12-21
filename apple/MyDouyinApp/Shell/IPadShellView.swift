@@ -131,17 +131,45 @@ public struct IPadShellView: View {
             }
         }
         .onChange(of: sizeClass) { _, width in
-            guard width == .compact else { return }
-            switch selectedTab {
-            case .mode(let mode) where mode.isVideoMode:
-                selectedVideoSubMode = mode
-                videoHubPath = modePaths[mode] ?? []
-                selectedTab = .videoHub
+            if width == .compact {
+                switch selectedTab {
+                case .mode(let mode) where mode.isVideoMode:
+                    selectedVideoSubMode = mode
+                    videoHubPath = modePaths[mode] ?? []
+                    selectedTab = .videoHub
+                case .downloads:
+                    selectedTab = .home
+                    showDownloadsSheet = true
+                default:
+                    break
+                }
+            } else if selectedTab == .videoHub {
+                // In Regular iPadOS sidebar mode, `影视` is hidden in favor of dedicated platform entries.
+                modePaths[selectedVideoSubMode] = videoHubPath
+                selectedTab = .mode(selectedVideoSubMode)
+            }
+        }
+        .onChange(of: store.requestedDestinationNonce) { _, _ in
+            guard let dest = store.requestedDestination,
+                  store.activeVideoSession == nil,
+                  store.activeReaderCard == nil else { return }
+            switch dest {
+            case .home:
+                navigate(.home)
+            case .search:
+                navigate(.search)
             case .downloads:
-                selectedTab = .home
-                showDownloadsSheet = true
-            default:
-                break
+                if sizeClass == .compact {
+                    showDownloadsSheet = true
+                } else {
+                    navigate(.downloads)
+                }
+            case .mode(let mode):
+                if sizeClass == .compact && mode.isVideoMode {
+                    navigate(.videoHub, video: mode)
+                } else {
+                    navigate(.mode(mode))
+                }
             }
         }
         .sheet(isPresented: $showDownloadsSheet) {
@@ -256,6 +284,7 @@ public struct IPadShellView: View {
                     }
                 }
             }
+            .defaultVisibility(.hidden, for: .sidebar)
 
             Tab("阅读", systemImage: "book.closed.fill", value: MobileTab.mode(.fanqie)) {
                 ModeNavigationContainer(mode: .fanqie, path: modePath(.fanqie), bookRefresh: bookRefresh)

@@ -78,6 +78,18 @@ func SyncTransport(base http.RoundTripper) http.RoundTripper {
 	return sensitiveTransport{base, true}
 }
 
+// CloseIdleConnections forwards idle socket reclamation to the wrapped
+// RoundTripper when it supports closing idle connections.
+func (a sensitiveTransport) CloseIdleConnections() {
+	tr := a.RoundTripper
+	if tr == nil {
+		tr = http.DefaultTransport
+	}
+	if closer, ok := tr.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func (a sensitiveTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	tr := a.RoundTripper
 	if tr == nil {

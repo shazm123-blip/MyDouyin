@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,6 +110,8 @@ type sabrTrackState struct {
 	channels   int
 
 	mu                   sync.Mutex
+	segLimit             int
+	waiting              map[int]*sabrDelivery
 	segOrder             []int
 	segCache             map[int][]byte    // 1-based SABR segment_num -> raw moof+mdat bytes
 	segBytes             int               // total byte size of entries currently in segCache
@@ -121,13 +124,68 @@ type sabrTrackState struct {
 }
 
 func newSABRTrackState(t SABRTrack) *sabrTrackState {
+	limit := sabrSegCacheBytes
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		limit = sabrSegCacheBytesMob
+	}
 	return &sabrTrackState{
+		segLimit:    limit,
 		track:       t,
 		segCache:    make(map[int][]byte),
 		segTime:     make(map[int][2]int64),
 		liveUntil:   make(map[int]time.Time),
 		sampleCache: make(map[int][]fMP4Sample),
 	}
+}
+
+// Oversized segment responses live only until the last current reader takes
+// its reference. Bound retained backing arrays across all tracks and plans.
+const sabrDeliveryLimit = 32 << 20
+
+var sabrDeliveryBytes atomic.Int64
+
+type sabrDelivery struct {
+	readers int
+	data    []byte
+	err     error
+}
+
+// Register atomically with the cache lookup so a concurrent oversized
+// arrival cannot slip between a miss and waiter registration.
+func (ts *sabrTrackState) waitSegment(n int) []byte {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if data := ts.segCache[n]; data != nil {
+		return data
+	}
+	if ts.waiting == nil {
+		ts.waiting = make(map[int]*sabrDelivery)
+	}
+	if ts.waiting[n] == nil {
+		ts.waiting[n] = &sabrDelivery{}
+	}
+	ts.waiting[n].readers++
+	return nil
+}
+
+func (ts *sabrTrackState) releaseSegment(n int) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	d := ts.waiting[n]
+	d.readers--
+	if d.readers == 0 {
+		sabrDeliveryBytes.Add(-int64(cap(d.data)))
+		delete(ts.waiting, n)
+	}
+}
+
+func (ts *sabrTrackState) segmentResult(n int) ([]byte, error) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if d := ts.waiting[n]; d != nil && (d.data != nil || d.err != nil) {
+		return d.data, d.err
+	}
+	return ts.segCache[n], nil
 }
 
 func (ts *sabrTrackState) getSeg(segNum int) ([]byte, bool) {
@@ -205,6 +263,25 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	segCap := ts.segLimit
+	if len(data) > segCap {
+		d := ts.waiting[segNum]
+		if d == nil || d.data != nil || d.err != nil {
+			return
+		}
+		for {
+			used := sabrDeliveryBytes.Load()
+			next := used + int64(cap(data))
+			if next > sabrDeliveryLimit {
+				d.err = fmt.Errorf("media: SABR in-flight delivery limit exceeded")
+				return
+			}
+			if sabrDeliveryBytes.CompareAndSwap(used, next) {
+				d.data = data
+				return
+			}
+		}
+	}
 	if startMs > 0 || durMs > 0 {
 		ts.segTime[segNum] = [2]int64{startMs, durMs}
 	}
@@ -218,10 +295,6 @@ func (ts *sabrTrackState) putSegAt(segNum int, data []byte, startMs, durMs int64
 		ts.segOrder = append(ts.segOrder, segNum)
 		ts.segCache[segNum] = data
 		ts.segBytes += len(data)
-	}
-	segCap := sabrSegCacheBytes
-	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		segCap = sabrSegCacheBytesMob
 	}
 	if ts.live && (len(ts.segOrder) > sabrSegCacheLimit || ts.segBytes > segCap) {
 		slices.Sort(ts.segOrder)
@@ -824,16 +897,23 @@ func buildSABRLivePlaylist(ts *sabrTrackState, initURI, segPrefix string) string
 // liveSegment waits for followLive to bring segNum in, as a player asking
 // for the newest listed segment can be a moment ahead of it.
 func (p *sabrPlan) liveSegment(ctx context.Context, ts *sabrTrackState, segNum int) ([]byte, error) {
-	deadline := time.Now().Add(10 * time.Second)
+	if data := ts.waitSegment(segNum); data != nil {
+		return data, nil
+	}
+	defer ts.releaseSegment(segNum)
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
 	for {
-		if data, ok := ts.getSeg(segNum); ok {
-			return data, nil
+		changed := p.changed()
+		if data, err := ts.segmentResult(segNum); data != nil || err != nil {
+			return data, err
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
 			return nil, fmt.Errorf("media: SABR live segment %d (itag=%d) unavailable", segNum, ts.track.Itag)
-		}
-		if err := sabrSleep(ctx, 200*time.Millisecond); err != nil {
-			return nil, err
+		case <-changed:
 		}
 	}
 }
@@ -1293,11 +1373,15 @@ func (p *sabrPlan) getSegment(ctx context.Context, ts *sabrTrackState, segNum in
 	if segNum < 1 || segNum > ts.numSegs {
 		return nil, fmt.Errorf("media: SABR segment %d out of range [1..%d]", segNum, ts.numSegs)
 	}
+	if data := ts.waitSegment(segNum); data != nil {
+		return data, nil
+	}
+	defer ts.releaseSegment(segNum)
 	var result <-chan error
 	for {
 		changed := p.changed()
-		if data, ok := ts.getSeg(segNum); ok {
-			return data, nil
+		if data, err := ts.segmentResult(segNum); data != nil || err != nil {
+			return data, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1306,9 +1390,9 @@ func (p *sabrPlan) getSegment(ctx context.Context, ts *sabrTrackState, segNum in
 			return nil, err
 		}
 		if result == nil && p.fetchMu.TryLock() {
-			if data, ok := ts.getSeg(segNum); ok {
+			if data, err := ts.segmentResult(segNum); data != nil || err != nil {
 				p.unlockFetch()
-				return data, nil
+				return data, err
 			}
 			done := make(chan error, 1)
 			result = done
@@ -1322,8 +1406,8 @@ func (p *sabrPlan) getSegment(ctx context.Context, ts *sabrTrackState, segNum in
 		select {
 		case <-changed:
 		case err := <-result:
-			if data, ok := ts.getSeg(segNum); ok {
-				return data, nil
+			if data, deliveryErr := ts.segmentResult(segNum); data != nil || deliveryErr != nil {
+				return data, deliveryErr
 			}
 			if err == nil {
 				err = fmt.Errorf("media: SABR segment %d (itag=%d) no longer buffered", segNum, ts.track.Itag)
@@ -1360,9 +1444,19 @@ func (p *sabrPlan) fetchSegmentLocked(ctx context.Context, ts *sabrTrackState, s
 		if err != nil {
 			return err
 		}
-		if _, ok := ts.getSeg(segNum); ok {
-			return nil
+		// A direct delivery may already have been consumed while the
+		// batch was finishing. Do not refetch for departed readers.
+		ts.mu.Lock()
+		waiter := ts.waiting[segNum]
+		if waiter == nil || waiter.data != nil || waiter.err != nil || ts.segCache[segNum] != nil {
+			var deliveryErr error
+			if waiter != nil {
+				deliveryErr = waiter.err
+			}
+			ts.mu.Unlock()
+			return deliveryErr
 		}
+		ts.mu.Unlock()
 		// If the server sent earlier segments leading up to segNum, report them
 		// as buffered and advance one batch further.
 		var maxGot int

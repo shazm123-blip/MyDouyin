@@ -1,12 +1,13 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
 /// Keep the clear barrier and the responses it protects on the same lifetime.
+/// All SQLite / URLCache I/O and payload hashing run outside the metadata lock.
 final class CoverResponseCache: @unchecked Sendable {
-    // Even different URLCache objects can refer to the same CFNetwork database
-    // during a pipeline restart. Serialize their calls, keeping state per owner.
     private static let lock = NSLock()
     private static let floorKey = "MyDouyinKit.ImagePipeline.clearFloor"
+    private static let maxTrackedEntries = 512
     // Tracks directories written in this process so a restarted pipeline on the
     // same directory does not prematurely latch `.empty` while SQLite flushes.
     // Access only under Self.lock.
@@ -16,10 +17,17 @@ final class CoverResponseCache: @unchecked Sendable {
     private static let stateEmpty: UInt8 = 1
     private static let statePopulated: UInt8 = 2
 
+    private struct EntryMeta {
+        let savedAt: TimeInterval
+        let byteCount: Int
+        let digestPrefix: UInt64
+    }
+
     private struct State {
         var floor: TimeInterval
         var generation: UInt64 = 0
         var emptyAfterClear = false
+        var entryMeta: [String: EntryMeta] = [:]
     }
 
     let urlCache: URLCache
@@ -38,7 +46,8 @@ final class CoverResponseCache: @unchecked Sendable {
 
     var generation: UInt64 { Self.lock.withLock { state.generation } }
     var diskUsageBytes: Int64 {
-        Self.lock.withLock { state.emptyAfterClear ? 0 : Int64(urlCache.currentDiskUsage) }
+        let isEmptyAfterClear = Self.lock.withLock { state.emptyAfterClear }
+        return isEmptyAfterClear ? 0 : Int64(urlCache.currentDiskUsage)
     }
 
     /// Lock-free fast check once initialized from `urlCache` usage or `store`/`clear`.
@@ -47,41 +56,48 @@ final class CoverResponseCache: @unchecked Sendable {
         case Self.stateEmpty: return true
         case Self.statePopulated: return false
         default:
-            return Self.lock.withLock {
-                switch entriesState.load(ordering: .relaxed) {
-                case Self.stateEmpty: return true
-                case Self.statePopulated: return false
-                default: break
-                }
-                if state.emptyAfterClear {
-                    entriesState.store(Self.stateEmpty, ordering: .releasing)
-                    return true
-                }
-                let populated = urlCache.currentDiskUsage > 0
-                    || urlCache.currentMemoryUsage > 0
-                    || directory.map { Self.populatedDirectories.contains($0) } == true
-                entriesState.store(populated ? Self.statePopulated : Self.stateEmpty, ordering: .releasing)
-                return !populated
+            let (emptyAfterClear, dirPopulated) = Self.lock.withLock { () -> (Bool, Bool) in
+                let dp = directory.map { Self.populatedDirectories.contains($0) } == true
+                return (state.emptyAfterClear, dp)
             }
+            if emptyAfterClear {
+                entriesState.store(Self.stateEmpty, ordering: .releasing)
+                return true
+            }
+            let populated = dirPopulated || urlCache.currentDiskUsage > 0 || urlCache.currentMemoryUsage > 0
+            entriesState.store(populated ? Self.statePopulated : Self.stateEmpty, ordering: .releasing)
+            return !populated
         }
     }
 
     func clear(now: Date = Date()) {
-        Self.lock.withLock {
+        let floorToPersist: TimeInterval = Self.lock.withLock {
             state.floor = max(state.floor, now.timeIntervalSince1970)
             state.generation &+= 1
             state.emptyAfterClear = true
+            state.entryMeta.removeAll(keepingCapacity: false)
             if let directory { Self.populatedDirectories.remove(directory) }
             entriesState.store(Self.stateEmpty, ordering: .releasing)
-            if persistClearFloor { UserDefaults.standard.set(state.floor, forKey: Self.floorKey) }
-            urlCache.removeAllCachedResponses()
+            return state.floor
         }
+        if persistClearFloor { UserDefaults.standard.set(floorToPersist, forKey: Self.floorKey) }
+        urlCache.removeAllCachedResponses()
     }
 
     // URLSession also writes public, non-proxied responses directly to URLCache.
     func markPopulated(expectedClearGen: UInt64) {
         Self.lock.withLock {
-            if state.generation == expectedClearGen { state.emptyAfterClear = false }
+            if state.generation == expectedClearGen {
+                state.emptyAfterClear = false
+                entriesState.store(Self.statePopulated, ordering: .releasing)
+            }
+        }
+    }
+
+    private static func contentDigestPrefix(_ data: Data) -> UInt64 {
+        let digest = SHA256.hash(data: data)
+        return digest.withUnsafeBytes { raw in
+            raw.loadUnaligned(as: UInt64.self)
         }
     }
 
@@ -96,14 +112,20 @@ final class CoverResponseCache: @unchecked Sendable {
         if isEmpty { return nil }
         guard let url = URL(string: "https://covers.invalid/\(key)") else { return nil }
         let request = URLRequest(url: url)
-        return Self.lock.withLock {
-            guard let entry = urlCache.cachedResponse(for: request) else { return nil }
-            guard valid(entry, floor: state.floor, at: (now ?? Date()).timeIntervalSince1970) else {
-                urlCache.removeCachedResponse(for: request)
-                return nil
-            }
-            return entry.data
+        let floor = Self.lock.withLock { state.floor }
+        guard let entry = urlCache.cachedResponse(for: request) else { return nil }
+        let nowTS = (now ?? Date()).timeIntervalSince1970
+        guard valid(entry, floor: floor, at: nowTS) else {
+            urlCache.removeCachedResponse(for: request)
+            _ = Self.lock.withLock { state.entryMeta.removeValue(forKey: key) }
+            return nil
         }
+        // Re-verify clear barrier in case clear() raced with the disk read.
+        let currentFloor = Self.lock.withLock { state.floor }
+        guard currentFloor <= floor || valid(entry, floor: currentFloor, at: nowTS) else {
+            return nil
+        }
+        return entry.data
     }
 
     func store(_ data: Data, key: String, now: Date = Date(), expectedClearGen: UInt64? = nil) {
@@ -111,25 +133,74 @@ final class CoverResponseCache: @unchecked Sendable {
               let url = URL(string: "https://covers.invalid/\(key)") else { return }
         let ts = now.timeIntervalSince1970
         let request = URLRequest(url: url)
-        Self.lock.withLock {
-            if let expectedClearGen, state.generation != expectedClearGen { return }
-            guard ts > state.floor else { return }
-            if entriesState.load(ordering: .relaxed) != Self.stateEmpty,
-               let old = urlCache.cachedResponse(for: request),
-               valid(old, floor: state.floor, at: ts), old.data == data {
+        let prefix = Self.contentDigestPrefix(data)
+
+        // Phase 1: fast metadata pre-check under lock (no SQLite I/O, no whole-buffer memcmp).
+        let (capturedGen, floor, hadMemoryDuplicate, needsDiskDuplicateCheck): (UInt64, TimeInterval, Bool, Bool) = Self.lock.withLock {
+            if let expectedClearGen, state.generation != expectedClearGen {
+                return (0, 0, true, false)
+            }
+            guard ts > state.floor else { return (0, 0, true, false) }
+            if let meta = state.entryMeta[key],
+               meta.savedAt > state.floor,
+               (0..<86400).contains(ts - meta.savedAt),
+               meta.byteCount == data.count,
+               meta.digestPrefix == prefix {
                 // An identical completion must not extend the original TTL.
                 state.emptyAfterClear = false
                 if let directory { Self.populatedDirectories.insert(directory) }
                 entriesState.store(Self.statePopulated, ordering: .releasing)
-                return
+                return (state.generation, state.floor, true, false)
             }
-            guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                headerFields: ["X-Cover-Time": String(ts), "Cache-Control": "private, max-age=86400"])
-            else { return }
-            urlCache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
+            let checkDisk = entriesState.load(ordering: .relaxed) != Self.stateEmpty && state.entryMeta[key] == nil
+            return (state.generation, state.floor, false, checkDisk)
+        }
+        if hadMemoryDuplicate { return }
+
+        // Phase 2: optional cold-start disk dedup + SQLite write completely outside Self.lock.
+        if needsDiskDuplicateCheck,
+           let old = urlCache.cachedResponse(for: request),
+           valid(old, floor: floor, at: ts),
+           old.data.count == data.count,
+           Self.contentDigestPrefix(old.data) == prefix {
+            let oldTime = (old.response as? HTTPURLResponse)
+                .flatMap { $0.value(forHTTPHeaderField: "X-Cover-Time") }
+                .flatMap(Double.init) ?? ts
+            Self.lock.withLock {
+                guard state.generation == capturedGen else { return }
+                if state.entryMeta.count >= Self.maxTrackedEntries { state.entryMeta.removeAll(keepingCapacity: true) }
+                state.entryMeta[key] = EntryMeta(savedAt: oldTime, byteCount: data.count, digestPrefix: prefix)
+                state.emptyAfterClear = false
+                if let directory { Self.populatedDirectories.insert(directory) }
+                entriesState.store(Self.statePopulated, ordering: .releasing)
+            }
+            return
+        }
+
+        guard let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: ["X-Cover-Time": String(ts), "Cache-Control": "private, max-age=86400"]
+        ) else { return }
+        urlCache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
+
+        // Phase 3: commit metadata under lock; if clear() raced while writing, evict stale write.
+        let racedWithClear = Self.lock.withLock { () -> Bool in
+            if state.generation != capturedGen {
+                return true
+            }
+            if state.entryMeta.count >= Self.maxTrackedEntries {
+                state.entryMeta.removeAll(keepingCapacity: true)
+            }
+            state.entryMeta[key] = EntryMeta(savedAt: ts, byteCount: data.count, digestPrefix: prefix)
             state.emptyAfterClear = false
             if let directory { Self.populatedDirectories.insert(directory) }
             entriesState.store(Self.statePopulated, ordering: .releasing)
+            return false
+        }
+        if racedWithClear {
+            urlCache.removeCachedResponse(for: request)
         }
     }
 }

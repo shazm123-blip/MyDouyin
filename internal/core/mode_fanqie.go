@@ -299,6 +299,9 @@ func (f *fanqieMode) CloseIdleConnections() {
 func (f *fanqieMode) Trim() {
 	f.books.clear()
 	f.dirs.clear()
+	if f.svc != nil {
+		f.svc.Trim()
+	}
 }
 
 const (

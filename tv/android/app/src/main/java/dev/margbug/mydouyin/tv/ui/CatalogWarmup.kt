@@ -1,6 +1,13 @@
 package dev.margbug.mydouyin.tv.ui
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Network
+import android.os.Build
+import androidx.core.content.ContextCompat
+import coil3.decode.BlackholeDecoder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
@@ -47,6 +54,78 @@ internal fun Context.warmNetwork(): WarmNetwork {
         return WarmNetwork.OFF
     }
     return WarmNetwork.LIGHT
+}
+
+/** One snapshot per connectivity or power change, shared by all cover lanes. */
+internal class WarmNetworkMonitor(private val app: Context) {
+    private val cm by lazy { app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }
+    @Volatile var state = WarmNetwork.OFF
+        private set
+    private var active = false
+    private val changes = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refresh()
+        override fun onLost(network: Network) = refresh()
+    }
+    private val power = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh()
+    }
+
+    @Synchronized private fun refresh() {
+        if (active) state = runCatching { app.warmNetwork() }.getOrDefault(WarmNetwork.OFF)
+    }
+
+    @Synchronized fun start() {
+        if (active) return
+        active = true
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 24) cm?.registerDefaultNetworkCallback(changes)
+            else cm?.registerNetworkCallback(android.net.NetworkRequest.Builder().build(), changes)
+        }
+        runCatching {
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 24) filter.addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
+            ContextCompat.registerReceiver(app, power, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        refresh()
+    }
+
+    @Synchronized fun stop() {
+        if (!active) return
+        active = false
+        state = WarmNetwork.OFF
+        runCatching { cm?.unregisterNetworkCallback(changes) }
+        runCatching { app.unregisterReceiver(power) }
+    }
+}
+
+internal class PosterReceipts(private val now: () -> Long = android.os.SystemClock::elapsedRealtime) {
+    private val saved = LinkedHashMap<String, Long>()
+    private var active: MediaCard? = null
+
+    fun wanted(card: MediaCard): Boolean {
+        if (active?.id == card.id) return false
+        val expires = saved[card.id] ?: return true
+        if (now() < expires) return false
+        saved.remove(card.id)
+        return true
+    }
+
+    suspend fun request(card: MediaCard, fetch: suspend (MediaCard) -> PosterWarmResult): PosterWarmResult {
+        active = card
+        try {
+            val result = fetch(card)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (result == PosterWarmResult.STORED) {
+                saved[card.id] = now() + 60_000L
+                if (saved.size > 600) saved.remove(saved.keys.first())
+            }
+            return result
+        } finally {
+            if (active === card) active = null
+        }
+    }
+
+    fun clear() { saved.clear() }
 }
 
 internal fun FeedPage.warmCards(limit: Int, first: Int): List<MediaCard> {
@@ -100,6 +179,7 @@ internal suspend fun warmLaunchCovers(
     }
 }
 
+@OptIn(coil3.annotation.ExperimentalCoilApi::class)
 internal suspend fun prepareCover(context: Context, loader: ImageLoader, client: CoreClient, card: MediaCard,
                                   localOnly: Boolean = false, interactive: Boolean = false,
                                   memoryWrite: Boolean = true): Boolean {
@@ -123,6 +203,12 @@ internal suspend fun prepareCover(context: Context, loader: ImageLoader, client:
         }
     }
     val model = coverRequest(context, raw, 0, 0, speculative = true, memoryWrite = memoryWrite) as? ImageRequest ?: return false
+    if (!memoryWrite) {
+        // Only a reusable Coil disk key can retain this response. Core thumbnails use receipts above.
+        if (!model.diskCachePolicy.writeEnabled || model.diskCacheKey == null ||
+            !model.networkCachePolicy.readEnabled || loader.diskCache == null) return false
+        return loader.execute(model.newBuilder().decoderFactory(BlackholeDecoder.Factory()).build()) is SuccessResult
+    }
     return loader.execute(model) is SuccessResult
 }
 

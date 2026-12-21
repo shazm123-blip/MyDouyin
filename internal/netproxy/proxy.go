@@ -265,6 +265,16 @@ func EnvProxy(u *url.URL) (*url.URL, error) {
 	return currentEnvProxyCache().fn(u)
 }
 
+// EnvProxyFunc adapts EnvProxy to http.Transport.Proxy so transports observe
+// runtime HTTP(S)_PROXY / NO_PROXY changes instead of freezing the environment
+// once via http.ProxyFromEnvironment.
+func EnvProxyFunc(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil {
+		return nil, nil
+	}
+	return EnvProxy(req.URL)
+}
+
 // EnvConfig returns a copy of the cached environment proxy config.
 func EnvConfig() ProxyConfig {
 	return currentEnvProxyCache().cfg
@@ -289,18 +299,18 @@ func NewTransport(proxyFn func(*http.Request) (*url.URL, error)) *http.Transport
 
 var (
 	sharedClientsOnce sync.Once
-	streamClient      *http.Client
-	defaultClient     *http.Client
+	streamClient      atomic.Pointer[http.Client]
+	defaultClient     atomic.Pointer[http.Client]
 )
 
 func initSharedClients() {
 	sharedClientsOnce.Do(func() {
-		tr := NewTransport(http.ProxyFromEnvironment)
-		streamClient = &http.Client{Transport: tr}
-		defaultClient = &http.Client{
+		tr := NewTransport(EnvProxyFunc)
+		defaultClient.Store(&http.Client{
 			Timeout:   30 * time.Second,
 			Transport: tr,
-		}
+		})
+		streamClient.Store(&http.Client{Transport: tr})
 	})
 }
 
@@ -308,14 +318,14 @@ func initSharedClients() {
 // idle timeouts and no total request timeout, safe for streaming and downloads.
 func StreamClient() *http.Client {
 	initSharedClients()
-	return streamClient
+	return streamClient.Load()
 }
 
 // DefaultClient returns a shared HTTP client with a 30s total timeout backed by
 // StreamClient's transport.
 func DefaultClient() *http.Client {
 	initSharedClients()
-	return defaultClient
+	return defaultClient.Load()
 }
 
 // ClientWithTimeout returns an HTTP client with total timeout d sharing
@@ -329,8 +339,8 @@ func ClientWithTimeout(d time.Duration) *http.Client {
 
 // CloseIdleConnections releases idle sockets held by the shared netproxy transport.
 func CloseIdleConnections() {
-	if streamClient != nil {
-		streamClient.CloseIdleConnections()
+	if c := streamClient.Load(); c != nil {
+		c.CloseIdleConnections()
 	}
 }
 

@@ -5,20 +5,25 @@ data class Cue(val startMs: Long, val endMs: Long, val lines: List<String>)
 
 /** Parses WebVTT and SRT (the core serves either, contract §6 `/api/v1/subtitle`). */
 object SubtitleParser {
-    private val TIMING = Regex("""((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})""")
+    private val TIMING = Regex("""((?:\d{1,6}:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,6}:)?\d{1,2}:\d{2}[.,]\d{1,3})""")
     private val TAG = Regex("""<[^>]+>|\{\\[^}]*\}""")
 
-    fun parse(text: String): List<Cue> {
+    internal const val MAX_CUES = 20_000
+
+    fun parse(text: String, checkActive: () -> Unit = {}): List<Cue> {
         val cues = ArrayList<Cue>()
-        val blocks = text.replace("\r\n", "\n").replace('\r', '\n').trimStart('\uFEFF').split(Regex("\n\\s*\n"))
+        val blocks = text.replace("\r\n", "\n").replace('\r', '\n').trimStart('\uFEFF').splitToSequence(Regex("\n\\s*\n"))
         for (block in blocks) {
+            checkActive()
+            if (cues.size >= MAX_CUES) break
+            if (block.length > 16 * 1024) continue
             val lines = block.lines()
             val timingAt = lines.indexOfFirst { TIMING.containsMatchIn(it) }
             if (timingAt < 0) continue
             val m = TIMING.find(lines[timingAt]) ?: continue
-            val body = lines.drop(timingAt + 1)
+            val body = lines.asSequence().drop(timingAt + 1)
                 .map { it.replace(TAG, "").replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").trim() }
-                .filter { it.isNotEmpty() }
+                .filter { it.isNotEmpty() }.take(16).toList()
             if (body.isEmpty()) continue
             cues += Cue(timestamp(m.groupValues[1]), timestamp(m.groupValues[2]), body)
         }

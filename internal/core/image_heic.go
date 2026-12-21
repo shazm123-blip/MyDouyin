@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
-	"runtime"
 
 	"github.com/gen2brain/h265/heic"
 )
@@ -16,13 +15,6 @@ import (
 // matching validPublicPoster so 32-bit Android TV stays well within GOMEMLIMIT.
 const maxCoverPixels = 4 << 20
 
-var heicTranscodeSm = func() chan struct{} {
-	if runtime.GOARCH == "arm" {
-		return make(chan struct{}, 1)
-	}
-	return make(chan struct{}, 2)
-}()
-
 // heicToJPEG re-encodes a HEIC cover as JPEG, or returns nil when it does not
 // decode, and the route serves the original bytes as before.
 func heicToJPEG(data []byte) []byte {
@@ -30,8 +22,6 @@ func heicToJPEG(data []byte) []byte {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels {
 		return nil
 	}
-	heicTranscodeSm <- struct{}{}
-	defer func() { <-heicTranscodeSm }()
 
 	img, err := heic.Decode(bytes.NewReader(data))
 	if err != nil {

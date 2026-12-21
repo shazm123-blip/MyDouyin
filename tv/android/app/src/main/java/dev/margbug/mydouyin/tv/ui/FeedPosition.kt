@@ -3,7 +3,10 @@ package dev.margbug.mydouyin.tv.ui
 import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import java.security.MessageDigest
@@ -41,13 +44,17 @@ internal object FeedPositionStore {
 
     @Volatile private var cachedAppContext: android.content.Context? = null
     @Volatile private var cachedPrefs: SharedPreferences? = null
+    @Volatile private var loaded: SharedPreferences? = null
+
+    fun preloaded(context: android.content.Context): SharedPreferences? =
+        loaded?.takeIf { cachedAppContext === (context.applicationContext ?: context) && cachedPrefs === it }
 
     /**
      * Preloads the position SharedPreferences off the main thread during cold start so
      * subsequent reads in composition or [hasScrolledFeed] do not stall on XML disk I/O.
      */
     fun preload(context: android.content.Context) {
-        prefs(context).contains("__preload__")
+        loaded = prefs(context).also { it.contains("__preload__") }
     }
 
     fun prefs(context: android.content.Context): SharedPreferences {
@@ -99,12 +106,31 @@ internal class FeedPosition(
 }
 
 @Composable
-internal fun rememberFeedPosition(scope: String, ids: List<String>): FeedPosition {
+internal fun rememberFeedPosition(scope: String, ids: List<String>): Pair<FeedPosition, Pair<Int, Int>>? {
     val context = LocalContext.current
-    return remember(scope, ids) {
-        val sp = if (scope.isBlank()) null else FeedPositionStore.prefs(context)
-        FeedPosition(sp, scope, ids)
+    // Resolve the initial anchor once per feed. Pagination changes the save IDs only.
+    var initial by remember(scope) {
+        // A fresh feed has no digest to locate. Mount its grid in the same frame.
+        val sp = FeedPositionStore.preloaded(context)
+        mutableStateOf<Pair<SharedPreferences?, Pair<Int, Int>>?>(
+            when {
+                scope.isBlank() -> null to (0 to 0)
+                sp != null && !sp.contains(scope) -> sp to (0 to 0)
+                else -> null
+            },
+        )
     }
+    LaunchedEffect(scope) {
+        if (initial == null) {
+            initial = withContext(Dispatchers.IO) {
+                val sp = FeedPositionStore.prefs(context)
+                val position = FeedPosition(sp, scope, ids)
+                sp to (position.index to position.offset)
+            }
+        }
+    }
+    val resolved = initial ?: return null
+    return remember(scope, ids, resolved) { FeedPosition(resolved.first, scope, ids) to resolved.second }
 }
 
 @Composable

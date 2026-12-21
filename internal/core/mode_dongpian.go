@@ -66,6 +66,7 @@ func dongpianDirectClient() *http.Client {
 				TLSClientConfig: &tls.Config{
 					CipherSuites: dongpianCipherSuites(),
 				},
+				ForceAttemptHTTP2:     true,
 				TLSHandshakeTimeout:   10 * time.Second,
 				ResponseHeaderTimeout: 10 * time.Second,
 				MaxIdleConns:          32,

@@ -87,26 +87,39 @@ internal fun CoreClient.resolveCoverUrl(url: String): HttpUrl {
 
 private const val MAX_COVER_BYTES = 12L * 1024 * 1024
 
+internal fun java.io.InputStream.copyCoverTo(output: java.io.OutputStream, limit: Long = MAX_COVER_BYTES) {
+    val buffer = ByteArray(64 * 1024)
+    var remaining = limit
+    while (true) {
+        val n = read(buffer, 0, minOf(remaining + 1, buffer.size.toLong()).toInt())
+        if (n < 0) return
+        check(n <= remaining) { "Cover image too large" }
+        output.write(buffer, 0, n)
+        remaining -= n
+    }
+}
+
 internal fun saveImage(context: Context, core: CoreClient, url: String, name: String = "MyDouyin_${System.currentTimeMillis()}"): String {
     val request = Request.Builder().url(core.resolveCoverUrl(url))
         .header("Accept", "image/webp,image/jpeg,image/png")
         .build()
     core.http.newCall(request).execute().use { response ->
         check(response.isSuccessful)
-        val source = checkNotNull(response.body).source()
+        val body = checkNotNull(response.body)
+        check(body.contentLength() <= MAX_COVER_BYTES)
+        val source = body.source()
         val mime = when {
             source.rangeEquals(0, "ffd8ff".decodeHex()) -> "image/jpeg"
             source.rangeEquals(0, "89504e470d0a1a0a".decodeHex()) -> "image/png"
             source.rangeEquals(0, "52494646".decodeHex()) && source.rangeEquals(8, "57454250565038".decodeHex()) -> "image/webp"
             else -> error("Invalid cover image")
         }
-        check(!source.request(MAX_COVER_BYTES + 1))
         val ext = if (mime == "image/jpeg") "jpg" else mime.substringAfter('/')
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
             val file = File.createTempFile("${name}_", ".$ext", dir)
             try {
-                file.outputStream().use { source.inputStream().copyTo(it) }
+                file.outputStream().use { source.inputStream().copyCoverTo(it) }
             } catch (e: Exception) {
                 file.delete()
                 throw e
@@ -124,7 +137,7 @@ internal fun saveImage(context: Context, core: CoreClient, url: String, name: St
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            checkNotNull(resolver.openOutputStream(uri)).use { source.inputStream().copyTo(it) }
+            checkNotNull(resolver.openOutputStream(uri)).use { source.inputStream().copyCoverTo(it) }
             val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
             check(resolver.update(uri, publish, null, null) == 1)
         } catch (e: Exception) {

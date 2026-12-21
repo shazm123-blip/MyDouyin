@@ -37,6 +37,7 @@ public struct NativeSettingsView: View {
     @State private var cacheUsageText = "计算中…"
     @State private var cacheDetails: CoreClient.CacheUsage?
     @State private var nativeImageBytes: Int64 = 0
+    @State private var alignmentCacheBytes: Int64 = 0
     @State private var editingCache = false
     @State private var cacheSizeText = ""
     @State private var qrLoginMode: AppleMode?
@@ -417,6 +418,7 @@ public struct NativeSettingsView: View {
         }
         let usage = try? await client.cacheUsage()
         let imageBytes = await ImagePipeline.shared.diskUsageBytes
+        let alignBytes = await FanqieAlignmentCache.shared.diskUsageBytes
         guard !Task.isCancelled, !clearingCache, cacheRefreshGen == gen, store.client === client else { return }
         cacheDetails = usage
         guard let usage else {
@@ -424,7 +426,8 @@ public struct NativeSettingsView: View {
             return
         }
         nativeImageBytes = imageBytes
-        cacheUsageText = MediaFormatting.byteCount(usage.usedBytes + imageBytes)
+        alignmentCacheBytes = alignBytes
+        cacheUsageText = MediaFormatting.byteCount(usage.usedBytes + imageBytes + alignBytes)
     }
 
     private static var appVersionText: String {
@@ -486,8 +489,8 @@ public struct NativeSettingsView: View {
                 if let usage = cacheDetails {
                     LabeledContent("页面与目录", value: MediaFormatting.byteCount(usage.pageBytes))
                     LabeledContent("图片", value: MediaFormatting.byteCount(usage.thumbnailBytes + nativeImageBytes))
-                    if usage.bookCacheBytes > 0 {
-                        LabeledContent("书城与阅读临时缓存", value: MediaFormatting.byteCount(usage.bookCacheBytes))
+                    if usage.bookCacheBytes + alignmentCacheBytes > 0 {
+                        LabeledContent("书城与阅读临时缓存", value: MediaFormatting.byteCount(usage.bookCacheBytes + alignmentCacheBytes))
                     }
                     LabeledContent("其中未使用的预热缓存", value: MediaFormatting.byteCount(usage.unusedPrefetchBytes))
                 }
@@ -525,9 +528,11 @@ public struct NativeSettingsView: View {
                         do {
                             let usage = try await store.clearAllCaches(scope: "all")
                             let imageBytes = await ImagePipeline.shared.diskUsageBytes
+                            let alignBytes = await FanqieAlignmentCache.shared.diskUsageBytes
                             cacheDetails = usage
                             nativeImageBytes = imageBytes
-                            cacheUsageText = MediaFormatting.byteCount(usage.usedBytes + imageBytes)
+                            alignmentCacheBytes = alignBytes
+                            cacheUsageText = MediaFormatting.byteCount(usage.usedBytes + imageBytes + alignBytes)
                             preloadStatus = store.catalogPreloadStatus
                             store.showToast("已清理全部通用缓存")
                         } catch {
@@ -541,7 +546,9 @@ public struct NativeSettingsView: View {
             }
             Button("仅释放运行内存（不删磁盘缓存）") {
                 Task {
+                    store.purgeCoverBitmaps()
                     await ImagePipeline.shared.clearMemory()
+                    await FanqieAlignmentCache.shared.clearMemory()
                     store.trimInactiveFeeds()
                     await CoreRuntime.shared.trim(level: 15)
                     store.showToast("已释放运行内存（磁盘占用不变）")

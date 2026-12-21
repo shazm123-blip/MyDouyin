@@ -74,7 +74,7 @@ func (p *vodCachePool) clearAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for p.lruTail != nil {
-		p.evictLocked(p.lruTail)
+		p.detachLocked(p.lruTail)
 	}
 }
 
@@ -442,8 +442,13 @@ func (p *vodCachePool) touchLocked(e *vodCacheEntry) {
 }
 
 func (p *vodCachePool) evictLocked(e *vodCacheEntry) {
+	p.putBuf(p.detachLocked(e))
+}
+
+// Under memory pressure drop the backing array instead of keeping it warm.
+func (p *vodCachePool) detachLocked(e *vodCacheEntry) []byte {
 	if e == nil {
-		return
+		return nil
 	}
 	rc := e.route
 	delete(rc.chunks, e.chunkIdx)
@@ -458,8 +463,9 @@ func (p *vodCachePool) evictLocked(e *vodCacheEntry) {
 	if p.used < 0 {
 		p.used = 0
 	}
-	p.putBuf(e.buf)
+	buf := e.buf
 	e.buf = nil
+	return buf
 }
 
 // wrapClientWithVODCache returns a shallow copy of base whose Transport caches
@@ -557,12 +563,12 @@ func (rc *vodRouteCache) validateResponse(resp *http.Response, requested string)
 	start, end := int64(0), total-1
 	if resp.StatusCode == http.StatusPartialContent {
 		var ok bool
-		start, end, total, ok = parseContentRange(resp.Header.Get("Content-Range"))
+		start, end, total, ok = PartialRange(resp)
 		if !ok {
 			return bad()
 		}
 		from, to, partial, valid := parseSingleByteRange(requested, total)
-		if !valid || !partial || start != from || end > to || (resp.ContentLength >= 0 && resp.ContentLength != end-start+1) {
+		if !valid || !partial || start != from || end > to {
 			return bad()
 		}
 	} else if total <= 0 || resp.Header.Get("Content-Range") != "" {
@@ -572,6 +578,28 @@ func (rc *vodRouteCache) validateResponse(resp *http.Response, requested string)
 		return bad()
 	}
 	return start, end, nil
+}
+
+// canSkipRange permits a small bounded skip only on an unencoded whole
+// response for the same resource. Never drain an ignored distant seek.
+func canSkipRange(resp *http.Response, pos, total int64) bool {
+	enc := resp.Header.Values("Content-Encoding")
+	return pos >= 0 && pos <= vodCacheMaxReadSpan && !resp.Uncompressed && len(resp.Header.Values("Content-Range")) == 0 &&
+		(len(enc) == 0 || len(enc) == 1 && strings.EqualFold(enc[0], "identity")) &&
+		(resp.ContentLength < 0 || resp.ContentLength == total)
+}
+
+// PartialRange returns the inclusive range and resource size of a consistent
+// identity 206. Callers must also match the requested offsets and count reads.
+func PartialRange(resp *http.Response) (start, end, total int64, ok bool) {
+	if resp.StatusCode != http.StatusPartialContent || resp.Uncompressed || len(resp.Header.Values("Content-Range")) != 1 {
+		return
+	}
+	if enc := resp.Header.Values("Content-Encoding"); len(enc) > 1 || len(enc) == 1 && !strings.EqualFold(enc[0], "identity") {
+		return
+	}
+	start, end, total, ok = parseContentRange(resp.Header.Get("Content-Range"))
+	return start, end, total, ok && (resp.ContentLength < 0 || resp.ContentLength == end-start+1)
 }
 
 func parseContentRange(cr string) (start, end, total int64, ok bool) {
@@ -693,7 +721,7 @@ func (r *vodHybridReader) Read(p []byte) (int, error) {
 	}
 	if resp.StatusCode == http.StatusOK && r.pos > 0 {
 		// Bound the bandwidth cost of servers that ignore Range on a distant seek.
-		if r.pos > vodCacheMaxReadSpan {
+		if !canSkipRange(resp, r.pos, r.cache.totalSize()) {
 			resp.Body.Close()
 			return 0, fmt.Errorf("media: upstream ignored range at %d", r.pos)
 		}

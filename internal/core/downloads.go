@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/media"
 	"douyin/internal/netproxy"
 )
 
@@ -46,8 +48,11 @@ type downloads struct {
 	slots chan struct{}
 	wg    sync.WaitGroup
 
-	mu   sync.Mutex
-	jobs []*dlJob // oldest first
+	mu        sync.Mutex
+	jobs      []*dlJob // oldest first
+	revision  uint64
+	persistMu sync.Mutex
+	saved     uint64 // protected by persistMu
 }
 
 // dlJob is a download as index.json keeps it. File is the saved file or
@@ -87,9 +92,8 @@ func openDownloads(c *Core) *downloads {
 		_ = os.Remove(p)
 	}
 	if dirty {
-		d.mu.Lock()
-		d.saveLocked()
-		d.mu.Unlock()
+		d.revision++
+		d.save()
 	}
 	return d
 }
@@ -100,17 +104,33 @@ func nowRFC3339() string { return time.Now().UTC().Format(time.RFC3339) }
 func (d *downloads) close() {
 	d.stop()
 	d.wg.Wait()
+	d.save()
 }
 
-func (d *downloads) saveLocked() {
-	raw, err := json.Marshal(d.jobs)
-	if err != nil {
+// Serialize publishers, then snapshot the latest revision. A later caller
+// may publish several changes together, but never overwrites a newer snapshot.
+func (d *downloads) save() {
+	d.persistMu.Lock()
+	defer d.persistMu.Unlock()
+	d.mu.Lock()
+	rev := d.revision
+	if rev == d.saved {
+		d.mu.Unlock()
 		return
 	}
-	if err := os.MkdirAll(d.dir, 0o700); err != nil {
-		return
+	jobs := make([]dlJob, len(d.jobs))
+	for i, j := range d.jobs {
+		jobs[i] = dlJob{Item: j.Item, Req: j.Req, File: j.File}
 	}
-	_ = writeFileAtomic(filepath.Join(d.dir, "index.json"), raw)
+	d.mu.Unlock()
+	if raw, err := json.Marshal(jobs); err == nil && writeFileAtomic(filepath.Join(d.dir, "index.json"), raw) == nil {
+		d.saved = rev
+	}
+}
+
+func (d *downloads) unlockAndSave() {
+	d.mu.Unlock()
+	d.save()
 }
 
 // viewLocked is j's item with its file's path and URL for this run: the
@@ -149,11 +169,14 @@ func (d *downloads) list() DownloadList {
 	return out
 }
 
-// changedLocked saves the index and tells the screens of j.
+// changedLocked marks durable changes and tells the screens of j.
 func (d *downloads) changedLocked(j *dlJob) DownloadItem {
 	j.Item.UpdatedAt = nowRFC3339()
 	j.emitted, j.emittedP = time.Now(), j.Item.Progress
-	d.saveLocked()
+	// Queued and downloading both recover as interrupted after a restart.
+	if j.Item.Status != DownloadDownloading {
+		d.revision++
+	}
 	it := d.viewLocked(j)
 	d.c.env.events.Emit(EvDownloadUpdated, it)
 	return it
@@ -165,7 +188,7 @@ func (d *downloads) add(req DownloadRequest) (DownloadItem, error) {
 		return DownloadItem{}, errBadRequest("缺少 source 或 id")
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlockAndSave()
 	for _, j := range d.jobs {
 		r := j.Req
 		if r.Source == req.Source && r.ID == req.ID && r.EpisodeID == req.EpisodeID && r.EpisodeIndex == req.EpisodeIndex &&
@@ -190,7 +213,7 @@ func (d *downloads) add(req DownloadRequest) (DownloadItem, error) {
 
 func (d *downloads) cancel(id string) (DownloadItem, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlockAndSave()
 	j := d.jobLocked(id)
 	if j == nil {
 		return DownloadItem{}, errNotFound("没有这个下载")
@@ -228,7 +251,7 @@ func (d *downloads) retry(id string) (DownloadItem, error) {
 		<-done // a canceled worker on its way out still records its end
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlockAndSave()
 	if j, err = retryable(); err != nil {
 		return DownloadItem{}, err
 	}
@@ -248,9 +271,9 @@ func (d *downloads) remove(id string) error {
 	if j.cancel != nil {
 		j.cancel()
 	}
-	d.saveLocked()
+	d.revision++
 	done := j.done
-	d.mu.Unlock()
+	d.unlockAndSave()
 	if done != nil {
 		<-done
 	}
@@ -304,8 +327,9 @@ type dlResult struct {
 // meanwhile; a run that stopped short leaves no files.
 func (d *downloads) finish(j *dlJob, res dlResult, err error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.jobLocked(j.Item.JobID) == nil {
+		j.File = res.file
+		d.mu.Unlock()
 		return // deleted: remove cleans up once this worker is done
 	}
 	switch {
@@ -323,11 +347,18 @@ func (d *downloads) finish(j *dlJob, res dlResult, err error) {
 	default:
 		j.Item.Status, j.Item.Error = DownloadFailed, asError(err).Message
 	}
+	abandoned := dlJob{Item: j.Item, File: res.file}
 	if err != nil {
-		d.removeFiles(j)
 		j.File = ""
 	}
-	d.changedLocked(j)
+	if j.Item.Status != DownloadCanceled {
+		d.changedLocked(j)
+	}
+	d.mu.Unlock()
+	if err != nil {
+		d.removeFiles(&abandoned)
+	}
+	d.save()
 }
 
 // progress records bytes and the share done, telling the screens at most
@@ -395,6 +426,7 @@ type dlRun struct {
 	ctx     context.Context
 	headers map[string]string
 	bytes   int64
+	totals  sync.Map // resource URL -> stable length across parallel ranges
 }
 
 var downloadClient = func() *http.Client {
@@ -405,7 +437,14 @@ var downloadClient = func() *http.Client {
 
 // get fetches u, or its n bytes from off when n > 0.
 func (r *dlRun) get(u string, off, n int64) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, u, nil)
+	return r.getContext(r.ctx, u, off, n)
+}
+
+func (r *dlRun) getContext(ctx context.Context, u string, off, n int64) (*http.Response, error) {
+	if n < 0 || off < 0 || off > math.MaxInt64-n || n == 0 && off != 0 {
+		return nil, errors.New("无效的分片范围")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -413,6 +452,7 @@ func (r *dlRun) get(u string, off, n int64) (*http.Response, error) {
 		req.Header.Set(k, v)
 	}
 	if n > 0 {
+		req.Header.Set("Accept-Encoding", "identity")
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
 	}
 	resp, err := downloadClient.Do(req)
@@ -423,7 +463,45 @@ func (r *dlRun) get(u string, off, n int64) (*http.Response, error) {
 		resp.Body.Close()
 		return nil, ErrUpstream(fmt.Errorf("下载失败：HTTP %d", resp.StatusCode))
 	}
+	if n > 0 {
+		start, end, total, ok := media.PartialRange(resp)
+		if ok && start == off && end == off+n-1 {
+			old, _ := r.totals.LoadOrStore(u, total)
+			if old == total {
+				resp.Body = &exactRangeBody{ReadCloser: resp.Body, left: n}
+				return resp, nil
+			}
+		}
+		resp.Body.Close()
+		return nil, ErrUpstream(errors.New("分片响应范围不匹配"))
+	}
 	return resp, nil
+}
+
+// Even chunked responses must end at exactly n. Never forward an excess
+// byte to disk or drain an unbounded body just to report the mismatch.
+type exactRangeBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *exactRangeBody) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if b.left == 0 {
+		n, err := b.ReadCloser.Read(p[:1])
+		if n != 0 {
+			return 0, errors.New("分片响应过长")
+		}
+		return 0, err
+	}
+	n, err := b.ReadCloser.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	if err == io.EOF && b.left != 0 {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 // copy writes body to w, counting bytes; share turns the count into the
@@ -642,23 +720,7 @@ func (r *dlRun) fetchAllParallel(files []hlsFile, open func(hlsFile) (io.Writer,
 				if ctx.Err() != nil {
 					return
 				}
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
-				if err == nil {
-					for k, v := range r.headers {
-						req.Header.Set(k, v)
-					}
-					if f.n > 0 {
-						req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", f.off, f.off+f.n-1))
-					}
-				}
-				var resp *http.Response
-				if err == nil {
-					resp, err = downloadClient.Do(req)
-				}
-				if err == nil && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-					resp.Body.Close()
-					err = fmt.Errorf("下载失败（HTTP %d）", resp.StatusCode)
-				}
+				resp, err := r.getContext(ctx, f.url, f.off, f.n)
 				if err != nil {
 					errOnce.Do(func() { firstErr = err; cancel() })
 					return
@@ -686,6 +748,9 @@ func (r *dlRun) fetchAllParallel(files []hlsFile, open func(hlsFile) (io.Writer,
 	}
 	wg.Wait()
 	r.bytes += bytesDone.Load()
+	if firstErr == nil {
+		return ctx.Err()
+	}
 	return firstErr
 }
 
@@ -734,7 +799,11 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 		if rng != nil {
 			ref.off, ref.n = rng.off, rng.n
 			if ref.off < 0 {
-				ref.off = ends[ref.url]
+				var ok bool
+				ref.off, ok = ends[ref.url]
+				if !ok || ref.off > math.MaxInt64-ref.n {
+					return "", errors.New("无效的连续分片偏移")
+				}
 			}
 			ends[ref.url] = ref.off + ref.n
 		}
@@ -751,14 +820,23 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 		case line == "":
 			continue
 		case strings.HasPrefix(line, "#EXT-X-BYTERANGE:"):
-			rng := parseByteRange(strings.TrimPrefix(line, "#EXT-X-BYTERANGE:"))
+			if pending != nil {
+				return pl, errors.New("重复的分片范围")
+			}
+			rng, err := parseByteRange(strings.TrimPrefix(line, "#EXT-X-BYTERANGE:"))
+			if err != nil {
+				return pl, err
+			}
 			pending = &rng
 			continue
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
 			attrs := parseAttrs(strings.TrimPrefix(line, "#EXT-X-MAP:"))
 			var rng *hlsRef
 			if br, ok := attrs["BYTERANGE"]; ok {
-				r := parseByteRange(br)
+				r, err := parseByteRange(br)
+				if err != nil {
+					return pl, err
+				}
 				rng = &r
 			}
 			name, err := add(attrs["URI"], rng, ".mp4")
@@ -791,6 +869,9 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
+	if pending != nil {
+		return pl, errors.New("缺少分片地址")
+	}
 	if len(pl.files) == 0 {
 		return pl, ErrUpstream(errors.New("播放列表是空的"))
 	}
@@ -799,14 +880,21 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 }
 
 // parseByteRange reads "n[@o]"; off is -1 when the range follows the last.
-func parseByteRange(s string) hlsRef {
-	n, o, ok := strings.Cut(strings.Trim(s, `"`), "@")
-	r := hlsRef{off: -1}
-	r.n, _ = strconv.ParseInt(n, 10, 64)
-	if ok {
-		r.off, _ = strconv.ParseInt(o, 10, 64)
+func parseByteRange(s string) (hlsRef, error) {
+	n, o, explicit := strings.Cut(strings.TrimSpace(s), "@")
+	size, err := strconv.ParseUint(n, 10, 63)
+	if err != nil || size == 0 {
+		return hlsRef{}, errors.New("无效的分片长度")
 	}
-	return r
+	r := hlsRef{off: -1, n: int64(size)}
+	if explicit {
+		off, err := strconv.ParseUint(o, 10, 63)
+		if err != nil || off > math.MaxInt64-size {
+			return hlsRef{}, errors.New("无效的分片偏移")
+		}
+		r.off = int64(off)
+	}
+	return r, nil
 }
 
 // masterPlaylist is a master playlist cut to its best variant and that

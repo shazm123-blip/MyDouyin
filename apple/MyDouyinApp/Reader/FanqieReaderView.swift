@@ -155,6 +155,7 @@ public struct FanqieReaderView: View {
                         if let layout, !paginatedAsDual, layout.pages.indices.contains(pagePosition.index) {
                             let mode: ReaderPageTurnMode = reduceMotion ? .instant : settings.pageTurnMode
                             BookPager(layout: layout, mode: mode, index: $pagePosition.index,
+                                      pageCount: pages.count,
                                       highlightedParagraph: activeTTSParagraph,
                                       ttsBadge: store.ttsEngine.isSpeaking ? store.ttsEngine.activeEngineLabel : nil,
                                       toggle: { showHUD.toggle() }, boundary: { turnPage(forward: $0) })
@@ -238,20 +239,17 @@ public struct FanqieReaderView: View {
             .onChange(of: geo.size, initial: true) { _, newSize in
                 containerSize = newSize
                 safeAreaInsets = geo.safeAreaInsets
-                resizeTask?.cancel()
                 if pages.isEmpty {
+                    resizeTask?.cancel()
                     repaginate(for: newSize)
                 } else {
-                    resizeTask = Task { @MainActor in
-                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                        repaginate(for: newSize)
-                    }
+                    scheduleDebouncedRepaginate(delayMs: 100)
                 }
             }
             .onChange(of: geo.safeAreaInsets) { _, newInsets in
                 guard safeAreaInsets != newInsets else { return }
                 safeAreaInsets = newInsets
-                repaginate(for: containerSize)
+                scheduleDebouncedRepaginate(delayMs: 90)
             }
             .onChange(of: store.preferences.reader) { old, new in
                 guard old.pageTurnMode != new.pageTurnMode || old.columnMode != new.columnMode ||
@@ -285,7 +283,7 @@ public struct FanqieReaderView: View {
         .onChange(of: showHUD) { _, visible in if visible { showTip = false } }
         .onChange(of: systemScheme) { _, _ in
             guard settings.autoNightDarkTheme && !settings.paperTheme.isDark else { return }
-            repaginate(for: containerSize)
+            scheduleDebouncedRepaginate(delayMs: 80)
         }
         #if os(iOS)
         .onChange(of: isAutoReading) { _, active in
@@ -295,7 +293,7 @@ public struct FanqieReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
         }
         #endif
-        .onChange(of: scale) { _, _ in repaginate(for: containerSize) }
+        .onChange(of: scale) { _, _ in scheduleDebouncedRepaginate(delayMs: 90) }
         .onChange(of: phase) { _, newPhase in
             #if os(iOS)
             if newPhase != .active {
@@ -495,18 +493,35 @@ public struct FanqieReaderView: View {
                     }
                 }
 
-                HStack(spacing: 14) {
-                    if !chapter.prevId.isEmpty {
-                        Button("上一章") { Task { await loadChapter(itemID: chapter.prevId) } }
-                            .buttonStyle(.bordered)
-                    }
-                    Spacer()
-                    Button("本章评论") { commentParagraph = nil; showCommentsSheet = true }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    if !chapter.nextId.isEmpty {
-                        Button("下一章") { Task { await loadChapter(itemID: chapter.nextId) } }
-                            .buttonStyle(.borderedProminent)
+                Group {
+                    if dynamicType.isAccessibilitySize {
+                        WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 10) {
+                            if !chapter.prevId.isEmpty {
+                                Button("上一章") { Task { await loadChapter(itemID: chapter.prevId) } }
+                                    .buttonStyle(.bordered)
+                            }
+                            Button("本章评论") { commentParagraph = nil; showCommentsSheet = true }
+                                .buttonStyle(.bordered)
+                            if !chapter.nextId.isEmpty {
+                                Button("下一章") { Task { await loadChapter(itemID: chapter.nextId) } }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 14) {
+                            if !chapter.prevId.isEmpty {
+                                Button("上一章") { Task { await loadChapter(itemID: chapter.prevId) } }
+                                    .buttonStyle(.bordered)
+                            }
+                            Spacer()
+                            Button("本章评论") { commentParagraph = nil; showCommentsSheet = true }
+                                .buttonStyle(.bordered)
+                            Spacer()
+                            if !chapter.nextId.isEmpty {
+                                Button("下一章") { Task { await loadChapter(itemID: chapter.nextId) } }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        }
                     }
                 }
                 .padding(.top, 28)
@@ -667,6 +682,7 @@ public struct FanqieReaderView: View {
                             .menuIndicator(.hidden)
                     }
                 }
+                .buttonStyle(.plain)
                 if stacked { readerTitle(short: false) }
             }
             .padding(.horizontal, compact ? 12 : 20)
@@ -965,7 +981,7 @@ public struct FanqieReaderView: View {
                             .monospacedDigit()
                     }
 
-                    HStack(spacing: 10) {
+                    WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 8) {
                         Button("缓存后 20 章") { startBatchCache(count: 20) }
                             .buttonStyle(.bordered)
                             .disabled(isBatchCaching || toc.isEmpty)
@@ -1052,7 +1068,7 @@ public struct FanqieReaderView: View {
                         let visibleChapters = tocQuery.isEmpty
                             ? toc
                             : toc.filter { $0.title.localizedStandardContains(tocQuery) }
-                        ForEach(visibleChapters) { ep in
+                        ForEach(visibleChapters, id: \.stableID) { ep in
                             Button { goTo(ep.id) } label: {
                                 HStack {
                                     Text(ep.title)
@@ -1095,6 +1111,15 @@ public struct FanqieReaderView: View {
         }
     }
 
+    private func scheduleDebouncedRepaginate(delayMs: Int = 90) {
+        resizeTask?.cancel()
+        resizeTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
+            guard !Task.isCancelled else { return }
+            repaginate(for: containerSize)
+        }
+    }
+
     @discardableResult
     private func repaginate(for size: CGSize, preserveAnchor: Bool = true) -> Task<Void, Never>? {
         guard let chapter, size.width >= 100, size.height >= 160 else { return nil }
@@ -1117,6 +1142,9 @@ public struct FanqieReaderView: View {
         paginatedAsDual = dual
         #if os(iOS)
         if !dual {
+            // Lay out only the initial viewport window synchronously (~3ms) so opening or
+            // resizing long chapters never stalls @MainActor, then finish remaining pages
+            // incrementally across runloop turns with cancellation protection.
             let next = BookLayout(
                 chapter: chapter,
                 bookTitle: book.title,
@@ -1124,15 +1152,39 @@ public struct FanqieReaderView: View {
                 safeAreaInsets: safeAreaInsets,
                 settings: settings,
                 theme: theme,
-                scale: min(2, scale)
+                scale: min(2, scale),
+                initialPageLimit: 6
             )
             layout = next
-            pages = next.pages
             if preserveAnchor {
                 pagePosition.reflow(from: anchor) { next.pageIndex(forParagraph: $0, progress: $1) }
             }
+            pages = next.pages
             if isTTSActiveForCurrentChapter {
                 followTTSPosition(animated: false)
+            }
+            if !next.isLayoutComplete {
+                let itemID = chapter.itemId
+                let task = Task { @MainActor in
+                    while !Task.isCancelled, paginationGeneration == gen,
+                          self.chapter?.itemId == itemID, self.layout === next,
+                          !next.isLayoutComplete {
+                        await Task.yield()
+                        guard !Task.isCancelled, paginationGeneration == gen,
+                              self.chapter?.itemId == itemID, self.layout === next else { return }
+                        if next.layoutNextChunk(maxPages: 8) {
+                            pages = next.pages
+                        }
+                    }
+                    guard !Task.isCancelled, paginationGeneration == gen,
+                          self.chapter?.itemId == itemID, self.layout === next else { return }
+                    pages = next.pages
+                    if isTTSActiveForCurrentChapter {
+                        followTTSPosition(animated: false)
+                    }
+                }
+                paginationTask = task
+                return task
             }
             return nil
         }
@@ -1308,21 +1360,27 @@ public struct FanqieReaderView: View {
                 loaded = cached
             } else {
                 guard let client = store.client else { throw URLError(.cannotConnectToHost) }
+                // Go Core persists fetched chapters in its bounded `bookCacheBytes` LRU;
+                // reserve Swift `OfflineBookCache` strictly for user-initiated offline downloads.
                 loaded = try await client.fanqieChapter(bookId: book.id, itemId: itemID)
-                if !loaded.paragraphs.isEmpty {
-                    await OfflineBookCache.shared.saveChapter(loaded, author: book.author, cover: book.cover)
-                }
             }
             guard ticket == loadID, !Task.isCancelled else { return }
             guard loaded.locked || !loaded.paragraphs.isEmpty else {
                 loadError = loaded.notice.isEmpty ? "本章暂无正文" : loaded.notice
                 return
             }
-            if !loaded.paragraphs.isEmpty {
-                cachedChapterIDs.insert(loaded.itemId)
-            }
             chapter = loaded
-            await repaginate(for: containerSize, preserveAnchor: false)?.value
+            let pagination = repaginate(for: containerSize, preserveAnchor: false)
+            #if os(iOS)
+            if paginatedAsDual || layout == nil {
+                await pagination?.value
+            } else if landAtEnd, let layout {
+                layout.ensureLayoutComplete()
+                pages = layout.pages
+            }
+            #else
+            await pagination?.value
+            #endif
             guard ticket == loadID, !Task.isCancelled else { return }
             let key = "reader.position." + book.id
             let saved = UserDefaults.standard.dictionary(forKey: key)
@@ -1337,11 +1395,17 @@ public struct FanqieReaderView: View {
                                                dualColumn: paginatedAsDual).indices.lowerBound
             } else {
                 pagePosition.index = pageIndex(forParagraph: paragraph, progress: progress)
+                #if os(iOS)
+                if let layout, !paginatedAsDual { pages = layout.pages }
+                #endif
             }
             #if os(iOS)
-            if targetParagraph == nil, !isTTSActiveForCurrentChapter, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int,
-               let index = layout.starts.lastIndex(where: { $0 <= offset }) {
-                pagePosition.index = index
+            if targetParagraph == nil, !isTTSActiveForCurrentChapter, !landAtEnd, sameChapter, let layout, let offset = saved?["offset"] as? Int {
+                layout.ensureLayoutThrough(offset: offset)
+                pages = layout.pages
+                if let index = layout.starts.lastIndex(where: { $0 <= offset }) {
+                    pagePosition.index = index
+                }
             }
             #endif
             scrollParagraph = landAtEnd ? max(0, loaded.paragraphs.count - 1) : (paragraph > 0 || targetParagraph != nil ? paragraph : nil)

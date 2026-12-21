@@ -100,7 +100,7 @@ public struct VideoPlayerView: View {
 
     private var hasPreviousEpisode: Bool { session.previousEpisode != nil }
 
-    private var hasNextEpisode: Bool { session.nextEpisode != nil }
+    private var hasNextEpisode: Bool { session.nextEpisode != nil || session.nextCard != nil }
 
     private var sameWorkSeasons: [CoreMediaCard] {
         guard let related = detail?.related else { return [] }
@@ -139,35 +139,65 @@ public struct VideoPlayerView: View {
                     let isPhoneLandscape = false
                     #endif
                     VStack(spacing: 0) {
-                        HStack {
-                            Button("返回", action: onClose)
-                                .frame(minHeight: PlatformMetrics.minTouchTarget)
-                            #if os(macOS)
-                            Text("YouTube 官方播放器").foregroundStyle(.secondary)
-                            #endif
-                            Spacer()
-                            #if os(iOS)
-                            if isCompactFullscreen && !isPortraitVideo {
-                                Button(isPhoneLandscape ? "退出全屏" : "横屏全屏") {
-                                    AppOrientationController.setLandscapeFullscreen(
-                                        !isPhoneLandscape,
-                                        isPortraitVideo: isPortraitVideo
-                                    )
+                        Group {
+                            if dynamicType.isAccessibilitySize {
+                                WrappingActionLayout(horizontalSpacing: 12, verticalSpacing: 6) {
+                                    Button("返回", action: onClose)
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    #if os(iOS)
+                                    if isCompactFullscreen && !isPortraitVideo {
+                                        Button(isPhoneLandscape ? "退出全屏" : "横屏全屏") {
+                                            AppOrientationController.setLandscapeFullscreen(
+                                                !isPhoneLandscape,
+                                                isPortraitVideo: isPortraitVideo
+                                            )
+                                        }
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    }
+                                    #endif
+                                    Button("切回原生画质") { showControlsSheet = true }
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    Button("在 YouTube 打开") {
+                                        let t = max(0, Int(engine.currentTimeSec))
+                                        if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(t)") {
+                                            openURL(url)
+                                        }
+                                    }
+                                    .frame(minHeight: PlatformMetrics.minTouchTarget)
                                 }
-                                .frame(minHeight: PlatformMetrics.minTouchTarget)
-                            }
-                            #endif
-                            Button("切回原生画质") { showControlsSheet = true }
-                                .frame(minHeight: PlatformMetrics.minTouchTarget)
-                            Button("在 YouTube 打开") {
-                                let t = max(0, Int(engine.currentTimeSec))
-                                if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(t)") {
-                                    openURL(url)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                HStack {
+                                    Button("返回", action: onClose)
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    #if os(macOS)
+                                    Text("YouTube 官方播放器").foregroundStyle(.secondary)
+                                    #endif
+                                    Spacer()
+                                    #if os(iOS)
+                                    if isCompactFullscreen && !isPortraitVideo {
+                                        Button(isPhoneLandscape ? "退出全屏" : "横屏全屏") {
+                                            AppOrientationController.setLandscapeFullscreen(
+                                                !isPhoneLandscape,
+                                                isPortraitVideo: isPortraitVideo
+                                            )
+                                        }
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    }
+                                    #endif
+                                    Button("切回原生画质") { showControlsSheet = true }
+                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    Button("在 YouTube 打开") {
+                                        let t = max(0, Int(engine.currentTimeSec))
+                                        if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(t)") {
+                                            openURL(url)
+                                        }
+                                    }
+                                    .frame(minHeight: PlatformMetrics.minTouchTarget)
                                 }
                             }
-                            .frame(minHeight: PlatformMetrics.minTouchTarget)
                         }.padding(.horizontal, 10)
-                        YouTubePlayerSurface(engine: engine, session: session)
+                        YouTubePlayerSurface(engine: engine, session: session, isBackgrounded: scenePhase != .active)
                             .id(session.sessionId)
                     }
                     #if os(iOS)
@@ -1098,8 +1128,11 @@ public struct VideoPlayerView: View {
     }
 
     private func playbackActions(isPhoneLandscape: Bool, compact: Bool) -> some View {
-        HStack(spacing: 12) {
-            if hasMultipleEpisodes {
+        let actionsLayout = dynamicType.isAccessibilitySize
+            ? AnyLayout(WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return actionsLayout {
+            if hasMultipleEpisodes || hasNextEpisode {
                 Button {
                     stepEpisode(-1)
                 } label: {
@@ -1143,7 +1176,9 @@ public struct VideoPlayerView: View {
             #if os(macOS)
             if !compact { MacVolumeControl(engine: engine, onAdjust: { revealHUDTemporarily() }) }
             #endif
-            Spacer(minLength: 4)
+            if !dynamicType.isAccessibilitySize {
+                Spacer(minLength: 4)
+            }
 
             if !compact {
                 Button {
@@ -1165,6 +1200,7 @@ public struct VideoPlayerView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(store.preferences.danmaku.enabled ? .isSelected : [])
             }
 
             PlayerSpeedMenu(engine: engine) { scheduleHUDAutoHide() }

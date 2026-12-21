@@ -237,6 +237,7 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		}
 	}
 
+	sharedAPITr := newHTTPTransport(cfg.Direct)
 	var playbackCfgPath string
 	if dir := strings.TrimSpace(cfg.ProfileDir); dir != "" {
 		playbackCfgPath = filepath.Join(dir, playbackConfigFile)
@@ -245,10 +246,9 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		cfg.PlaybackConfigURL,
 		cfg.PlaybackConfigPublicKey,
 		playbackCfgPath,
-		newPlaybackConfigHTTPClient(),
+		&http.Client{Timeout: playbackConfigFetchTimeout, Transport: sharedAPITr},
 	)
 
-	sharedAPITr := newHTTPTransport(cfg.Direct)
 	return clientRuntime{
 		profilePath:       localPath,
 		remoteProfilePath: remotePath,
@@ -257,10 +257,16 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		remoteSDK:         remoteSC,
 		sdkHTTP:           transport.client,
 		imgClient:         &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
-		commentClient:     &http.Client{Timeout: 15 * time.Second, Transport: sharedAPITr},
-		mediaClient:       newMediaHTTPClient(cfg.Direct),
-		fallbackClient:    &http.Client{Timeout: 12 * time.Second, Transport: sharedAPITr},
-		playbackCfg:       playbackCfg,
+		commentClient: &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: sharedAPITr,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		mediaClient:    newMediaHTTPClient(cfg.Direct),
+		fallbackClient: &http.Client{Timeout: 12 * time.Second, Transport: sharedAPITr},
+		playbackCfg:    playbackCfg,
 	}, nil
 }
 
@@ -377,27 +383,24 @@ func isCorruptJSONError(err error) bool {
 	return errors.As(err, &syn) || errors.As(err, &typ) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
+func (c *Client) sharedAPITransportLocked() http.RoundTripper {
+	for _, hc := range []*http.Client{c.imgClient, c.commentClient, c.fallbackClient} {
+		if hc != nil && hc.Transport != nil {
+			return hc.Transport
+		}
+	}
+	if c.playbackCfg != nil && c.playbackCfg.client != nil && c.playbackCfg.client.Transport != nil {
+		return c.playbackCfg.client.Transport
+	}
+	return newHTTPTransport(c.cfg.Direct)
+}
+
 func newSDKTransport(direct bool) *rawHTTPTransport {
 	tr := newHTTPTransport(direct)
 	tr.DisableCompression = true
 	return &rawHTTPTransport{
 		direct: direct,
 		client: &http.Client{Timeout: 30 * time.Second, Transport: tr},
-	}
-}
-
-func newImageHTTPClient(direct bool) *http.Client {
-	return &http.Client{Timeout: 15 * time.Second, Transport: newHTTPTransport(direct)}
-}
-
-func newFallbackHTTPClient(direct bool) *http.Client {
-	return &http.Client{Timeout: 20 * time.Second, Transport: newHTTPTransport(direct)}
-}
-
-func newPlaybackConfigHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout:   playbackConfigFetchTimeout,
-		Transport: cloneDefaultHTTPTransport(),
 	}
 }
 
@@ -522,7 +525,7 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 		}
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 
 	body, err := readSDKBody(resp)
 	if err != nil {
@@ -1241,7 +1244,7 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("hg: image request failed with HTTP %d", resp.StatusCode)

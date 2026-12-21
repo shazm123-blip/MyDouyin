@@ -79,6 +79,12 @@ func (s *companionState) setSuspended(suspended bool) {
 	}
 }
 
+func (s *companionState) closeIdleConnections() {
+	if s.client != nil {
+		s.client.CloseIdleConnections()
+	}
+}
+
 func (s *companionState) close() {
 	s.cancel()
 	s.mu.Lock()

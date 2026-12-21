@@ -14,6 +14,10 @@ final class BookLayout {
     private(set) var highlightedParagraph: Int?
     private var previousHighlightedRange: NSRange?
     private(set) var ttsBadge: String?
+    private var layoutCursor: Int = 0
+    private var layoutParagraph: Int = 0
+    private let pageContainerSize: CGSize
+    var isLayoutComplete: Bool { layoutCursor >= storage.length }
     let chapterTitle: String
     let safeSize: CGSize
     let safeInsets: EdgeInsets
@@ -37,7 +41,8 @@ final class BookLayout {
         safeAreaInsets: EdgeInsets,
         settings: ReaderSettings,
         theme: ReaderPaperTheme,
-        scale: CGFloat
+        scale: CGFloat,
+        initialPageLimit: Int = 6
     ) {
         chapterTitle = chapter.title.isEmpty ? bookTitle : chapter.title
         safeSize = size
@@ -65,6 +70,7 @@ final class BookLayout {
         // Reserve top padding (20pt) + scaled footer line height + breathing gap so
         // Accessibility Dynamic Type (AX1–AX5) footers never collide with book prose.
         let height = max(120, floor(size.height - 20 - 20 - max(28, ceil(footerLineHeight))))
+        pageContainerSize = CGSize(width: max(60, width), height: height)
         let points = settings.fontSize * scale
         let base = UIFont.systemFont(ofSize: points)
         let font: UIFont
@@ -111,26 +117,59 @@ final class BookLayout {
         storage.endEditing()
         paragraphRanges = ranges
         storage.addLayoutManager(manager)
-        var cursor = 0
-        var paragraph = 0
-        while cursor < storage.length {
-            let container = NSTextContainer(size: CGSize(width: width, height: height))
+        _ = layoutNextChunk(maxPages: max(1, initialPageLimit))
+    }
+
+    /// Lays out up to `maxPages` additional TextKit containers incrementally so long
+    /// chapters never stall `@MainActor` on initial open or reflow.
+    @discardableResult
+    func layoutNextChunk(maxPages: Int = 8) -> Bool {
+        guard layoutCursor < storage.length, maxPages > 0 else { return false }
+        var added = 0
+        while layoutCursor < storage.length && added < maxPages {
+            let container = NSTextContainer(size: pageContainerSize)
             container.lineFragmentPadding = 0
             manager.addTextContainer(container)
             let glyphs = manager.glyphRange(for: container)
             let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-            guard NSMaxRange(range) > cursor else { break }
-            cursor = NSMaxRange(range)
-            while paragraph < ranges.count && NSMaxRange(ranges[paragraph]) <= range.location { paragraph += 1 }
+            guard NSMaxRange(range) > layoutCursor else {
+                layoutCursor = storage.length
+                break
+            }
+            layoutCursor = NSMaxRange(range)
+            while layoutParagraph < paragraphRanges.count && NSMaxRange(paragraphRanges[layoutParagraph]) <= range.location {
+                layoutParagraph += 1
+            }
             var indices: [Int] = []
-            var i = paragraph
-            while i < ranges.count && ranges[i].location < cursor {
-                if ranges[i].length > 0 { indices.append(i) }
+            var i = layoutParagraph
+            while i < paragraphRanges.count && paragraphRanges[i].location < layoutCursor {
+                if paragraphRanges[i].length > 0 { indices.append(i) }
                 i += 1
             }
             starts.append(range.location)
             pages.append(.init(id: pages.count, text: storage.attributedSubstring(from: range).string,
                                firstParagraphIndex: indices.first ?? 0, paragraphIndices: indices))
+            added += 1
+        }
+        return added > 0
+    }
+
+    func ensureLayoutThrough(pageIndex: Int) {
+        while pages.count <= pageIndex && !isLayoutComplete {
+            if !layoutNextChunk(maxPages: 8) { break }
+        }
+    }
+
+    func ensureLayoutThrough(offset: Int) {
+        let clamped = min(max(0, offset), storage.length)
+        while layoutCursor <= clamped && !isLayoutComplete {
+            if !layoutNextChunk(maxPages: 8) { break }
+        }
+    }
+
+    func ensureLayoutComplete() {
+        while !isLayoutComplete {
+            if !layoutNextChunk(maxPages: 16) { break }
         }
     }
 
@@ -176,20 +215,24 @@ final class BookLayout {
     }
 
     func pageIndex(forParagraph paragraph: Int, progress: Double = 0) -> Int {
+        if paragraphRanges.indices.contains(paragraph) {
+            let range = paragraphRanges[paragraph]
+            let clamped = min(max(0, progress), 0.9999)
+            let offset = range.location + Int(Double(max(0, range.length - 1)) * clamped)
+            ensureLayoutThrough(offset: offset)
+            if !starts.isEmpty, range.length > 0 {
+                return starts.lastIndex(where: { $0 <= offset }) ?? 0
+            }
+        } else {
+            ensureLayoutComplete()
+        }
         guard !starts.isEmpty else { return 0 }
-        guard paragraphRanges.indices.contains(paragraph) else {
-            return CoreTextPaginator.pageIndex(in: pages, forParagraph: paragraph, progress: progress)
-        }
-        let range = paragraphRanges[paragraph]
-        guard range.length > 0 else {
-            return CoreTextPaginator.pageIndex(in: pages, forParagraph: paragraph, progress: progress)
-        }
-        let clamped = min(max(0, progress), 0.9999)
-        let offset = range.location + Int(Double(max(0, range.length - 1)) * clamped)
-        return starts.lastIndex(where: { $0 <= offset }) ?? 0
+        return CoreTextPaginator.pageIndex(in: pages, forParagraph: paragraph, progress: progress)
     }
 
     func draw(_ index: Int, in bounds: CGRect) {
+        ensureLayoutThrough(pageIndex: index)
+        guard manager.textContainers.indices.contains(index) else { return }
         let container = manager.textContainers[index]
         let glyphRange = manager.glyphRange(for: container)
         let textOrigin = CGPoint(x: safeInsets.leading + inset, y: safeInsets.top + 20)
@@ -206,7 +249,8 @@ final class BookLayout {
         let lineHeight = footerLineHeight
         let footerY = bounds.height - safeInsets.bottom - 10 - lineHeight
 
-        let pageText = "\(index + 1) / \(pages.count) 页" as NSString
+        let pageSuffix = isLayoutComplete ? "" : "+"
+        let pageText = "\(index + 1) / \(pages.count)\(pageSuffix) 页" as NSString
         let pageSize = pageText.size(withAttributes: footerPageAttrs)
         let pageX = rightX - pageSize.width
         pageText.draw(at: CGPoint(x: pageX, y: footerY + (lineHeight - pageSize.height) / 2), withAttributes: footerPageAttrs)
@@ -272,6 +316,7 @@ struct BookPager: UIViewControllerRepresentable {
     let layout: BookLayout
     let mode: ReaderPageTurnMode
     @Binding var index: Int
+    let pageCount: Int
     let highlightedParagraph: Int?
     let ttsBadge: String?
     let toggle: () -> Void
@@ -315,10 +360,12 @@ struct BookPager: UIViewControllerRepresentable {
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
+        let countChanged = coordinator.lastPageCount != pageCount
+        coordinator.lastPageCount = pageCount
         coordinator.parent = self
         let highlightChanged = layout.highlight(paragraph: highlightedParagraph, color: highlightColor)
         let badgeChanged = layout.updateTTSBadge(ttsBadge)
-        if highlightChanged || badgeChanged {
+        if highlightChanged || badgeChanged || countChanged {
             for controller in pager.viewControllers ?? [] {
                 controller.view.setNeedsDisplay()
             }
@@ -328,10 +375,15 @@ struct BookPager: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
         var parent: BookPager
+        var lastPageCount: Int
         var moving = false
-        init(_ parent: BookPager) { self.parent = parent }
+        init(_ parent: BookPager) {
+            self.parent = parent
+            self.lastPageCount = parent.pageCount
+        }
 
         func leaf(_ index: Int, back: Bool = false) -> UIViewController {
+            parent.layout.ensureLayoutThrough(pageIndex: index)
             let controller = UIViewController()
             controller.view = LeafView(layout: parent.layout, index: index, isBack: back)
             return controller
@@ -381,6 +433,7 @@ struct BookPager: UIViewControllerRepresentable {
 
         func turn(_ forward: Bool) {
             let next = parent.index + (forward ? 1 : -1)
+            if forward { parent.layout.ensureLayoutThrough(pageIndex: next) }
             if parent.layout.pages.indices.contains(next) { parent.index = next }
             else { parent.boundary(forward) }
         }
@@ -392,7 +445,9 @@ struct BookPager: UIViewControllerRepresentable {
             return leaf(page.index - 1, back: pager.isDoubleSided)
         }
         func pageViewController(_ pager: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-            guard let page = vc.view as? LeafView, page.index + 1 < parent.layout.pages.count else { return nil }
+            guard let page = vc.view as? LeafView else { return nil }
+            parent.layout.ensureLayoutThrough(pageIndex: page.index + 1)
+            guard page.index + 1 < parent.layout.pages.count else { return nil }
             if pager.isDoubleSided && !page.isBack { return leaf(page.index, back: true) }
             return leaf(page.index + 1)
         }

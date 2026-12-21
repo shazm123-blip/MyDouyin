@@ -19,7 +19,7 @@ struct FanqieReviews: View {
                 Text("热门").tag(1)
                 Text("最新").tag(2)
             }.pickerStyle(.segmented).frame(maxWidth: 200)
-            ForEach(reviews) { comment in
+            ForEach(reviews, id: \.stableID) { comment in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(comment.author).font(.subheadline.bold())

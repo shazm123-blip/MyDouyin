@@ -36,5 +36,6 @@ object CoreBridge {
 
     external fun startCore(dataDir: String, cacheDir: String, configJson: String): String
     external fun stopCore()
+    external fun checkpointCaches()
     external fun trimMemory(level: Int)
 }

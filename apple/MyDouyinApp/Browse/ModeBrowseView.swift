@@ -625,7 +625,7 @@ public struct ModeBrowseView: View {
     private var compactYouTubeChannelStrip: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 12) {
                     subscriptionButton(nil, layout: .compact)
                     ForEach(subscribedYouTubeChannels.prefix(24), id: \.stableKey) { ch in
                         subscriptionButton(ch, layout: .compact)
@@ -684,12 +684,15 @@ public struct ModeBrowseView: View {
     }
 
     private func hongguoSwipeBanner(_ drama: CoreMediaCard, queueCount: Int, hasMore: Bool) -> some View {
-        HStack(spacing: 16) {
+        let bannerLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        return bannerLayout {
             AsyncCoverImage(
                 url: drama.cover,
                 source: drama.source,
                 mediaID: drama.id,
-                maxPixels: 320,
+                maxPixels: 256,
                 alignment: .top
             )
             .frame(width: 72, height: 96)
@@ -701,7 +704,7 @@ public struct ModeBrowseView: View {
                     .foregroundStyle(mode.accentColor(for: scheme))
                 Text(drama.title)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 if !drama.subtitle.isEmpty {
                     Text(drama.subtitle)
                         .font(.caption)
@@ -732,8 +735,11 @@ public struct ModeBrowseView: View {
                     .buttonStyle(.bordered)
                 }
             }
-            Spacer(minLength: 0)
+            if !dynamicTypeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Color.appSurfaceControl, in: RoundedRectangle(cornerRadius: 14))
     }

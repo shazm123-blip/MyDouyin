@@ -206,7 +206,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     var now by remember { mutableLongStateOf(0L) }
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }
-    val playing = pb.isPlaying
+    val playing = pb.isPlaying && pb.samplingAllowed
     val rate = if (live) 1f else pb.rate
     LaunchedEffect(session.sessionId, live, playing, rate, pb.positionRevision) {
         while (true) {
@@ -215,7 +215,8 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
             bullets = pb.danmaku.tick(pos)
             now = pos
             // A seek, speed change or resume restarts this effect immediately.
-            val wait = if (playing) pb.danmaku.nextDelayMs(pos, rate) else null
+            if (!playing) break
+            val wait = pb.danmaku.nextDelayMs(pos, rate)
             if (wait != 0L) pb.danmaku.awaitChange(wait)
         }
     }
@@ -270,11 +271,11 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     if (!subtitlesOn) return
     var lines by remember { mutableStateOf(emptyList<String>()) }
     val subtitleShadow = remember { Shadow(Color.Black, Offset(2f, 2f), 4f) }
-    LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying, pb.positionRevision, pb.subtitleOffsetMs, pb.rate) {
+    LaunchedEffect(cues, settings.subtitlesBilingual, pb.isPlaying && pb.samplingAllowed, pb.positionRevision, pb.subtitleOffsetMs, pb.rate) {
         while (true) {
             val pos = (pb.positionMs() + pb.subtitleOffsetMs).coerceAtLeast(0L)
             lines = cues.linesAt(pos, settings.subtitlesBilingual)
-            if (!pb.isPlaying) break
+            if (!pb.isPlaying || !pb.samplingAllowed) break
             val rate = pb.rate.coerceAtLeast(0.1f)
             delay((cues.nextChangeDelayMs(pos) / rate).toLong().coerceAtLeast(50L))
         }
@@ -460,10 +461,10 @@ internal data class PlaybackProgress(val positionMs: Long, val durationMs: Long)
 @Composable
 internal fun rememberPlaybackProgressState(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): State<PlaybackProgress> {
     val progress = remember(sessionId) { mutableStateOf(PlaybackProgress(pb.positionMs(), pb.durationMs())) }
-    LaunchedEffect(sessionId, seekRevision, pb.isPlaying, pb.positionRevision) {
+    LaunchedEffect(sessionId, seekRevision, pb.isPlaying && pb.samplingAllowed, pb.positionRevision) {
         while (true) {
             progress.value = PlaybackProgress(pb.positionMs(), pb.durationMs())
-            if (!pb.isPlaying) break
+            if (!pb.isPlaying || !pb.samplingAllowed) break
             delay(250)
         }
     }
@@ -508,7 +509,7 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val phase = state.phase
     val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.isExpired
     // Where a pointer holds the seek bar, which keeps the chrome up until it lets go (#365).
-    var pointerSeekMs by remember { mutableStateOf<Long?>(null) }
+    var pointerSeekMs by remember(session?.sessionId) { mutableStateOf<Long?>(null) }
     var controlsHeight by remember { mutableIntStateOf(0) }
     val controlsInset = with(LocalDensity.current) { controlsHeight.toDp() }
     BoxWithConstraints(
@@ -587,6 +588,7 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 PlayerChrome(
                     vm, session, state, pointerSeekMs,
                     Modifier.trackControlsFocus(controlsFocused).onSizeChanged { controlsHeight = it.height },
+                    onPointerSeek = { pointerSeekMs = it },
                 )
             }
             AnimatedVisibility(

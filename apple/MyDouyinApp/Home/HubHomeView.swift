@@ -33,6 +33,7 @@ public struct HubHomeView: View {
 
     #if os(iOS)
     @State private var expanded = false
+    @State private var spotlightBackdrop: (key: String, image: CGImage)?
     #endif
 
     // Playback reports can reorder the store while this screen is under a detail or player.
@@ -72,6 +73,11 @@ public struct HubHomeView: View {
         .onChange(of: store.accountEpoch) { _, _ in
             historyOrder = nil
         }
+        #if os(iOS)
+        .onChange(of: store.memoryPurgeGeneration) { _, _ in
+            spotlightBackdrop = nil
+        }
+        #endif
     }
 
     #if os(iOS)
@@ -175,12 +181,24 @@ public struct HubHomeView: View {
         Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
     }
 
-    private func homeCover(_ card: CoreMediaCard, width: CGFloat, featured: Bool) -> some View {
+    private func homeCover(
+        _ card: CoreMediaCard,
+        width: CGFloat,
+        featured: Bool,
+        onImageLoaded: ((CGImage) -> Void)? = nil
+    ) -> some View {
         let ratio = (card.appleMode ?? .bili).defaultAspectRatio
         return Color.clear.aspectRatio(ratio, contentMode: .fit)
             .frame(width: width)
             .overlay {
-                AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: featured ? 640 : 320)
+                AsyncCoverImage(
+                    url: card.cover,
+                    source: card.source,
+                    mediaID: card.id,
+                    maxPixels: featured ? 520 : 256,
+                    alignment: .top,
+                    onImageLoaded: onImageLoaded
+                )
             }
             .clipShape(RoundedRectangle(cornerRadius: featured ? 9 : 6))
             .overlay(RoundedRectangle(cornerRadius: featured ? 9 : 6).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
@@ -194,9 +212,15 @@ public struct HubHomeView: View {
         let icon = mode == .fanqie ? "book.fill" : mode == .ximalaya ? "headphones" : "play.fill"
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) :
             AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        let backdropCG = (spotlightBackdrop?.key == card.stableKey ? spotlightBackdrop?.image : nil)
+            ?? ImagePipeline.shared.memoryCover(rawURL: card.cover, source: card.source, maxPixels: 520)
         return layout {
             Button { openDetail(card) } label: {
-                homeCover(card, width: mode.defaultAspectRatio > 1 ? 120 : 98, featured: true)
+                homeCover(card, width: mode.defaultAspectRatio > 1 ? 120 : 98, featured: true) { loaded in
+                    if spotlightBackdrop?.key != card.stableKey || spotlightBackdrop?.image !== loaded {
+                        spotlightBackdrop = (card.stableKey, loaded)
+                    }
+                }
             }
             .accessibilityLabel("查看详情")
             VStack(alignment: .leading, spacing: 8) {
@@ -242,8 +266,13 @@ public struct HubHomeView: View {
             } else {
                 ZStack {
                     mode.accentColor(for: .dark)
-                    AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 256, alignment: .center)
-                        .scaleEffect(1.35).blur(radius: 30)
+                    if let backdropCG {
+                        Image(decorative: backdropCG, scale: 1.0)
+                            .resizable()
+                            .scaledToFill()
+                            .scaleEffect(1.35)
+                            .blur(radius: 30)
+                    }
                     LinearGradient(colors: [.black.opacity(0.58), .black.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             }
@@ -409,7 +438,7 @@ public struct HubHomeView: View {
                 buttonLayout {
                     Button {
                         keepHistoryOrder()
-                        Task { await store.openCardForPlayback(card) }
+                        Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                     } label: {
                         Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
                             .font(.subheadline.weight(.semibold))
@@ -444,8 +473,8 @@ public struct HubHomeView: View {
                     GeometryReader { geo in
                         HStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 960, alignment: .top)
-                                .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                            AsyncCoverImage(url: card.cover, source: card.source, mediaID: card.id, maxPixels: 640, alignment: .top)
+                                .aspectRatio(mode.defaultAspectRatio, contentMode: .fill)
                                 .frame(width: geo.size.width * 0.54, height: geo.size.height)
                                 .clipped()
                                 .mask(
@@ -577,12 +606,13 @@ public struct HubHomeView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
                 ForEach(store.offlineBooks.prefix(8)) { book in
                     Button {
-                        let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
+                        let resolvedCover = book.resolvedCoverURL(client: store.client)
+                        let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: resolvedCover)
                         keepHistoryOrder()
                         Task { await store.openCardForPlayback(card) }
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncCoverImage(url: book.cover, source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 200)
+                            AsyncCoverImage(url: book.resolvedCoverURL(client: store.client), source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 256)
                                 .frame(width: 44, height: 60)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
@@ -610,7 +640,7 @@ public struct HubHomeView: View {
                         Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                     } label: {
                         HStack(spacing: 10) {
-                            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 240)
+                            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 256)
                                 .frame(width: 72, height: 48)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {

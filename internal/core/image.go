@@ -3,11 +3,14 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -324,7 +327,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		start := time.Now()
-		data, hit, err := c.env.thumbnails.GetHit(r.Context(), key, func(work context.Context) ([]byte, bool, error) {
+		data, hit, err := c.env.thumbnails.GetHit(assetcache.WithRefreshSource(r.Context(), string(m)), key, func(work context.Context) ([]byte, bool, error) {
 			return c.fetchThumbnail(work, m, id, raw)
 		})
 		if err != nil {
@@ -509,8 +512,30 @@ func writeImage(w http.ResponseWriter, ct string, data []byte) {
 	_, _ = w.Write(data)
 }
 
-func heicJPEGKey(baseKey string) string {
-	return catalogKey(thumbnailStore, "heic-jpeg", baseKey)
+var heicTranscodeSm = func() chan struct{} {
+	if runtime.GOARCH == "arm" {
+		return make(chan struct{}, 1)
+	}
+	return make(chan struct{}, 2)
+}()
+
+func transcodeHEIC(ctx context.Context, data []byte) []byte {
+	select {
+	case <-ctx.Done():
+		return nil
+	case heicTranscodeSm <- struct{}{}:
+		defer func() { <-heicTranscodeSm }()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return heicToJPEG(data)
+}
+
+// A poster's stable ID may acquire different bytes after a stale refresh.
+func heicJPEGKey(baseKey string, data []byte) string {
+	version := sha256.Sum256(data)
+	return catalogKey(thumbnailStore, "heic-jpeg", baseKey, hex.EncodeToString(version[:]))
 }
 
 func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []byte) ([]byte, string) {
@@ -521,12 +546,10 @@ func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []
 	if acceptsHEIF(r) {
 		return data, ct
 	}
-	attempted := false
 	if c.env != nil && c.env.thumbnails != nil && key != "" {
-		jpgKey := heicJPEGKey(key)
-		if jpg, err := c.env.thumbnails.Get(r.Context(), jpgKey, func(context.Context) ([]byte, bool, error) {
-			attempted = true
-			out := heicToJPEG(data)
+		jpgKey := heicJPEGKey(key, data)
+		if jpg, err := c.env.thumbnails.Get(r.Context(), jpgKey, func(ctx context.Context) ([]byte, bool, error) {
+			out := transcodeHEIC(ctx, data)
 			if out == nil {
 				return nil, false, assetcache.ErrMiss
 			}
@@ -534,11 +557,11 @@ func (c *Core) maybeTranscodeCachedHEIC(r *http.Request, key, ct string, data []
 		}); err == nil && len(jpg) > 0 {
 			return jpg, "image/jpeg"
 		}
+		// A joiner, cancellation or decode failure must not start a second decode.
+		return data, ct
 	}
-	if !attempted {
-		if jpg := heicToJPEG(data); jpg != nil {
-			return jpg, "image/jpeg"
-		}
+	if jpg := transcodeHEIC(r.Context(), data); jpg != nil {
+		return jpg, "image/jpeg"
 	}
 	return data, ct
 }
@@ -547,7 +570,7 @@ func maybeTranscodeHEIC(r *http.Request, ct string, data []byte) ([]byte, string
 	if strings.EqualFold(ct, "image/heic") || strings.EqualFold(ct, "image/heif") || hgImageType(data) == "image/heic" {
 		ct = "image/heic"
 		if !acceptsHEIF(r) {
-			if jpg := heicToJPEG(data); jpg != nil {
+			if jpg := transcodeHEIC(r.Context(), data); jpg != nil {
 				return jpg, "image/jpeg"
 			}
 		}

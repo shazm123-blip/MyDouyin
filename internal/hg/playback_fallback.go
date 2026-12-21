@@ -573,12 +573,9 @@ func (c *Client) doPlaybackRoute(
 	}
 
 	c.mu.RLock()
-	base, hc := cmp.Or(c.fallbackBase, accountAPIBase), c.fallbackClient
-	direct := c.cfg.Direct
+	base := cmp.Or(c.fallbackBase, accountAPIBase)
 	c.mu.RUnlock()
-	if hc == nil {
-		hc = newFallbackHTTPClient(direct)
-	}
+	hc := c.fallbackHTTP()
 
 	var bodyReader io.Reader
 	if bodyBytes != nil {
@@ -614,7 +611,7 @@ func (c *Client) doPlaybackRoute(
 	if err != nil {
 		return nil, PlaybackAttempt{}, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -792,6 +789,25 @@ func setQueryPair(pairs [][2]string, key, value string) [][2]string {
 }
 
 // resolveFallbackAPI queries the signed ByteDance VOD fallback_api URL
+func (c *Client) fallbackHTTP() *http.Client {
+	c.mu.RLock()
+	hc := c.fallbackClient
+	c.mu.RUnlock()
+	if hc != nil {
+		return hc
+	}
+	c.mu.Lock()
+	if c.fallbackClient == nil {
+		c.fallbackClient = &http.Client{
+			Timeout:   12 * time.Second,
+			Transport: c.sharedAPITransportLocked(),
+		}
+	}
+	hc = c.fallbackClient
+	c.mu.Unlock()
+	return hc
+}
+
 // embedded in a bytevc2 video_model, switching codec_type to 3 (bytevc1/HEVC)
 // while keeping all other signed query parameters intact (#486).
 func (c *Client) resolveFallbackAPI(ctx context.Context, rawURL, episodeID string) (Playback, error) {
@@ -803,13 +819,7 @@ func (c *Client) resolveFallbackAPI(ctx context.Context, rawURL, episodeID strin
 	q.Set("codec_type", "3")
 	u.RawQuery = q.Encode()
 
-	c.mu.RLock()
-	hc := c.fallbackClient
-	direct := c.cfg.Direct
-	c.mu.RUnlock()
-	if hc == nil {
-		hc = newFallbackHTTPClient(direct)
-	}
+	hc := c.fallbackHTTP()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -824,7 +834,7 @@ func (c *Client) resolveFallbackAPI(ctx context.Context, rawURL, episodeID strin
 	if err != nil {
 		return Playback{}, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode != http.StatusOK {
 		return Playback{}, fmt.Errorf("hg: fallback_api HTTP %d", resp.StatusCode)
 	}

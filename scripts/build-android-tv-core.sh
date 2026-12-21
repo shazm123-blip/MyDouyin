@@ -95,6 +95,7 @@ SYMBOLS=(
 	Java_dev_margbug_mydouyin_tv_core_CoreBridge_startCore
 	Java_dev_margbug_mydouyin_tv_core_CoreBridge_stopCore
 	Java_dev_margbug_mydouyin_tv_core_CoreBridge_trimMemory
+	Java_dev_margbug_mydouyin_tv_core_CoreBridge_checkpointCaches
 )
 
 build() {

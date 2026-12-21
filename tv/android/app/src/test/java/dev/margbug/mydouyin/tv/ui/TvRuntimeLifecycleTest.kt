@@ -24,10 +24,76 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class TvRuntimeLifecycleTest {
+    @Test fun browsingAndCinemaSettingsColdReadOnWorkerBeforeCoreIsRevealed() {
+        val base = RuntimeEnvironment.getApplication()
+        val reads = CopyOnWriteArrayList<Pair<String, Thread>>()
+        val app = object : android.app.Application() {
+            init { attachBaseContext(base) }
+            override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+                if (name == "browsing" || name == "tv_cinema_prefs") reads.add(name to Thread.currentThread())
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
+        base.getSharedPreferences("browsing", 0).edit().putBoolean("launchCatalogs", false).apply()
+        base.getSharedPreferences("tv_cinema_prefs", 0).edit().putBoolean("earc_passthrough", false).apply()
+        val vm = AppViewModel(app, runtimeLifecycle = TvRuntimeLifecycle({}, {}))
+        try {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (vm.core == CoreUi.Starting && System.nanoTime() < deadline) {
+                ShadowLooper.idleMainLooper()
+                Thread.sleep(5)
+            }
+            assertTrue(vm.core != CoreUi.Starting)
+            assertFalse(vm.launchCatalogs)
+            assertFalse(vm.cinemaPrefs.earcPassthrough)
+            assertEquals(setOf("browsing", "tv_cinema_prefs"), reads.map { it.first }.toSet())
+            reads.forEach { assertNotSame(Thread.currentThread(), it.second) }
+        } finally {
+            vm.viewModelScope.cancel()
+            base.getSharedPreferences("browsing", 0).edit().remove("launchCatalogs").apply()
+            base.getSharedPreferences("tv_cinema_prefs", 0).edit().remove("earc_passthrough").apply()
+        }
+    }
+
+    @Test fun checkpointDebouncesAndRunsOnRuntimeQueueOnlyAfterQuietBackground() {
+        val app = RuntimeEnvironment.getApplication()
+        if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
+        val threads = CopyOnWriteArrayList<Thread>()
+        val done = CountDownLatch(1)
+        val lifecycle = TvRuntimeLifecycle({}, {})
+        val vm = AppViewModel(app, runtimeLifecycle = lifecycle, checkpoint = {
+            threads += Thread.currentThread()
+            done.countDown()
+        })
+        try {
+            vm.onStop()
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            vm.onStart()
+            ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+            assertTrue(threads.isEmpty())
+            vm.onStop()
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            vm.onStop()
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            assertTrue(threads.isEmpty())
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            assertNotSame(Thread.currentThread(), threads.single())
+        } finally {
+            vm.viewModelScope.cancel()
+            AppViewModel::class.java.getDeclaredMethod("onCleared").apply {
+                isAccessible = true
+                invoke(vm)
+            }
+        }
+    }
+
     @Test fun onClearedReturnsWhileCacheCloseIsBlockedAndNextStartWaitsForStop() = runBlocking {
         val entered = CountDownLatch(1)
         val unblock = CountDownLatch(1)

@@ -57,23 +57,25 @@ func mustDecodeHex(s string) []byte {
 	return b
 }
 
-func newCommentHTTPClient(direct bool) *http.Client {
-	return &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: newHTTPTransport(direct),
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-}
-
 func (c *Client) commentHTTP() (*http.Client, string) {
 	c.mu.RLock()
 	hc := c.commentClient
 	origin := c.commentOrigin
 	c.mu.RUnlock()
 	if hc == nil {
-		hc = newCommentHTTPClient(true)
+		c.mu.Lock()
+		if c.commentClient == nil {
+			c.commentClient = &http.Client{
+				Timeout:   15 * time.Second,
+				Transport: c.sharedAPITransportLocked(),
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+		}
+		hc = c.commentClient
+		origin = c.commentOrigin
+		c.mu.Unlock()
 	}
 	if origin == "" {
 		origin = defaultCommentOrigin
@@ -318,7 +320,7 @@ func (c *Client) postCommentAPI(ctx context.Context, relPath string, payload map
 		}
 		return nil, sdk.ErrTransport
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:

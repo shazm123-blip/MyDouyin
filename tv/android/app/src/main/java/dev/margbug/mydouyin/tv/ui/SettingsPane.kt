@@ -55,16 +55,11 @@ import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.runningAbi
 import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
 import dev.margbug.mydouyin.tv.player.FrameRateMatchMode
-import dev.margbug.mydouyin.tv.player.MediaDiskCache
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
-import dev.margbug.mydouyin.tv.ui.designsystem.LocalMyDouyinColors
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private fun <T> cycle(options: List<T>, current: T): T = options[(options.indexOf(current) + 1).mod(options.size)]
 
@@ -311,7 +306,7 @@ private fun CinemaStatusDashboardCard(vm: AppViewModel) {
         StatusDashboardChip(
             title = "HDMI eARC 源码透传",
             value = if (cinema.earcPassthrough) caps.compactLabel() else "PCM 软解",
-            accent = if (cinema.earcPassthrough && caps.hasBitstreamSupport) LocalMyDouyinColors.current.scoreGold else TvColors.text,
+            accent = if (cinema.earcPassthrough && caps.hasBitstreamSupport) earcStatusColor() else TvColors.text,
             modifier = Modifier.weight(1f),
         )
         Box(Modifier.width(1.dp).height(32.dp).background(TvColors.border))
@@ -345,8 +340,10 @@ private fun StatusDashboardChip(
 }
 
 @Composable
+internal fun earcStatusColor() = if (TvColors.isDark) TvColors.scoreGold else TvColors.warning
+
+@Composable
 private fun CacheUsageRow(vm: AppViewModel) {
-    val context = LocalContext.current
     val loader = vm.imageLoader
     val client = vm.client
     val saved = vm.confirmedSettings
@@ -355,27 +352,9 @@ private fun CacheUsageRow(vm: AppViewModel) {
     var videoUsage by remember { mutableStateOf("0 B") }
     // The limit shown by the picker is optimistic. Read after the core finishes eviction.
     LaunchedEffect(loader, client, saved.cacheMiB, saved.adaptiveCache, version) {
-        usage = try {
-            if (client == null || loader == null) {
-                "暂不可用"
-            } else {
-                val coreBytes = client.cacheUsageBytes()
-                val coverBytes = withContext(Dispatchers.IO) {
-                    loader.diskCache?.size ?: 0L
-                }
-                cacheUsageText(coreBytes, coverBytes)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            "暂不可用"
-        }
-        videoUsage = cacheUsageText(
-            withContext(Dispatchers.IO) {
-                MediaDiskCache.cachedBytes(context)
-            },
-            0L,
-        )
+        val snapshot = vm.cacheUsage()
+        usage = snapshot.general ?: "暂不可用"
+        videoUsage = snapshot.video
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -466,7 +445,7 @@ private fun LazyListScope.generalSettingsItems(
         SettingRow(
             label = "HDMI eARC 音频源码透传",
             value = if (cinema.earcPassthrough) "开 · Atmos / DTS 直通" else "关 · PCM 软解",
-            valueColor = if (cinema.earcPassthrough) LocalMyDouyinColors.current.scoreGold else TvColors.textDim,
+            valueColor = if (cinema.earcPassthrough) earcStatusColor() else TvColors.textDim,
         ) {
             vm.updateCinemaPrefs { it.copy(earcPassthrough = !it.earcPassthrough) }
         }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -85,26 +86,43 @@ func newCatalogCacheWithLimit(dir string, pages int64) *catalogCache {
 	}), now: time.Now, started: time.Now(), limit: limit, entries: make(map[string]catalogEntry), loading: make(map[string]*catalogFlight)}
 }
 
+type catalogDigest struct {
+	h       hash.Hash
+	scratch [512]byte
+	sum     [sha256.Size]byte
+}
+
+var catalogDigests = sync.Pool{New: func() any { return &catalogDigest{h: sha256.New()} }}
+
+func (d *catalogDigest) finish() string {
+	var dst [2 * sha256.Size]byte
+	hex.Encode(dst[:], d.h.Sum(d.sum[:0]))
+	d.h.Reset()
+	catalogDigests.Put(d)
+	return string(dst[:])
+}
+
+var catalogSeparators = [...]byte{'[', ',', ']'}
+
 func catalogKey(parts ...string) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte{'['})
+	d := catalogDigests.Get().(*catalogDigest)
+	h := d.h
+	_, _ = h.Write(catalogSeparators[0:1])
 	for i, p := range parts {
 		if i > 0 {
-			_, _ = h.Write([]byte{','})
+			_, _ = h.Write(catalogSeparators[1:2])
 		}
-		writeJSONStringEscaped(h, []byte(p))
+		writeJSONStringEscaped(h, &d.scratch, []byte(p))
 	}
-	_, _ = h.Write([]byte{']'})
-	var sum [sha256.Size]byte
-	return hex.EncodeToString(h.Sum(sum[:0]))
+	_, _ = h.Write(catalogSeparators[2:3])
+	return d.finish()
 }
 
 // writeJSONStringEscaped writes s as a JSON string literal (matching encoding/json
-// HTMLEscape=true rules) into h using a small stack buffer, avoiding string(b)
+// HTMLEscape=true rules) into h using one buffer per digest, avoiding string(b)
 // heap copies and intermediate encodeState buffers on 10–200 KiB catalog packs.
-func writeJSONStringEscaped(h interface{ Write([]byte) (int, error) }, b []byte) {
+func writeJSONStringEscaped(h interface{ Write([]byte) (int, error) }, buf *[512]byte, b []byte) {
 	const hexDigits = "0123456789abcdef"
-	var buf [512]byte
 	n := 0
 	flush := func() {
 		if n > 0 {
@@ -120,16 +138,15 @@ func writeJSONStringEscaped(h interface{ Write([]byte) (int, error) }, b []byte)
 		n++
 	}
 	putBytes := func(p []byte) {
-		if len(p) == 0 {
-			return
+		// Keep p local so converting short key parts to []byte need not allocate.
+		for len(p) > 0 {
+			if n == len(buf) {
+				flush()
+			}
+			written := copy(buf[n:], p)
+			n += written
+			p = p[written:]
 		}
-		if n+len(p) <= len(buf) {
-			copy(buf[n:], p)
-			n += len(p)
-			return
-		}
-		flush()
-		_, _ = h.Write(p)
 	}
 	putByte('"')
 	start := 0
@@ -190,16 +207,16 @@ func writeJSONStringEscaped(h interface{ Write([]byte) (int, error) }, b []byte)
 // catalogKey(append(prefix, string(tail))...) without allocating a string copy
 // of tail or a full JSON-escaped buffer.
 func catalogKeyBytes(prefix []string, tail []byte) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte{'['})
+	d := catalogDigests.Get().(*catalogDigest)
+	h := d.h
+	_, _ = h.Write(catalogSeparators[0:1])
 	for _, p := range prefix {
-		writeJSONStringEscaped(h, []byte(p))
-		_, _ = h.Write([]byte{','})
+		writeJSONStringEscaped(h, &d.scratch, []byte(p))
+		_, _ = h.Write(catalogSeparators[1:2])
 	}
-	writeJSONStringEscaped(h, tail)
-	_, _ = h.Write([]byte{']'})
-	var sum [sha256.Size]byte
-	return hex.EncodeToString(h.Sum(sum[:0]))
+	writeJSONStringEscaped(h, &d.scratch, tail)
+	_, _ = h.Write(catalogSeparators[2:3])
+	return d.finish()
 }
 
 // catalogHashBytes hashes a namespace and raw byte slice directly without

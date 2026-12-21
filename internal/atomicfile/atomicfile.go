@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -15,6 +17,15 @@ import (
 // a temp file of its own beside path, so writers of the same file never
 // share one (#941), and renames it over path.
 func Write(path string, data []byte, perm os.FileMode) error {
+	return WriteFunc(path, perm, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	})
+}
+
+// WriteFunc streams one atomic replacement. The callback owns neither the
+// file nor the final rename. It may seek back to fill a checksum header.
+func WriteFunc(path string, perm os.FileMode, write func(*os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -23,7 +34,7 @@ func Write(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	tmp := f.Name()
-	_, err = f.Write(data)
+	err = write(f)
 	if err == nil {
 		err = syncFile(f)
 	}
@@ -54,14 +65,27 @@ var syncFile = func(f *os.File) error { return f.Sync() }
 // rename is os.Rename; tests swap it.
 var rename = os.Rename
 
+func transientRename(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		// A filesystem abstraction may report a generic sharing refusal.
+		return errors.Is(err, fs.ErrPermission)
+	}
+	if runtime.GOOS == "windows" {
+		// ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+		return errno == 5 || errno == 32 || errno == 33
+	}
+	return errno == syscall.EBUSY || errno == syscall.EINTR || errno == syscall.EAGAIN
+}
+
 // Rename is os.Rename retried for a moment. On Windows a rename over a file
 // another process holds open (Defender's scan, the search indexer, a reader
 // without FILE_SHARE_DELETE) fails with "Access is denied" or a sharing
-// violation until it lets go (#941). Only a missing src fails at once.
+// violation until it lets go (#941). Permanent filesystem errors fail at once.
 func Rename(src, dst string) error {
 	var err error
 	for attempt := range renameAttempts {
-		if err = rename(src, dst); err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err = rename(src, dst); err == nil || !transientRename(err) {
 			return err
 		}
 		if attempt < renameAttempts-1 {

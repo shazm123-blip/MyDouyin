@@ -205,7 +205,7 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	data, err := httpbody.Read(resp, maxJSONBytes)
 	if err != nil {
 		return nil, err
@@ -518,7 +518,7 @@ func (c *Client) Suggest(ctx context.Context, query string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, 256<<10)
 	if err != nil {
 		return nil, err
@@ -558,7 +558,7 @@ func (c *Client) doSensitive(req *http.Request) (*http.Response, error) {
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := hc.Do(req)
 	if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 		return nil, fmt.Errorf("yt: unexpected redirect (HTTP %d)", resp.StatusCode)
 	}
 	return resp, err
@@ -586,7 +586,7 @@ func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, 
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	raw, err := httpbody.Read(resp, maxJSONBytes)
 	if err != nil {
 		return "", err
@@ -1198,7 +1198,7 @@ func (c *Client) directPlayer(ctx context.Context, id, cpn, vis string, cand dir
 		return nil, err
 	}
 	data, rerr := httpbody.Read(resp, maxJSONBytes)
-	resp.Body.Close()
+	httpbody.DrainAndClose(resp)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -1385,7 +1385,7 @@ func (c *Client) tryFetchSubtitleURL(ctx context.Context, baseURL, ua string) []
 			continue
 		}
 		body, rerr := httpbody.Read(resp, 4<<20)
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 		if rerr != nil || resp.StatusCode != http.StatusOK || len(body) == 0 {
 			continue
 		}
@@ -1436,7 +1436,7 @@ func (c *Client) fetchIOSCaptionTracks(ctx context.Context, videoID string) []Su
 	if err != nil {
 		return nil
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil
 	}
@@ -1680,7 +1680,7 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("yt: image HTTP %d", resp.StatusCode)
 	}
@@ -1697,7 +1697,7 @@ func (c *Client) FetchText(ctx context.Context, rawURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("yt: fetch %s HTTP %d", rawURL, resp.StatusCode)
 	}
@@ -1728,7 +1728,7 @@ func (c *Client) WaaCreate(ctx context.Context) (*BotGuardChallenge, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, 4<<20)
 	if err != nil {
 		return nil, err
@@ -1804,7 +1804,7 @@ func (c *Client) WaaGenerateIT(ctx context.Context, botguardResp, userAgent stri
 	if err != nil {
 		return "", 0, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, 1<<20)
 	if err != nil {
 		return "", 0, err

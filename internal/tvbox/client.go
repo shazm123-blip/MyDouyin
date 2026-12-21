@@ -187,6 +187,19 @@ func (c *Client) CloseIdleConnections() {
 	}
 }
 
+// Trim clears transient per-host fallback routing and remote token caches
+// while preserving active subscription rules and companion bindings.
+func (c *Client) Trim() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	clear(c.httpPreferred)
+	clear(c.proxyHosts)
+	clear(c.remoteTokens)
+	c.mu.Unlock()
+}
+
 func (c *Client) resetProxyConnections() {
 	c.mu.Lock()
 	c.proxyHosts = nil
@@ -360,12 +373,10 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		// Proxy failed or started rejecting this host; try direct once.
 		if req.Method == http.MethodGet || req.Method == http.MethodHead {
 			if resp2, err2 := m.c.directTr.RoundTrip(req.Clone(req.Context())); err2 == nil && resp2 != nil && resp2.StatusCode >= 200 && resp2.StatusCode < 400 {
-				if resp != nil && resp.Body != nil {
-					resp.Body.Close()
-				}
+				httpbody.DrainAndClose(resp)
 				return resp2, nil
-			} else if resp2 != nil && resp2.Body != nil {
-				resp2.Body.Close()
+			} else {
+				httpbody.DrainAndClose(resp2)
 			}
 		}
 		return resp, err
@@ -387,15 +398,11 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	req2 := req.Clone(req.Context())
 	resp2, err2 := m.c.mediaProxyTr.RoundTrip(req2)
 	if err2 == nil && resp2 != nil && resp2.StatusCode >= 200 && resp2.StatusCode < 400 {
-		if resp != nil && resp.Body != nil {
-			resp.Body.Close()
-		}
+		httpbody.DrainAndClose(resp)
 		m.c.markProxyHost(host)
 		return resp2, nil
 	}
-	if resp2 != nil && resp2.Body != nil {
-		resp2.Body.Close()
-	}
+	httpbody.DrainAndClose(resp2)
 	return resp, err
 }
 
@@ -863,7 +870,7 @@ func roundTrip(ctx context.Context, api *http.Client, method, target string, bod
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode >= 400 {
 		return nil, "", newStatusError(resp, req)
 	}
@@ -1440,7 +1447,7 @@ func (c *Client) fetchDwnzControl(ctx context.Context, controlURL string, header
 	if err != nil {
 		return "", nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", nil, newStatusError(resp, req)
 	}

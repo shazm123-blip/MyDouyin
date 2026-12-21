@@ -254,21 +254,41 @@ struct YouTubePlayerSurface: View {
     private static let origin = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "dev.margbug.mydouyin.mac")/")
     let engine: VideoPlaybackEngine
     let session: CorePlaySession
+    var isBackgrounded: Bool = false
 
     @MainActor
     private final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WebVideoSurfaceCoordinator {
         weak var engine: VideoPlaybackEngine?
+        private weak var webView: WKWebView?
         var clock: Task<Void, Never>?
+        private var isBackgrounded: Bool
+        private var isPlayingState = false
         let sessionID: String
 
         init(_ parent: YouTubePlayerSurface) {
             engine = parent.engine
+            isBackgrounded = parent.isBackgrounded
             sessionID = parent.session.sessionId
+        }
+
+        private func startClockIfNeeded() {
+            guard !isBackgrounded, isPlayingState, clock == nil, let view = webView else { return }
+            clock = Task { @MainActor [weak view, weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let view, let self, !self.isBackgrounded,
+                          self.engine?.session?.sessionId == self.sessionID,
+                          self.engine?.usingYouTubePlayer == true else { return }
+                    _ = try? await view.evaluateJavaScript("report()")
+                }
+            }
         }
 
         func makeWebView(for parent: YouTubePlayerSurface) -> WKWebView {
             let view = WebVideoSurfaceFactory.makeWebView(messageHandler: (self, name: "progress"))
             view.navigationDelegate = self
+            webView = view
+            isBackgrounded = parent.isBackgrounded
             parent.engine.youtubeCommand = { [weak view] command in
                 view?.evaluateJavaScript("window.player?.\(command)")
             }
@@ -283,11 +303,22 @@ struct YouTubePlayerSurface: View {
             return view
         }
 
-        func updateWebView(_ webView: WKWebView, for configuration: YouTubePlayerSurface) {}
+        func updateWebView(_ webView: WKWebView, for configuration: YouTubePlayerSurface) {
+            self.webView = webView
+            guard isBackgrounded != configuration.isBackgrounded else { return }
+            isBackgrounded = configuration.isBackgrounded
+            if isBackgrounded {
+                clock?.cancel()
+                clock = nil
+            } else {
+                startClockIfNeeded()
+            }
+        }
 
         func dismantleWebView(_ webView: WKWebView) {
             clock?.cancel()
             clock = nil
+            self.webView = nil
             if engine?.session == nil || engine?.session?.sessionId == sessionID {
                 engine?.youtubeCommand = nil
             }
@@ -297,20 +328,15 @@ struct YouTubePlayerSurface: View {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let values = message.body as? [NSNumber],
                   values.count == 3 else { return }
+            webView = message.webView
+            isPlayingState = values[0].intValue == 1
             // WebKit throttles JavaScript timers in occluded windows. Read the
-            // official clock from the host only while the video is playing.
-            if values[0].intValue != 1 {
+            // official clock from the host only while actively playing in the foreground.
+            if !isPlayingState || isBackgrounded {
                 clock?.cancel()
                 clock = nil
-            } else if clock == nil {
-                clock = Task { @MainActor [weak view = message.webView, weak self] in
-                    while !Task.isCancelled {
-                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                        guard let view, let self, self.engine?.session?.sessionId == self.sessionID,
-                              self.engine?.usingYouTubePlayer == true else { return }
-                        _ = try? await view.evaluateJavaScript("report()")
-                    }
-                }
+            } else {
+                startClockIfNeeded()
             }
             engine?.youtubePlayerUpdate(sessionID: sessionID, state: values[0].intValue,
                                         seconds: values[1].doubleValue, duration: values[2].doubleValue)

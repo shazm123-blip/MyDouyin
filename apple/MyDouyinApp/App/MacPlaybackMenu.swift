@@ -16,7 +16,8 @@ struct MacPlaybackMenu: Commands {
         if let active = store.activeVideoSession {
             guard let session = player.session, session.sessionId == active.sessionId else { return .inactive }
             let position = session.episodes.firstIndex { $0.index == session.currentEpisodeIndex } ?? 0
-            return .video(live: session.isLive, position: position, count: session.episodes.count,
+            let effectiveCount = session.nextCard != nil ? max(session.episodes.count, position + 2) : session.episodes.count
+            return .video(live: session.isLive, position: position, count: effectiveCount,
                           danmaku: session.danmaku.supported)
         }
         if store.audioEngine.hasActiveSession { return .audio }

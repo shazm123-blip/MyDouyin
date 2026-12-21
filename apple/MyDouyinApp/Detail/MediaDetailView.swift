@@ -20,6 +20,8 @@ public struct MediaDetailView: View {
     @State private var commentCursor = ""
     @State private var commentTask: Task<Void, Never>?
     @State private var commentFailed = false
+    @State private var hasLoadedInitialComments = false
+    @State private var isLoadingInitialComments = false
     @State private var selectedTab: DetailTab = .episodes
     @State private var showHongguoRecommends = false
     @State private var selectedDownloadIndices: Set<Int> = []
@@ -72,7 +74,7 @@ public struct MediaDetailView: View {
                         Label("详情加载失败", systemImage: "exclamationmark.circle")
                     } description: { Text(loadError) } actions: {
                         Button {
-                            Task { await loadDetail() }
+                            Task { await loadDetail(forceRefresh: true) }
                         } label: {
                             Text("重试")
                                 .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
@@ -119,12 +121,19 @@ public struct MediaDetailView: View {
             ximalayaAlbumRuleSheet
         }
         .onChange(of: commentCursor) { _, _ in loadCommentsIfNeeded() }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .comments {
+                loadInitialCommentsIfNeeded()
+            }
+        }
         .onDisappear { stopComments() }
         .task(id: card.stableKey) {
             stopComments()
             commentCursor = ""
             comments = []
             commentFailed = false
+            hasLoadedInitialComments = false
+            isLoadingInitialComments = false
             await loadDetail()
         }
         .task(id: detail?.card.stableKey, priority: .utility) {
@@ -414,7 +423,7 @@ public struct MediaDetailView: View {
 
             let minColWidth: CGFloat = mode == .fanqie || wideVideo ? 220 : 124
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minColWidth), spacing: 10)], spacing: 10) {
-                ForEach(displayedEpisodes) { ep in
+                ForEach(displayedEpisodes, id: \.stableID) { ep in
                     let isResume = ep.index == det.resumeEpisodeIndex
                     let isChecked = selectedDownloadIndices.contains(ep.index)
                     Button {
@@ -507,12 +516,44 @@ public struct MediaDetailView: View {
         detailWindow.reset()
         commentTask?.cancel()
         commentTask = nil
+        isLoadingInitialComments = false
+    }
+
+    private func loadInitialCommentsIfNeeded(force: Bool = false) {
+        guard mode != .fanqie, selectedTab == .comments,
+              let det = detail, let client = store.client,
+              commentTask == nil else { return }
+        guard force || (!hasLoadedInitialComments && comments.isEmpty) else { return }
+        let targetID = det.card.id
+        commentFailed = false
+        isLoadingInitialComments = true
+        commentTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    commentTask = nil
+                    isLoadingInitialComments = false
+                }
+            }
+            await store.runCatalogRequest(prefetch: false) {
+                do {
+                    let page = try await client.comments(mode: mode, id: targetID)
+                    guard !Task.isCancelled, detail?.card.id == targetID, store.client === client else { return }
+                    comments = page.items
+                    hasLoadedInitialComments = true
+                    if mode == .youtube {
+                        commentCursor = page.hasMore ? page.nextCursor : ""
+                    }
+                } catch {
+                    if !Task.isCancelled { commentFailed = true }
+                }
+            }
+        }
     }
 
     private func loadCommentsIfNeeded(manual: Bool = false) {
         guard mode == .youtube, selectedTab == .comments, let client = store.client,
               commentTask == nil, !commentCursor.isEmpty, let id = detail?.card.id,
-              manual || (!commentFailed && detailWindow.needsComments(store, video: id, ids: comments.map(\.id), visible: commentVisible.ids)) else { return }
+              manual || (!commentFailed && detailWindow.needsComments(store, video: id, ids: comments.map(\.stableID), visible: commentVisible.ids)) else { return }
         let token = commentCursor
         commentFailed = false
         commentTask = Task {
@@ -521,8 +562,8 @@ public struct MediaDetailView: View {
                 do {
                     let page = try await client.comments(mode: .youtube, id: id, cursor: token, prefetch: !manual)
                     guard !Task.isCancelled, token == commentCursor, detail?.card.id == id, store.client === client else { return }
-                    var seen = Set(comments.map(\.id))
-                    let fresh = page.items.filter { seen.insert($0.id).inserted }
+                    var seen = Set(comments.map(\.stableID))
+                    let fresh = page.items.filter { seen.insert($0.stableID).inserted }
                     comments.append(contentsOf: fresh)
                     if comments.count > 300 { comments.removeFirst(comments.count - 300) }
                     commentCursor = page.hasMore && page.nextCursor != token && !fresh.isEmpty ? page.nextCursor : ""
@@ -533,12 +574,23 @@ public struct MediaDetailView: View {
 
     @ViewBuilder
     private var commentsSection: some View {
-        if comments.isEmpty {
+        if isLoadingInitialComments && comments.isEmpty {
+            HStack {
+                Spacer()
+                ProgressView("正在加载评论…")
+                Spacer()
+            }
+            .padding(.vertical, 30)
+        } else if commentFailed && comments.isEmpty {
+            AsyncLoadStateView(.error(title: "评论加载失败", message: "请检查网络后重试", retryTitle: "重试"), topPadding: 20) {
+                loadInitialCommentsIfNeeded(force: true)
+            }
+        } else if comments.isEmpty {
             ContentUnavailableView("暂无评论", systemImage: "text.bubble")
                 .padding(.vertical, 30)
         } else {
             LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(comments) { c in
+                ForEach(comments, id: \.stableID) { c in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(c.author)
@@ -572,7 +624,7 @@ public struct MediaDetailView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.appSurfaceCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .trackYouTube(c.id, in: commentVisible, enabled: mode == .youtube) {
+                    .trackYouTube(c.stableID, in: commentVisible, enabled: mode == .youtube) {
                         loadCommentsIfNeeded()
                     }
                 }
@@ -641,9 +693,35 @@ public struct MediaDetailView: View {
         }
     }
 
-    private func loadDetail() async {
-        guard let client = store.client else { return }
+    private func applyDetail(_ det: CoreDetail) {
+        var resolved = det
+        if resolved.card.cover.isEmpty { resolved.card.cover = card.cover }
+        detail = resolved
+        selectedRouteID = resolved.resumeRouteId.isEmpty ? (resolved.routes.first?.id ?? "") : resolved.resumeRouteId
+        if wideVideo && episodes.count <= 1 {
+            if let collection = resolved.routes.first(where: { $0.episodes.count > 1 }) {
+                selectedRouteID = collection.id
+            } else {
+                selectedTab = .related
+            }
+        }
+        let resumePos = episodes.firstIndex(where: { $0.index == resolved.resumeEpisodeIndex }) ?? 0
+        episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
+            forPosition: resumePos, totalCount: episodes.count
+        )
+        if selectedTab == .comments {
+            loadInitialCommentsIfNeeded()
+        }
+    }
+
+    private func loadDetail(forceRefresh: Bool = false) async {
         loadError = nil
+        if !forceRefresh, let cached = store.cachedDetail(source: card.source, id: card.id) {
+            applyDetail(cached)
+            isLoading = false
+            return
+        }
+        guard let client = store.client else { return }
         isLoading = true
         defer { isLoading = false }
         await store.runCatalogRequest(prefetch: false) {
@@ -651,24 +729,7 @@ public struct MediaDetailView: View {
                 var det = try await client.detail(card: card)
                 if det.card.cover.isEmpty { det.card.cover = card.cover }
                 store.cacheDetail(det, for: card)
-                detail = det
-                selectedRouteID = det.resumeRouteId.isEmpty ? (det.routes.first?.id ?? "") : det.resumeRouteId
-                if wideVideo && episodes.count <= 1 {
-                    if let collection = det.routes.first(where: { $0.episodes.count > 1 }) {
-                        selectedRouteID = collection.id
-                    } else {
-                        selectedTab = .related
-                    }
-                }
-                let resumePos = episodes.firstIndex(where: { $0.index == det.resumeEpisodeIndex }) ?? 0
-                episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
-                    forPosition: resumePos, totalCount: episodes.count
-                )
-                if mode != .fanqie, let page = try? await client.comments(mode: mode, id: det.card.id) {
-                    guard !Task.isCancelled, detail?.card.id == det.card.id else { return }
-                    comments = page.items
-                    if mode == .youtube { commentCursor = page.hasMore ? page.nextCursor : "" }
-                }
+                applyDetail(det)
             } catch {
                 if !Task.isCancelled { loadError = error.localizedDescription }
             }

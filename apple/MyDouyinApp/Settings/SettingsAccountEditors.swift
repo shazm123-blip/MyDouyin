@@ -169,6 +169,7 @@ struct ProxyConfigEditor: View {
 struct PureGoQRLoginSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     let mode: AppleMode
 
@@ -177,6 +178,11 @@ struct PureGoQRLoginSheet: View {
     @State private var qrCGImage: CGImage?
     @State private var reloadNonce = 0
     @State private var canRetry = false
+    @State private var isForeground = true
+    @State private var qrStartedAt: ContinuousClock.Instant?
+    @State private var qrPollIntervalSec: Int = 2
+
+    private static let maxQRValiditySeconds: Duration = .seconds(300)
 
     var body: some View {
         NavigationStack {
@@ -237,32 +243,71 @@ struct PureGoQRLoginSheet: View {
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 400)
         #endif
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            isForeground = (phase == .active)
+        }
         .task(id: reloadNonce) {
-            await runQRFlow()
+            await startQRSession()
+        }
+        .task(id: "\(reloadNonce)-\(qrStart?.sessionId ?? "")-\(isForeground)") {
+            await pollQRWhileActive()
         }
     }
 
-    private func runQRFlow() async {
+    private func startQRSession() async {
         guard let client = store.client else { return }
         canRetry = false
         qrCGImage = nil
+        qrStart = nil
+        qrStartedAt = nil
         statusText = "正在获取登录二维码…"
         do {
             let started = try await client.startQR(mode: mode)
+            guard !Task.isCancelled else { return }
             qrStart = started
+            qrStartedAt = ContinuousClock.now
+            qrPollIntervalSec = max(2, started.pollIntervalSec)
             statusText = started.hint.isEmpty ? "请使用对应 App 扫描二维码完成登录" : started.hint
             let qrTarget = started.qrUrl.isEmpty ? started.verificationUrl : started.qrUrl
-            qrCGImage = Self.renderQRImage(from: qrTarget)
+            let rendered = await Task.detached(priority: .userInitiated) {
+                Self.renderQRImage(from: qrTarget)
+            }.value
+            guard !Task.isCancelled else { return }
+            qrCGImage = rendered
+        } catch {
+            if !Task.isCancelled {
+                statusText = error.localizedDescription
+                canRetry = true
+            }
+        }
+    }
 
-            var pollInterval = max(2, started.pollIntervalSec)
-            while !Task.isCancelled {
+    private func pollQRWhileActive() async {
+        guard isForeground, !canRetry, let started = qrStart, let client = store.client else { return }
+        do {
+            var pollInterval = max(2, qrPollIntervalSec)
+            while !Task.isCancelled && isForeground {
+                if let startedAt = qrStartedAt, startedAt.duration(to: .now) >= Self.maxQRValiditySeconds {
+                    statusText = "二维码已过期，请重新获取"
+                    canRetry = true
+                    return
+                }
                 try await Task.sleep(for: .seconds(pollInterval))
+                guard !Task.isCancelled, isForeground else { return }
                 let poll = try await client.pollQR(mode: mode, sessionId: started.sessionId)
-                if !poll.qrUrl.isEmpty, let refreshed = Self.renderQRImage(from: poll.qrUrl) {
-                    qrCGImage = refreshed
+                guard !Task.isCancelled else { return }
+                if !poll.qrUrl.isEmpty {
+                    let nextURL = poll.qrUrl
+                    let refreshed = await Task.detached(priority: .userInitiated) {
+                        Self.renderQRImage(from: nextURL)
+                    }.value
+                    if let refreshed {
+                        qrCGImage = refreshed
+                    }
                 }
                 if poll.slowDown {
                     pollInterval = min(pollInterval + 5, 30)
+                    qrPollIntervalSec = pollInterval
                 }
                 switch poll.status {
                 case "confirmed":
@@ -281,7 +326,7 @@ struct PureGoQRLoginSheet: View {
                 }
             }
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled && isForeground {
                 statusText = error.localizedDescription
                 canRetry = true
             }
@@ -297,9 +342,9 @@ struct PureGoQRLoginSheet: View {
         #endif
     }
 
-    private static let ciContext = CIContext()
+    private nonisolated static let ciContext = CIContext()
 
-    private static func renderQRImage(from string: String) -> CGImage? {
+    private nonisolated static func renderQRImage(from string: String) -> CGImage? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if trimmed.lowercased().hasPrefix("data:image/"),

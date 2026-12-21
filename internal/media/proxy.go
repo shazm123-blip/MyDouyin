@@ -411,6 +411,18 @@ func (r *proxyRoute) setSource(u string) {
 // via a redirector (such as Douyin's aweme/v1/play), it falls back to
 // originSource once to re-roll a healthy CDN edge and re-pins the new target.
 func (r *proxyRoute) fetchRoot(ctx context.Context, method string, extra http.Header) (*http.Response, error) {
+	return r.fetchRootBudget(ctx, method, extra, nil)
+}
+
+// All attempts for one unfilled offset share this counter, including a CDN
+// reroll and retries within fetch. It is local to one sequential reader.
+const vodHoleAttempts = 4
+
+type vodFetchBudget struct{ left int }
+
+func (b *vodFetchBudget) exhausted() bool { return b != nil && b.left <= 0 }
+
+func (r *proxyRoute) fetchRootBudget(ctx context.Context, method string, extra http.Header, budget *vodFetchBudget) (*http.Response, error) {
 	send := func(target string, dropValidators bool) (*http.Response, error) {
 		upReq, err := http.NewRequestWithContext(contextWithRouteGuard(ctx, r.sourcePrivate), method, target, nil)
 		if err != nil {
@@ -425,14 +437,23 @@ func (r *proxyRoute) fetchRoot(ctx context.Context, method string, extra http.He
 				upReq.Header.Set(k, v)
 			}
 		}
-		return fetch(r.client, upReq)
+		return fetchBudget(r.client, upReq, budget)
 	}
 	cur := r.currentSource()
+	// Never spend the final attempt on a known-bad pinned edge when
+	// the original redirector can still give us a different one.
+	reserve := budget != nil && budget.left > 1 && r.originSource != "" && r.originSource != cur
+	if reserve {
+		budget.left--
+	}
 	resp, err := send(cur, false)
+	if reserve {
+		budget.left++
+	}
 	badStatus := err == nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone || isRetryableUpstreamStatus(resp.StatusCode))
 	// Keep originSource when a custom client with rangeChunking (such as YouTube's
 	// DirectMediaClient) manages signed URL renewal and per-client User-Agent headers.
-	if (err != nil || badStatus) && r.originSource != "" && r.originSource != cur && ctx.Err() == nil {
+	if !budget.exhausted() && (err != nil || badStatus) && r.originSource != "" && r.originSource != cur && ctx.Err() == nil {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
@@ -920,6 +941,10 @@ func isRetryableUpstreamStatus(code int) bool {
 // the whole of it, so a live target on a slow link is waited for while a
 // dead one still fails in redirectHopTimeout (#522).
 func fetch(client *http.Client, req *http.Request) (*http.Response, error) {
+	return fetchBudget(client, req, nil)
+}
+
+func fetchBudget(client *http.Client, req *http.Request, budget *vodFetchBudget) (*http.Response, error) {
 	idempotent := req.Body == nil && (req.Method == http.MethodGet || req.Method == http.MethodHead)
 	maxNetAttempts := 1
 	if idempotent {
@@ -933,6 +958,13 @@ func fetch(client *http.Client, req *http.Request) (*http.Response, error) {
 	var lastErr error
 
 	for {
+		if budget != nil {
+			if budget.exhausted() {
+				return nil, fmt.Errorf("media: VOD fetch budget exhausted: %w", lastErr)
+			}
+			budget.left--
+			maxNetAttempts = min(maxNetAttempts, netAttempts+1+budget.left)
+		}
 		ctx, cancel := context.WithCancel(baseCtx)
 		var (
 			hopMu          sync.Mutex
@@ -2462,7 +2494,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			probeRange := !noHeadCache && resp.Header.Get("Content-Encoding") == "" &&
 				(resp.ContentLength <= 0 || resp.ContentLength > vodHeadCacheSize && net.ParseIP(resp.Request.URL.Hostname()).IsLoopback())
 			if resp.StatusCode == http.StatusPartialContent {
-				total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+				first, last, total, hasTotal := PartialRange(resp)
 				headReader := &progressReader{r: resp.Body, onBytes: func(n int) {
 					probeDL.bump()
 					route.noteBytes(n)
@@ -2470,7 +2502,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				headFrom := time.Now()
 				head, rerr := io.ReadAll(io.LimitReader(headReader, vodHeadCacheSize))
 				headTook := time.Since(headFrom)
-				if rerr == nil && len(head) > 0 && hasTotal && total > 0 {
+				if rerr == nil && len(head) > 0 && hasTotal && first == 0 && int64(len(head)) <= last+1 {
 					if shouldNormalizeMP4MIME(source, ct, ext, head) {
 						ct = "video/mp4"
 						ext = ".mp4"
@@ -3485,20 +3517,43 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	stop := context.AfterFunc(route.ctx, cancel)
 	defer stop()
 
-	resp, err := route.fetchRoot(reqCtx, http.MethodGet, http.Header{
-		"Range": {fmt.Sprintf("bytes=%d-%d", pos, end)},
-	})
-	if err != nil {
-		return true
-	}
-	defer resp.Body.Close()
-	tailFirst = time.Since(t0)
-	countedBody := &progressReader{r: resp.Body, onBytes: route.noteBytes}
-	if resp.StatusCode == http.StatusPartialContent {
-		fromFallback, _ = io.CopyN(out, countedBody, end-pos+1)
-	} else if resp.StatusCode == http.StatusOK {
-		if _, err := io.CopyN(io.Discard, countedBody, pos); err == nil {
-			fromFallback, _ = io.CopyN(out, countedBody, end-pos+1)
+	for pos <= end && reqCtx.Err() == nil {
+		resp, err := route.fetchRootBudget(reqCtx, http.MethodGet, http.Header{
+			"Range": {fmt.Sprintf("bytes=%d-%d", pos, end)},
+		}, &vodFetchBudget{left: vodHoleAttempts})
+		if err != nil {
+			return true
+		}
+		tailFirst = time.Since(t0)
+		countedBody := &progressReader{r: resp.Body, onBytes: route.noteBytes}
+		to := end
+		switch resp.StatusCode {
+		case http.StatusPartialContent:
+			first, last, size, valid := PartialRange(resp)
+			if !valid || first != pos || size != total {
+				resp.Body.Close()
+				return true
+			}
+			to = min(end, last)
+		case http.StatusOK:
+			if !canSkipRange(resp, pos, total) {
+				resp.Body.Close()
+				return true
+			}
+			if _, err := io.CopyN(io.Discard, countedBody, pos); err != nil {
+				resp.Body.Close()
+				return true
+			}
+		default:
+			resp.Body.Close()
+			return true
+		}
+		n, err := io.CopyN(out, countedBody, to-pos+1)
+		resp.Body.Close()
+		fromFallback += n
+		pos += n
+		if err != nil {
+			return true
 		}
 	}
 	return true
@@ -3642,6 +3697,7 @@ func (p *streamProxy) serveVODCached(
 		if route.rangeChunk > 0 {
 			maxAttempts = 3
 		}
+		budget := vodFetchBudget{left: vodHoleAttempts}
 		var chunkDone bool
 		for attempt := 0; attempt < maxAttempts; attempt++ {
 			if r.Context().Err() != nil || route.ctx.Err() != nil {
@@ -3658,11 +3714,11 @@ func (p *streamProxy) serveVODCached(
 			if versioned {
 				headers.Set("If-Match", route.headETag)
 			}
-			resp, err := route.fetchRoot(reqCtx, http.MethodGet, headers)
+			resp, err := route.fetchRootBudget(reqCtx, http.MethodGet, headers, &budget)
 			if err != nil {
 				stop()
 				cancel()
-				if attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
+				if !budget.exhausted() && attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
 					select {
 					case <-r.Context().Done():
 						return true
@@ -3679,18 +3735,18 @@ func (p *streamProxy) serveVODCached(
 			}
 			*tailFirst = time.Since(t0)
 			curHoleEnd := holeEnd
-			if versioned || route.rangeProbed || resume || route.rangeChunk > 0 {
-				rStart, rEnd, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			if versioned || route.rangeProbed || resume || route.rangeChunk > 0 || resp.StatusCode == http.StatusPartialContent {
+				rStart, rEnd, total, ok := PartialRange(resp)
 				VideoDiagf("proxy relay HTTP %d requested=%d-%d returned=%d-%d total=%d", resp.StatusCode, pos, curHoleEnd, rStart, rEnd, total)
 				changed := versioned && (resp.Request == nil || resp.Request.URL == nil || resp.Request.URL.String() != route.verifiedResource ||
 					resp.Uncompressed || len(resp.Header.Values("ETag")) != 1 || resp.Header.Get("ETag") != route.headETag)
-				if changed || resp.StatusCode != http.StatusPartialContent || !ok || rStart != pos || total != route.headTotal || rEnd >= total || resp.Header.Get("Content-Encoding") != "" {
+				if changed || !ok || rStart != pos || total != route.headTotal {
 					code := resp.StatusCode
 					resp.Body.Close()
 					stop()
 					cancel()
 					retryable := code == http.StatusForbidden || code == http.StatusTooManyRequests || code >= 500
-					if retryable && attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
+					if retryable && !budget.exhausted() && attempt+1 < maxAttempts && r.Context().Err() == nil && route.ctx.Err() == nil {
 						select {
 						case <-r.Context().Done():
 							return true
@@ -3710,7 +3766,7 @@ func (p *streamProxy) serveVODCached(
 			}
 			switch resp.StatusCode {
 			case http.StatusPartialContent:
-				ensureHeaders()
+				before := pos
 				ok, writeErr := streamAndCache(resp.Body, &pos, curHoleEnd, fromFallback)
 				if stop() && ok && resume {
 					route.keepHead(&continuedBody{resp.Body, cancel}, pos)
@@ -3722,7 +3778,13 @@ func (p *streamProxy) serveVODCached(
 					return true
 				}
 				if !ok {
-					if attempt+1 < maxAttempts && pos <= curHoleEnd && r.Context().Err() == nil && route.ctx.Err() == nil {
+					if pos-before >= 32<<10 && route.rangeChunk > 0 {
+						// Reset on a meaningful prefix. Tiny truncated bodies
+						// must not grant unlimited retries.
+						chunkDone = true
+						break
+					}
+					if !budget.exhausted() && attempt+1 < maxAttempts && pos <= curHoleEnd && r.Context().Err() == nil && route.ctx.Err() == nil {
 						select {
 						case <-r.Context().Done():
 							return true
@@ -3732,10 +3794,22 @@ func (p *streamProxy) serveVODCached(
 						}
 						continue
 					}
+					if !headersSent {
+						http.Error(w, "truncated upstream range", http.StatusBadGateway)
+					}
 					return true
 				}
 				chunkDone = true
 			case http.StatusOK:
+				if !canSkipRange(resp, pos, route.headTotal) {
+					resp.Body.Close()
+					stop()
+					cancel()
+					if !headersSent {
+						http.Error(w, "upstream ignored byte range", http.StatusBadGateway)
+					}
+					return true
+				}
 				if pos > 0 {
 					if _, err := io.CopyN(io.Discard, resp.Body, pos); err != nil {
 						_ = resp.Body.Close()

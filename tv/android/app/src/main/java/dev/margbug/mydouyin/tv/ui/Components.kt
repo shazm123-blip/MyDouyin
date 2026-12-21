@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -341,7 +342,21 @@ fun TvSurface(
 
 // Safely request Compose focus without crashing on composition/layout races.
 internal fun FocusRequester.requestFocusSafely(): Boolean =
-    runCatching { requestFocus(); true }.getOrDefault(false)
+    runCatching { requestFocus() }.getOrDefault(false)
+
+internal suspend fun FocusRequester.retryFocus(): Boolean {
+    repeat(3) { attempt ->
+        if (attempt > 0) withFrameNanos { }
+        if (requestFocusSafely()) return true
+    }
+    return false
+}
+
+@Composable
+internal fun rememberCoverUrl(card: MediaCard): String {
+    val resolve = LocalCoverUrl.current
+    return remember(resolve, card) { resolve(card) }
+}
 
 // TV Material handles D-pad activation itself. This adds only pointer gestures.
 @Composable
@@ -769,16 +784,10 @@ fun MediaCardView(
 ) {
     var focused by remember { mutableStateOf(false) }
     val requester = remember { FocusRequester() }
-    val coverUrl = LocalCoverUrl.current(card)
+    val coverUrl = rememberCoverUrl(card)
     val cardDescription = remember(card) { mediaCardContentDescription(card) }
     LaunchedEffect(restoreFocus) {
-        if (restoreFocus) {
-            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
-                withFrameNanos { }
-                runCatching { requester.requestFocus() }
-            }
-            onRestored()
-        }
+        if (restoreFocus && requester.retryFocus()) onRestored()
     }
     val onFocus: (Boolean) -> Unit = {
         focused = it
@@ -876,14 +885,13 @@ fun MediaCardView(
     }
     val cardModifier = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
     Column(
-        cardModifier
-            .zIndex(if (focused) 1f else 0f)
-            .semantics(mergeDescendants = true) { contentDescription = cardDescription },
+        cardModifier.zIndex(if (focused) 1f else 0f),
     ) {
         TvSurface(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(aspect.ratio).focusRequester(requester),
+            modifier = Modifier.fillMaxWidth().aspectRatio(aspect.ratio).focusRequester(requester)
+                .semantics(mergeDescendants = true) { contentDescription = cardDescription },
             onFocus = onFocus,
         ) {
             val (decodeW, decodeH) = cardCoverDecodeBounds(aspect)
@@ -917,6 +925,7 @@ fun MediaCardView(
         Text(
             title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                .semantics { hideFromAccessibility() }
                 .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
             style = titleStyle,
             color = if (focused) TvColors.focusText else TvColors.text,
@@ -934,7 +943,7 @@ fun MediaCardView(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier.padding(horizontal = 2.dp).semantics { hideFromAccessibility() }
                 .then(if (meta.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier),
         )
     }
@@ -955,6 +964,9 @@ internal fun marqueeText(text: String, style: TextStyle, measurer: TextMeasurer)
     return text.take(fit.getLineEnd(0, visibleEnd = true)).trimEnd() + "…"
 }
 
+@Composable
+internal fun liveBadgeColor() = if (TvColors.isDark) Color(0xFFC62828) else TvColors.danger
+
 /** The badge (duration, 直播), score and watch progress drawn over a card's cover. */
 @Composable
 private fun BoxScope.CardCoverOverlays(card: MediaCard) {
@@ -967,7 +979,7 @@ private fun BoxScope.CardCoverOverlays(card: MediaCard) {
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                .background(if (card.isLive) TvColors.danger else Color(0xB3000000), RoundedCornerShape(4.dp))
+                .background(if (card.isLive) liveBadgeColor() else Color(0xB3000000), RoundedCornerShape(4.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -1112,7 +1124,7 @@ fun StatusMessage(
     if (actionLabel != null && focusAction) {
         LaunchedEffect(actionLabel, focusAction) {
             withFrameNanos { }
-            runCatching { requester.requestFocus() }
+            requester.retryFocus()
         }
     }
 }

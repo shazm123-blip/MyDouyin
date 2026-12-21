@@ -2223,12 +2223,16 @@ func (b *biliMode) Trim() {
 	b.mu.Lock()
 	clear(b.refs)
 	clear(b.lastReport)
+	svc := b.svc
 	b.mu.Unlock()
 	b.shots.clear()
+	if tr, ok := svc.(interface{ Trim() }); ok {
+		tr.Trim()
+	}
 }
 
 func (b *biliMode) CloseIdleConnections() {
-	if closer, ok := b.svc.(interface{ CloseIdleConnections() }); ok {
+	if closer, ok := b.service().(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}
 }

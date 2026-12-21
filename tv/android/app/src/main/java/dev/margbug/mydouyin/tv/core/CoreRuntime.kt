@@ -133,6 +133,16 @@ object CoreRuntime {
         if (CoreBridge.isLoaded) runCatching { CoreBridge.stopCore() }
     }
 
+    /** Flush cache indexes only. Older local builds do not export this optional JNI method. */
+    fun checkpointCaches() {
+        if (!CoreBridge.isLoaded) return
+        try {
+            CoreBridge.checkpointCaches()
+        } catch (_: UnsatisfiedLinkError) {
+            // The next normal core shutdown will persist these indexes.
+        }
+    }
+
     fun trimMemory(level: Int) {
         if (CoreBridge.isLoaded) runCatching { CoreBridge.trimMemory(level) }
     }

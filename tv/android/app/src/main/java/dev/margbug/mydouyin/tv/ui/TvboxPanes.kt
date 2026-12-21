@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.tv.ui
 
+import dev.margbug.mydouyin.tv.remote.RemoteState
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -550,6 +552,8 @@ private fun SourceRow(group: SourceGroup, sources: TvboxSources, vm: AppViewMode
 fun DiskPane(vm: AppViewModel) {
     val folders = rememberSaveableStateHolder()
     val depth = vm.disk?.path?.size ?: 0
+    val reload = vm.disk?.needsReload == true && !vm.activityStopped && vm.remote is RemoteState.Browse
+    LaunchedEffect(reload) { if (reload && vm.disk?.needsReload == true) vm.listDisk() }
     folders.SaveableStateProvider(depth) {
         DiskFolder(vm) { folders.removeState(depth + 1) }
     }
@@ -560,6 +564,7 @@ fun DiskPane(vm: AppViewModel) {
 private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
     var restore by rememberSaveable { mutableStateOf<String?>(null) }
     val d = vm.disk
+    val list = rememberLazyListState()
     if (d == null) {
         val disks = vm.sources.valueOrNull?.disks.orEmpty()
         Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
@@ -595,7 +600,13 @@ private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
             is Load.Ready -> if (e.value.isEmpty()) {
                 StatusMessage("空文件夹")
             } else {
+                var target by remember(d.sourceId, d.path, e.value) { mutableStateOf(restore ?: d.restorePath) }
+                LaunchedEffect(e.value) {
+                    val index = e.value.indexOfFirst { it.path == target }
+                    if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
+                }
                 TvPivotColumn(
+                    state = list,
                     modifier = Modifier.fillMaxSize().focusRestorer(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 120.dp),
@@ -606,7 +617,9 @@ private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
                             entry.name,
                             if (entry.isDir) "" else formatFileSize(entry.size),
                             enabled = entry.isDir || entry.isVideo,
-                            restore = restore == entry.path, restored = { restore = null },
+                            restore = target == entry.path && vm.remote == RemoteState.BrowseContent,
+                            restored = { restore = null; target = null },
+                            onFocused = { vm.diskFocused(entry.path) },
                         ) {
                             if (entry.isDir) enteringChild()
                             restore = entry.path
@@ -622,15 +635,12 @@ private fun DiskFolder(vm: AppViewModel, enteringChild: () -> Unit) {
 @Composable
 private fun ListRow(
     icon: String, title: String, meta: String, enabled: Boolean = true,
-    restore: Boolean, restored: () -> Unit, onClick: () -> Unit,
+    restore: Boolean, restored: () -> Unit, onFocused: () -> Unit = {}, onClick: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
     // Request only on mount after returning, never while leaving the folder.
     LaunchedEffect(Unit) {
-        if (restore) {
-            runCatching { focus.requestFocus() }
-            restored()
-        }
+        if (restore && focus.retryFocus()) restored()
     }
     var focused by remember { mutableStateOf(false) }
     val titleStyle = MaterialTheme.typography.bodyLarge
@@ -638,7 +648,10 @@ private fun ListRow(
         onClick = { if (enabled) onClick() },
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).focusRequester(focus),
         shape = RoundedCornerShape(10.dp),
-        onFocus = { focused = it },
+        onFocus = {
+            focused = it
+            if (it) onFocused()
+        },
         focusScale = 1.0f,
     ) {
         Row(

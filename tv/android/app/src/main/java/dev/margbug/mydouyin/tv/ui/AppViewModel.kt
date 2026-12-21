@@ -117,6 +117,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -605,7 +606,14 @@ data class PairUi(val peer: CompanionPeer, val code: String = "", val busy: Bool
 
 data class ToastUi(val message: String, val level: ToastLevel, val id: Long)
 
-data class DiskUi(val sourceId: String, val sourceName: String, val path: List<String> = listOf("/"), val entries: Load<List<DiskEntry>> = Load.Loading)
+data class DiskUi(
+    val sourceId: String,
+    val sourceName: String,
+    val path: List<String> = listOf("/"),
+    val entries: Load<List<DiskEntry>> = Load.Loading,
+    val needsReload: Boolean = false,
+    val restorePath: String? = null,
+)
 
 /** A phone can open the remote's QR code only when it names the TV's LAN address, not loopback (#306). */
 internal fun phoneCanReach(remoteWebUrl: String): Boolean {
@@ -743,6 +751,7 @@ class AppViewModel internal constructor(
     sleepScope: CoroutineScope? = null,
     sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
     runtimeLifecycle: TvRuntimeLifecycle = TvRuntimeLifecycle.process,
+    private val checkpoint: () -> Unit = CoreRuntime::checkpointCaches,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
 
@@ -757,6 +766,9 @@ class AppViewModel internal constructor(
     private var bridge: NativeReverseBridge? = null
     private var eventsJob: Job? = null
     private val runtimeLease = runtimeLifecycle.acquire()
+    private var checkpointJob: Job? = null
+    private val warmNetwork = WarmNetworkMonitor(app)
+    private val posterReceipts = PosterReceipts()
 
     // --- remote control ---
     private var remoteState by mutableStateOf<RemoteState>(RemoteState.BrowseRail)
@@ -787,12 +799,34 @@ class AppViewModel internal constructor(
     private var lastBackAt = 0L
 
     // --- browsing ---
-    private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
+    private lateinit var modePreferences: SharedPreferences
+    private var lastModeId: String? = null
+    private var savedHub: Boolean? = null
+
+    private suspend fun loadLocalPreferences(app: Application) {
+        if (::modePreferences.isInitialized) return
+        val (prefs, values, cinema) = withContext(Dispatchers.IO) {
+            val sp = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
+            Triple(sp, sp.all, TvCinemaPrefs.load(app))
+        }
+        modePreferences = prefs
+        savedHub = values[PREF_START_ON_HUB] as? Boolean
+        startOnHub = savedHub
+        lastModeId = values["lastMode"] as? String
+        hongguoList = values[PREF_HONGGUO_LIST] as? Boolean ?: false
+        youtubeList = values[PREF_YOUTUBE_LIST] as? Boolean ?: false
+        themeMode = AppThemeMode.fromId(values[PREF_THEME_MODE] as? String)
+        tvPlayerClockMode = TvPlayerClockMode.fromId(values[PREF_TV_PLAYER_CLOCK] as? String)
+        groupMemory = ModeGroupMemory.decode(values["groupModes"] as? String)
+        launchCatalogs = values["launchCatalogs"] as? Boolean ?: true
+        cinemaPrefs = cinema
+    }
+
     // Legacy settings used TVBOX for both fresh installs and explicit TVBOX selections.
-    private var startOnHub by mutableStateOf(modePreferences.all[PREF_START_ON_HUB] as? Boolean)
+    private var startOnHub by mutableStateOf<Boolean?>(null)
     internal val startupPlatform: Mode?
         get() = if (startOnHub ?: (settings.defaultMode == Mode.TVBOX)) null else
-            startupMode(modePreferences.all["lastMode"] as? String, settings.defaultMode, modes, hiddenModes)
+            startupMode(lastModeId, settings.defaultMode, modes, hiddenModes)
 
     internal fun cycleStartupPlatform() {
         val choices = startupPlatforms(modes, hiddenModes)
@@ -803,7 +837,7 @@ class AppViewModel internal constructor(
 
     private var channelsJob: Job? = null
 
-    var hongguoList by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_LIST, false))
+    var hongguoList by mutableStateOf(false)
         private set
 
     fun toggleHongguoLayout() {
@@ -812,7 +846,7 @@ class AppViewModel internal constructor(
     }
 
     /** YouTube's browse grid as one column of full-width rows (#758), switched in its header or in settings. */
-    var youtubeList by mutableStateOf(modePreferences.getBoolean(PREF_YOUTUBE_LIST, false))
+    var youtubeList by mutableStateOf(false)
         private set
 
     fun toggleYouTubeLayout() {
@@ -820,7 +854,7 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_YOUTUBE_LIST, youtubeList).apply()
     }
 
-    var themeMode by mutableStateOf(loadThemeMode(modePreferences))
+    var themeMode by mutableStateOf(AppThemeMode.DEFAULT)
         private set
 
     fun chooseThemeMode(mode: AppThemeMode) {
@@ -831,7 +865,7 @@ class AppViewModel internal constructor(
         chooseThemeMode(AppThemeMode.next(themeMode))
     }
 
-    var tvPlayerClockMode by mutableStateOf(loadTvPlayerClockMode(modePreferences))
+    var tvPlayerClockMode by mutableStateOf(TvPlayerClockMode.WITH_CONTROLS)
         private set
 
     fun chooseTvPlayerClockMode(mode: TvPlayerClockMode) {
@@ -846,7 +880,7 @@ class AppViewModel internal constructor(
     var mode by mutableStateOf(Mode.TVBOX)
         private set
     private var groupMemory by mutableStateOf(
-        ModeGroupMemory.decode(modePreferences.all["groupModes"] as? String),
+        ModeGroupMemory.decode(null),
     )
     var channels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
         private set
@@ -895,7 +929,7 @@ class AppViewModel internal constructor(
             currentSettings = value
             if (toggle) playback.syncLiveDanmaku()
         }
-    var cinemaPrefs by mutableStateOf(TvCinemaPrefs.load(app))
+    var cinemaPrefs by mutableStateOf(TvCinemaPrefs())
         private set
     private var pendingWatchNext: WatchNextLaunch? = null
 
@@ -987,6 +1021,7 @@ class AppViewModel internal constructor(
         ::onLivePlayerError,
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
+        onContinueSleep = ::dismissSleepExpired,
         onVodDecodeFailure = ::onVodDecodeFailure,
         onVodStreamError = ::onVodStreamError,
         onFirstFrame = ::onPlayerFirstFrame,
@@ -1009,7 +1044,8 @@ class AppViewModel internal constructor(
     private var liveAutoDowngradeCount = 0
     private var liveFreshReconnectAttempted = false
     private var resolveJob: Job? = null
-    private var activityStopped = false
+    internal var activityStopped by mutableStateOf(false)
+        private set
     private var playbackStopped = false
     // Preserve the intended target across Home, even before the first session or mid-switch.
     private class PendingPlay(
@@ -1124,6 +1160,7 @@ class AppViewModel internal constructor(
         private set
     var sources by mutableStateOf<Load<TvboxSources>>(Load.Loading)
         private set
+    private var diskLoadJob: Job? = null
     var disk by mutableStateOf<DiskUi?>(null)
         private set
     var liveGroups by mutableStateOf<Load<List<LiveGroup>>>(Load.Loading)
@@ -1147,6 +1184,7 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             val app = getApplication<Application>()
             launch(Dispatchers.IO) { FeedPositionStore.preload(app) }
+            loadLocalPreferences(app)
             if (checkPreviousCrash) {
                 // Starting again would only crash again: show why, and start on 重试.
                 val (dataDir, device, crash) = runtimeLease.start {
@@ -1182,6 +1220,7 @@ class AppViewModel internal constructor(
                     stopEvents()
                     if (!activityStopped) startEvents(c)
                     refreshHistory()
+                    if (!activityStopped) warmNetwork.start()
                     initializeBrowsing(c)
                     restartCatalogs()
                     silentWebDavPull()
@@ -1531,7 +1570,6 @@ class AppViewModel internal constructor(
         }
     }
 
-    /** A phone action takes over the screen: drop players, details and modals first. */
     /** MyTV has no subscription yet (`need_source`): go to its source manager, or the phone remote. */
     fun openSources() {
         leaveOverlays()
@@ -1544,13 +1582,15 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** A phone action takes over the screen: drop modals, players and details first. */
     private fun leaveOverlays() {
         sleepTimer.dismissExpired()
+        // A modal can return to a player. Unwind it first so ClosePlayer runs its cleanup.
+        while (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
             else -> Unit
         }
-        if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
         closeCompanionManual()
         if (remote == RemoteState.DetailSheet) {
             detail = null
@@ -1601,6 +1641,7 @@ class AppViewModel internal constructor(
     fun chooseMode(m: Mode) {
         if (modes.none { it.id == m } || m in hiddenModes) return
         groupMemory = groupMemory.remember(m, modes)
+        lastModeId = m.id
         modePreferences.edit()
             .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
@@ -1609,7 +1650,7 @@ class AppViewModel internal constructor(
         catalogQuietUntil = SystemClock.elapsedRealtime() + 800
     }
 
-    var launchCatalogs by mutableStateOf(modePreferences.all["launchCatalogs"] as? Boolean ?: true)
+    var launchCatalogs by mutableStateOf(true)
         private set
     private var catalogJob: Job? = null
     private var warmingDrama: DramaWarmup? = null
@@ -1622,6 +1663,7 @@ class AppViewModel internal constructor(
         if (cards.firstOrNull()?.source != Mode.HONGGUO || !canPrepareCatalog(Mode.HONGGUO)) return
         val work = (if (background) pendingPosters + cards else cards + pendingPosters).asSequence()
             .filter { it.source == Mode.HONGGUO && !it.isLive && it.cover.contains("cache=thumb-v1") }
+            .filter(posterReceipts::wanted)
             .distinctBy { it.id }.take(300).toList()
         pendingPosters.clear()
         pendingPosters.addAll(work)
@@ -1632,7 +1674,7 @@ class AppViewModel internal constructor(
                 ensureActive()
                 val card = pendingPosters.removeFirst()
                 val result = try {
-                    c.warmDramaPoster(card)
+                    posterReceipts.request(card, c::warmDramaPoster)
                 } catch (e: java.io.IOException) {
                     PosterWarmResult.FAILED
                 }
@@ -1651,6 +1693,26 @@ class AppViewModel internal constructor(
         }
     }
     private var catalogQuietUntil by mutableStateOf(0L)
+
+    private val usageSnapshots = CacheUsageSnapshots()
+    internal suspend fun cacheUsage(): CacheUsage {
+        val c = client
+        val images = imageLoader
+        val prefs = confirmedSettings
+        val key = CacheUsageKey(cacheUsageVersion, c, images, prefs.cacheMiB, prefs.adaptiveCache)
+        return usageSnapshots.read(key) {
+            val general = try {
+                if (c == null || images == null) null
+                else cacheUsageText(c.cacheUsageBytes(), withContext(Dispatchers.IO) { images.diskCache?.size ?: 0L })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val video = withContext(Dispatchers.IO) { MediaDiskCache.cachedBytes(getApplication<Application>()) }
+            CacheUsage(general, cacheUsageText(video, 0L))
+        }
+    }
 
     var cacheUsageVersion by mutableStateOf(0)
     var clearingCache by mutableStateOf(false)
@@ -1700,11 +1762,19 @@ class AppViewModel internal constructor(
         val prefetchJob = playback.cancelMediaPrefetch()
         clearPrefetched()
         viewModelScope.launch {
-            prefetchJob?.join()
-            MediaDiskCache.clear(getApplication())
-            clearingCache = false
-            cacheUsageVersion++
-            showToast("已清理点播视频缓存")
+            try {
+                prefetchJob?.join()
+                when (val result = MediaDiskCache.clear(getApplication())) {
+                    MediaDiskCache.ClearResult.Cleared -> showToast("已清理点播视频缓存")
+                    is MediaDiskCache.ClearResult.Failed -> {
+                        val remaining = result.remainingBytes?.takeIf { it > 0 }?.let { "，剩余 ${cacheUsageText(it, 0L)}" }.orEmpty()
+                        showToast("清理点播视频缓存失败$remaining，请稍后重试", ToastLevel.ERROR)
+                    }
+                }
+            } finally {
+                clearingCache = false
+                cacheUsageVersion++
+            }
         }
     }
 
@@ -1724,10 +1794,10 @@ class AppViewModel internal constructor(
         if (!launchCatalogs || activityStopped || core != CoreUi.Ready) return
         catalogJob = viewModelScope.launch {
             delay(350)
-            val network = app.warmNetwork()
+            val network = warmNetwork.state
             if (network == WarmNetwork.OFF) return@launch
             val light = network == WarmNetwork.LIGHT
-            val preferred = modePreferences.all["lastMode"] as? String ?: history.valueOrNull?.firstOrNull()?.source?.id
+            val preferred = lastModeId ?: history.valueOrNull?.firstOrNull()?.source?.id
             val jobs = runCatching { c.warmPlan(preferred, light) }.getOrNull() ?: return@launch
             suspend fun idle(): Boolean {
                 awaitCatalogIdle(SystemClock::elapsedRealtime) {
@@ -1736,7 +1806,7 @@ class AppViewModel internal constructor(
                     ) null else catalogQuietUntil
                 }
                 ensureActive()
-                return !activityStopped && launchCatalogs && client === c && app.warmNetwork() == network
+                return !activityStopped && launchCatalogs && client === c && warmNetwork.state == network
             }
             suspend fun prepare(job: CatalogJob) {
                 if (!idle()) return
@@ -1775,8 +1845,9 @@ class AppViewModel internal constructor(
                     else -> 4
                 }
                 val rows = (config.screenHeightDp / 180 + 1).coerceIn(1, 5)
-                val anchor = FeedPosition(app.getSharedPreferences("catalog-positions-v1", 0), page.positionKey, page.items.map { it.pageId() })
-                val firstIndex = if (page.shelves.isNotEmpty()) 0 else anchor.index
+                val firstIndex = if (page.shelves.isNotEmpty() || page.positionKey.isBlank()) 0 else withContext(Dispatchers.IO) {
+                    FeedPosition(FeedPositionStore.prefs(app), page.positionKey, page.items.map { it.pageId() }).index
+                }
                 val isPrimary = job.mode.id == preferred || job.mode == mode
                 val coverLimit = if (isPrimary) minOf(columns * rows * 2, 16) else minOf(columns * rows, 12)
                 val cards = page.warmCards(coverLimit, firstIndex)
@@ -1814,7 +1885,7 @@ class AppViewModel internal constructor(
     }
 
     internal fun canPrepareCatalog(source: Mode) = launchCatalogs && !activityStopped && pendingPlay == null &&
-        playback.session == null && source !in hiddenModes && getApplication<Application>().warmNetwork() == WarmNetwork.FULL
+        playback.session == null && source !in hiddenModes && warmNetwork.state == WarmNetwork.FULL
 
     internal suspend fun prepareCatalogTail(cards: List<MediaCard>, localOnly: Boolean) {
         val c = client ?: return
@@ -1868,7 +1939,7 @@ class AppViewModel internal constructor(
             window.toList().warmParallel(1) { card ->
                 ensureActive()
                 if (activityStopped || pendingPlay != null || playback.session != null || client !== c ||
-                    app.warmNetwork() != WarmNetwork.FULL || card.source in hiddenModes
+                    warmNetwork.state != WarmNetwork.FULL || card.source in hiddenModes
                 ) return@warmParallel
                 runCatching { prepareCover(app, loader, c, card) }
             }
@@ -1880,6 +1951,7 @@ class AppViewModel internal constructor(
     private fun switchActiveModeInBackground(m: Mode) {
         if (modes.none { it.id == m }) return
         groupMemory = groupMemory.remember(m, modes)
+        lastModeId = m.id
         modePreferences.edit()
             .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
@@ -1967,6 +2039,7 @@ class AppViewModel internal constructor(
         if (!repeated || mode != Mode.YOUTUBE || tab.id != "subs") channelVisit = ++nextVisit
         if (!repeated) {
             subscriptionId = ""
+            diskLoadJob?.cancel()
             disk = null
         }
         channelId = tab.id
@@ -2333,6 +2406,7 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateMode(m: Mode) {
+        if (m == Mode.HONGGUO) posterReceipts.clear()
         knownChannels.remove(m)
         if (m == mode) channelsJob?.cancel()
         if (m == Mode.YOUTUBE) subscriptionId = ""
@@ -2357,6 +2431,7 @@ class AppViewModel internal constructor(
     }
 
     private fun invalidateAllModes(restartWarmup: Boolean = true) {
+        posterReceipts.clear()
         knownChannels.clear()
         channelsJob?.cancel()
         subscriptionId = ""
@@ -4241,7 +4316,8 @@ class AppViewModel internal constructor(
             settingsWrites.withLock {
                 runCatching { c.saveSettings(next) }
                     .onSuccess {
-                        if (hub != null && modePreferences.all[PREF_START_ON_HUB] != hub) {
+                        if (hub != null && savedHub != hub) {
+                            savedHub = hub
                             modePreferences.edit().putBoolean(PREF_START_ON_HUB, hub).apply()
                         }
                         applySavedSettings(confirmedSettings, it, publish = revision == settingsRevision)
@@ -4251,7 +4327,7 @@ class AppViewModel internal constructor(
                         ensureActive()
                         if (revision == settingsRevision) {
                             settings = confirmedSettings
-                            startOnHub = modePreferences.all[PREF_START_ON_HUB] as? Boolean
+                            startOnHub = savedHub
                         }
                         showError(it)
                     }
@@ -4898,10 +4974,15 @@ class AppViewModel internal constructor(
         listDisk()
     }
 
+    internal fun diskFocused(path: String) {
+        val d = disk ?: return
+        if (d.restorePath != path) disk = d.copy(restorePath = path)
+    }
+
     fun diskEnter(entry: DiskEntry) {
         val d = disk ?: return
         if (entry.isDir) {
-            disk = d.copy(path = d.path + entry.path, entries = Load.Loading)
+            disk = d.copy(path = d.path + entry.path, entries = Load.Loading, restorePath = null, needsReload = false)
             listDisk()
         } else if (entry.isVideo && entry.id.isNotEmpty()) {
             restoreFocusKey = lastFocusKey
@@ -4914,20 +4995,25 @@ class AppViewModel internal constructor(
     fun diskUp(): Boolean {
         val d = disk ?: return false
         if (d.path.size <= 1) {
+            diskLoadJob?.cancel()
             disk = null
             return true
         }
-        disk = d.copy(path = d.path.dropLast(1), entries = Load.Loading)
+        disk = d.copy(path = d.path.dropLast(1), entries = Load.Loading, restorePath = d.path.last(), needsReload = false)
         listDisk()
         return true
     }
 
     internal fun listDisk() {
-        val d = disk ?: return
         val c = client ?: return
-        viewModelScope.launch {
+        diskLoadJob?.cancel()
+        disk = disk?.copy(entries = Load.Loading, needsReload = false)
+        // Compose retains the previous instance when a structurally equal Loading value is assigned.
+        val d = disk ?: return
+        diskLoadJob = viewModelScope.launch {
             val r = runCatching { c.diskList(d.sourceId, d.path.last()) }
-            if (disk === d) disk = disk?.copy(entries = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
+            ensureActive()
+            if (disk === d) disk = d.copy(entries = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
         }
     }
 
@@ -4951,7 +5037,12 @@ class AppViewModel internal constructor(
     }
 
     fun onStart() {
+        checkpointJob?.cancel()
+        checkpointJob = null
         activityStopped = false
+        playback.enterForeground()
+        if (disk?.needsReload == true && remote is RemoteState.Browse && page == Page.FEED) listDisk()
+        warmNetwork.start()
         client?.let(::resumeQrLogin)
         resumeSmsCooldown()
         sleepTimer.setBackgrounded(false)
@@ -4982,6 +5073,17 @@ class AppViewModel internal constructor(
 
     fun onStop() {
         activityStopped = true
+        warmNetwork.stop()
+        checkpointJob?.cancel()
+        checkpointJob = viewModelScope.launch {
+            delay(1_500)
+            if (!activityStopped) return@launch
+            val caller = currentCoroutineContext()
+            runtimeLease.start {
+                // Queued behind any ongoing start. A foreground return may have cancelled the caller.
+                if (caller.isActive) checkpoint()
+            }
+        }
         if (login != null) {
             loginJob?.cancel()
             loginJob = null
@@ -5018,7 +5120,10 @@ class AppViewModel internal constructor(
             bridge?.releaseSpiderNow()
             cancelCatalogWarmup()
             stagedHistory = null
-            if (page != Page.SETTINGS) disk = null
+            if (page == Page.FEED && currentChannel()?.kind == ChannelKind.DISK) {
+                diskLoadJob?.cancel()
+                disk = disk?.copy(entries = Load.Loading, needsReload = true)
+            } else if (page != Page.SETTINGS) disk = null
             if (channelId != "live") liveGroups = Load.Loading
             if (page != Page.SEARCH && search.submission != null) {
                 search = search.copy(submission = null, editingResults = false)
@@ -5062,6 +5167,8 @@ class AppViewModel internal constructor(
     }
 
     override fun onCleared() {
+        checkpointJob?.cancel()
+        warmNetwork.stop()
         clearLogin()
         cancelCatalogWarmup()
         hongguoCloudSyncJob?.cancel()

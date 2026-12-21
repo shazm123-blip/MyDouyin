@@ -54,6 +54,17 @@ private val biliVideo = Regex("BV1[0-9a-zA-Z]{9}")
 private val biliSeason = Regex("(ss|ep)[1-9][0-9]{0,18}")
 private val youtubeVideo = Regex("[0-9a-zA-Z_-]{11}")
 
+internal const val MAX_SUBTITLE_BYTES = 2L * 1024 * 1024
+
+/** A fixed prefix of an append-only search. Readers never observe newly appended cards. */
+internal class SearchSnapshot(private val cards: List<MediaCard>) : AbstractList<MediaCard>(), RandomAccess {
+    override val size = cards.size
+    override fun get(index: Int): MediaCard {
+        if (index !in indices) throw IndexOutOfBoundsException()
+        return cards[index]
+    }
+}
+
 internal enum class PosterWarmResult { STORED, REFRESHING, QUOTA, FAILED }
 
 /**
@@ -311,14 +322,14 @@ class CoreClient(
                             trySend(decode(SearchResponse.serializer(), body.string()))
                         } else {
                             val input = body.source()
-                            val items = mutableListOf<MediaCard>()
+                            val items = java.util.Collections.synchronizedList(ArrayList<MediaCard>())
                             var complete = false
                             while (isActive) {
                                 val line = input.readUtf8Line() ?: break
                                 val next = decode(SearchResponse.serializer(), line).sections.single()
                                 items.addAll(next.items)
                                 complete = next.items.isEmpty()
-                                trySend(SearchResponse(listOf(next.copy(items = items.toList()))))
+                                trySend(SearchResponse(listOf(next.copy(items = SearchSnapshot(items)))))
                             }
                             if (!complete && isActive) throw IOException("搜索连接中断")
                         }
@@ -361,7 +372,28 @@ class CoreClient(
         return get<DanmakuPage>(url).items
     }
 
-    suspend fun subtitleText(url: String): String = text(resolve(url))
+    suspend fun subtitleText(url: String): String = suspendCancellableCoroutine { continuation ->
+        val target = resolve(url)
+        val transport = if (isCoreUrl(target)) http else localHttp
+        val call = transport.newCall(Request.Builder().url(target).build())
+        // Keep cancellation attached until the body finishes, including chunked and gzip replies.
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) {
+                continuation.resumeWith(runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                        val body = checkNotNull(it.body)
+                        if (body.contentLength() > MAX_SUBTITLE_BYTES || body.source().request(MAX_SUBTITLE_BYTES + 1)) {
+                            throw IOException("字幕文件过大")
+                        }
+                        body.string()
+                    }
+                })
+            }
+        })
+    }
 
     /** Opens a live danmaku stream; the caller closes the returned socket. */
     fun danmakuSocket(wsEndpoint: String, listener: WebSocketListener): WebSocket =
@@ -559,8 +591,6 @@ class CoreClient(
             decode(responseSerializer, text)
         }
     }
-
-    private suspend fun text(url: HttpUrl): String = execute("GET", url, null, if (isCoreUrl(url)) http else localHttp)
 
     private suspend fun execute(method: String, url: HttpUrl, body: RequestBody?, transport: OkHttpClient = http): String {
         val request = Request.Builder().url(url).method(method, body ?: if (method == "GET") null else EMPTY).build()

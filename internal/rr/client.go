@@ -61,7 +61,7 @@ type Client struct {
 func New(cfg Config) *Client {
 	var proxyFn func(*http.Request) (*url.URL, error)
 	if !cfg.Direct {
-		proxyFn = http.ProxyFromEnvironment
+		proxyFn = netproxy.EnvProxyFunc
 	}
 	tr := netproxy.NewTransport(proxyFn)
 	tr.DialContext = (&net.Dialer{
@@ -365,7 +365,7 @@ func (c *Client) doSignedHTTP(ctx context.Context, base, method, path string, qu
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 
 	c.recordServerTimestamp(resp.Header)
 	raw, err := httpbody.Read(resp, maxJSONBodyBytes)
@@ -1633,7 +1633,7 @@ func (c *Client) Image(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("rr image HTTP %d", resp.StatusCode)
 	}

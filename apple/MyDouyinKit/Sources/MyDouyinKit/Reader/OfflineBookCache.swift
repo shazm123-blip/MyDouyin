@@ -11,6 +11,14 @@ public struct CachedBookSummary: Codable, Sendable, Hashable, Identifiable {
     public var updatedAt: Date
 
     public var id: String { bookId }
+
+    /// Resolves the best displayable cover URL for this cached book, synthesizing
+    /// the Core public cover endpoint when a legacy loopback URL was stripped.
+    public func resolvedCoverURL(client: CoreClient?) -> String {
+        let trimmed = cover.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return client?.publicCoverURL(source: AppleMode.fanqie.rawValue, mediaID: bookId) ?? ""
+    }
 }
 
 /// Offline chapter cache for Fanqie novels (supports caching next 50 / 100 / full book).

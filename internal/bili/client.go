@@ -97,7 +97,7 @@ func New(cfg Config) *Client {
 	if hc == nil {
 		var proxyFn func(*http.Request) (*url.URL, error)
 		if !cfg.Direct {
-			proxyFn = http.ProxyFromEnvironment
+			proxyFn = netproxy.EnvProxyFunc
 		}
 		tr := netproxy.NewTransport(proxyFn)
 		tr.DialContext = (&net.Dialer{
@@ -175,6 +175,17 @@ func (c *Client) CloseIdleConnections() {
 		c.mediaHTTP.CloseIdleConnections()
 	}
 	defaultSponsorHTTP.CloseIdleConnections()
+}
+
+// Trim releases transient in-memory metadata caches while preserving
+// authentication and device state.
+func (c *Client) Trim() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	clear(c.pgcConds)
+	c.mu.Unlock()
 }
 
 func (c *Client) now() time.Time {
@@ -328,7 +339,7 @@ func (c *Client) doRawJSON(ctx context.Context, endpoint string, query map[strin
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, maxJSONBodyBytes)
 	if err != nil {
 		return err
@@ -479,7 +490,7 @@ func (c *Client) postAPI(ctx context.Context, path string, form url.Values, refe
 			return nil, -1, err
 		}
 		body, rerr := httpbody.Read(resp, maxJSONBodyBytes)
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 		if rerr != nil {
 			return nil, -1, rerr
 		}
@@ -1846,7 +1857,7 @@ func (c *Client) requestDanmakuSegment(ctx context.Context, cid int64, index int
 }
 
 func decodeDanmakuSegment(resp *http.Response) ([]Danmaku, error) {
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, maxSegBodyBytes)
 	if err != nil {
 		return nil, err
@@ -1985,7 +1996,7 @@ func (c *Client) ResolveShortLink(ctx context.Context, rawURL string) (string, e
 		if err != nil {
 			return "", err
 		}
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 		loc := resp.Header.Get("Location")
 		if resp.StatusCode < 300 || resp.StatusCode >= 400 || loc == "" {
 			return u, nil
@@ -2028,7 +2039,7 @@ func (c *Client) FetchImage(ctx context.Context, rawURL string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("bili image HTTP %d", resp.StatusCode)
 	}

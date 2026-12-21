@@ -22,6 +22,9 @@ import coil3.request.crossfade
 import coil3.size.pxOrElse
 import dev.margbug.mydouyin.tv.core.CoreClient
 import java.nio.ByteBuffer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -122,6 +125,10 @@ object CoverImages {
             .build()
         activeHttpClient.set(http)
         return ImageLoader.Builder(context)
+            .apply {
+                // Bound even non-HEIF bitmap work on a 32-bit TV. The HEIF fallback has its own single permit.
+                if (!android.os.Process.is64Bit()) decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
+            }
             .allowRgb565(true)
             .components {
                 if (Build.VERSION.SDK_INT >= 28) add(HeifDecoder.Factory())
@@ -169,14 +176,12 @@ object CoverImages {
 /** Coil's own StaticImageDecoder only starts at API 29. */
 @RequiresApi(28)
 class HeifDecoder(private val source: ImageSource, private val options: Options) : Decoder {
-    override suspend fun decode(): DecodeResult {
-        val file = source.fileOrNull()?.toFile()
-        val imageSource = if (file != null && file.isFile) {
-            ImageDecoder.createSource(file)
-        } else {
-            val bytes = source.source().use { it.readByteArray() }
-            ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-        }
+    override suspend fun decode(): DecodeResult =
+        if (android.os.Process.is64Bit()) decodeFile() else lowMemoryDecoder.withPermit { decodeFile() }
+
+    private fun decodeFile(): DecodeResult {
+        // Coil owns and removes the temporary file when a network source is not already on disk.
+        val imageSource = ImageDecoder.createSource(source.file().toFile())
         try {
             return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_DEFAULT).also {
                 CoverImages.recordHeifSuccess()
@@ -219,6 +224,7 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
     }
 
     companion object {
+        private val lowMemoryDecoder = Semaphore(1)
         private val BRANDS = setOf("heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1")
 
         /** ISO-BMFF `ftyp` box with a HEIF major brand, read without consuming [source]. */

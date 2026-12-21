@@ -31,6 +31,7 @@ class DanmakuScheduler(
     /** Width of one character as a fraction of the screen width, for lane spacing. */
     private val charFraction: Float = 0.022f,
     private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     internal data class Entry(val timeMs: Long, val item: DanmakuItem) {
         val kind = kindOf(item.mode)
@@ -41,6 +42,8 @@ class DanmakuScheduler(
 
     // The page itself marks a successful load, including an empty response.
     private val pages = ArrayList<Page>(3)
+    private data class Failure(val count: Int, val retryAt: Long)
+    private val failures = mutableMapOf<Int, Failure>()
     private val pendingPages = mutableMapOf<Int, Job>()
     private var sessionId: String? = null
     internal val retainedItemCount: Int get() = pages.sumOf { it.entries.size }
@@ -89,6 +92,8 @@ class DanmakuScheduler(
         val last = if (durationMs > 0 && (current + 1) * SEGMENT_MS >= durationMs) current else current + 1
         for (index in current..last) {
             if (pages.any { it.index == index } || index in pendingPages) continue
+            val failure = failures[index]
+            if (failure != null && nowMs() < failure.retryAt) continue
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 val owner = coroutineContext[Job]
                 try {
@@ -98,7 +103,12 @@ class DanmakuScheduler(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // A failed segment can retry on the next progress tick.
+                    if (isActive && pendingPages[index] === owner) {
+                        // One immediate retry for a transient failure, then 2, 4, 8, 16, 30 seconds.
+                        val count = ((failure?.count ?: 0) + 1).coerceAtMost(6)
+                        val wait = if (count == 1) 0L else minOf(30_000L, 1_000L shl (count - 1))
+                        failures[index] = Failure(count, nowMs() + wait)
+                    }
                 } finally {
                     if (pendingPages[index] === owner) pendingPages.remove(index)
                 }
@@ -111,6 +121,7 @@ class DanmakuScheduler(
     private fun retainAround(current: Int) {
         val window = (current - 1)..(current + 1)
         pages.removeAll { it.index !in window }
+        failures.keys.retainAll(window)
         for (index in pendingPages.keys.filter { it !in window }) pendingPages.remove(index)?.cancel()
     }
 
@@ -126,6 +137,7 @@ class DanmakuScheduler(
     }
 
     private fun install(page: Page) {
+        failures.remove(page.index)
         val replacing = pages.removeAll { it.index == page.index }
         if (lastPosMs != Long.MIN_VALUE) {
             val start = if (replacing) lastPosMs + 1 else lastPosMs - CATCH_UP_MS + 1
@@ -196,11 +208,16 @@ class DanmakuScheduler(
         live = null
         sessionId = null
         pages.clear()
+        failures.clear()
+        cancelPending()
+        reset(Long.MIN_VALUE)
+        changed.trySend(Unit)
+    }
+
+    internal fun cancelPending() {
         val jobs = pendingPages.values.toList()
         pendingPages.clear()
         jobs.forEach { it.cancel() }
-        reset(Long.MIN_VALUE)
-        changed.trySend(Unit)
     }
 
     // Only scrolling bullets need a frame clock. Fixed bullets expire after

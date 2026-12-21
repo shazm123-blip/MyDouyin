@@ -178,7 +178,7 @@ func New(cfg Config) *Client {
 	if hc == nil {
 		var proxyFn func(*http.Request) (*url.URL, error)
 		if !cfg.Direct {
-			proxyFn = http.ProxyFromEnvironment
+			proxyFn = netproxy.EnvProxyFunc
 		}
 		tr := netproxy.NewTransport(proxyFn)
 		tr.DialContext = (&net.Dialer{
@@ -767,7 +767,7 @@ func (c *Client) doRaw(ctx context.Context, spec requestSpec) ([]byte, *http.Res
 	if err != nil {
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	body, err := httpbody.Read(resp, maxBodyBytes)
 	if err != nil {
 		return nil, resp, err
@@ -855,8 +855,7 @@ func (c *Client) finalizePlayURL(ctx context.Context, rawURL string) (string, er
 		if err != nil {
 			return "", err
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 
 		if loc := strings.TrimSpace(resp.Header.Get("Location")); loc != "" {
 			if resolved, rerr := req.URL.Parse(loc); rerr == nil {

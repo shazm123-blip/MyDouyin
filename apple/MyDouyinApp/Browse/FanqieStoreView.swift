@@ -258,28 +258,33 @@ struct FanqieStoreView: View {
             }
         case .category:
             if let category {
-                HStack {
+                let barLayout = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                barLayout {
                     Button { self.category = nil } label: {
                         Label(category.label, systemImage: "chevron.left").font(.headline).lineLimit(1)
                     }
-                    Spacer()
-                    Menu {
-                        Picker("状态", selection: $status) {
-                            Text("全部状态").tag(-1); Text("已完结").tag(0); Text("连载中").tag(1)
+                    if !textSize.isAccessibilitySize { Spacer() }
+                    WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 6) {
+                        Menu {
+                            Picker("状态", selection: $status) {
+                                Text("全部状态").tag(-1); Text("已完结").tag(0); Text("连载中").tag(1)
+                            }
+                            Picker("字数", selection: $words) {
+                                Text("不限字数").tag(-1); Text("30 万字以下").tag(0); Text("30–50 万字").tag(1)
+                                Text("50–100 万字").tag(2); Text("100–200 万字").tag(3)
+                            }
+                            Button("清除筛选") { status = -1; words = -1 }
+                        } label: {
+                            Label(status == -1 && words == -1 ? "筛选" : "已筛选", systemImage: "line.3.horizontal.decrease.circle")
                         }
-                        Picker("字数", selection: $words) {
-                            Text("不限字数").tag(-1); Text("30 万字以下").tag(0); Text("30–50 万字").tag(1)
-                            Text("50–100 万字").tag(2); Text("100–200 万字").tag(3)
-                        }
-                        Button("清除筛选") { status = -1; words = -1 }
-                    } label: {
-                        Label(status == -1 && words == -1 ? "筛选" : "已筛选", systemImage: "line.3.horizontal.decrease.circle")
+                        Picker("排序", selection: $order) {
+                            Text("最热").tag(0); Text("最新").tag(1); Text("字数").tag(2)
+                        }.pickerStyle(.menu)
                     }
-                    Picker("排序", selection: $order) {
-                        Text("最热").tag(0); Text("最新").tag(1); Text("字数").tag(2)
-                    }.pickerStyle(.menu)
                 }
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 if status != -1 || words != -1 {
                     Text([status == -1 ? nil : (status == 0 ? "已完结" : "连载中"),
                           words == -1 ? nil : ["30 万字以下","30–50 万字","50–100 万字","100–200 万字"][words]]
@@ -287,16 +292,22 @@ struct FanqieStoreView: View {
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                HStack {
+                let headerLayout = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                headerLayout {
                     Text("全部分类").font(.headline)
-                    Spacer()
+                    if !textSize.isAccessibilitySize { Spacer() }
                     Picker("读者", selection: $gender) {
                         Text("全部").tag("-1"); Text("男频").tag("1"); Text("女频").tag("0")
                     }.pickerStyle(.segmented).frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 186)
-                }.frame(minHeight: 44)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
         case .charts:
-            HStack {
+            let chartLayout = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 10))
+            chartLayout {
                 Menu {
                     Button("总榜") { board = ""; boardName = "总榜"; newBooks = false }
                     ForEach(charts) { group in
@@ -313,7 +324,7 @@ struct FanqieStoreView: View {
                     HStack { Text(boardName).lineLimit(1); Image(systemName: "chevron.down").font(.caption) }
                         .font(.headline).frame(minHeight: 44)
                 }
-                Spacer()
+                if !textSize.isAccessibilitySize { Spacer() }
                 if !board.isEmpty {
                     Picker("榜单", selection: $newBooks) {
                         Text("阅读榜").tag(false); Text("新书榜").tag(true)
@@ -326,6 +337,7 @@ struct FanqieStoreView: View {
                     #endif
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .shelf:
             Picker("收藏类型", selection: $comics) {
                 Text("小说").tag(false); Text("漫剧").tag(true)

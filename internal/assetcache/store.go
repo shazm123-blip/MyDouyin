@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,8 +54,10 @@ type Stats struct {
 	// Store-lifetime cohort. Count a committed speculative object once, then
 	// its first actual foreground read. Older on-disk objects are excluded.
 	PrefetchWrites, PrefetchConsumed, AdmissionSkips                     int64
+	UnlinkFailedBytes                                                    int64 // outstanding physical charge for files not yet removed
 	WrittenBytes                                                         int64 // successful file payloads including the checksum, excluding filesystem metadata
 	Unused, Promoted, Skipped                                            int64
+	ColdProbes, ColdJoined                                               int64
 	Preloaded, WarmHits                                                  int64
 	Hits, Stale, Misses, Joined, Fetches, Writes, Evictions, WriteErrors int64
 	Used, Limit                                                          int64
@@ -191,10 +195,32 @@ func (l *savedList) remove(n *entryNode) {
 type evictTarget struct {
 	digest [32]byte
 	path   string
+	size   int64
 	seq    uint64
 }
 
+type refreshKey struct{}
+
+// WithRefreshSource groups background refreshes by provider. A blocking
+// foreground miss never queues behind unrelated stale entries.
+func WithRefreshSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, refreshKey{}, source)
+}
+
+const (
+	refreshSlots = 2
+	refreshQueue = 4
+	refreshTotal = 16
+)
+
+type refreshGroup struct {
+	slots chan struct{}
+	count int
+}
+
 type flight struct {
+	refresh *refreshGroup
+	source  string
 	// Only speculative flights need promotion. The first waiting foreground
 	// reader supplies the single fallback, shared by all readers.
 	promote chan struct{}
@@ -209,9 +235,10 @@ type flight struct {
 }
 
 type Store struct {
-	dir    string
-	policy Policy
-	now    func() time.Time
+	dir        string
+	maxEntries int // zero on desktop, immutable after construction
+	policy     Policy
+	now        func() time.Time
 
 	// Lock ordering: bucketMu[b] -> mu (never reverse, never hold two buckets).
 	// initMu serializes one-time index loading outside mu.
@@ -235,12 +262,19 @@ type Store struct {
 	usedLRU           lruList
 	hotLRU            lruList
 	hotBytes          int64
+	removing          int64
+	failedUnlinks     map[string]evictTarget
 	reserved          int64
+	reservedEntries   int
+	reservedUnused    int64
 	savedList         savedList
 	deletedBeforeInit map[[32]byte]struct{}
 	indexed           bool
 	stats             Stats
 	pending           map[[32]byte]*flight
+	refreshes         map[string]*refreshGroup
+	refreshCount      int
+	cold              map[[32]byte]*coldProbe
 	warm              map[[32]byte][]byte
 	generation        uint64
 	clearEpoch        uint64
@@ -266,15 +300,28 @@ type Store struct {
 	wg sync.WaitGroup
 }
 
+// Byte limits alone admit hundreds of thousands of 4 KiB objects. Bound
+// both the resident index and the transient copy needed for compaction.
+func indexLimit(bits int, platform string) int {
+	if bits == 32 {
+		return 32 << 10
+	}
+	if platform == "android" || platform == "ios" {
+		return 64 << 10
+	}
+	return 0
+}
+
 func New(dir string, policy Policy) *Store {
 	return &Store{
-		dir:       dir,
-		policy:    policy,
-		now:       time.Now,
-		closing:   make(chan struct{}),
-		flushWake: make(chan struct{}, 1),
-		stats:     Stats{Limit: policy.Limit},
-		pending:   make(map[[32]byte]*flight),
+		maxEntries: indexLimit(strconv.IntSize, runtime.GOOS),
+		dir:        dir,
+		policy:     policy,
+		now:        time.Now,
+		closing:    make(chan struct{}),
+		flushWake:  make(chan struct{}, 1),
+		stats:      Stats{Limit: policy.Limit},
+		pending:    make(map[[32]byte]*flight),
 	}
 }
 
@@ -316,10 +363,10 @@ func (s *Store) CanPrefetch(key string, payload int) bool {
 }
 
 func (s *Store) fitsPrefetchLocked(prior *entryNode, size int64) bool {
-	if s.stats.Used+s.reserved+size > s.policy.Limit*9/10 {
+	if s.chargedLocked()+size > s.policy.Limit*9/10 || prior == nil && s.overCountLocked(1) {
 		return false
 	}
-	unused := s.stats.Unused + size
+	unused := s.stats.Unused + s.reservedUnused + size
 	if prior != nil {
 		if !prior.unused {
 			return true
@@ -366,11 +413,9 @@ func writeTempNoSync(dir string, sum, data []byte) (string, error) {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return tmp, nil
+	// The caller owns cleanup even on short write / close failure, so
+	// failed temporary-file unlinks also count against the disk budget.
+	return tmp, err
 }
 
 // ensureSnapshotIndex loads an existing persistent .index/snap (+ WAL) on cold
@@ -408,8 +453,7 @@ func (s *Store) ensureSnapshotIndex() bool {
 		s.mu.Unlock()
 		return false
 	}
-	s.applyLoadedIndex(records, loadedGen, replayed, truncatedWAL, false)
-	return true
+	return s.applyLoadedIndex(records, loadedGen, replayed, truncatedWAL, false)
 }
 
 func (s *Store) applyLoadedIndex(records []indexRecord, loadedGen uint32, replayed int, truncatedWAL, fromScan bool) bool {
@@ -422,6 +466,33 @@ func (s *Store) applyLoadedIndex(records []indexRecord, loadedGen uint32, replay
 		s.mu.Unlock()
 		return false
 	}
+	epoch, seq := s.clearEpoch, s.nextSeq
+	s.nextSeq += uint64(len(records))
+	built := &Store{policy: s.policy, now: s.now}
+	s.mu.Unlock()
+
+	// Allocate nodes and sort both orders on a private index. Cold probes may
+	// keep serving readers, including their own touches and promotions.
+	built.index = make(map[[32]byte]*entryNode, len(records))
+	for i, r := range records {
+		n := &entryNode{digest: r.digest, size: r.size, saved: r.saved, used: r.used, touchSent: r.used,
+			seq: seq + uint64(i) + 1, unused: r.unused, hot: r.hot, flat: r.flat}
+		built.index[r.digest] = n
+	}
+	built.buildListsLocked()
+	for _, n := range built.index {
+		built.stats.Used += n.size
+		if n.unused {
+			built.stats.Unused += n.size
+		}
+	}
+
+	s.mu.Lock()
+	if s.closed || epoch != s.clearEpoch || s.indexed {
+		ok := s.indexed && !s.closed
+		s.mu.Unlock()
+		return ok
+	}
 	if fromScan {
 		s.snapGen++
 	} else {
@@ -429,75 +500,70 @@ func (s *Store) applyLoadedIndex(records []indexRecord, loadedGen uint32, replay
 		s.hasSnapshot = true
 		s.walOps = replayed
 	}
-	priorIndex := s.index
-	deleted := s.deletedBeforeInit
+	// Only reconcile keys actually observed before publication. Keep their
+	// pointers, seq and active diskRead, and suppress cold deletions.
+	for d := range s.deletedBeforeInit {
+		if n := built.index[d]; n != nil {
+			built.unlinkNodeLocked(n)
+		}
+	}
 	s.deletedBeforeInit = nil
-
-	index := make(map[[32]byte]*entryNode, len(records)+len(priorIndex))
-	var total, unused int64
-	for _, rec := range records {
-		if _, removed := deleted[rec.digest]; removed {
-			continue
-		}
-		var n *entryNode
-		if prev, has := priorIndex[rec.digest]; has {
-			// Preserve the existing node pointer, seq, and any active diskRead
-			// so concurrent readers and eviction checks stay consistent.
-			n = prev
-			if rec.used > n.used {
-				n.used = rec.used
-			}
-			if rec.used > n.touchSent {
-				n.touchSent = rec.used
-			}
-			n.hot = n.hot || rec.hot
-		} else {
-			s.nextSeq++
-			n = &entryNode{
-				digest:    rec.digest,
-				size:      rec.size,
-				saved:     rec.saved,
-				used:      rec.used,
-				touchSent: rec.used,
-				seq:       s.nextSeq,
-				unused:    rec.unused,
-				hot:       rec.hot,
-				flat:      rec.flat,
-			}
-		}
-		index[rec.digest] = n
-		total += n.size
-		if n.unused {
-			unused += n.size
-		}
-	}
 	reconcile := false
-	for d, prev := range priorIndex {
-		if _, exists := index[d]; exists {
-			continue
-		}
-		s.nextSeq++
-		reconcile = true
-		prev.seq = s.nextSeq
-		index[d] = prev
-		total += prev.size
-		if prev.unused {
-			unused += prev.size
+	// Prepend the already used cold nodes in their observed LRU order.
+	for _, list := range []*lruList{&s.unusedLRU, &s.usedLRU, &s.hotLRU} {
+		for n := list.tail; n != nil; {
+			previous := n.lruPrev
+			d := n.digest
+			if prev := built.index[d]; prev != nil {
+				n.used = max(n.used, prev.used)
+				n.touchSent = max(n.touchSent, prev.touchSent)
+				n.hot = (n.hot || prev.hot) && !n.unused
+				built.unlinkNodeLocked(prev)
+			} else {
+				reconcile = true
+			}
+			built.index[d] = n
+			built.stats.Used += n.size
+			if n.unused {
+				built.unusedLRU.pushFront(n)
+				built.stats.Unused += n.size
+			} else if n.hot {
+				built.hotLRU.pushFront(n)
+				built.hotBytes += n.size
+			} else {
+				built.usedLRU.pushFront(n)
+			}
+			n = previous
 		}
 	}
-
-	s.index = index
-	s.indexed = true
-	s.snapChecked = true
-	s.stats.Used = total
-	s.stats.Unused = unused
-	s.buildListsLocked()
+	// Both saved lists are already sorted. Merge in one pass only on a
+	// concurrent cold read. The usual publication just swaps the list heads.
+	if s.savedList.head != nil {
+		var merged savedList
+		a, b := s.savedList.head, built.savedList.head
+		for a != nil || b != nil {
+			var next *entryNode
+			if b == nil || a != nil && a.saved >= b.saved {
+				next, a = a, a.savedNext
+			} else {
+				next, b = b, b.savedNext
+			}
+			merged.pushBack(next)
+		}
+		built.savedList = merged
+	}
+	s.index = built.index
+	s.usedLRU, s.unusedLRU, s.hotLRU, s.hotBytes = built.usedLRU, built.unusedLRU, built.hotLRU, built.hotBytes
+	s.savedList = built.savedList
+	s.stats.Used, s.stats.Unused = built.stats.Used, built.stats.Unused
+	s.indexed, s.snapChecked = true, true
+	s.balanceHotLocked(s.now().UnixNano())
 
 	victims := s.trimUnusedLocked()
-	if s.stats.Used > s.policy.Limit {
+	if s.stats.Used > s.policy.Limit || s.overCountLocked(0) {
 		victims = append(victims, s.trimLocked(nil, 0)...)
 	}
-	if (fromScan && (len(s.index) > 0 || s.marked.Load())) || truncatedWAL || replayed >= max(walCompactMinOps, len(index)/2) || reconcile {
+	if (fromScan && (len(s.index) > 0 || s.marked.Load())) || truncatedWAL || replayed >= max(walCompactMinOps, len(s.index)/2) || reconcile {
 		s.scheduleCompactLocked()
 	} else if len(s.walPending) > 0 {
 		s.startIndexFlushLocked()
@@ -619,8 +685,7 @@ func (s *Store) touchNodeLocked(n *entryNode, nowNano int64) {
 	}
 }
 
-func (s *Store) detachLocked(n *entryNode) evictTarget {
-	target := evictTarget{digest: n.digest, path: s.nodePath(n), seq: n.seq}
+func (s *Store) unlinkNodeLocked(n *entryNode) {
 	if n.unused {
 		s.unusedLRU.remove(n)
 		s.stats.Unused -= n.size
@@ -631,6 +696,12 @@ func (s *Store) detachLocked(n *entryNode) evictTarget {
 	s.stats.Used -= n.size
 	delete(s.warm, n.digest)
 	delete(s.index, n.digest)
+}
+
+func (s *Store) detachLocked(n *entryNode) evictTarget {
+	target := evictTarget{digest: n.digest, path: s.nodePath(n), seq: n.seq, size: n.size}
+	s.unlinkNodeLocked(n)
+	s.removing += n.size
 	s.stats.Evictions++
 	if !s.indexed {
 		if s.deletedBeforeInit == nil {
@@ -681,14 +752,25 @@ func (s *Store) trimUnusedLocked() []evictTarget {
 	return victims
 }
 
+func (s *Store) overCountLocked(extra int) bool {
+	return s.maxEntries > 0 && len(s.index)+s.reservedEntries+extra > s.maxEntries
+}
+
 // Protect the previous generation until the atomic replacement succeeds.
 // The old file and all temporary bytes must fit simultaneously.
 // Expired first, then unused predictions, ordinary entries and finally hot entries.
 func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
-	if s.stats.Used+s.reserved+extra <= s.policy.Limit*9/10 {
+	var add int
+	if extra > 0 && len(keep) > 0 && s.index[keep[len(keep)-1]] == nil {
+		add = 1
+	}
+	trimBytes := s.stats.Used+s.reserved+extra > s.policy.Limit*9/10
+	if !trimBytes && !s.overCountLocked(add) {
 		return nil
 	}
-	target := s.policy.Limit * 3 / 4
+	more := func() bool {
+		return trimBytes && s.stats.Used+s.reserved+extra > s.policy.Limit*3/4 || s.overCountLocked(add)
+	}
 	nowNano := s.now().UnixNano()
 	retainNano := int64(s.policy.Retain)
 	var victims []evictTarget
@@ -699,7 +781,7 @@ func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
 	for _, d := range keep {
 		protected[d] = true
 	}
-	for v := s.savedList.tail; v != nil && s.stats.Used+s.reserved+extra > target; {
+	for v := s.savedList.tail; v != nil && more(); {
 		if nowNano-v.saved < retainNano {
 			break
 		}
@@ -711,7 +793,7 @@ func (s *Store) trimLocked(keep [][32]byte, extra int64) []evictTarget {
 	}
 	s.balanceHotLocked(nowNano)
 	for _, list := range []*lruList{&s.unusedLRU, &s.usedLRU, &s.hotLRU} {
-		for v := list.tail; v != nil && s.stats.Used+s.reserved+extra > target; {
+		for v := list.tail; v != nil && more(); {
 			prev := v.lruPrev
 			if !protected[v.digest] && !v.busy && v.reading == nil {
 				victims = append(victims, s.detachLocked(v))
@@ -733,38 +815,82 @@ func (s *Store) deleteVictims(victims []evictTarget) {
 		cur := s.index[v.digest]
 		canRemove := cur == nil || cur.seq == v.seq || s.nodePath(cur) != v.path
 		s.mu.Unlock()
-		if canRemove {
-			_ = os.Remove(v.path)
-		}
+		s.finishUnlink(v, canRemove)
 		s.bucketMu[b].Unlock()
 	}
+}
+
+// Keep detached files charged until unlink actually succeeds. A newer
+// generation at the same path owns its own charge and must never be removed.
+func (s *Store) finishUnlink(v evictTarget, remove bool) {
+	var err error
+	if remove {
+		err = os.Remove(v.path)
+	}
+	s.mu.Lock()
+	s.removing -= v.size
+	s.recordUnlinkLocked(v, err)
+	s.mu.Unlock()
+}
+
+func (s *Store) recordUnlinkLocked(v evictTarget, err error) {
+	if err == nil || os.IsNotExist(err) {
+		return
+	}
+	if s.failedUnlinks == nil {
+		s.failedUnlinks = make(map[string]evictTarget)
+	}
+	s.stats.UnlinkFailedBytes += v.size - s.failedUnlinks[v.path].size
+	s.failedUnlinks[v.path] = v
+}
+
+// Bound cleanup work and avoid a retry timer while idle.
+func (s *Store) retryUnlinks() {
+	s.mu.Lock()
+	var batch []evictTarget
+	for path, v := range s.failedUnlinks {
+		batch = append(batch, v)
+		delete(s.failedUnlinks, path)
+		s.stats.UnlinkFailedBytes -= v.size
+		s.removing += v.size
+		if len(batch) == 8 {
+			break
+		}
+	}
+	s.mu.Unlock()
+	s.deleteVictims(batch)
+}
+
+func (s *Store) chargedLocked() int64 {
+	return s.stats.Used + s.reserved + s.removing + s.stats.UnlinkFailedBytes
 }
 
 func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expectedModNano int64, fallbackPath string) {
 	b := digest[0]
 	s.bucketMu[b].Lock()
 	var fallbackMatches bool
+	var fallbackSize int64
 	if expectedSeq == 0 && fallbackPath != "" {
 		// Perform Lstat outside s.mu; bucketMu[b] already serializes all path
 		// mutations for keys in this bucket.
 		if fi, err := os.Lstat(fallbackPath); err == nil && fi.ModTime().UnixNano() == expectedModNano {
 			fallbackMatches = true
+			fallbackSize = charge(fi.Size())
 		}
 	}
 	s.mu.Lock()
-	var removePath string
+	var target evictTarget
 	if cur := s.index[digest]; cur != nil {
 		if expectedSeq != 0 {
 			if cur.seq == expectedSeq {
-				target := s.detachLocked(cur)
-				removePath = target.path
+				target = s.detachLocked(cur)
 			}
 		} else if fallbackMatches && cur.saved == expectedModNano && s.nodePath(cur) == fallbackPath {
-			target := s.detachLocked(cur)
-			removePath = target.path
+			target = s.detachLocked(cur)
 		}
 	} else if fallbackMatches {
-		removePath = fallbackPath
+		target = evictTarget{digest: digest, path: fallbackPath, size: fallbackSize}
+		s.removing += fallbackSize
 		if !s.indexed {
 			if s.deletedBeforeInit == nil {
 				s.deletedBeforeInit = make(map[[32]byte]struct{})
@@ -775,8 +901,8 @@ func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expe
 		s.enqueueWALLocked(walOp{op: walOpDelete, digest: digest})
 	}
 	s.mu.Unlock()
-	if removePath != "" {
-		_ = os.Remove(removePath)
+	if target.path != "" {
+		s.finishUnlink(target, true)
 	}
 	s.bucketMu[b].Unlock()
 }
@@ -894,6 +1020,15 @@ func (s *Store) verifyPayload(key string, raw []byte) ([]byte, bool) {
 
 // Only overlapping readers share a buffer. Do not retain another copy
 // of every decoded image or page in the Go heap.
+type coldProbe struct {
+	done       chan struct{}
+	generation uint64
+	node       *entryNode
+	data       []byte
+	stale      bool
+	skipped    bool // a preload declined the read before checksum verification
+}
+
 type diskRead struct {
 	done    sync.WaitGroup
 	data    []byte
@@ -954,6 +1089,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		return nil, false, nil
 	}
 	b := digest[0]
+lookup:
 	s.bucketMu[b].RLock()
 	s.mu.Lock()
 	if s.closed || s.policy.Limit <= 0 || (preload != nil && s.generation != preload.generation) {
@@ -1043,7 +1179,59 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		s.bucketMu[b].RUnlock()
 		return nil, false, nil
 	}
+	if probe := s.cold[digest]; probe != nil && probe.generation == s.generation {
+		s.stats.ColdJoined++
+		s.mu.Unlock()
+		s.bucketMu[b].RUnlock()
+		s.files.RUnlock()
+		<-probe.done
+		s.files.RLock()
+		s.mu.Lock()
+		if s.closed || preload != nil && s.generation != preload.generation {
+			s.mu.Unlock()
+			return nil, false, nil
+		}
+		// Do not turn a small speculative budget into a foreground miss.
+		// A replacement while we waited must also be read from its own generation.
+		if s.generation != probe.generation || probe.skipped || s.index[digest] != probe.node {
+			s.mu.Unlock()
+			goto lookup
+		}
+		if probe.data == nil || preload != nil && (probe.stale || len(probe.data) > preload.budget) {
+			s.mu.Unlock()
+			return nil, false, nil
+		}
+		n := probe.node
+		promote := false
+		if n != nil {
+			if !speculative && preload == nil {
+				s.touchNodeLocked(n, s.now().UnixNano())
+				promote = n.unused
+			}
+			s.warmLocked(preload, digest, probe.data)
+		}
+		s.mu.Unlock()
+		if promote {
+			s.promote(key, digest)
+		}
+		return probe.data, probe.stale, n
+	}
+	if s.cold == nil {
+		s.cold = make(map[[32]byte]*coldProbe)
+	}
+	probe := &coldProbe{done: make(chan struct{}), generation: s.generation}
+	s.cold[digest] = probe
+	s.stats.ColdProbes++
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.cold[digest] == probe {
+			delete(s.cold, digest)
+		}
+		probe.data, probe.stale = data, stale
+		close(probe.done)
+		s.mu.Unlock()
+	}()
 
 	// Cold-start single-key probe: never scan the directory or set s.indexed.
 	var found probeCandidate
@@ -1070,6 +1258,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		return nil, false, nil
 	}
 	if preload != nil && (age >= s.policy.Fresh || fi.Size()-sha256.Size > int64(preload.budget)) {
+		probe.skipped = true
 		s.bucketMu[b].RUnlock()
 		return nil, false, nil
 	}
@@ -1088,7 +1277,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		if cur := s.index[digest]; cur == nil {
 			// If ensureIndexed finished concurrently and evicted this key,
 			// do not resurrect it into s.index or block deleteVictims.
-			if !s.indexed {
+			if !s.indexed && !s.overCountLocked(1) {
 				s.nextSeq++
 				n := &entryNode{
 					digest:    digest,
@@ -1116,6 +1305,7 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 			s.warmLocked(preload, digest, payload)
 		}
 	}
+	probe.node = s.index[digest]
 	s.mu.Unlock()
 	s.bucketMu[b].RUnlock()
 
@@ -1123,6 +1313,32 @@ func (s *Store) read(key string, digest [32]byte, speculative bool, preload *pre
 		s.promote(key, digest)
 	}
 	return payload, age >= s.policy.Fresh, nil
+}
+
+// All charges apply before staging starts and stay in place until the
+// temporary file is removed or converted into a published object.
+type writeReservation struct {
+	size, unused int64
+	entries      int
+}
+
+func (s *Store) reserveLocked(size int64, prior *entryNode, speculative bool) writeReservation {
+	r := writeReservation{size: size}
+	if prior == nil {
+		r.entries = 1
+	}
+	if speculative && (prior == nil || prior.unused) {
+		r.unused = size
+	}
+	s.reserved += r.size
+	s.reservedUnused += r.unused
+	s.reservedEntries += r.entries
+	return r
+}
+func (s *Store) releaseLocked(r writeReservation) {
+	s.reserved -= r.size
+	s.reservedUnused -= r.unused
+	s.reservedEntries -= r.entries
 }
 
 // writeObject performs checksum computation and temporary file I/O off-lock,
@@ -1152,34 +1368,56 @@ func (s *Store) writeObject(
 		return false, false
 	}
 
+	s.retryUnlinks()
 	s.pruneExpired()
-
-	// Fast pre-check before touching disk so skipped speculative writes or
-	// fenced flights avoid temporary file I/O.
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || expectedFlight != nil && s.pending[digest] != expectedFlight {
 		s.mu.Unlock()
 		return false, expectedFlight != nil
 	}
 	if expectedFlight != nil {
-		if s.pending[digest] != expectedFlight {
-			s.mu.Unlock()
-			return false, true
-		}
 		speculative = expectedFlight.unused
 	}
+	prior := s.index[digest]
+	minimum := size + s.reserved + s.removing + s.stats.UnlinkFailedBytes
+	if prior != nil {
+		minimum += prior.size
+	}
 	for _, dep := range deps {
-		if !s.validLocked(s.index[dep], s.policy.Retain) {
+		if dep == digest || !s.validLocked(s.index[dep], s.policy.Retain) {
 			s.mu.Unlock()
 			return false, false
 		}
 	}
-	if speculative && !s.fitsPrefetchLocked(s.index[digest], size) {
+	if speculative && !s.fitsPrefetchLocked(prior, size) {
 		s.stats.Skipped++
 		s.mu.Unlock()
 		return false, false
 	}
+	if minimum > s.policy.Limit {
+		s.mu.Unlock()
+		return false, false
+	}
+	var victims []evictTarget
+	if !speculative {
+		victims = s.trimLocked(append(deps, digest), size)
+	}
+	reservation := s.reserveLocked(size, prior, speculative)
 	s.mu.Unlock()
+	defer func() {
+		if reservation.size != 0 {
+			s.mu.Lock()
+			s.releaseLocked(reservation)
+			s.mu.Unlock()
+		}
+	}()
+	s.deleteVictims(victims)
+	s.mu.Lock()
+	fits := !s.overCountLocked(0) && s.chargedLocked() <= s.policy.Limit
+	s.mu.Unlock()
+	if !fits {
+		return false, false
+	}
 
 	if ctx.Err() != nil {
 		return false, false
@@ -1215,7 +1453,7 @@ func (s *Store) writeObject(
 		targetDir = s.bucketDir(digest[0])
 	}
 	tmp, err := writeTempNoSync(targetDir, sum[:], data)
-	if err != nil && os.IsNotExist(err) {
+	if tmp == "" && os.IsNotExist(err) {
 		// Self-heal if the OS purged cache subdirectories under storage pressure.
 		if targetFlat {
 			s.rootReady.Store(false)
@@ -1229,6 +1467,18 @@ func (s *Store) writeObject(
 			}
 		}
 	}
+	if tmp != "" {
+		defer func() {
+			if tmp == "" {
+				return
+			}
+			if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+				s.mu.Lock()
+				s.recordUnlinkLocked(evictTarget{digest: digest, path: tmp, size: size}, err)
+				s.mu.Unlock()
+			}
+		}()
+	}
 	if err != nil {
 		s.mu.Lock()
 		s.stats.WriteErrors++
@@ -1237,78 +1487,40 @@ func (s *Store) writeObject(
 	}
 
 	b := digest[0]
-	var victims []evictTarget
 	var oldPath string
-
 	s.bucketMu[b].Lock()
+	defer s.bucketMu[b].Unlock()
 	s.mu.Lock()
-	if s.closed || ctx.Err() != nil {
+	if s.closed || ctx.Err() != nil || expectedFlight != nil && s.pending[digest] != expectedFlight {
 		s.mu.Unlock()
-		s.bucketMu[b].Unlock()
-		_ = os.Remove(tmp)
 		return false, expectedFlight != nil
 	}
 	if expectedFlight != nil {
-		if s.pending[digest] != expectedFlight {
-			s.mu.Unlock()
-			s.bucketMu[b].Unlock()
-			_ = os.Remove(tmp)
-			return false, true
-		}
 		speculative = expectedFlight.unused
-	}
-
-	prior := s.index[digest]
-	var priorSize int64
-	if prior != nil {
-		priorSize = prior.size
-		if priorSize+size > s.policy.Limit {
-			// Atomic replacement requires both the old and new files to fit
-			// simultaneously; fail before evicting unrelated entries.
-			s.mu.Unlock()
-			s.bucketMu[b].Unlock()
-			_ = os.Remove(tmp)
-			return false, false
-		}
-	}
-	unused := speculative && (prior == nil || prior.unused)
-	if speculative && !s.fitsPrefetchLocked(prior, size) {
-		s.stats.Skipped++
-		s.mu.Unlock()
-		s.bucketMu[b].Unlock()
-		_ = os.Remove(tmp)
-		return false, false
-	}
-	if !speculative && s.stats.Used+s.reserved+size > s.policy.Limit*9/10 {
-		victims = s.trimLocked(append(deps, digest), size)
 	}
 	if hasDeps {
 		for _, dep := range deps {
-			if !s.validLocked(s.index[dep], s.policy.Retain) || dep == digest {
+			if !s.validLocked(s.index[dep], s.policy.Retain) {
 				s.mu.Unlock()
-				s.bucketMu[b].Unlock()
-				_ = os.Remove(tmp)
-				if len(victims) > 0 {
-					s.deleteVictims(victims)
-				}
 				return false, false
 			}
 		}
 	}
-	if ctx.Err() != nil || s.stats.Used+s.reserved+size > s.policy.Limit {
-		s.mu.Unlock()
-		s.bucketMu[b].Unlock()
-		_ = os.Remove(tmp)
-		if len(victims) > 0 {
-			s.deleteVictims(victims)
+	// A competing publication or foreground promotion can change the
+	// charge. Reprice under the same lock without exposing a quota gap.
+	prior = s.index[digest]
+	s.releaseLocked(reservation)
+	reject := speculative && !s.fitsPrefetchLocked(prior, size)
+	reservation = s.reserveLocked(size, prior, speculative)
+	if reject || s.chargedLocked() > s.policy.Limit || s.overCountLocked(0) {
+		if reject {
+			s.stats.Skipped++
 		}
+		s.mu.Unlock()
 		return false, false
 	}
-
+	unused := speculative && (prior == nil || prior.unused)
 	dst := s.pathFor(key, digest, unused, targetFlat)
-	// Reserve quota and pin prior while performing Rename off global s.mu
-	// (bucketMu[b].Lock() already serializes all mutations to this bucket).
-	s.reserved += size
 	if prior != nil {
 		prior.busy = true
 	}
@@ -1317,41 +1529,28 @@ func (s *Store) writeObject(
 	renameErr := atomicfile.Rename(tmp, dst)
 
 	s.mu.Lock()
-	s.reserved -= size
 	if prior != nil {
 		prior.busy = false
 	}
 	if renameErr != nil {
 		s.stats.WriteErrors++
 		s.mu.Unlock()
-		s.bucketMu[b].Unlock()
-		_ = os.Remove(tmp)
-		if len(victims) > 0 {
-			s.deleteVictims(victims)
-		}
 		return false, false
+	}
+	tmp = ""
+	s.releaseLocked(reservation)
+	reservation = writeReservation{}
+	if old, ok := s.failedUnlinks[dst]; ok {
+		delete(s.failedUnlinks, dst)
+		s.stats.UnlinkFailedBytes -= old.size
 	}
 	if s.closed {
 		if prior != nil && s.nodePath(prior) == dst {
-			// The in-place rename overwrote prior's file before we remove dst;
-			// detach prior so closeStore() never persists a ghost entry.
-			if prior.unused {
-				s.unusedLRU.remove(prior)
-				s.stats.Unused -= prior.size
-			} else {
-				s.unlinkUsedLocked(prior)
-			}
-			s.savedList.remove(prior)
-			s.stats.Used -= prior.size
-			delete(s.index, digest)
-			delete(s.warm, digest)
+			s.unlinkNodeLocked(prior)
 		}
+		s.removing += size
 		s.mu.Unlock()
-		_ = os.Remove(dst)
-		s.bucketMu[b].Unlock()
-		if len(victims) > 0 {
-			s.deleteVictims(victims)
-		}
+		s.finishUnlink(evictTarget{path: dst, digest: digest, size: size}, true)
 		return false, expectedFlight != nil
 	}
 
@@ -1359,6 +1558,7 @@ func (s *Store) writeObject(
 	if prior != nil {
 		if p := s.nodePath(prior); p != dst {
 			oldPath = p
+			s.removing += prior.size
 		}
 		if prior.unused {
 			s.unusedLRU.remove(prior)
@@ -1412,12 +1612,7 @@ func (s *Store) writeObject(
 	s.mu.Unlock()
 
 	if oldPath != "" {
-		_ = os.Remove(oldPath)
-	}
-	s.bucketMu[b].Unlock()
-
-	if len(victims) > 0 {
-		s.deleteVictims(victims)
+		s.finishUnlink(evictTarget{digest: digest, path: oldPath, size: prior.size, seq: prior.seq}, true)
 	}
 	return true, false
 }
@@ -1479,8 +1674,27 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	}
 	f := s.pending[digest]
 	if f == nil {
+		f = &flight{unused: speculative, done: make(chan struct{})}
+		if data != nil {
+			f.source, _ = ctx.Value(refreshKey{}).(string)
+			group := s.refreshes[f.source]
+			if s.refreshCount >= refreshTotal || group != nil && group.count >= refreshSlots+refreshQueue {
+				s.mu.Unlock()
+				return data, true, nil
+			}
+			if group == nil {
+				if s.refreshes == nil {
+					s.refreshes = make(map[string]*refreshGroup)
+				}
+				group = &refreshGroup{slots: make(chan struct{}, refreshSlots)}
+				s.refreshes[f.source] = group
+			}
+			s.refreshCount++
+			group.count++
+			f.refresh = group
+		}
 		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		f = &flight{unused: speculative, done: make(chan struct{}), cancel: cancel}
+		f.cancel = cancel
 		if speculative {
 			f.promote = make(chan struct{})
 			work = context.WithValue(work, promotionKey{}, f.promote)
@@ -1502,8 +1716,10 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 		}
 		s.stats.Joined++
 	}
-	// A stale refresh keeps a background reference until completion.
-	f.waiters++
+	// Readers served stale bytes are not waiting for the refresh.
+	if data == nil {
+		f.waiters++
+	}
 	s.mu.Unlock()
 	if data != nil {
 		return data, true, nil
@@ -1526,9 +1742,35 @@ func (s *Store) GetHit(ctx context.Context, key string, fetch Fetch) ([]byte, bo
 	}
 }
 
+// CancelRefreshes stops queued and active background work without canceling
+// a request that a foreground reader is now waiting for.
+func (s *Store) CancelRefreshes() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for digest, f := range s.pending {
+		if f.refresh != nil && f.waiters == 0 {
+			delete(s.pending, digest)
+			f.cancel()
+		}
+	}
+}
+
 func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight, fetch Fetch) {
 	defer s.wg.Done()
 	defer f.cancel()
+	if group := f.refresh; group != nil {
+		select {
+		case group.slots <- struct{}{}:
+			defer func() { <-group.slots }()
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			s.mu.Lock()
+			s.finishLocked(digest, f, nil, ctx.Err(), false, false)
+			s.mu.Unlock()
+			return
+		}
+	}
 	data, ok, err := fetch(ctx)
 	// Never start competing transfers. A failed speculative request can
 	// use the foreground fetch once, still fenced by the original flight.
@@ -1554,6 +1796,13 @@ func (s *Store) run(ctx context.Context, key string, digest [32]byte, f *flight,
 }
 
 func (s *Store) finishLocked(digest [32]byte, f *flight, data []byte, err error, written, fenced bool) {
+	if group := f.refresh; group != nil {
+		s.refreshCount--
+		group.count--
+		if group.count == 0 {
+			delete(s.refreshes, f.source)
+		}
+	}
 	// A successful write already detached this flight at commit.
 	if fenced || (!written && s.pending[digest] != f) {
 		data, err = nil, context.Canceled
@@ -1610,6 +1859,10 @@ func (s *Store) Clear() error {
 	s.mu.Lock()
 	s.stats.Evictions += int64(len(s.index))
 	s.stats.Used, s.stats.Unused = 0, 0
+	if err == nil {
+		s.stats.UnlinkFailedBytes = 0
+		s.failedUnlinks = nil
+	}
 	s.index, s.deletedBeforeInit = nil, nil
 	s.hotLRU, s.hotBytes = lruList{}, 0
 	s.usedLRU, s.unusedLRU, s.savedList = lruList{}, lruList{}, savedList{}
@@ -1679,12 +1932,16 @@ func (s *Store) Checkpoint() {
 	s.mu.Unlock()
 
 	s.indexWg.Wait()
+	s.retryUnlinks()
 
 	s.mu.Lock()
 	if s.closed || s.dir == "" {
 		s.mu.Unlock()
 		return
 	}
+	// Leave the store dirty if cleanup is still outstanding. A clean
+	// snapshot cannot represent unindexed files left on disk.
+	clean := s.stats.UnlinkFailedBytes == 0
 	indexed := s.indexed
 	hasSnap := s.hasSnapshot
 	indexDirty := s.indexDirty
@@ -1696,6 +1953,9 @@ func (s *Store) Checkpoint() {
 		indexDirty = true
 	}
 	s.mu.Unlock()
+	if !clean {
+		_ = s.markMutation()
+	}
 
 	if indexed {
 		ok := true
@@ -1704,7 +1964,7 @@ func (s *Store) Checkpoint() {
 		}
 		if ok {
 			s.persistMu.Lock()
-			if s.marked.Load() {
+			if clean && s.marked.Load() {
 				if err := os.Remove(s.dirtyPath()); err == nil || os.IsNotExist(err) {
 					s.marked.Store(false)
 					s.createdMarker.Store(false)
@@ -1722,7 +1982,7 @@ func (s *Store) Checkpoint() {
 				s.mu.Lock()
 				s.stats.WriteErrors++
 				s.mu.Unlock()
-			} else if s.createdMarker.Load() {
+			} else if clean && s.createdMarker.Load() {
 				if err := os.Remove(s.dirtyPath()); err == nil || os.IsNotExist(err) {
 					s.marked.Store(false)
 					s.createdMarker.Store(false)
@@ -1748,16 +2008,23 @@ func (s *Store) closeStore() {
 	s.files.Lock()
 	defer s.files.Unlock()
 	s.indexWg.Wait()
+	s.retryUnlinks()
 	s.mu.Lock()
+	// Leave the store dirty if cleanup is still outstanding. A clean
+	// snapshot cannot represent unindexed files left on disk.
+	clean := s.stats.UnlinkFailedBytes == 0
 	indexed := s.indexed
 	preWAL := s.walPending
 	if !indexed {
 		s.walPending = nil
 	}
 	s.mu.Unlock()
+	if !clean {
+		_ = s.markMutation()
+	}
 
 	if indexed {
-		if s.flushSnapSync() && s.marked.Load() {
+		if s.flushSnapSync() && clean && s.marked.Load() {
 			_ = os.Remove(s.dirtyPath())
 		}
 	} else if len(preWAL) > 0 && s.dir != "" {
@@ -1769,7 +2036,7 @@ func (s *Store) closeStore() {
 				s.mu.Lock()
 				s.stats.WriteErrors++
 				s.mu.Unlock()
-			} else if s.createdMarker.Load() {
+			} else if clean && s.createdMarker.Load() {
 				_ = os.Remove(s.dirtyPath())
 			}
 		}
@@ -1901,6 +2168,8 @@ func (s *Store) Contains(key string) bool {
 	if !ok {
 		return false
 	}
+	s.files.RLock()
+	defer s.files.RUnlock()
 	s.ensureSnapshotIndex()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1912,6 +2181,8 @@ func (s *Store) Fresh(key string) bool {
 	if !ok {
 		return false
 	}
+	s.files.RLock()
+	defer s.files.RUnlock()
 	s.ensureSnapshotIndex()
 	s.mu.Lock()
 	defer s.mu.Unlock()

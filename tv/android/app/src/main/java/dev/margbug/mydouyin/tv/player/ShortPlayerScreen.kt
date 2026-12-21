@@ -88,7 +88,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.Cover
 import dev.margbug.mydouyin.tv.ui.KeyHint
-import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
+import dev.margbug.mydouyin.tv.ui.rememberCoverUrl
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.VideoDownload
@@ -261,7 +261,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     var cleanScreen by remember { mutableStateOf(false) }
     val pointerSeekState = remember(session?.sessionId) { mutableStateOf<Long?>(null) }
     val isPointerSeeking by remember(pointerSeekState) { derivedStateOf { pointerSeekState.value != null } }
-    val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
+    val coverUrl = card?.let { rememberCoverUrl(it) } ?: session?.cover.orEmpty()
     val focusManager = LocalFocusManager.current
     val docked = state.phase == ShortPhase.ACTION_DOCK
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
@@ -306,7 +306,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     videoScale = scale,
                 )
             }
-            val canShowProgress = session != null && !session.isLive
+            val canShowProgress = !cleanScreen && session != null && !session.isLive
             var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
             val progressState = if (canShowProgress) rememberPlaybackProgressState(pb, session.sessionId, seekRevision) else null
             val hasProgress by remember(canShowProgress, progressState) {
@@ -353,6 +353,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
                 tvProgress = if (hasProgress && !cleanScreen && progressState != null) {
                     TvStageProgress(
+                        sessionId = session?.sessionId.orEmpty(),
                         progressState = progressState,
                         pointerSeekState = pointerSeekState,
                         expanded = infoShown || docked || shortUserPaused || isPointerSeeking,
@@ -514,7 +515,44 @@ private fun ShortRightPanelBox(
     }
 }
 
+/** A gesture belongs to the session where it began. Disposing the bar discards any preview. */
+@Composable
+internal fun Modifier.playbackSeek(
+    sessionId: String,
+    progress: State<PlaybackProgress>,
+    preview: (Long?) -> Unit,
+    seek: (Long) -> Unit,
+): Modifier {
+    val latestSeek by rememberUpdatedState(seek)
+    return pointerInput(sessionId, progress) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val duration = progress.value.durationMs
+            if (duration <= 0L) return@awaitEachGesture
+            fun position(x: Float) = ((x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * duration).toLong()
+            down.consume()
+            try {
+                preview(position(down.position.x))
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val target = position(change.position.x)
+                    change.consume()
+                    if (!change.pressed) {
+                        latestSeek(target)
+                        break
+                    }
+                    preview(target)
+                }
+            } finally {
+                preview(null)
+            }
+        }
+    }
+}
+
 private data class TvStageProgress(
+    val sessionId: String,
     val progressState: State<PlaybackProgress>,
     val pointerSeekState: State<Long?>,
     val expanded: Boolean,
@@ -527,7 +565,6 @@ private data class TvStageProgress(
 private fun TvShortProgressBar(progress: TvStageProgress, modifier: Modifier = Modifier) {
     var hovered by remember { mutableStateOf(false) }
     val accent = LocalAccent.current
-    val currentProgress by rememberUpdatedState(progress)
     val lit = hovered || progress.dragging
     val active = progress.expanded || lit
     Canvas(
@@ -542,37 +579,7 @@ private fun TvShortProgressBar(progress: TvStageProgress, modifier: Modifier = M
                     }
                 }
             }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val p = currentProgress
-                    val durationMs = p.progressState.value.durationMs
-                    if (durationMs <= 0L) return@awaitEachGesture
-                    fun toMs(x: Float): Long =
-                        ((x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * durationMs).toLong()
-                    var current = toMs(down.position.x)
-                    p.onPointerSeek(current)
-                    down.consume()
-                    var cancelled = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            break
-                        }
-                        if (change.isConsumed) {
-                            cancelled = true
-                            break
-                        }
-                        current = toMs(change.position.x)
-                        p.onPointerSeek(current)
-                        change.consume()
-                    }
-                    p.onPointerSeek(null)
-                    if (!cancelled) p.onSeek(current)
-                }
-            }
+            .playbackSeek(progress.sessionId, progress.progressState, progress.onPointerSeek, progress.onSeek)
             .semantics {
                 contentDescription = "播放进度"
                 val snap = progress.progressState.value

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -158,7 +159,7 @@ func (d Client) probeFolder(ctx context.Context, dir *url.URL) (*url.URL, bool, 
 	if err != nil {
 		return nil, false, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	switch resp.StatusCode {
 	case http.StatusMultiStatus:
 		return resp.Request.URL, true, nil
@@ -208,7 +209,7 @@ func (d Client) level(ctx context.Context, dir *url.URL, create bool) (*url.URL,
 	if err != nil {
 		return nil, err
 	}
-	resp.Body.Close()
+	httpbody.DrainAndClose(resp)
 	switch resp.StatusCode {
 	case http.StatusCreated:
 		return resp.Request.URL, nil
@@ -227,7 +228,7 @@ func (d Client) Put(ctx context.Context, u *url.URL, data []byte) error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	httpbody.DrainAndClose(resp)
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return nil
@@ -249,7 +250,7 @@ func (d Client) Check(ctx context.Context) error {
 		return err
 	}
 	if resp, err := d.Do(ctx, http.MethodDelete, probe, nil, nil); err == nil {
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 	}
 	return nil
 }
@@ -261,7 +262,7 @@ func (d Client) GetOptional(ctx context.Context, u *url.URL, maxBytes int64) ([]
 	if err != nil {
 		return nil, false, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:

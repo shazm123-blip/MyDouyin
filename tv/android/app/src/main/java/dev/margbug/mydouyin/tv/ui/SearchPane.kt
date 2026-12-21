@@ -534,7 +534,7 @@ private fun SearchHorizontalRow(
 
 @Composable
 private fun UserCardView(card: MediaCard, onClick: () -> Unit, onFocused: (() -> Unit)? = null) {
-    val coverUrl = LocalCoverUrl.current(card)
+    val coverUrl = rememberCoverUrl(card)
     var focused by remember { mutableStateOf(false) }
     TvSurface(
         onClick = onClick,

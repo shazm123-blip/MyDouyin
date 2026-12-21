@@ -287,7 +287,13 @@ public final class AppStore {
     public var requestedDestinationNonce: Int = 0
     public var playerSidePaneToggleNonce: Int = 0
     public var cacheClearedNonce: Int = 0
+    /// Monotonic signal observed by mounted `AsyncCoverImage` views (O(1) vs O(N) NotificationCenter publishers).
+    public private(set) var memoryPurgeGeneration: UInt64 = 0
     public var toastMessage: String?
+
+    public func purgeCoverBitmaps() {
+        memoryPurgeGeneration &+= 1
+    }
 
     public func requestDestination(_ destination: AppDestination) {
         requestedDestination = destination
@@ -297,6 +303,7 @@ public final class AppStore {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundTrimTask: Task<Void, Never>?
     @ObservationIgnored private var fanqiePrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var prefetchedFanqieChapters: Set<String> = []
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var pendingDeepLinkURL: URL?
     @ObservationIgnored private var pendingHandoffPayload: HandoffPayload?
@@ -364,6 +371,7 @@ public final class AppStore {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.evictInactiveFeeds()
+                self.purgeCoverBitmaps()
                 await self.catalogImages.clearMemory()
             }
         }
@@ -374,10 +382,12 @@ public final class AppStore {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.audioEngine.hasActiveSession {
+                if self.audioEngine.isPlaying {
                     self.audioEngine.togglePlayPause()
                 } else if self.ttsEngine.isSpeaking {
                     self.ttsEngine.togglePause()
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.togglePlayPause()
                 }
             }
         }
@@ -387,6 +397,7 @@ public final class AppStore {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.evictInactiveFeeds()
+                self.purgeCoverBitmaps()
                 NotificationCenter.default.post(name: Self.memoryPressureNotification, object: nil)
                 Task { await self.catalogImages.clearMemory() }
             }
@@ -1181,17 +1192,26 @@ public final class AppStore {
         offlineBooks = await books
 
         startEventStream(client: coreClient)
-        Task { [weak self] in
-            await self?.silentWebDAVRestoreIfConfigured()
-        }
+        let hasWebDAV = isWebDAVConfigured
 
         if let pendingURL = pendingDeepLinkURL {
             pendingDeepLinkURL = nil
             await handleDeepLink(pendingURL)
+            if hasWebDAV {
+                Task { [weak self] in await self?.silentWebDAVRestoreIfConfigured(scheduleWarmupAfter: false) }
+            }
         } else if let pendingHandoff = pendingHandoffPayload {
             pendingHandoffPayload = nil
             let card = CoreMediaCard(source: pendingHandoff.source, id: pendingHandoff.id, title: pendingHandoff.title)
             await openCardForPlayback(card, episodeIndex: pendingHandoff.episodeIndex)
+            if hasWebDAV {
+                Task { [weak self] in await self?.silentWebDAVRestoreIfConfigured(scheduleWarmupAfter: false) }
+            }
+        } else if hasWebDAV {
+            // Avoid launching a cold warmup batch that races with silent WebDAV restore.
+            Task { [weak self] in
+                await self?.silentWebDAVRestoreIfConfigured(scheduleWarmupAfter: true)
+            }
         } else {
             scheduleLaunchWarmup()
         }
@@ -1200,6 +1220,8 @@ public final class AppStore {
     public func shutdown() async {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
+        flushPreferences()
+        FeedPositionStore.flush()
         stopLaunchWarmup()
         invalidatePlaybackRequests()
         fanqiePrefetchTask?.cancel()
@@ -1247,6 +1269,7 @@ public final class AppStore {
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
         flushPreferences()
+        FeedPositionStore.flush()
         videoEngine.setBackgroundMode(true)
         audioEngine.setBackgroundMode(true)
         ttsEngine.setBackgroundMode(true)
@@ -1265,7 +1288,10 @@ public final class AppStore {
         }
         if canTrimInBackground {
             var steps: [@MainActor () async -> Void] = [
-                { [weak self] in await self?.catalogImages.clearMemory() },
+                { [weak self] in
+                    self?.purgeCoverBitmaps()
+                    await self?.catalogImages.clearMemory()
+                },
                 { await FanqieAlignmentCache.shared.clearMemory() },
                 { [weak self] in
                     guard let self else { return }
@@ -1457,6 +1483,7 @@ public final class AppStore {
         }
         if scope == "all" || scope == "books" {
             await FanqieAlignmentCache.shared.clearAll()
+            prefetchedFanqieChapters.removeAll()
         }
         if scope == "all" || scope == "pages" {
             // Do not bump accountEpoch while Settings is presented: mounted browse
@@ -2129,11 +2156,10 @@ public final class AppStore {
         let bookID = current.bookId.isEmpty ? activeTTSBookID : current.bookId
         var loaded = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextItemID)
         if loaded == nil, let client {
+            // Go Core caches fetched Fanqie chapters under its bounded `bookCacheBytes` LRU;
+            // avoid duplicating transient TTS reads into user-managed `OfflineBookCache`.
             if let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: nextItemID) {
                 loaded = fetched
-                if !fetched.paragraphs.isEmpty {
-                    await OfflineBookCache.shared.saveChapter(fetched)
-                }
             }
         }
         guard let next = loaded else {
@@ -2370,18 +2396,24 @@ public final class AppStore {
     }
 
     public func stepVideoEpisode(delta: Int) async {
-        guard let session = videoEngine.session, session.episodes.count > 1,
-              let currentPos = session.episodePosition else { return }
-        guard let nextPos = VideoPlaybackEngine.stepEpisodePosition(
-            currentPos: currentPos,
-            totalCount: session.episodes.count,
-            delta: delta
-        ) else {
-            showToast(delta < 0 ? "已经是第一集" : "已经是最后一集")
+        guard let session = videoEngine.session else { return }
+        if session.episodes.count > 1, let currentPos = session.episodePosition {
+            if let nextPos = VideoPlaybackEngine.stepEpisodePosition(
+                currentPos: currentPos,
+                totalCount: session.episodes.count,
+                delta: delta
+            ) {
+                let target = session.episodes[nextPos]
+                await playVideo(card: session.asCard, episodeIndex: target.index, episodeId: target.id)
+                return
+            }
+        }
+        if delta > 0, let nextCard = session.nextCard {
+            showToast("即将播放：\(nextCard.title)")
+            await playVideo(card: nextCard, episodeIndex: 0)
             return
         }
-        let target = session.episodes[nextPos]
-        await playVideo(card: session.asCard, episodeIndex: target.index, episodeId: target.id)
+        showToast(delta < 0 ? "已经是第一集" : "已经是最后一集")
     }
 
     public func togglePlayerSidePane() {
@@ -2709,8 +2741,9 @@ public final class AppStore {
         return nextItemID.isEmpty ? [] : [nextItemID]
     }
 
-    /// Silently pre-caches up to `count` upcoming Fanqie chapters in the background,
-    /// skipping chapters already present in `OfflineBookCache`.
+    /// Silently warms up to `count` upcoming Fanqie chapters inside Go Core's bounded
+    /// `fanqie/cache` (controlled by `clearAllCaches(scope: "books")`), without duplicating
+    /// bytes into user-managed `OfflineBookCache` or polluting "我的离线缓存".
     public func prefetchFanqieChapters(
         book: CoreMediaCard,
         currentChapter: CoreReadChapter,
@@ -2733,29 +2766,23 @@ public final class AppStore {
 
         let useTOC = !toc.isEmpty && toc.contains(where: { $0.id == currentChapter.itemId })
         fanqiePrefetchTask = Task { [weak self] in
-            var added = 0
-            var lastTitle = currentChapter.bookTitle.isEmpty ? book.title : currentChapter.bookTitle
-            var lastTotal = max(toc.count, currentChapter.total)
-
             if useTOC {
                 for itemID in plannedIDs {
-                    guard !Task.isCancelled else { break }
+                    guard !Task.isCancelled, let self else { break }
+                    let cacheKey = "\(bookID)::\(itemID)"
+                    if self.prefetchedFanqieChapters.contains(cacheKey) {
+                        continue
+                    }
                     if await OfflineBookCache.shared.hasChapter(bookId: bookID, itemId: itemID) {
                         continue
                     }
                     if let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: itemID),
                        !fetched.paragraphs.isEmpty {
-                        if await OfflineBookCache.shared.saveChapter(
-                            fetched,
-                            author: book.author,
-                            cover: book.cover,
-                            deferMeta: true
-                        ) {
-                            if !fetched.bookTitle.isEmpty { lastTitle = fetched.bookTitle }
-                            lastTotal = max(lastTotal, fetched.total)
-                            added += 1
-                            onChapterCached?(itemID)
+                        if self.prefetchedFanqieChapters.count >= 256 {
+                            self.prefetchedFanqieChapters.removeAll(keepingCapacity: true)
                         }
+                        self.prefetchedFanqieChapters.insert(cacheKey)
+                        onChapterCached?(itemID)
                     }
                     try? await Task.sleep(for: .milliseconds(120))
                 }
@@ -2765,6 +2792,7 @@ public final class AppStore {
                 var remaining = count
                 var visited: Set<String> = [currentChapter.itemId]
                 while remaining > 0, !nextID.isEmpty, !visited.contains(nextID), !Task.isCancelled {
+                    guard let self else { break }
                     visited.insert(nextID)
                     remaining -= 1
                     if let existing = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextID),
@@ -2774,32 +2802,16 @@ public final class AppStore {
                     }
                     guard let fetched = try? await client.fanqieChapter(bookId: bookID, itemId: nextID),
                           !fetched.paragraphs.isEmpty else { break }
-                    if await OfflineBookCache.shared.saveChapter(
-                        fetched,
-                        author: book.author,
-                        cover: book.cover,
-                        deferMeta: true
-                    ) {
-                        if !fetched.bookTitle.isEmpty { lastTitle = fetched.bookTitle }
-                        lastTotal = max(lastTotal, fetched.total)
-                        added += 1
-                        onChapterCached?(nextID)
+                    let cacheKey = "\(bookID)::\(nextID)"
+                    if self.prefetchedFanqieChapters.count >= 256 {
+                        self.prefetchedFanqieChapters.removeAll(keepingCapacity: true)
                     }
+                    self.prefetchedFanqieChapters.insert(cacheKey)
+                    onChapterCached?(nextID)
                     nextID = fetched.nextId
                     try? await Task.sleep(for: .milliseconds(120))
                 }
             }
-
-            guard added > 0 else { return }
-            _ = await OfflineBookCache.shared.refreshMeta(
-                bookId: bookID,
-                title: lastTitle,
-                author: book.author,
-                cover: book.cover,
-                totalChapters: lastTotal
-            )
-            guard let self, !Task.isCancelled else { return }
-            self.offlineBooks = await OfflineBookCache.shared.listBooks()
         }
     }
 
@@ -2859,19 +2871,56 @@ public final class AppStore {
         }
     }
 
-    private func silentWebDAVRestoreIfConfigured() async {
-        guard let client, !webdavView.url.isEmpty, webdavView.passwordSet, webdavView.passphraseSet else { return }
+    private var isWebDAVConfigured: Bool {
+        !webdavView.url.isEmpty && webdavView.passwordSet && webdavView.passphraseSet
+    }
+
+    static func webdavSyncFingerprint(auth: CoreAuthStatus, settings: CoreSettings) -> String {
+        let authParts = auth.modes.keys.sorted().map { mode -> String in
+            let st = auth.modes[mode]
+            return "\(mode):\(st?.signedIn == true ? 1 : 0):\(st?.account ?? "")"
+        }.joined(separator: "|")
+        return "\(authParts)#\(settings.proxyUrl)#\(settings.cacheMiB)#\(settings.adaptiveCache)#\(settings.biliAudioQuality)"
+    }
+
+    static func shouldInvalidateCachesAfterWebDAVRestore(
+        beforeAuth: CoreAuthStatus,
+        beforeSettings: CoreSettings,
+        afterAuth: CoreAuthStatus,
+        afterSettings: CoreSettings
+    ) -> Bool {
+        webdavSyncFingerprint(auth: beforeAuth, settings: beforeSettings)
+            != webdavSyncFingerprint(auth: afterAuth, settings: afterSettings)
+    }
+
+    private func silentWebDAVRestoreIfConfigured(scheduleWarmupAfter: Bool = false) async {
+        defer {
+            if scheduleWarmupAfter { scheduleLaunchWarmup() }
+        }
+        guard let client, isWebDAVConfigured else { return }
+        let beforeAuth = authStatus
+        let beforeSettings = coreSettings
         if let res = try? await client.restoreWebDAV() {
-            stopLaunchWarmup()
-            clearFeedCache()
-            channelsByMode.removeAll()
-            preparedModes.removeAll()
-            clearAllBrowseErrors()
-            await catalogImages.clearMemory()
-            lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
             await refreshAuthAndSettings()
             await refreshHistory()
-            scheduleLaunchWarmup()
+            lastSyncNotice = "启动静默同步完成（\(res.logins) 份）"
+            if Self.shouldInvalidateCachesAfterWebDAVRestore(
+                beforeAuth: beforeAuth,
+                beforeSettings: beforeSettings,
+                afterAuth: authStatus,
+                afterSettings: coreSettings
+            ) {
+                stopLaunchWarmup()
+                clearFeedCache()
+                channelsByMode.removeAll()
+                preparedModes.removeAll()
+                clearAllBrowseErrors()
+                purgeCoverBitmaps()
+                await catalogImages.clearMemory()
+                if !scheduleWarmupAfter {
+                    scheduleLaunchWarmup()
+                }
+            }
         }
     }
 

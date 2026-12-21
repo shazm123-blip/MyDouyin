@@ -37,6 +37,7 @@ import dev.margbug.mydouyin.tv.shouldKeepScreenOnForPlayer
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
+import dev.margbug.mydouyin.tv.core.CoreEvent
 import dev.margbug.mydouyin.tv.core.DanmakuInfo
 import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
@@ -46,10 +47,12 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.QualityOption
+import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppRoot
 import dev.margbug.mydouyin.tv.ui.AppViewModel
@@ -444,6 +447,105 @@ class PlaybackStabilityAndDiagnosticsTest {
             danmaku = DanmakuInfo(supported = true, mode = DanmakuMode.LIVE, wsEndpoint = "/ws/$id"),
         )
         vm.playback.open(session, PlayRequest(Mode.BILI, id))
+    }
+
+    @Test fun pauseGraceCancelsLiveTrafficAndPiPStopsSamplingWithoutPausingPlayer() {
+        serveLiveDanmaku()
+        vm.updateSettings { it.copy(danmakuEnabled = true) }
+        openRoom("paused")
+        waitFor { subscriptions.size == 1 }
+        val pb = vm.playback
+        pb.playWhenReady(false)
+        assertFalse(pb.samplingAllowed)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        pb.playWhenReady(true)
+        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+        assertEquals(1, subscriptions.size)
+        assertTrue(disconnects.isEmpty())
+        pb.playWhenReady(false)
+        ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS)
+        waitFor { disconnects.size == 1 }
+        pb.playWhenReady(true)
+        waitFor { subscriptions.size == 2 }
+        val player = checkNotNull(pb.player)
+        vm.onPictureInPictureChanged(true)
+        vm.onStop()
+        waitFor { disconnects.size == 2 }
+        assertSame(player, pb.player)
+        assertTrue(player.playWhenReady)
+        assertFalse(pb.samplingAllowed)
+        vm.onStart()
+        waitFor { subscriptions.size == 3 }
+        assertTrue(pb.samplingAllowed)
+    }
+
+    @Test fun sleepExpiryExternalPlayDismissesOverlayAndRestoresPlayback() {
+        vm.play(PlayRequest(Mode.HONGGUO, "A"), live = false)
+        waitFor { vm.playback.player != null }
+        vm.sleepTimer.select(SleepTimerPreset.END_OF_EPISODE)
+        assertTrue(vm.sleepTimer.onMediaEnded())
+        assertTrue(vm.sleepTimer.isExpired)
+        assertFalse(vm.playback.samplingAllowed)
+        vm.playback.playFromMediaSession()
+        assertFalse(vm.sleepTimer.isExpired)
+        assertTrue(vm.playback.playWhenReady)
+        assertTrue(vm.playback.samplingAllowed)
+    }
+
+    @Test fun remoteSearchUnwindsNestedPlayerModalsAndReleasesPlayback() {
+        vm.openShortFeedCard(MediaCard(Mode.HONGGUO, "A"), listOf(MediaCard(Mode.HONGGUO, "A")), null)
+        waitFor { vm.playback.player != null }
+        vm.intent(UiIntent.OpenModal(ModalKind.SLEEP_TIMER))
+        vm.intent(UiIntent.OpenModal(ModalKind.CONTEXT_MENU))
+        AppViewModel::class.java.getDeclaredMethod("onEvent", CoreEvent::class.java).apply {
+            isAccessible = true
+            invoke(vm, CoreEvent.RemoteSearch("测试", "all"))
+        }
+        assertEquals(Page.SEARCH, vm.page)
+        assertTrue(vm.remote is RemoteState.Browse)
+        assertNull(vm.playback.player)
+        assertNull(vm.playback.session)
+    }
+
+    @Test fun sameSubtitleIdAcrossEpisodesNeverPublishesLateCuesOrSurvivesSuspend() {
+        val pb = vm.playback
+        val pending = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl!!.encodedPath
+                if (path == "/old") {
+                    pending.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    finished.countDown()
+                }
+                return MockResponse().setBody("WEBVTT\n\n00:00.000 --> 00:03.000\n$path\n")
+            }
+        }
+        fun select(id: String, url: String) {
+            val track = SubtitleTrack("zh", url = url)
+            val session = PlaySession(id, Mode.BILI, "same", streamUrl = "", subtitles = listOf(track))
+            pb.applyOpenedState(session, PlayRequest(Mode.BILI, "same"))
+            pb.selectSubtitle(track)
+        }
+        try {
+            select("first", "/old")
+            waitFor { pending.count == 0L }
+            pb.prepareEpisodeSwitch()
+            assertNull(pb.subtitleId)
+            select("second", "/new")
+            waitFor { pb.cues?.linesAt(500, true) == listOf("/new") }
+            release.countDown()
+            waitFor { finished.count == 0L && vm.client!!.http.dispatcher.runningCallsCount() == 0 }
+            assertEquals(listOf("/new"), pb.cues?.linesAt(500, true))
+            pb.suspend()
+            assertNull(pb.cues)
+            pb.close()
+            assertNull(pb.subtitleId)
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test fun peerCloseCompletesHandshakeAndAllowsOneFreshSubscription() {

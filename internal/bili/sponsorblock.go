@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -150,6 +151,28 @@ func (c *SponsorClient) Segments(ctx context.Context, server, bvid string) ([]Sp
 	return bk.videos[bvid], bk.err
 }
 
+// Trim clears cached SponsorBlock prefix buckets under memory pressure.
+func (c *SponsorClient) Trim() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	clear(c.buckets)
+	c.mu.Unlock()
+}
+
+// CloseIdleConnections releases pooled idle HTTP sockets held by the SponsorBlock client.
+func (c *SponsorClient) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.HTTP != nil {
+		c.HTTP.CloseIdleConnections()
+		return
+	}
+	defaultSponsorHTTP.CloseIdleConnections()
+}
+
 // Check is 测试连接: the server answers a segment query as the protocol says,
 // with its list or, for no video of the prefix, 404.
 func (c *SponsorClient) Check(ctx context.Context, server string) error {
@@ -183,7 +206,7 @@ func (c *SponsorClient) fetch(ctx context.Context, base, prefix string) (map[str
 	if err != nil {
 		return nil, fmt.Errorf("连不上空降助手服务器：%w", err)
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound: // no video of the prefix has segments

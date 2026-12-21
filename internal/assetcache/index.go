@@ -302,6 +302,18 @@ func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, int, bool, bool) {
 		}
 		return nil, 0, 0, false, false
 	}
+	if s.maxEntries > 0 {
+		// An index produced by an older build can exceed our entire heap
+		// budget. Recover via the bounded directory walk before allocating.
+		for path, limit := range map[string]int64{
+			s.snapPath(): int64(snapHeaderLen + s.maxEntries*snapRecordLen),
+			s.walPath():  int64(walHeaderLen + max(walCompactMinOps, s.maxEntries)*walRecordLen),
+		} {
+			if fi, err := os.Stat(path); err == nil && fi.Size() > limit {
+				return nil, 0, 0, false, false
+			}
+		}
+	}
 	raw, err := os.ReadFile(s.snapPath())
 	if err != nil {
 		return nil, 0, 0, false, false
@@ -441,16 +453,22 @@ func (s *Store) loadPersistentIndex() ([]indexRecord, uint32, int, bool, bool) {
 			break
 		}
 	}
+	if s.maxEntries > 0 && len(records) > s.maxEntries {
+		return nil, 0, 0, false, false
+	}
 	return records, snapGen, len(walBody) / walRecordLen, truncated, true
 }
 
-func encodeSnap(records []indexRecord, snapGen uint32) []byte {
-	buf := make([]byte, snapHeaderLen+len(records)*snapRecordLen)
+func encodeSnapHeader(buf []byte, count int, snapGen, crc uint32) {
 	copy(buf[:4], snapMagic)
 	binary.LittleEndian.PutUint32(buf[4:8], indexVersion)
-	binary.LittleEndian.PutUint32(buf[8:12], uint32(len(records)))
+	binary.LittleEndian.PutUint32(buf[8:12], uint32(count))
 	binary.LittleEndian.PutUint32(buf[12:16], snapGen)
-	body := buf[snapHeaderLen:]
+	binary.LittleEndian.PutUint32(buf[16:20], crc)
+	binary.LittleEndian.PutUint32(buf[20:24], crc32.Checksum(buf[:20], crc32cTable))
+}
+
+func encodeSnapRecords(body []byte, records []indexRecord) {
 	for i, rec := range records {
 		off := i * snapRecordLen
 		copy(body[off:off+32], rec.digest[:])
@@ -462,9 +480,6 @@ func encodeSnap(records []indexRecord, snapGen uint32) []byte {
 			body[off+56] |= flagHot
 		}
 	}
-	binary.LittleEndian.PutUint32(buf[16:20], crc32.Checksum(body, crc32cTable))
-	binary.LittleEndian.PutUint32(buf[20:24], crc32.Checksum(buf[:20], crc32cTable))
-	return buf
 }
 
 func encodeWALRecords(ops []walOp) []byte {
@@ -485,17 +500,69 @@ func encodeWALRecords(ops []walOp) []byte {
 	return buf
 }
 
+// Read bounded batches even for a legacy flat directory with many files.
+func walkEntries(dir string, visit func(os.DirEntry) bool) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	defer f.Close()
+	for {
+		batch, err := f.ReadDir(256)
+		for _, e := range batch {
+			if !visit(e) {
+				return false
+			}
+		}
+		if err != nil {
+			return err == io.EOF
+		}
+	}
+}
+
+// A pre-limit installation can have many more files than fit in the new
+// index. Periodically keep the newest foreground records, then predictions.
+// initMu excludes new writers. Cold reads/promotions own their bucket.
+func (s *Store) trimScan(byDigest map[[32]byte]indexRecord) bool {
+	if s.maxEntries == 0 || len(byDigest) <= s.maxEntries {
+		return true
+	}
+	candidates := make([]indexRecord, 0, len(byDigest))
+	for _, r := range byDigest {
+		candidates = append(candidates, r)
+	}
+	slices.SortFunc(candidates, func(a, b indexRecord) int {
+		if a.unused != b.unused {
+			if a.unused {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Compare(b.saved, a.saved)
+	})
+	for _, r := range candidates[s.maxEntries:] {
+		bucket := &s.bucketMu[r.digest[0]]
+		bucket.Lock()
+		s.mu.Lock()
+		seen := s.index[r.digest] != nil
+		s.mu.Unlock()
+		var err error
+		if !seen {
+			err = os.Remove(s.pathFor(formatKey(r.digest), r.digest, r.unused, r.flat))
+		}
+		bucket.Unlock()
+		if err != nil && !os.IsNotExist(err) {
+			return false
+		}
+		delete(byDigest, r.digest)
+	}
+	return true
+}
+
 // scanDisk performs a fallback directory walk covering both sharded 256-bucket
 // directories and legacy flat files in s.dir.
 func (s *Store) scanDisk() ([]indexRecord, bool) {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, true
-		}
-		return nil, false
-	}
-	byDigest := make(map[[32]byte]indexRecord, len(entries))
+	byDigest := make(map[[32]byte]indexRecord)
 	scanFile := func(dir string, f os.DirEntry, flat bool, expectedBucket byte) bool {
 		if f.IsDir() {
 			return true
@@ -550,42 +617,30 @@ func (s *Store) scanDisk() ([]indexRecord, bool) {
 			return true
 		}
 		byDigest[digest] = rec
-		return true
+		return s.maxEntries == 0 || len(byDigest) < s.maxEntries+max(1, s.maxEntries/8) || s.trimScan(byDigest)
 	}
 
-	for _, f := range entries {
-		if f.IsDir() {
-			name := f.Name()
-			if strings.HasPrefix(name, ".trash-") {
-				// Reap leftover async-clear trash directories from an earlier crash.
-				_ = os.RemoveAll(filepath.Join(s.dir, name))
-				continue
-			}
-			if len(name) == 2 {
-				hi, ok1 := hexNibble(name[0])
-				lo, ok2 := hexNibble(name[1])
-				if ok1 && ok2 {
-					b := hi<<4 | lo
-					sub := filepath.Join(s.dir, name)
-					subEntries, err := os.ReadDir(sub)
-					if err != nil {
-						if os.IsNotExist(err) {
-							continue
-						}
-						return nil, false
-					}
-					for _, sf := range subEntries {
-						if !scanFile(sub, sf, false, b) {
-							return nil, false
-						}
-					}
-				}
-			}
-			continue
+	ok := walkEntries(s.dir, func(f os.DirEntry) bool {
+		if !f.IsDir() {
+			return scanFile(s.dir, f, true, 0)
 		}
-		if !scanFile(s.dir, f, true, 0) {
-			return nil, false
+		name := f.Name()
+		if strings.HasPrefix(name, ".trash-") {
+			_ = os.RemoveAll(filepath.Join(s.dir, name))
 		}
+		if len(name) != 2 {
+			return true
+		}
+		hi, ok1 := hexNibble(name[0])
+		lo, ok2 := hexNibble(name[1])
+		if !ok1 || !ok2 {
+			return true
+		}
+		sub := filepath.Join(s.dir, name)
+		return walkEntries(sub, func(sf os.DirEntry) bool { return scanFile(sub, sf, false, hi<<4|lo) })
+	})
+	if !ok || !s.trimScan(byDigest) {
+		return nil, false
 	}
 
 	records := make([]indexRecord, 0, len(byDigest))
@@ -632,6 +687,13 @@ func (s *Store) enqueueWALLocked(op walOp) {
 		if len(s.index) >= 128 {
 			s.scheduleCompactLocked()
 		}
+		return
+	}
+	if s.indexed && s.maxEntries > 0 && len(s.walPending) >= max(walCompactMinOps, s.maxEntries/4) {
+		// Keep a burst behind a slow mobile disk from retaining an unbounded
+		// journal. The next snapshot captures all changes including op.
+		s.walPending = nil
+		s.scheduleCompactLocked()
 		return
 	}
 	s.walPending = append(s.walPending, op)
@@ -735,8 +797,27 @@ func (s *Store) runIndexFlush() {
 }
 
 func (s *Store) writeSnapFile(records []indexRecord, snapGen uint32) error {
-	data := encodeSnap(records, snapGen)
-	return atomicfile.Write(s.snapPath(), data, 0o600)
+	// Keep the on-disk format identical without a second O(entries) buffer.
+	return atomicfile.WriteFunc(s.snapPath(), 0o600, func(f *os.File) error {
+		var header [snapHeaderLen]byte
+		if _, err := f.Write(header[:]); err != nil {
+			return err
+		}
+		const block = 512
+		buf := make([]byte, min(block, len(records))*snapRecordLen)
+		var crc uint32
+		for batch := range slices.Chunk(records, block) {
+			b := buf[:len(batch)*snapRecordLen]
+			encodeSnapRecords(b, batch)
+			crc = crc32.Update(crc, crc32cTable, b)
+			if _, err := f.Write(b); err != nil {
+				return err
+			}
+		}
+		encodeSnapHeader(header[:], len(records), snapGen, crc)
+		_, err := f.WriteAt(header[:], 0)
+		return err
+	})
 }
 
 func (s *Store) appendWALFile(ops []walOp, snapGen uint32) (err error) {

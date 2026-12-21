@@ -385,6 +385,12 @@ public struct CoreEpisode: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var url: String = ""
     @Lenient public var extra: [String: JSONValue] = [:]
 
+    public var stableID: String {
+        if !id.isEmpty { return id }
+        if ref != 0 { return "ref:\(ref):\(index)" }
+        return "ep:\(index):\(title)"
+    }
+
     public init(index: Int = 0, id: String = "", title: String = "", durationSec: Int = 0) {
         self.index = index
         self.id = id.isEmpty ? "\(index)" : id
@@ -430,6 +436,11 @@ public struct CoreCommentReply: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var likeCount: Int64 = 0
     @Lenient public var liked: Bool = false
     @Lenient public var images: [String] = []
+
+    public var stableID: String {
+        if !id.isEmpty { return id }
+        return "reply:\(author)|\(timeText)|\(text.prefix(48))"
+    }
 }
 
 public struct CoreComment: Codable, Sendable, Hashable, Identifiable {
@@ -450,6 +461,11 @@ public struct CoreComment: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var isAuthor: Bool = false
     @Lenient public var images: [String] = []
     @Lenient public var replies: [CoreCommentReply] = []
+
+    public var stableID: String {
+        if !id.isEmpty { return id }
+        return "comment:\(author)|\(timeText)|\(text.prefix(48))"
+    }
 }
 
 public struct CoreCommentPage: Codable, Sendable, Hashable {

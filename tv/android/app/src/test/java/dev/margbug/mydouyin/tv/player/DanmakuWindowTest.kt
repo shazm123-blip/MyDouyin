@@ -10,6 +10,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmakuWindowTest {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun persistentFailureBacksOffAndChangingSessionResetsIt() = runTest {
+        val scheduler = DanmakuScheduler(
+            preparationDispatcher = StandardTestDispatcher(testScheduler),
+            nowMs = { testScheduler.currentTime },
+        )
+        val attempts = mutableListOf<Long>()
+        fun poll(session: String) {
+            scheduler.loadWindow(this, session, 0, 60_000) {
+                attempts += testScheduler.currentTime
+                error("offline")
+            }
+            testScheduler.runCurrent()
+        }
+        repeat(120) {
+            poll("one")
+            testScheduler.advanceTimeBy(1_000)
+        }
+        assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 31_000L, 61_000L, 91_000L), attempts)
+        poll("two")
+        assertEquals(120_000L, attempts.last())
+    }
+
     private fun item(t: Double, text: String) = DanmakuItem(timeSec = t, text = text)
 
     @Test fun twoHoursDropOldRowsAndAllowReload() {

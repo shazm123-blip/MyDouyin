@@ -20,6 +20,28 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class SharedThumbnailTest {
+    @Test fun secondaryWarmSkipsPrivateCoversAndCachesPublicBytesWithoutDecoding() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        MockWebServer().use { server ->
+            server.start()
+            val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "tok"))
+            val loader = CoverImages.loader(ctx, client)
+            try {
+                val card = MediaCard(Mode.BILI, "42", cover = "https://i.example.org/a.jpg")
+                val private = card.copy(cover = card.cover + "?token=credential")
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody("not decodable"))
+                assertFalse(prepareCover(ctx, loader, client, private, memoryWrite = false))
+                assertEquals(0, server.requestCount)
+                assertTrue(prepareCover(ctx, loader, client, card, memoryWrite = false))
+                assertEquals(1, server.requestCount)
+                assertTrue(checkNotNull(loader.diskCache).size > 0)
+                assertEquals(0L, checkNotNull(loader.memoryCache).size)
+            } finally {
+                loader.shutdown()
+            }
+        }
+    }
+
     @Test fun onlyLocalVideoThumbnailsUseCoreStorage() {
         val key = "d".repeat(64)
         val live = "http://127.0.0.1:8111/api/v1/image?cache=thumb-v1&ck=$key&token=new"

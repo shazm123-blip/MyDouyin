@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/netproxy"
 )
 
@@ -265,12 +266,13 @@ func safeCheckRedirect(req *http.Request, via []*http.Request) error {
 }
 
 // NewHTTPClient creates an HTTP client using internal/netproxy.NewTransport.
-// When proxyFn is nil, it defaults to http.ProxyFromEnvironment (direct when
-// no proxy environment variables are set). Redirects block HTTPS->HTTP
-// downgrades and strip Cookie/Authorization across scheme, host, or port changes.
+// When proxyFn is nil, it defaults to netproxy.EnvProxyFunc so runtime
+// HTTP(S)_PROXY / NO_PROXY changes take effect dynamically (direct when no
+// proxy environment variables are set). Redirects block HTTPS->HTTP downgrades
+// and strip Cookie/Authorization across scheme, host, or port changes.
 func NewHTTPClient(proxyFn func(*http.Request) (*url.URL, error), timeout time.Duration) *http.Client {
 	if proxyFn == nil {
-		proxyFn = http.ProxyFromEnvironment
+		proxyFn = netproxy.EnvProxyFunc
 	}
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -364,8 +366,7 @@ func doWithRetryOpts(
 			if delay <= 0 {
 				delay = backoffDelay(opts.baseDelay, attempt, opts.maxRetry)
 			}
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
+			httpbody.DrainAndClose(resp)
 			lastErr = fmt.Errorf("fq: http status %d", resp.StatusCode)
 			if err := sleepContext(ctx, delay); err != nil {
 				return nil, nil, err

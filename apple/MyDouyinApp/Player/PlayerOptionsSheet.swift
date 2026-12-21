@@ -34,6 +34,7 @@ struct PlayerQualityChoices: View {
                     if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                 }
             }
+            .accessibilityAddTraits(q.active ? .isSelected : [])
         }
     }
 }
@@ -87,6 +88,7 @@ struct PlayerOptionsSheet: View {
                                     if track.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                                 }
                             }
+                            .accessibilityAddTraits(track.active ? .isSelected : [])
                         }
                     }
                 }

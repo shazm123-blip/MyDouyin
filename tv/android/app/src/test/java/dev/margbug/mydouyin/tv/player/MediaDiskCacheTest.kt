@@ -47,6 +47,17 @@ class MediaDiskCacheTest {
 
     @After fun release() = MediaDiskCache.release()
 
+    @Test fun clearReportsMissingTargetAndVerifiesTheLiveIndex() = runBlocking {
+        MediaDiskCache.release()
+        assertTrue(MediaDiskCache.clear() is MediaDiskCache.ClearResult.Failed)
+        val disk = checkNotNull(MediaDiskCache.initialize(app))
+        read(session("to-delete"))
+        assertTrue(disk.cacheSpace > 0)
+        assertEquals(MediaDiskCache.ClearResult.Cleared, MediaDiskCache.clear(app))
+        assertEquals(0L, disk.cacheSpace)
+        assertEquals(0L, MediaDiskCache.cachedBytes(app))
+    }
+
     private fun read(
         s: PlaySession, start: Int = 0, size: Int = data.size, audio: Boolean = false,
         upstream: DataSource.Factory = this.upstream,

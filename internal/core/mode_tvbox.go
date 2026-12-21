@@ -180,6 +180,9 @@ func (t *tvboxMode) Trim() {
 	t.liveData = map[string]tvboxLiveData{}
 	t.disc = map[string]tvboxDisc{}
 	t.mu.Unlock()
+	if t.svc != nil {
+		t.svc.Trim()
+	}
 }
 
 func (t *tvboxMode) CloseIdleConnections() {

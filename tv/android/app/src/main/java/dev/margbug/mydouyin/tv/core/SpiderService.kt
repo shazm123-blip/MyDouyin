@@ -6,23 +6,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Binder
-import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
-import android.system.StructTimeval
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -89,8 +87,18 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
         bound = false
     }
 
+    private val active = mutableSetOf<ParcelFileDescriptor>()
+
+    @Synchronized private fun abort(client: ParcelFileDescriptor) {
+        if (!active.remove(client)) return
+        // close alone can leave another thread blocked in read() on the same socket.
+        runCatching { Os.shutdown(client.fileDescriptor, OsConstants.SHUT_RDWR) }
+        runCatching { client.close() }
+    }
+
     @Synchronized fun close() {
         closed = true
+        active.toList().forEach(::abort)
         service.cancel()
         if (bound) context.unbindService(this)
         bound = false
@@ -101,41 +109,43 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
     suspend fun handle(request: BridgeRequest): JsonObject {
         if (request.method == "/health") return buildJsonObject { put("status", "ok"); put("version", "android-dex") }
         val binder = withTimeout(5_000) { connect().await() }
+        return withTimeout(32_000) {
+            suspendCancellableCoroutine { continuation ->
+                continuation.resumeWith(runCatching { exchange(binder, request, continuation) })
+            }
+        }
+    }
+
+    private fun exchange(
+        binder: IBinder,
+        request: BridgeRequest,
+        continuation: CancellableContinuation<JsonObject>,
+    ): JsonObject {
         val (client, remote) = ParcelFileDescriptor.createSocketPair()
         return client.use {
-            remote.use {
-                val data = Parcel.obtain()
-                try {
-                    data.writeFileDescriptor(remote.fileDescriptor)
-                    check(binder.transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY))
-                } finally {
-                    data.recycle()
+            try {
+                remote.use {
+                    synchronized(this) {
+                        check(!closed)
+                        active.add(client)
+                    }
+                    continuation.invokeOnCancellation { abort(client) }
+                    check(continuation.isActive)
+                    val data = Parcel.obtain()
+                    try {
+                        data.writeFileDescriptor(remote.fileDescriptor)
+                        check(binder.transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY))
+                    } finally {
+                        data.recycle()
+                    }
                 }
-            }
-            val fd = client.fileDescriptor
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val timeout = StructTimeval.fromMillis(32_000)
-                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
-                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
+                val fd = client.fileDescriptor
                 FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
                 val result = FileInputStream(fd).bufferedReader().readLine()
                 if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
                 else CoreJson.decodeFromString<JsonObject>(result)
-            } else {
-                coroutineScope {
-                    val watchdog = launch(Dispatchers.IO) {
-                        delay(32_000)
-                        runCatching { client.close() }
-                    }
-                    try {
-                        FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
-                        val result = FileInputStream(fd).bufferedReader().readLine()
-                        if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
-                        else CoreJson.decodeFromString<JsonObject>(result)
-                    } finally {
-                        watchdog.cancel()
-                    }
-                }
+            } finally {
+                synchronized(this) { active.remove(client) }
             }
         }
     }

@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"douyin/internal/atomicfile"
+	"douyin/internal/httpbody"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 )
@@ -82,6 +83,26 @@ func (tr companionTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return tr.pairing.RoundTrip(req)
 	}
 	return tr.paired.RoundTrip(req)
+}
+
+func (tr companionTransport) CloseIdleConnections() {
+	if c, ok := tr.paired.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+	if tr.pairing != nil && tr.pairing != tr.paired {
+		if c, ok := tr.pairing.(interface{ CloseIdleConnections() }); ok {
+			c.CloseIdleConnections()
+		}
+	}
+}
+
+// CloseIdleConnections releases pooled idle HTTP sockets held by the companion
+// client's underlying transports.
+func (c *Client) CloseIdleConnections() {
+	if c == nil || c.http == nil {
+		return
+	}
+	c.http.CloseIdleConnections()
 }
 
 // NewClient loads the pairings kept at path, migrating a legacy single-pairing
@@ -209,7 +230,7 @@ func (c *Client) Pair(ctx context.Context, host string, port int, code string) (
 	if err != nil {
 		return Peer{}, fmt.Errorf("连不上电脑：%w", err)
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return Peer{}, fmt.Errorf("配对失败：%s", bytes.TrimSpace(msg))
@@ -468,7 +489,7 @@ func (c *Client) call(ctx context.Context, method, pathQuery string, in, out any
 	if err != nil {
 		return fmt.Errorf("电脑伴侣不在线：%w", err)
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return err

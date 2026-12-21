@@ -1251,6 +1251,18 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
+    static func shouldPredownloadChapterAudio(
+        inBackground: Bool,
+        hasDenseExact: Bool,
+        spokenParaCount: Int,
+        sizeBytes: Int64
+    ) -> Bool {
+        guard !inBackground, !hasDenseExact, spokenParaCount >= 2 else { return false }
+        // Stream immediately while backgrounded or for large/unknown-size chapters;
+        // only pre-download compact foreground chapters (<= 4 MiB) to share bytes with alignment.
+        return sizeBytes > 0 && sizeBytes <= 4 * 1024 * 1024
+    }
+
     private func adoptOfficialChapterPlay(
         play: CoreFanqieAudioPlay,
         client: CoreClient,
@@ -1285,15 +1297,20 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         let initialParaStartMs = cachedAligned ?? serverParaStartMs
         try Task.checkCancellation()
 
-        // When no full exact alignment is available yet, download the chapter audio
-        // once to a local temp file so AVPlayer and FanqieAudioAligner share the
-        // same bytes instead of downloading the chapter twice concurrently.
+        // When no full exact alignment is available yet, only pre-download compact
+        // chapters in the foreground so background TTS and large chapters stream
+        // immediately via AVPlayer without blocking startup or burning battery.
         let spokenParaCount = self.paragraphs.reduce(0) { $0 + (FanqieAudioAligner.hasSpokenContent($1) ? 1 : 0) }
         let hasDenseExact = cachedAligned != nil
             || (!serverParaStartMs.isEmpty && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
         let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
         var sharedLocalFileURL: URL?
-        if !hasDenseExact, spokenParaCount >= 2, (play.size <= 0 || play.size <= 24 * 1024 * 1024) {
+        if Self.shouldPredownloadChapterAudio(
+            inBackground: self.inBackground,
+            hasDenseExact: hasDenseExact,
+            spokenParaCount: spokenParaCount,
+            sizeBytes: play.size
+        ) {
             let alignSession = client.session
             if let downloaded = try? await Self.downloadChapterAudio(from: url, session: alignSession, fileExtension: alignFileExt) {
                 sharedLocalFileURL = downloaded

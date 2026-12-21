@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -200,6 +201,98 @@ class TvSingleModeSearchAndContextMenuTest {
         repeat(5) {
             composeRule.waitForIdle()
             ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test fun emptyGridOffersFocusedRetryAndLoadsTheMissingPage() {
+        val vm = createReadyVm()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds["bili/popular"]?.load is Load.Ready
+        }
+        val tab = checkNotNull(vm.currentChannel())
+        vm.feeds["bili/popular"] = FeedState(
+            load = Load.Ready(FeedPage(items = emptyList(), hasMore = true, nextCursor = "next")),
+            loadMoreError = "offline",
+        )
+        vm.intent(UiIntent.EnterContent)
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { ChannelPane(vm, tab) } }
+        pumpFrames()
+        composeRule.onNodeWithText("重试").assertIsFocused().performClick()
+        composeRule.waitUntil(5_000) {
+            ShadowLooper.idleMainLooper()
+            vm.feeds["bili/popular"]?.load?.valueOrNull?.items?.isNotEmpty() == true
+        }
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
+        composeRule.onNodeWithText("B站视频一").assertExists()
+    }
+
+    @Test fun diskTrimRestoresNestedFolderAndFocusedEntryAfterLazyReload() {
+        val paths = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = checkNotNull(request.requestUrl)
+                return when (url.encodedPath) {
+                    "/api/v1/modes/tvbox/channels" -> MockResponse().setBody(
+                        """{"channels":[{"id":"drive","title":"文件","kind":"disk"}]}""",
+                    )
+                    "/api/v1/tvbox/disk/list" -> {
+                        val path = url.queryParameter("path").orEmpty()
+                        paths += "${url.queryParameter("sourceId")}:$path"
+                        MockResponse().setBody(if (path == "/") {
+                            """{"entries":[{"name":"电影","path":"/films","isDir":true}]}"""
+                        } else {
+                            """{"entries":[{"name":"第一集","path":"/films/1","isVideo":true},{"name":"第二集","path":"/films/2","isVideo":true}]}"""
+                        })
+                    }
+                    else -> MockResponse().setBody("{}")
+                }
+            }
+        }
+        val vm = createReadyVm(Mode.TVBOX)
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); vm.channelId == "drive" }
+        vm.intent(UiIntent.EnterContent)
+        vm.openDisk("nas", "网盘")
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); vm.disk?.entries is Load.Ready }
+        vm.diskEnter(checkNotNull(vm.disk?.entries?.valueOrNull).single())
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); vm.disk?.entries is Load.Ready }
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { DiskPane(vm) } }
+        composeRule.onNodeWithText("第二集").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle {
+            assertEquals("/films/2", vm.disk?.restorePath)
+            vm.onStop()
+            vm.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            assertEquals("nas", vm.disk?.sourceId)
+            assertEquals(listOf("/", "/films"), vm.disk?.path)
+            assertTrue(vm.disk?.needsReload == true)
+        }
+        pumpFrames()
+        assertEquals(listOf("nas:/", "nas:/films"), paths.toList())
+        composeRule.runOnIdle { vm.onStart() }
+        composeRule.waitUntil(5_000) { ShadowLooper.idleMainLooper(); vm.disk?.entries is Load.Ready }
+        pumpFrames()
+        assertEquals(listOf("nas:/", "nas:/films", "nas:/films"), paths.toList())
+        composeRule.onNodeWithText("第二集").assertIsFocused()
+        composeRule.runOnIdle { vm.onStop() }
+    }
+
+    @Test fun gridCardDescriptionBelongsToOneClickableNodeAndCoverSurvivesRecomposition() {
+        val card = MediaCard(Mode.BILI, "42", title = "今日直播", isLive = true)
+        var clicks = 0
+        var resolutions = 0
+        val resolver: (MediaCard) -> String = { resolutions++; "" }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true, LocalCoverUrl provides resolver) {
+                MediaCardView(card, dev.margbug.mydouyin.tv.core.Aspect.LANDSCAPE, { clicks++ })
+            }
+        }
+        val match = hasContentDescription(mediaCardContentDescription(card))
+        composeRule.onAllNodes(match).assertCountEquals(1)
+        composeRule.onNode(match and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNode(match).assertIsFocused().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, clicks)
+            assertEquals(1, resolutions)
         }
     }
 

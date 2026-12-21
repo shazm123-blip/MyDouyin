@@ -28,7 +28,9 @@ struct FeedAnchor: Codable {
 @MainActor
 struct FeedPositionStore {
     private static var memoryCache: [ObjectIdentifier: [String: FeedAnchor]] = [:]
-    private let name = "catalog.positions.v1"
+    private static var pendingWrites: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private static let keyName = "catalog.positions.v1"
+    private let name = FeedPositionStore.keyName
     let defaults: UserDefaults
 
     private var entries: [String: FeedAnchor] {
@@ -51,7 +53,9 @@ struct FeedPositionStore {
     }
 
     func clear() {
-        Self.memoryCache[ObjectIdentifier(defaults)] = [:]
+        let storeID = ObjectIdentifier(defaults)
+        Self.pendingWrites.removeValue(forKey: storeID)?.cancel()
+        Self.memoryCache[storeID] = [:]
         defaults.removeObject(forKey: name)
     }
 
@@ -62,8 +66,29 @@ struct FeedPositionStore {
         if records.count > 64, let oldest = records.min(by: { $0.value.saved < $1.value.saved }) {
             records[oldest.key] = nil
         }
-        Self.memoryCache[ObjectIdentifier(defaults)] = records
-        if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: name) }
+        let storeID = ObjectIdentifier(defaults)
+        Self.memoryCache[storeID] = records
+        let snapshot = records
+        let targetDefaults = defaults
+        let storageKey = name
+        Self.pendingWrites[storeID]?.cancel()
+        Self.pendingWrites[storeID] = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            let encoded = await Task.detached(priority: .utility) {
+                try? JSONEncoder().encode(snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            Self.pendingWrites.removeValue(forKey: storeID)
+            if let encoded { targetDefaults.set(encoded, forKey: storageKey) }
+        }
+    }
+
+    static func flush(defaults: UserDefaults = .standard) {
+        let storeID = ObjectIdentifier(defaults)
+        pendingWrites.removeValue(forKey: storeID)?.cancel()
+        guard let records = memoryCache[storeID],
+              let data = try? JSONEncoder().encode(records) else { return }
+        defaults.set(data, forKey: keyName)
     }
 }
 

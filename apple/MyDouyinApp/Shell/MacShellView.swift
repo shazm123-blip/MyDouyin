@@ -19,6 +19,7 @@ public struct MacShellView: View {
     @State private var homeScrollTop = 0
     @State private var searchScrollTop = 0
     @State private var downloadsScrollTop = 0
+    @State private var theaterPurgeTask: Task<Void, Never>?
 
     private func navigate(_ target: AppDestination?) {
         guard let target else { return }
@@ -151,6 +152,21 @@ public struct MacShellView: View {
             .onChange(of: store.cacheClearedNonce) { _, _ in
                 searchCache.clear()
             }
+            .onChange(of: hasFullWindowOverlay) { _, active in
+                theaterPurgeTask?.cancel()
+                theaterPurgeTask = nil
+                guard active else { return }
+                theaterPurgeTask = Task {
+                    do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+                    guard !Task.isCancelled, hasFullWindowOverlay else { return }
+                    store.purgeCoverBitmaps()
+                    await ImagePipeline.shared.clearMemory()
+                }
+            }
+            .onDisappear {
+                theaterPurgeTask?.cancel()
+                theaterPurgeTask = nil
+            }
 
             // Full-window theater overlays (Video / Hongguo Split / Fanqie Reader)
             if let session = store.activeVideoSession {
@@ -236,6 +252,16 @@ public struct MacAuxiliaryPlayerWindow: View {
                     AuxiliaryVideoSurface(
                         session: localSession,
                         engine: engine,
+                        onRetry: {
+                            let oldSessionID = localSession.sessionId
+                            engine.teardown()
+                            self.localSession = nil
+                            errorText = nil
+                            if let client = store.client, !oldSessionID.isEmpty {
+                                Task { try? await client.closePlay(sessionId: oldSessionID) }
+                            }
+                            loadNonce &+= 1
+                        },
                         onClose: { dismissWindow() }
                     )
                 }
@@ -313,11 +339,13 @@ private struct AuxiliaryVideoSurface: View {
     @Environment(AppStore.self) private var store
     let session: CorePlaySession
     let engine: VideoPlaybackEngine
+    let onRetry: () -> Void
     let onClose: () -> Void
 
     @State private var hudController = PlayerHUDAutoHideController()
     @State private var isScrubbing = false
     @State private var scrubTimeSec: Double = 0
+    @State private var showOptionsSheet = false
 
     var body: some View {
         ZStack {
@@ -341,7 +369,36 @@ private struct AuxiliaryVideoSurface: View {
                 revealHUD()
             }
 
-            if hudController.showHUD || !engine.isPlaying {
+            if let errMsg = engine.errorMessage, !errMsg.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(.yellow)
+                    Text("播放失败")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(errMsg)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                    HStack(spacing: 10) {
+                        Button("播放设置") { showOptionsSheet = true }
+                            .buttonStyle(.bordered)
+                        Button("重试") { onRetry() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .padding(20)
+                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else if engine.isBuffering || engine.waitingForVideo {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                    .accessibilityLabel("正在缓冲")
+            }
+
+            if hudController.showHUD || !engine.isPlaying || engine.errorMessage != nil {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         Button {
@@ -367,6 +424,18 @@ private struct AuxiliaryVideoSurface: View {
                             .lineLimit(1)
                         Spacer()
                         MacFloatingPinButton(diameter: 32, font: .caption.weight(.semibold))
+                        Button {
+                            showOptionsSheet = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("播放设置")
+                        .help("播放与音画设置")
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, max(12, screen.topSafeInset + 8))
@@ -430,6 +499,24 @@ private struct AuxiliaryVideoSurface: View {
         .onChange(of: scenePhase) { _, phase in
             engine.setBackgroundMode(phase == .background)
         }
+        .onChange(of: engine.isPlaying) { _, playing in
+            if !playing {
+                Task { await reportAuxiliaryProgress(flush: true) }
+            }
+        }
+        .task(id: "\(session.sessionId)-\(engine.isPlaying)") {
+            guard engine.isPlaying, !session.sessionId.isEmpty else { return }
+            while !Task.isCancelled && engine.isPlaying {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard !Task.isCancelled else { return }
+                await reportAuxiliaryProgress(flush: false)
+            }
+        }
+        .sheet(isPresented: $showOptionsSheet) {
+            PlayerOptionsSheet(session: session, engine: engine) {
+                showOptionsSheet = false
+            }
+        }
         .onAppear {
             engine.setHUDVisible(hudController.showHUD)
             engine.setBackgroundMode(scenePhase == .background)
@@ -459,7 +546,28 @@ private struct AuxiliaryVideoSurface: View {
         VideoPlaybackEngine.canAutoHideHUD(
             playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
             hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil
-        )
+        ) && !showOptionsSheet
+    }
+
+    private func reportAuxiliaryProgress(flush: Bool) async {
+        guard let client = store.client, !session.sessionId.isEmpty else { return }
+        let pos = Int(engine.currentTimeSec)
+        let dur = Int(engine.durationSec)
+        guard pos > 0 else { return }
+        let currentEp = session.episodes.first { $0.index == session.currentEpisodeIndex }
+        try? await client.reportProgress(CoreProgressReport(
+            sessionId: session.sessionId,
+            source: session.source,
+            id: session.id,
+            episodeIndex: session.currentEpisodeIndex,
+            episodeId: currentEp?.id ?? "",
+            ref: currentEp?.ref ?? 0,
+            positionSec: max(0, pos),
+            durationSec: max(0, dur),
+            finished: CorePlaySession.didFinish(source: session.source, position: pos, duration: dur),
+            flush: flush,
+            card: session.asCard
+        ))
     }
 
     private func revealHUD() {

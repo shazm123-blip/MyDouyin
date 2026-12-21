@@ -8,6 +8,7 @@ public struct DownloadsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public let scrollToTopTrigger: Int
     @State private var pendingDeleteBook: CachedBookSummary?
     @State private var pendingDeleteDownload: CoreDownloadItem?
@@ -45,7 +46,10 @@ public struct DownloadsView: View {
                             .accessibilityHidden(true)
                     }
 
-                    HStack(spacing: 16) {
+                    let breakdownLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 16))
+                    breakdownLayout {
                         Label("B站离线视频：\(MediaFormatting.byteCount(videoBytes))", systemImage: "film")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -77,38 +81,43 @@ public struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.offlineBooks) { book in
-                        let coverURL = book.cover.isEmpty
-                            ? (store.client?.publicCoverURL(source: AppleMode.fanqie.rawValue, mediaID: book.bookId) ?? "")
-                            : book.cover
-                        HStack(spacing: 12) {
-                            AsyncCoverImage(url: coverURL, source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 180)
-                                .frame(width: 40, height: 56)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(book.bookTitle)
-                                    .font(.subheadline.weight(.semibold))
-                                Text("已缓存 \(book.cachedChapterCount) / \(max(book.totalChapters, book.cachedChapterCount)) 章 · \(MediaFormatting.byteCount(book.sizeBytes))")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                        let coverURL = book.resolvedCoverURL(client: store.client)
+                        let bookRowLayout = dynamicTypeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                        bookRowLayout {
+                            HStack(spacing: 12) {
+                                AsyncCoverImage(url: coverURL, source: AppleMode.fanqie.rawValue, mediaID: book.bookId, maxPixels: 256)
+                                    .frame(width: 40, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(book.bookTitle)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("已缓存 \(book.cachedChapterCount) / \(max(book.totalChapters, book.cachedChapterCount)) 章 · \(MediaFormatting.byteCount(book.sizeBytes))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            Spacer()
-                            Button("离线阅读") {
-                                let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: book.cover)
-                                Task { await store.openCardForPlayback(card) }
-                            }
-                            .buttonStyle(.bordered)
-                            .clipShape(Capsule())
+                            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                            HStack(spacing: 8) {
+                                Button("离线阅读") {
+                                    let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: coverURL)
+                                    Task { await store.openCardForPlayback(card) }
+                                }
+                                .buttonStyle(.bordered)
+                                .clipShape(Capsule())
 
-                            Button(role: .destructive) {
-                                pendingDeleteBook = book
-                            } label: {
-                                Image(systemName: "trash")
-                                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                                    .contentShape(Rectangle())
+                                Button(role: .destructive) {
+                                    pendingDeleteBook = book
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Color.semanticError(for: scheme))
+                                .accessibilityLabel("删除离线书本")
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.semanticError(for: scheme))
-                            .accessibilityLabel("删除离线书本")
                         }
                     }
                 }
@@ -183,90 +192,97 @@ public struct DownloadsView: View {
     }
 
     private func downloadRow(_ item: CoreDownloadItem) -> some View {
-        HStack(spacing: 12) {
-            AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 200)
-                .frame(width: 72, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        let rowLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return rowLayout {
+            HStack(spacing: 12) {
+                AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.mediaId, maxPixels: 256)
+                    .frame(width: 72, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if item.phase == .active {
-                    ProgressView(value: item.progress)
-                    Text("\(Int(item.progress * 100))% · \(MediaFormatting.byteCount(item.bytesDone))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                } else if item.phase == .completed {
-                    Text("\(item.quality.isEmpty ? "已完成" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.semanticSuccess(for: scheme))
-                } else {
-                    Text(item.error.isEmpty ? "下载失败" : item.error)
-                        .font(.caption)
-                        .foregroundStyle(Color.semanticError(for: scheme))
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    if item.phase == .active {
+                        ProgressView(value: item.progress)
+                        Text("\(Int(item.progress * 100))% · \(MediaFormatting.byteCount(item.bytesDone))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else if item.phase == .completed {
+                        Text("\(item.quality.isEmpty ? "已完成" : item.quality) · \(MediaFormatting.byteCount(item.bytesDone))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.semanticSuccess(for: scheme))
+                    } else {
+                        Text(item.error.isEmpty ? "下载失败" : item.error)
+                            .font(.caption)
+                            .foregroundStyle(Color.semanticError(for: scheme))
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    }
                 }
             }
 
-            Spacer()
+            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
 
-            if item.phase == .completed {
-                Button("播放") {
-                    let card = CoreMediaCard(source: item.source, id: item.mediaId.isEmpty ? item.id : item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
-                    Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
-                }
-                .buttonStyle(.borderedProminent)
-                .clipShape(Capsule())
+            HStack(spacing: 8) {
+                if item.phase == .completed {
+                    Button("播放") {
+                        let card = CoreMediaCard(source: item.source, id: item.mediaId.isEmpty ? item.id : item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
+                        Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .clipShape(Capsule())
 
-                #if os(macOS)
-                if let fileURL = item.localFileURL() {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-                    } label: {
-                        Image(systemName: "folder")
+                    #if os(macOS)
+                    if let fileURL = item.localFileURL() {
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .buttonStyle(.bordered)
+                        .help("在 Finder 中显示 / 导出 MP4")
+                        .accessibilityLabel("在 Finder 中显示")
+                    }
+                    #endif
+                } else if item.phase == .active {
+                    Button("取消") {
+                        Task {
+                            do {
+                                try await store.client?.cancelDownload(jobId: item.jobId)
+                                await store.refreshDownloads()
+                            } catch {
+                                store.showToast(error.localizedDescription)
+                            }
+                        }
                     }
                     .buttonStyle(.bordered)
-                    .help("在 Finder 中显示 / 导出 MP4")
-                    .accessibilityLabel("在 Finder 中显示")
-                }
-                #endif
-            } else if item.phase == .active {
-                Button("取消") {
-                    Task {
-                        do {
-                            try await store.client?.cancelDownload(jobId: item.jobId)
-                            await store.refreshDownloads()
-                        } catch {
-                            store.showToast(error.localizedDescription)
+                } else {
+                    Button("重试") {
+                        Task {
+                            do {
+                                try await store.client?.retryDownload(jobId: item.jobId)
+                                await store.refreshDownloads()
+                            } catch {
+                                store.showToast(error.localizedDescription)
+                            }
                         }
                     }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-            } else {
-                Button("重试") {
-                    Task {
-                        do {
-                            try await store.client?.retryDownload(jobId: item.jobId)
-                            await store.refreshDownloads()
-                        } catch {
-                            store.showToast(error.localizedDescription)
-                        }
-                    }
-                }
-                .buttonStyle(.bordered)
-            }
 
-            Button(role: .destructive) {
-                pendingDeleteDownload = item
-            } label: {
-                Image(systemName: "trash")
-                    .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
-                    .contentShape(Rectangle())
+                Button(role: .destructive) {
+                    pendingDeleteDownload = item
+                } label: {
+                    Image(systemName: "trash")
+                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.semanticError(for: scheme))
+                .accessibilityLabel("删除下载任务")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.semanticError(for: scheme))
-            .accessibilityLabel("删除下载任务")
         }
         .padding(.vertical, 4)
     }

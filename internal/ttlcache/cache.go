@@ -25,6 +25,7 @@ type Cache[K comparable, V any] struct {
 	maxEntries int
 	defaultTTL time.Duration
 	now        func() time.Time
+	nextExpiry time.Time // lower bound, recomputed only under capacity pressure
 	ll         *list.List
 	entries    map[K]*list.Element
 }
@@ -110,7 +111,7 @@ func (c *Cache[K, V]) GetOrSet(key K, val V) (actual V, loaded bool) {
 	defer c.mu.Unlock()
 	if el, ok := c.entries[key]; ok {
 		e := el.Value.(entry[K, V])
-		if !c.expired(e, c.nowTime()) {
+		if e.expiresAt.IsZero() || !c.expired(e, c.nowTime()) {
 			c.ll.MoveToFront(el)
 			return e.val, true
 		}
@@ -126,15 +127,36 @@ func (c *Cache[K, V]) setLocked(key K, val V, ttl time.Duration) {
 		c.ll = list.New()
 		c.entries = make(map[K]*list.Element)
 	}
-	var expiresAt time.Time
+	var expiresAt, now time.Time
 	if ttl > 0 {
-		expiresAt = c.nowTime().Add(ttl)
+		now = c.nowTime()
+		expiresAt = now.Add(ttl)
+		if c.nextExpiry.IsZero() || expiresAt.Before(c.nextExpiry) {
+			c.nextExpiry = expiresAt
+		}
 	}
 	item := entry[K, V]{key: key, val: val, expiresAt: expiresAt}
 	if el, ok := c.entries[key]; ok {
 		el.Value = item
 		c.ll.MoveToFront(el)
 		return
+	}
+	if c.maxEntries > 0 && c.maxEntries <= 1024 && c.ll.Len() >= c.maxEntries && !c.nextExpiry.IsZero() {
+		if ttl <= 0 {
+			now = c.nowTime()
+		}
+		if !now.Before(c.nextExpiry) {
+			c.nextExpiry = expiresAt
+			for k, el := range c.entries {
+				e := el.Value.(entry[K, V])
+				if c.expired(e, now) {
+					delete(c.entries, k)
+					c.ll.Remove(el)
+				} else if !e.expiresAt.IsZero() && (c.nextExpiry.IsZero() || e.expiresAt.Before(c.nextExpiry)) {
+					c.nextExpiry = e.expiresAt
+				}
+			}
+		}
 	}
 	c.entries[key] = c.ll.PushFront(item)
 	for c.maxEntries > 0 && c.ll.Len() > c.maxEntries {
@@ -173,6 +195,7 @@ func (c *Cache[K, V]) Clear() {
 		c.ll.Init()
 	}
 	clear(c.entries)
+	c.nextExpiry = time.Time{}
 	c.mu.Unlock()
 }
 

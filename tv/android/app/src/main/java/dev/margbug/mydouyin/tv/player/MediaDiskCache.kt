@@ -166,21 +166,32 @@ internal object MediaDiskCache {
         }.getOrDefault(0L)
     }
 
-    /** Removes all cached VOD resources while keeping the SimpleCache instance open, or deletes the cold cache directory. */
-    suspend fun clear(context: Context? = null) {
+    sealed interface ClearResult {
+        data object Cleared : ClearResult
+        data class Failed(val remainingBytes: Long?, val cause: Exception? = null) : ClearResult
+    }
+
+    /** Verify the live index or cold directory before reporting success. */
+    suspend fun clear(context: Context? = null): ClearResult {
         val generation = current
-        withContext(Dispatchers.IO) {
-            // Serialize directory deletion and index mutation with opening and retirement.
+        return withContext(Dispatchers.IO) {
             synchronized(this@MediaDiskCache) {
-                if (generation !== current) return@withContext
+                if (generation !== current) return@synchronized ClearResult.Failed(null)
                 val disk = generation.ready?.disk
-                if (disk != null) {
-                    runCatching { disk.keys.toList().forEach(disk::removeResource) }
-                } else if (context != null) {
-                    runCatching {
-                        val app = context.applicationContext ?: context
-                        app.cacheDir?.resolve("media-cache")?.deleteRecursively()
+                try {
+                    if (disk != null) {
+                        disk.keys.toList().forEach(disk::removeResource)
+                        val remaining = disk.cacheSpace
+                        if (remaining == 0L) ClearResult.Cleared else ClearResult.Failed(remaining)
+                    } else {
+                        val dir = (context?.applicationContext ?: context)?.cacheDir?.resolve("media-cache")
+                            ?: return@synchronized ClearResult.Failed(null)
+                        val removed = !dir.exists() || dir.deleteRecursively()
+                        if (removed && !dir.exists()) ClearResult.Cleared
+                        else ClearResult.Failed(dir.walkTopDown().filter { it.isFile }.sumOf { it.length() })
                     }
+                } catch (e: Exception) {
+                    ClearResult.Failed(runCatching { disk?.cacheSpace }.getOrNull(), e)
                 }
             }
         }

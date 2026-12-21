@@ -4,6 +4,38 @@ import MyDouyinActivityShared
 import ActivityKit
 #endif
 
+/// Single-slot latest-wins coalescer so rapid seek / progress bursts never pile up
+/// serial ActivityKit IPC tasks.
+@MainActor
+final class LatestOpCoalescer<Op: Sendable> {
+    private var pending: Op?
+    private var worker: Task<Void, Never>?
+    private let executor: @Sendable (Op) async -> Void
+
+    init(executor: @escaping @Sendable (Op) async -> Void) {
+        self.executor = executor
+    }
+
+    func enqueue(_ op: Op) {
+        pending = op
+        guard worker == nil else { return }
+        let exec = executor
+        worker = Task { @MainActor [weak self] in
+            defer { self?.worker = nil }
+            while let self, let next = self.pending {
+                self.pending = nil
+                await Task.detached { await exec(next) }.value
+            }
+        }
+    }
+
+    func waitUntilIdle() async {
+        while let current = worker {
+            await current.value
+        }
+    }
+}
+
 /// Manages iOS Dynamic Island / Lock Screen Live Activities with ZERO App Groups.
 /// Stores only `Sendable` Activity IDs so Swift 6 strict concurrency never crosses
 /// actor boundaries with non-Sendable `Activity` handles.
@@ -12,10 +44,60 @@ public final class LiveActivityBridge {
     public static let shared = LiveActivityBridge()
 
     #if canImport(ActivityKit) && os(iOS)
+    private enum AudioOp: Sendable {
+        case update(id: String, state: MyDouyinActivityAttributes.ContentState, staleDate: Date?)
+        case end(targetID: String?)
+    }
+
+    private enum DownloadOp: Sendable {
+        case update(id: String, state: MyDouyinActivityAttributes.ContentState, staleDate: Date?)
+        case end(targetID: String?, completedTitle: String?)
+    }
+
     private var audioActivityID: String?
     private var downloadActivityID: String?
-    private var audioOpTask: Task<Void, Never>?
-    private var downloadOpTask: Task<Void, Never>?
+    private let audioCoalescer = LatestOpCoalescer<AudioOp> { op in
+        switch op {
+        case .update(let id, let state, let stale):
+            let content = ActivityContent(state: state, staleDate: stale)
+            if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == id }) {
+                await act.update(content)
+            }
+        case .end(let targetID):
+            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .audio {
+                if targetID == nil || act.id == targetID || act.activityState == .active {
+                    await act.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+    }
+    private let downloadCoalescer = LatestOpCoalescer<DownloadOp> { op in
+        switch op {
+        case .update(let id, let state, let stale):
+            let content = ActivityContent(state: state, staleDate: stale)
+            if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == id }) {
+                await act.update(content)
+            }
+        case .end(let targetID, let completedTitle):
+            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .download {
+                guard targetID == nil || act.id == targetID || act.activityState == .active else { continue }
+                if let completedTitle {
+                    let finalState = MyDouyinActivityAttributes.ContentState(
+                        title: completedTitle,
+                        subtitle: "离线缓存已完成",
+                        progress: 1.0,
+                        isPlaying: false,
+                        trailingText: "完成",
+                        accentHex: 0x30D158
+                    )
+                    let content = ActivityContent(state: finalState, staleDate: nil)
+                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(10)))
+                } else {
+                    await act.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+    }
     private var lastAudioUpdateAt: Date = .distantPast
     private var lastDownloadUpdateAt: Date = .distantPast
     private var lastDownloadProgress: Double = -1
@@ -65,15 +147,7 @@ public final class LiveActivityBridge {
         }
 
         if let existingID = audioActivityID {
-            let prev = audioOpTask
-            audioOpTask = Task.detached {
-                await prev?.value
-                guard !Task.isCancelled else { return }
-                let content = ActivityContent(state: state, staleDate: stale)
-                if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) {
-                    await act.update(content)
-                }
-            }
+            audioCoalescer.enqueue(.update(id: existingID, state: state, staleDate: stale))
         } else {
             let attrs = MyDouyinActivityAttributes(kind: .audio, source: source)
             let content = ActivityContent(state: state, staleDate: stale)
@@ -88,16 +162,7 @@ public final class LiveActivityBridge {
         #if canImport(ActivityKit) && os(iOS)
         let targetID = audioActivityID
         audioActivityID = nil
-        let prev = audioOpTask
-        prev?.cancel()
-        audioOpTask = Task.detached {
-            await prev?.value
-            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .audio {
-                if targetID == nil || act.id == targetID || act.activityState == .active {
-                    await act.end(nil, dismissalPolicy: .immediate)
-                }
-            }
-        }
+        audioCoalescer.enqueue(.end(targetID: targetID))
         #endif
     }
 
@@ -142,15 +207,7 @@ public final class LiveActivityBridge {
         }
 
         if let existingID = downloadActivityID {
-            let prev = downloadOpTask
-            downloadOpTask = Task.detached {
-                await prev?.value
-                guard !Task.isCancelled else { return }
-                let content = ActivityContent(state: state, staleDate: stale)
-                if let act = Activity<MyDouyinActivityAttributes>.activities.first(where: { $0.id == existingID }) {
-                    await act.update(content)
-                }
-            }
+            downloadCoalescer.enqueue(.update(id: existingID, state: state, staleDate: stale))
         } else {
             let attrs = MyDouyinActivityAttributes(kind: .download, source: "bili")
             let content = ActivityContent(state: state, staleDate: stale)
@@ -165,28 +222,7 @@ public final class LiveActivityBridge {
         #if canImport(ActivityKit) && os(iOS)
         let targetID = downloadActivityID
         downloadActivityID = nil
-        let prev = downloadOpTask
-        prev?.cancel()
-        downloadOpTask = Task.detached {
-            await prev?.value
-            for act in Activity<MyDouyinActivityAttributes>.activities where act.attributes.kind == .download {
-                guard targetID == nil || act.id == targetID || act.activityState == .active else { continue }
-                if let completedTitle {
-                    let finalState = MyDouyinActivityAttributes.ContentState(
-                        title: completedTitle,
-                        subtitle: "离线缓存已完成",
-                        progress: 1.0,
-                        isPlaying: false,
-                        trailingText: "完成",
-                        accentHex: 0x30D158
-                    )
-                    let content = ActivityContent(state: finalState, staleDate: nil)
-                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(10)))
-                } else {
-                    await act.end(nil, dismissalPolicy: .immediate)
-                }
-            }
-        }
+        downloadCoalescer.enqueue(.end(targetID: targetID, completedTitle: completedTitle))
         #endif
     }
 }

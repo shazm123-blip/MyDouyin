@@ -3,9 +3,9 @@
 // Android 6 has a nonempty system CA store that predates modern roots.
 //go:debug x509usefallbackroots=1
 
-// Command tvcore is libmydouyin_core.so, the Android TV app's Go core: three
-// JNI functions of dev.margbug.mydouyin.tv.core.CoreBridge start, stop and
-// trim internal/core in the app's process. Build it with
+// Command tvcore is libmydouyin_core.so, the Android TV app's Go core: four
+// JNI functions of dev.margbug.mydouyin.tv.core.CoreBridge start, stop,
+// checkpoint and trim internal/core in the app's process. Build it with
 // scripts/build-android-tv-core.sh (-buildmode=c-shared).
 package main
 
@@ -148,6 +148,16 @@ func Java_dev_margbug_mydouyin_tv_core_CoreBridge_trimMemory(env *C.JNIEnv, this
 		c.Trim(int(level))
 	} else {
 		debug.FreeOSMemory()
+	}
+}
+
+//export Java_dev_margbug_mydouyin_tv_core_CoreBridge_checkpointCaches
+func Java_dev_margbug_mydouyin_tv_core_CoreBridge_checkpointCaches(env *C.JNIEnv, this C.jobject) {
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c != nil {
+		c.CheckpointCaches()
 	}
 }
 

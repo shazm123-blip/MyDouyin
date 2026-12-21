@@ -178,23 +178,36 @@ struct PagedMediaGrid<ItemView: View>: View {
 
 /// Downsampled cover image backed by `ImagePipeline` so GPU textures match display size.
 public struct AsyncCoverImage: View {
+    @Environment(AppStore.self) private var store: AppStore?
+
     public let url: String
     public let source: String
     public var maxPixels: Int = 520
     public var alignment: Alignment = .top
+    public var onImageLoaded: ((CGImage) -> Void)?
 
     private let mediaID: String
     private let previous: String
     @State private var image: CGImage?
     @State private var loadedID = ""
+    @State private var failedTaskKey = ""
 
-    public init(url: String, source: String, mediaID: String = "", previous: String = "", maxPixels: Int = 520, alignment: Alignment = .top) {
+    public init(
+        url: String,
+        source: String,
+        mediaID: String = "",
+        previous: String = "",
+        maxPixels: Int = 520,
+        alignment: Alignment = .top,
+        onImageLoaded: ((CGImage) -> Void)? = nil
+    ) {
         self.mediaID = mediaID
         self.previous = previous
         self.url = url
         self.source = source
         self.maxPixels = maxPixels
         self.alignment = alignment
+        self.onImageLoaded = onImageLoaded
     }
 
     private func cropAlignment(_ image: CGImage?) -> Alignment {
@@ -208,8 +221,12 @@ public struct AsyncCoverImage: View {
 
     public var body: some View {
         let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
-        let rendered = (identity == loadedID ? image : nil)
-            ?? ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
+        let taskKey = "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)"
+        let rendered: CGImage? = {
+            if identity == loadedID, let image { return image }
+            if failedTaskKey == taskKey { return nil }
+            return ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
+        }()
         // The parent owns the size. A decoded image must not widen its cell.
         Color.appSurfaceControl
             .overlay(alignment: cropAlignment(rendered)) {
@@ -230,32 +247,38 @@ public struct AsyncCoverImage: View {
             .onDisappear {
                 image = nil
                 loadedID = ""
+                failedTaskKey = ""
             }
-            #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            .onChange(of: store?.memoryPurgeGeneration ?? 0) { _, _ in
                 image = nil
                 loadedID = ""
+                failedTaskKey = ""
             }
-            #elseif os(macOS)
-            .onReceive(NotificationCenter.default.publisher(for: AppStore.memoryPressureNotification)) { _ in
-                image = nil
-                loadedID = ""
+            .task(id: taskKey) {
+                let cached = ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
+                if identity != loadedID {
+                    image = cached
+                    loadedID = identity
+                } else if let cached, image !== cached {
+                    image = cached
+                }
+                if let cached {
+                    failedTaskKey = ""
+                    onImageLoaded?(cached)
+                    return
+                }
+                let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
+                                                                  previous: previous, maxPixels: maxPixels, allowSnapshotRepair: true)
+                guard !Task.isCancelled else { return }
+                if let result {
+                    failedTaskKey = ""
+                    if image !== result { image = result }
+                    loadedID = identity
+                    onImageLoaded?(result)
+                } else {
+                    failedTaskKey = taskKey
+                }
             }
-            #endif
-        .task(id: "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)") {
-            let cached = ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
-            if identity != loadedID {
-                image = cached
-                loadedID = identity
-            } else if let cached, image !== cached {
-                image = cached
-            }
-            if cached != nil { return }
-            let result = await ImagePipeline.shared.loadCover(rawURL: url, source: source, mediaID: mediaID,
-                                                              previous: previous, maxPixels: maxPixels, allowSnapshotRepair: true)
-            guard !Task.isCancelled else { return }
-            if let result, image !== result { image = result }
-        }
     }
 }
 
@@ -359,7 +382,7 @@ public struct MediaCardView: View {
                     url: card.cover,
                     source: card.source,
                     mediaID: card.id,
-                    maxPixels: ratio >= 1.3 ? 640 : 480,
+                    maxPixels: ratio >= 1.3 ? 640 : 520,
                     alignment: .top
                 )
                 .aspectRatio(ratio, contentMode: .fit)
@@ -596,7 +619,14 @@ public struct WrappingActionLayout: Layout {
         var totalWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let ideal = subview.sizeThatFits(.unspecified)
+            let size: CGSize
+            if maxWidth.isFinite && ideal.width > maxWidth {
+                // Re-measure constrained to available width so multi-line AX buttons never clip vertically.
+                size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            } else {
+                size = ideal
+            }
             if x > 0 && x + size.width > maxWidth {
                 x = 0
                 y += rowHeight + verticalSpacing
@@ -615,19 +645,26 @@ public struct WrappingActionLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let ideal = subview.sizeThatFits(.unspecified)
+            let size: CGSize
+            if ideal.width > bounds.width {
+                size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            } else {
+                size = ideal
+            }
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += rowHeight + verticalSpacing
                 rowHeight = 0
             }
+            let clampedWidth = min(size.width, bounds.width)
             subview.place(
                 at: CGPoint(x: x, y: y),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
+                proposal: ProposedViewSize(width: clampedWidth, height: size.height)
             )
             rowHeight = max(rowHeight, size.height)
-            x += size.width + horizontalSpacing
+            x += clampedWidth + horizontalSpacing
         }
     }
 }

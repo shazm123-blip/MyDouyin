@@ -234,9 +234,20 @@ public actor ImagePipeline {
                           allowSnapshotRepair: Bool = false) async -> CGImage? {
         let candidates = Self.coverCandidates(rawURL, source: source, mediaID: mediaID, previous: previous,
                                               displayEndpoint: allowSnapshotRepair ? endpoint : nil)
+        let primaryEncodedKey: String? = {
+            guard rawURL.hasPrefix("cached-cover:") else { return nil }
+            let key = String(rawURL.dropFirst("cached-cover:".count))
+            return Self.isCoverKey(key) ? key : nil
+        }()
         for (idx, candidate) in candidates.enumerated() {
             guard !Task.isCancelled else { return nil }
-            if let image = await loadImage(rawURL: candidate, source: source, maxPixelDimension: maxPixels) {
+            let backfillKey = idx > 0 ? primaryEncodedKey : nil
+            if let image = await loadImage(
+                rawURL: candidate,
+                source: source,
+                maxPixelDimension: maxPixels,
+                backfillEncodedKey: backfillKey
+            ) {
                 // Alias successful fallback under primary rawURL key so subsequent
                 // memoryCover(rawURL:) lookups hit RAM immediately without retrying failed primary.
                 if idx > 0, !rawURL.isEmpty {
@@ -381,6 +392,16 @@ public actor ImagePipeline {
     }
 
     public func loadImage(rawURL: String, source: String, maxPixelDimension: Int = 520, prefetch: Bool = false) async -> CGImage? {
+        await loadImage(rawURL: rawURL, source: source, maxPixelDimension: maxPixelDimension, prefetch: prefetch, backfillEncodedKey: nil)
+    }
+
+    private func loadImage(
+        rawURL: String,
+        source: String,
+        maxPixelDimension: Int = 520,
+        prefetch: Bool = false,
+        backfillEncodedKey: String? = nil
+    ) async -> CGImage? {
         guard !Task.isCancelled, !rawURL.isEmpty else { return nil }
         let bucketPx = Self.pixelBucket(maxPixelDimension)
         // Local recommendation previews have no live URL. A miss must not
@@ -415,10 +436,11 @@ public actor ImagePipeline {
         let direct = embedded && local && targetURL.path == "/api/v1/image"
         let mode = local ? Self.thumbnailMode(targetURL) : nil
         let explicitDigest = local ? Self.coverKey(targetURL) : nil
-        // For non-ck static HTTPS CDN covers or cover-ID proxy URLs (publicCoverURL / dramaCoverURL),
-        // derive a stable digest so they still hit encodedCache across restarts and port rebinds.
-        let derivedDigest: String? = (explicitDigest == nil && mode == nil && local)
-            ? (Self.publicCoverDigest(targetURL, source: source) ?? Self.staticCDNDigest(targetURL, source: source))
+        // Derive the exact same stable digest as memoryDigest(rawURL:source:) for both
+        // local core proxy URLs and direct HTTPS CDN fallbacks (local == false).
+        let derivedDigest: String? = (explicitDigest == nil && mode == nil)
+            ? ((local ? Self.publicCoverDigest(targetURL, source: source) : nil)
+                ?? Self.staticCDNDigest(forRawURL: rawURL, source: source))
             : nil
         let digest = explicitDigest ?? derivedDigest
         // Keep preview misses out of live flights. Go owns the only encoded copy.
@@ -428,6 +450,10 @@ public actor ImagePipeline {
         let cacheID = digest ?? Self.unwrapProxyURL(rawURL)
         let memoryKey = "\(source)|\(bucketPx)|\(cacheID)"
         if let image = decodedCover(source: source, digest: cacheID, minimum: bucketPx) {
+            if let backfillEncodedKey, let existingKey = nativeDigest,
+               let encoded = encodedCache.data(key: existingKey) {
+                encodedCache.store(encoded, key: backfillEncodedKey)
+            }
             return image
         }
         // A strict local preview must never suppress a concurrent visible repair.
@@ -473,7 +499,7 @@ public actor ImagePipeline {
                 if !token.isEmpty {
                     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 }
-                if local, let key = nativeDigest ?? (encodedCache.isEmpty ? nil : legacy),
+                if let key = nativeDigest ?? ((local && !encodedCache.isEmpty) ? legacy : nil),
                    let data = encodedCache.data(key: key) {
                     return EncodedFetch(data: data, clearGen: clearGen, needsPersist: false)
                 }
@@ -522,11 +548,16 @@ public actor ImagePipeline {
             guard let image = Self.downsample(data: fetched.data, maxPixelDimension: bucketPx) else {
                 return nil
             }
-            if !Task.isCancelled, fetched.claimPersist() {
-                if local, let digest = nativeDigest {
-                    encodedCache.store(fetched.data, key: digest, expectedClearGen: fetched.clearGen)
-                } else if !local {
-                    encodedCache.markPopulated(expectedClearGen: fetched.clearGen)
+            if !Task.isCancelled {
+                if fetched.claimPersist() {
+                    if let digest = nativeDigest {
+                        encodedCache.store(fetched.data, key: digest, expectedClearGen: fetched.clearGen)
+                    } else if !local {
+                        encodedCache.markPopulated(expectedClearGen: fetched.clearGen)
+                    }
+                }
+                if let backfillEncodedKey {
+                    encodedCache.store(fetched.data, key: backfillEncodedKey, expectedClearGen: fetched.clearGen)
                 }
             }
             return image

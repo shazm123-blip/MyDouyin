@@ -401,6 +401,25 @@ func (s *Service) CloseIdleConnections() {
 	}
 }
 
+// Trim releases transient in-memory directory, audio-tone, and negative score
+// caches under memory pressure while retaining durable state.
+func (s *Service) Trim() {
+	if s == nil {
+		return
+	}
+	if s.dirMem.cache != nil {
+		s.dirMem.clear()
+	}
+	if s.audioToneCache != nil {
+		s.audioToneCache.Clear()
+	}
+	if s.scoreCache != nil {
+		s.scoreCache.mu.Lock()
+		clear(s.scoreCache.neg)
+		s.scoreCache.mu.Unlock()
+	}
+}
+
 // Flush persists any debounced shelf/progress updates and score cache to disk.
 func (s *Service) Flush() error {
 	if s == nil {

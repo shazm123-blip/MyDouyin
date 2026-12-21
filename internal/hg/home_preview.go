@@ -32,7 +32,7 @@ func (c *Client) HomePreview(ctx context.Context) ([]Series, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxHomeBytes {
 		return nil, errNoHome
 	}

@@ -59,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -134,6 +135,7 @@ class PlaybackController(
     private val onPlayingStarted: () -> Unit = {},
     private val cinemaPrefs: () -> TvCinemaPrefs = { TvCinemaPrefs() },
     private val onPrefetchReady: (Boolean) -> Unit = {},
+    private val onContinueSleep: (() -> Unit)? = null,
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -218,7 +220,14 @@ class PlaybackController(
     private var liveSocket: WebSocket? = null
     private var endedFired = false
     /** True while paused by the sleep timer, so [suspend] tears down cleanly. */
-    private var pausedForSleep = false
+    private var pausedForSleep by mutableStateOf(false)
+    private var backgrounded by mutableStateOf(false)
+    private var pauseGrace: Job? = null
+    private var subtitleJob: Job? = null
+    private var subtitleGeneration = 0L
+    private var selectedSubtitle: SubtitleTrack? = null
+    internal val samplingAllowed: Boolean
+        get() = !backgrounded && playWhenReady && !pausedForSleep && !switching && !ended && error == null && session != null
     /** Core session ID that has not yet been torn down with `DELETE /api/v1/play/{id}` (#468). */
     private var activeCoreSessionId: String? = null
     private val liveStallTracker = LiveStallTracker()
@@ -244,6 +253,7 @@ class PlaybackController(
                 isPlaying = playing
                 if (playing) {
                     ended = false
+                    if (session?.isLive == true) syncLiveDanmaku()
                     onPlayingStarted()
                 }
                 syncMediaSessionState()
@@ -253,6 +263,7 @@ class PlaybackController(
             if (!switching) {
                 this@PlaybackController.playWhenReady = playWhenReady
                 if (!playWhenReady) isPlaying = false
+                updateOverlayPlayback()
                 syncMediaSessionState()
             }
         }
@@ -313,6 +324,7 @@ class PlaybackController(
 
     /** Stops the current stream at once while the next video or episode is being resolved (#265). */
     fun prepareSwitch(targetCard: MediaCard? = null) {
+        cancelSubtitle()
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
@@ -355,6 +367,7 @@ class PlaybackController(
             prepareSwitch()
             return
         }
+        cancelSubtitle()
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
@@ -402,6 +415,10 @@ class PlaybackController(
         ) {
             releasePlayerAndSession()
         }
+        // Preparing the player can synchronously publish playWhenReady and start the new socket.
+        // Retire only the previous room, before that callback can run.
+        closeLive()
+        danmaku.clear()
         applyOpenedState(session, request, startAtSec, origin, playWhenReady)
         // A different episode clears an AudioTrack fallback. A different title can also
         // reset the speed. Compare the final policy before reusing the previous sink.
@@ -420,6 +437,7 @@ class PlaybackController(
         session: PlaySession, request: PlayRequest, startAtSec: Int? = null,
         origin: MediaCard? = null, playWhenReady: Boolean = true,
     ) {
+        cancelSubtitle()
         prefetchGate.opened(clockMs())
         prefetchReady = false
         val previous = this.session
@@ -476,6 +494,7 @@ class PlaybackController(
     }
 
     fun close() {
+        cancelSubtitle()
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
@@ -561,7 +580,7 @@ class PlaybackController(
             resumePlaying = play ?: p.playWhenReady
             diagnostics.record("$event @${resumeAtMs}ms")
             releasePlayerAndSession()
-            resume()
+            resumePlayer()
         }
         return true
     }
@@ -655,6 +674,7 @@ class PlaybackController(
         firstFrameJob?.cancel()
         firstFrameJob = null
         error = "播放失败：${e.errorCodeName}"
+        stopDanmaku()
     }
 
     internal fun checkLiveStall(playbackState: Int, playWhenReady: Boolean, nowMs: Long = clockMs()): Boolean {
@@ -679,6 +699,9 @@ class PlaybackController(
 
     /** Activity onStop: free video decoders immediately unless in Android TV Picture-in-Picture. */
     fun suspend() {
+        backgrounded = true
+        cancelSubtitle(keepSelection = true)
+        stopDanmaku()
         val p = player
         if (shouldKeepAliveOnSuspend()) {
             if (p != null && !switching) reportProgress(flush = true)
@@ -717,8 +740,20 @@ class PlaybackController(
         return r to startAtSec
     }
 
+    internal fun enterForeground() {
+        backgrounded = false
+        if (player != null && selectedSubtitle != null && cues == null && subtitleJob?.isActive != true) {
+            selectSubtitle(selectedSubtitle)
+        }
+    }
+
     /** Activity onStart: rebuild the player if a session was torn down. */
     fun resume() {
+        enterForeground()
+        resumePlayer()
+    }
+
+    private fun resumePlayer() {
         val s = session ?: return
         if (player != null) {
             syncLiveDanmaku()
@@ -732,6 +767,7 @@ class PlaybackController(
         firstFrameAnchorMs = resumeAtMs
         playWhenReady = resumePlaying
         prepare(build(), s)
+        if (selectedSubtitle != null && cues == null && subtitleJob?.isActive != true) selectSubtitle(selectedSubtitle)
         syncLiveDanmaku()
         startProgressLoop()
         startFirstFrameFallback(s.sessionId)
@@ -817,7 +853,7 @@ class PlaybackController(
         pausedForSleep = true
         firstFrameJob?.cancel()
         firstFrameJob = null
-        closeLive()
+        stopDanmaku()
         resumePlaying = false
         playWhenReady = false
         boosted = false
@@ -837,6 +873,7 @@ class PlaybackController(
         resumePlaying = true
         playWhenReady = true
         player?.playWhenReady = true
+        if (!renderedFirstFrame) session?.let { startFirstFrameFallback(it.sessionId) }
         syncLiveDanmaku()
     }
 
@@ -881,14 +918,43 @@ class PlaybackController(
     fun positionMs(): Long = player?.currentPosition ?: resumeAtMs
     fun durationMs(): Long = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((session?.durationSec ?: 0) * 1000L)
 
-    fun selectSubtitle(track: SubtitleTrack?) {
-        subtitleId = track?.id
+    private fun cancelSubtitle(keepSelection: Boolean = false) {
+        subtitleGeneration++
+        subtitleJob?.cancel()
+        subtitleJob = null
         cues = null
-        if (track == null) return
-        scope.launch {
+        if (!keepSelection) {
+            selectedSubtitle = null
+            subtitleId = null
+        }
+    }
+
+    fun selectSubtitle(track: SubtitleTrack?) {
+        val current = session ?: return
+        if (track != null && track !in current.subtitles) return
+        cancelSubtitle()
+        selectedSubtitle = track
+        subtitleId = track?.id
+        val owner = current.sessionId
+        if (track == null || backgrounded || switching) return
+        val generation = subtitleGeneration
+        subtitleJob = scope.launch {
             val text = runCatching { client()?.subtitleText(track.url) }.getOrNull() ?: return@launch
-            val parsed = withContext(Dispatchers.Default) { SubtitleParser.parse(text) }
-            if (subtitleId == track.id) cues = CueTrack(parsed, track.bilingual)
+            val indexed = withContext(Dispatchers.Default) {
+                CueTrack(SubtitleParser.parse(text) { ensureActive() }, track.bilingual)
+            }
+            if (isActive && generation == subtitleGeneration && owner == session?.sessionId &&
+                subtitleId == track.id && selectedSubtitle?.url == track.url
+            ) cues = indexed
+        }
+    }
+
+    internal fun playFromMediaSession() {
+        if (pausedForSleep && onContinueSleep != null) {
+            onContinueSleep.invoke()
+        } else if (session != null) {
+            resumePlaying = true
+            playWhenReady(true)
         }
     }
 
@@ -985,12 +1051,7 @@ class PlaybackController(
                     mediaSession?.release()
                     mediaSession = MediaSession(context, "mydouyin-tv-${++mediaSessionSeq}").apply {
                         setCallback(object : MediaSession.Callback() {
-                            override fun onPlay() {
-                                if (session != null) {
-                                    resumePlaying = true
-                                    playWhenReady(true)
-                                }
-                            }
+                            override fun onPlay() = playFromMediaSession()
 
                             override fun onPause() {
                                 resumePlaying = false
@@ -1193,8 +1254,6 @@ class PlaybackController(
     }
 
     private fun loadOverlays(s: PlaySession) {
-        closeLive()
-        danmaku.clear()
         val prefs = settings()
         danmaku.density = prefs.danmakuDensity
         if (s.danmaku.supported && prefs.danmakuEnabled) {
@@ -1216,15 +1275,37 @@ class PlaybackController(
     /** VOD danmaku come in 6-minute segments (`seg` = position / 360 s). */
     private fun loadSegmentFor(positionMs: Long) {
         val s = session ?: return
-        if (switching || !s.danmaku.supported || s.danmaku.mode != DanmakuMode.VOD || !settings().danmakuEnabled) return
+        if (!samplingAllowed || !s.danmaku.supported || s.danmaku.mode != DanmakuMode.VOD || !settings().danmakuEnabled) return
         val c = client() ?: return
         danmaku.loadWindow(scope, s.sessionId, positionMs, s.durationSec.toLong() * 1000L) { index ->
             c.danmaku(s.danmaku.endpoint, index)
         }
     }
 
+    private fun stopDanmaku() {
+        closeLive()
+        danmaku.cancelPending()
+    }
+
+    private fun updateOverlayPlayback() {
+        pauseGrace?.cancel()
+        pauseGrace = null
+        when {
+            samplingAllowed -> syncLiveDanmaku()
+            backgrounded || ended || pausedForSleep || error != null -> stopDanmaku()
+            else -> pauseGrace = scope.launch {
+                delay(3_000)
+                if (!samplingAllowed) stopDanmaku()
+            }
+        }
+    }
+
     /** Called on the main thread after a settings change or player lifecycle transition. */
     internal fun syncLiveDanmaku() {
+        if (!samplingAllowed) {
+            stopDanmaku()
+            return
+        }
         val info = session?.danmaku
         if (info?.mode == DanmakuMode.VOD) {
             closeLive()
@@ -1273,6 +1354,8 @@ class PlaybackController(
     }
 
     private fun closeLive() {
+        pauseGrace?.cancel()
+        pauseGrace = null
         val socket = liveSocket ?: return
         liveSocket = null
         danmaku.clear()
@@ -1292,12 +1375,13 @@ class PlaybackController(
         firstFrameJob?.cancel()
         firstFrameJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive && !renderedFirstFrame && session?.sessionId == sessionId) {
-                if (!isPlaying && !buffering && !playWhenReady) {
-                    snapshotFlow { isPlaying || buffering || playWhenReady || renderedFirstFrame || session?.sessionId != sessionId }
+                if (!samplingAllowed) {
+                    snapshotFlow { samplingAllowed || renderedFirstFrame || session?.sessionId != sessionId }
                         .first { it }
                     continue
                 }
                 delay(FIRST_FRAME_POLL_MS)
+                if (!samplingAllowed) continue
                 val p = player ?: continue
                 if (session?.sessionId != sessionId) break
                 if (checkFirstFrameFallback(p.isPlaying, p.playbackState, p.currentPosition)) break
@@ -1328,15 +1412,20 @@ class PlaybackController(
                 }
             }
             var ticks = 0
-            val freeze = VodFreezeTracker()
-            val stall = VodStallTracker()
+            var freeze = VodFreezeTracker()
+            var stall = VodStallTracker()
             while (isActive) {
-                if (!isPlaying && !buffering && !playWhenReady) {
-                    snapshotFlow { isPlaying || buffering || playWhenReady || session == null }.first { it }
+                if (!samplingAllowed) {
+                    // A pause or PiP interval must not contribute to a decoder stall.
+                    freeze = VodFreezeTracker()
+                    stall = VodStallTracker()
+                    liveStallTracker.reset(clearCooldown = false)
+                    snapshotFlow { samplingAllowed || session == null }.first { it }
                     if (session == null) break
                     continue
                 }
                 delay(1_000)
+                if (!samplingAllowed) continue
                 val p = player ?: continue
                 val s = session ?: continue
                 if (settings().danmakuEnabled && s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) {
@@ -1364,6 +1453,7 @@ class PlaybackController(
                         if (!onVodCodecOrFreezeError(s, failure.first)) {
                             p.pause()
                             error = "播放失败：${failure.second}"
+                            stopDanmaku()
                         }
                         continue
                     }
@@ -1389,6 +1479,7 @@ class PlaybackController(
         if (endedFired) return
         endedFired = true
         ended = true
+        stopDanmaku()
         markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()

@@ -260,29 +260,37 @@ public struct XimalayaPlayerView: View {
     }
 
     private var episodesList: some View {
-        List(session?.episodes ?? []) { ep in
-            let current = ep.index == session?.currentEpisodeIndex
-            Button {
-                showEpisodes = false
-                if let session {
-                    Task { await store.playXimalaya(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id) }
-                }
-            } label: {
-                HStack {
-                    Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
-                        .fontWeight(current ? .bold : .regular)
-                        .foregroundStyle(current ? Color.accentColor : .primary)
-                    Spacer()
-                    if current {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .accessibilityHidden(true)
+        ScrollViewReader { proxy in
+            List(session?.episodes ?? [], id: \.stableID) { ep in
+                let current = ep.index == session?.currentEpisodeIndex
+                Button {
+                    showEpisodes = false
+                    if let session {
+                        Task { await store.playXimalaya(card: session.asCard, episodeIndex: ep.index, episodeId: ep.id) }
                     }
+                } label: {
+                    HStack {
+                        Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
+                            .fontWeight(current ? .bold : .regular)
+                            .foregroundStyle(current ? Color.accentColor : .primary)
+                        Spacer()
+                        if current {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .id(ep.index)
+                .accessibilityAddTraits(current ? .isSelected : [])
             }
-            .accessibilityAddTraits(current ? .isSelected : [])
+            .onAppear {
+                if let currentIndex = session?.currentEpisodeIndex {
+                    proxy.scrollTo(currentIndex, anchor: .center)
+                }
+            }
         }
         .navigationTitle("专辑选集")
     }

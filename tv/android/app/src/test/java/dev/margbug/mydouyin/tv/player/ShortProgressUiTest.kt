@@ -120,13 +120,15 @@ class ShortProgressUiTest {
         var playing: Boolean = false,
     ) {
         val seeks = mutableListOf<Long>()
+        var positionReads = 0
 
         fun asExoPlayer(): ExoPlayer = Proxy.newProxyInstance(
             ExoPlayer::class.java.classLoader,
             arrayOf(ExoPlayer::class.java),
         ) { _, method, args ->
             when (method.name) {
-                "getCurrentPosition", "getContentPosition", "getBufferedPosition" -> positionMs
+                "getCurrentPosition" -> positionMs.also { positionReads++ }
+                "getContentPosition", "getBufferedPosition" -> positionMs
                 "getDuration", "getContentDuration" -> durationMs
                 "seekTo" -> {
                     val target = when (args?.size) {
@@ -263,6 +265,61 @@ class ShortProgressUiTest {
 
     @Test
     fun chapterSwitchOnTv() = exerciseChapterSwitch(tv = true)
+
+    @Test fun cleanScreenRemovesQuarterSecondPlayerReads() {
+        val vm = createReadyVm()
+        val player = FakePlayerState(10_000L, 180_000L, playing = true)
+        val session = shortVideoSession()
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, player.asExoPlayer())
+            vm.intent(UiIntent.PlayShort)
+            vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id))
+            val field = PlaybackController::class.java.getDeclaredField("listener").apply { isAccessible = true }
+            (field.get(vm.playback) as Player.Listener).onIsPlayingChanged(true)
+            vm.onKey(KeyInput(RemoteKey.LEFT, KeyPhase.DOWN))
+        }
+        composeRule.waitForIdle()
+        val before = player.positionReads
+        composeRule.mainClock.advanceTimeBy(1_100)
+        assertTrue(player.positionReads >= before + 3)
+        composeRule.onNode(hasText("清屏") and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("播放进度").assertDoesNotExist()
+        val after = player.positionReads
+        composeRule.mainClock.advanceTimeBy(1_100)
+        assertEquals(after, player.positionReads)
+    }
+
+    @Test fun longBarCommitsOnReleaseAndDiscardsDragWhenEpisodeChanges() {
+        val vm = createReadyVm()
+        val player = FakePlayerState(45_000L, 180_000L)
+        val session = shortVideoSession().copy(isVertical = false)
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides true) { AppRoot(vm) } }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, player.asExoPlayer())
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id))
+            vm.showPlayerChrome()
+        }
+        val bar = composeRule.onNodeWithContentDescription("播放进度")
+        bar.performTouchInput {
+            down(Offset(width * .2f, centerY))
+            moveTo(Offset(width * .75f, centerY))
+        }
+        bar.assert(progressApprox(.75f))
+        assertTrue(player.seeks.isEmpty())
+        bar.performTouchInput { up() }
+        assertTrue(player.seeks.single() in 134_000L..136_000L)
+        bar.performTouchInput { down(center) }
+        composeRule.runOnIdle {
+            vm.playback.applyOpenedState(session.copy(sessionId = "next"), PlayRequest(session.source, session.id))
+        }
+        composeRule.waitForIdle()
+        bar.performTouchInput { up() }
+        assertEquals(1, player.seeks.size)
+        bar.assert(progressApprox(.75f))
+    }
 
     private fun exerciseChapterSwitch(tv: Boolean) {
         val vm = createReadyVm()

@@ -11,6 +11,7 @@ enum PlayerCatalogTab: String, CaseIterable, Identifiable {
 /// Unified catalog side pane / modal sheet for grouped episodes, seasons & original novel, and quick danmaku toggles.
 struct PlayerCatalogPanel: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let session: CorePlaySession
     let detail: CoreDetail?
@@ -96,9 +97,9 @@ struct PlayerCatalogPanel: View {
             }
 
             if numericTiles {
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 3 : 5)
                 LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(slice) { ep in
+                    ForEach(slice, id: \.stableID) { ep in
                         let current = ep.index == session.currentEpisodeIndex
                         Button {
                             if isModalSheet { onDismissModal() }
@@ -123,7 +124,7 @@ struct PlayerCatalogPanel: View {
                 .padding(.horizontal, 16)
             } else {
                 LazyVStack(spacing: 8) {
-                    ForEach(slice) { ep in
+                    ForEach(slice, id: \.stableID) { ep in
                         let current = ep.index == session.currentEpisodeIndex
                         Button {
                             if isModalSheet { onDismissModal() }

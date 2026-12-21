@@ -164,11 +164,21 @@ struct MyDouyinLiveActivityWidget: Widget {
 private struct CompactLeadingView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
+    private var accessibilityText: String {
+        switch context.attributes.kind {
+        case .audio:
+            "\(context.state.title)，\(context.state.isPlaying ? "正在播放" : "已暂停")"
+        case .download:
+            "\(context.state.title)，下载进度 \(Int(round(context.state.progress * 100)))%"
+        }
+    }
+
     var body: some View {
         let tint = Color(activityHex: context.state.accentHex)
         Image(systemName: context.attributes.kind == .audio ? (context.state.isPlaying ? "waveform" : "headphones") : "arrow.down.circle.fill")
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
+            .accessibilityLabel(accessibilityText)
     }
 }
 
@@ -236,6 +246,15 @@ private struct AdaptiveCompactTrailingView: View {
 private struct MinimalLiveActivityView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
 
+    private var accessibilityText: String {
+        switch context.attributes.kind {
+        case .audio:
+            "\(context.state.title)，\(context.state.isPlaying ? "正在播放" : "已暂停")"
+        case .download:
+            "\(context.state.title)，下载进度 \(Int(round(context.state.progress * 100)))%"
+        }
+    }
+
     var body: some View {
         let tint = Color(activityHex: context.state.accentHex)
         ZStack {
@@ -250,6 +269,8 @@ private struct MinimalLiveActivityView: View {
                 .foregroundStyle(.white)
         }
         .frame(width: 24, height: 24)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
     }
 }
 

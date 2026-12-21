@@ -427,6 +427,11 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
 @Composable
 private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean, scope: String) {
     val rowState = rememberLazyListState()
+    LaunchedEffect(vm.restoreFocusKey, shelf.items) {
+        shelf.items.restoredIndex("$key/${shelf.id}", vm.restoreFocusKey)?.let { index ->
+            if (!vm.returningToFeed && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) rowState.scrollToItem(index)
+        }
+    }
     val library = key == vm.feedKey(Mode.YOUTUBE, "library")
     if (library && shelf.id in setOf("FEhistory", "VLWL", "VLLL")) {
         CatalogWindowEffect(vm, key + shelf.id, shelf.items, shelf.cursor,
@@ -444,8 +449,9 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
             contentPadding = PaddingValues(vertical = 10.dp, horizontal = 10.dp),
             pivot = ROW_PIVOT,
         ) {
-                itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                    val focusKey = "$key/${shelf.id}/${card.id}/$i"
+                itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:${shelf.items.stableSlot(i)}" },
+                    contentType = { _, _ -> "shelf-card" }) { i, card ->
+                    val focusKey = "$key/${shelf.id}/${card.id}/${shelf.items.stableSlot(i)}"
                     MediaCardView(
                         card = card,
                         aspect = aspect,
@@ -457,7 +463,7 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
                     )
                 }
                 if (library && shelf.hasMore) {
-                    item {
+                    item(key = "more:${shelf.id}", contentType = "shelf-more") {
                         if (vm.feeds[key]?.failedShelves?.contains(shelf.id) == true) {
                             PillButton("重试", { vm.loadYouTubeShelf(shelf.id, shelf.cursor, false) })
                         } else if (vm.feeds[key]?.refreshing == false) {
@@ -617,6 +623,13 @@ private fun GridFeed(
             if (!state.refreshing && page.hasMore && state.loadMoreError == null) {
                 LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id, automatic = true) }
             }
+            if (state.loadMoreError != null) {
+                StatusMessage(
+                    "加载失败，请重试", actionLabel = "重试", focusAction = true,
+                    onAction = { vm.loadMore(mode, tab.id, retry = true) },
+                )
+                return@Column
+            }
             val empty = gridEmptyState(mode, tab.id, state.filter)
             StatusMessage(empty.message)
             return@Column
@@ -626,8 +639,8 @@ private fun GridFeed(
             val list = hongguo && vm.hongguoList
             val spacing = 20.dp
             val columns = feedGridColumns(mode, maxWidth, inset, aspect, vm.hongguoList, vm.youtubeList)
-            val anchor = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
-            val initialPos = remember(page.positionKey) { anchor.index to anchor.offset }
+            val (anchor, initialPos) = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
+                ?: return@BoxWithConstraints
             val grid = rememberLazyGridState(
                 initialFirstVisibleItemIndex = initialPos.first,
                 initialFirstVisibleItemScrollOffset = initialPos.second,
@@ -689,7 +702,7 @@ private fun GridFeed(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 pivot = COLUMN_PIVOT,
             ) {
-                    itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                    itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }, contentType = { _, _ -> "grid-card" }) { i, card ->
                         val focusKey = "$key/grid/${card.id}/${items.stableSlot(i)}"
                         val cardLongClick: (() -> Unit)? = when {
                             card.cover.isNotBlank() || card.isHongguoReservation -> ({ vm.openCardMenu(card, focusKey, items, key) })
@@ -715,7 +728,7 @@ private fun GridFeed(
                         )
                     }
                     if (state.loadingMore || state.loadMoreError != null) {
-                        item(key = "grid-more:$key", span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "grid-more:$key", contentType = "grid-more", span = { GridItemSpan(maxLineSpan) }) {
                             GridLoadMoreFooter(
                                 loading = state.loadingMore,
                                 error = state.loadMoreError,
@@ -932,7 +945,10 @@ private fun YouTubeSubscriptionsPane(
                     val activePage = load.value
                     val items = activePage.items
                     val st = activeState ?: subsState
-                    if (items.isEmpty()) {
+                    if (items.isEmpty() && st.loadMoreError != null) {
+                        StatusMessage("加载失败，请重试", actionLabel = "重试", focusAction = true,
+                            onAction = { vm.loadMore(Mode.YOUTUBE, activeFeedChannel, retry = true) })
+                    } else if (items.isEmpty()) {
                         StatusMessage(if (selectedChannel == null) "暂无订阅视频" else "该频道暂无可播放视频")
                     } else {
                         val youtubeList = vm.youtubeList
@@ -968,7 +984,7 @@ private fun YouTubeSubscriptionsPane(
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                             pivot = COLUMN_PIVOT,
                         ) {
-                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                                itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:${items.stableSlot(i)}" }, contentType = { _, _ -> "grid-card" }) { i, card ->
                                     val focusKey = "$activeFeedKey/subs/${card.id}/${items.stableSlot(i)}"
                                     MediaCardView(
                                         card = card,
@@ -986,7 +1002,7 @@ private fun YouTubeSubscriptionsPane(
                                     )
                                 }
                                 if (activePage.hasMore || st.loadingMore || st.loadMoreError != null) {
-                                    item(key = "yt-subs-more:$activeFeedKey", span = { GridItemSpan(maxLineSpan) }) {
+                                    item(key = "yt-subs-more:$activeFeedKey", contentType = "grid-more", span = { GridItemSpan(maxLineSpan) }) {
                                         GridLoadMoreFooter(
                                             loading = st.loadingMore,
                                             error = st.loadMoreError,
@@ -1109,11 +1125,14 @@ private fun HongguoSwipeStagePane(
 ) {
     val items = remember(page) { page.items.ifEmpty { page.shelves.flatMap { it.items } } }
     if (items.isEmpty()) {
-        StatusMessage("暂无推荐短剧")
+        if (state.loadMoreError != null) {
+            StatusMessage("加载失败，请重试", actionLabel = "重试", focusAction = true,
+                onAction = { vm.loadMore(vm.mode, tab.id, retry = true) })
+        } else StatusMessage("暂无推荐短剧")
         return
     }
-    val anchor = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
-    val initialPos = remember(page.positionKey) { anchor.index to anchor.offset }
+    val (anchor, initialPos) = rememberFeedPosition(page.positionKey, remember(items) { items.map { it.pageId() } })
+        ?: return
     var spotlightId by rememberSaveable(key) { mutableStateOf(items.getOrElse(initialPos.first) { items.first() }.id) }
     val spotlight = remember(items, spotlightId) {
         items.firstOrNull { it.id == spotlightId } ?: items.first()
@@ -1237,7 +1256,7 @@ private fun HongguoSwipeStagePane(
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                 pivot = ROW_PIVOT,
             ) {
-                    itemsIndexed(items, key = { i, c -> "hg-swipe:${c.id}:${items.stableSlot(i)}" }) { i, card ->
+                    itemsIndexed(items, key = { i, c -> "hg-swipe:${c.id}:${items.stableSlot(i)}" }, contentType = { _, _ -> "swipe-card" }) { i, card ->
                         val focusKey = "$key/swipe/${card.id}/${items.stableSlot(i)}"
                         MediaCardView(
                             card = card,
@@ -1254,7 +1273,7 @@ private fun HongguoSwipeStagePane(
                         )
                     }
                     if (state.loadingMore || state.loadMoreError != null) {
-                        item(key = "hg-swipe-more") {
+                        item(key = "hg-swipe-more", contentType = "swipe-more") {
                             Box(
                                 modifier = Modifier.height(200.dp).padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center,

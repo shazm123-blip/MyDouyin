@@ -121,6 +121,7 @@ internal fun PlayerChrome(
     state: RemoteState.LongPlayer,
     pointerSeekMs: Long?,
     controlsModifier: Modifier,
+    onPointerSeek: (Long?) -> Unit = {},
 ) {
     val pb = vm.playback
     val preview = (state.phase as? LongPhase.SeekPreview)?.offsetSec
@@ -159,6 +160,7 @@ internal fun PlayerChrome(
                     s = s,
                     preview = preview,
                     pointerSeekMs = pointerSeekMs,
+                    onPointerSeek = onPointerSeek,
                 )
             }
             FlowRow(
@@ -215,6 +217,7 @@ private fun PlayerChromeProgressSection(
     s: PlaySession,
     preview: Int?,
     pointerSeekMs: Long?,
+    onPointerSeek: (Long?) -> Unit,
 ) {
     val pb = vm.playback
     val progressState = rememberPlaybackProgressState(pb, s.sessionId)
@@ -236,6 +239,12 @@ private fun PlayerChromeProgressSection(
                             PointerEventType.Exit -> hovered = false
                         }
                     }
+                }
+            }
+            .playbackSeek(s.sessionId, progressState, onPointerSeek) { target ->
+                if (!pb.switching && pb.session?.sessionId == s.sessionId) {
+                    vm.showPlayerChrome()
+                    pb.seekTo(target)
                 }
             }
             .semantics {

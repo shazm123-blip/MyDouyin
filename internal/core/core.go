@@ -357,6 +357,9 @@ func probeCoreAPIHealth(apiBase, token string, timeout time.Duration) bool {
 }
 
 func (c *Core) closeModeIdleConnections() {
+	if c.comp != nil {
+		c.comp.closeIdleConnections()
+	}
 	c.profileMu.RLock()
 	defer c.profileMu.RUnlock()
 	for _, l := range c.snapshotLazyModes() {
@@ -391,6 +394,20 @@ func (c *Core) flushModeState() {
 	}
 }
 
+// CheckpointCaches drains cache metadata without changing active playback,
+// background audio, proxy streams or the lifecycle state of the core.
+func (c *Core) CheckpointCaches() {
+	if c.env == nil {
+		return
+	}
+	if c.env.thumbnails != nil {
+		c.env.thumbnails.Checkpoint()
+	}
+	if c.env.catalog != nil && c.env.catalog.disk != nil {
+		c.env.catalog.disk.Checkpoint()
+	}
+}
+
 // Suspend prepares the core for OS background suspension (iOS): closes pooled
 // idle upstream connections, drops active media headRest streams while keeping
 // registered routes intact for fresh Range requests on resume, and checkpoints
@@ -399,19 +416,20 @@ func (c *Core) Suspend() {
 	if c.comp != nil {
 		c.comp.setSuspended(true)
 	}
+	if c.env != nil {
+		if c.env.thumbnails != nil {
+			c.env.thumbnails.CancelRefreshes()
+		}
+		if c.env.catalog != nil && c.env.catalog.disk != nil {
+			c.env.catalog.disk.CancelRefreshes()
+		}
+	}
 	media.SuspendLoopback()
 	closeSharedIdleConnections()
 	c.closeModeIdleConnections()
-	if c.env != nil {
-		if c.env.thumbnails != nil {
-			c.env.thumbnails.Checkpoint()
-		}
-		if c.env.catalog != nil && c.env.catalog.disk != nil {
-			c.env.catalog.disk.Checkpoint()
-		}
-		if c.env.hub != nil {
-			_ = c.env.hub.Flush()
-		}
+	c.CheckpointCaches()
+	if c.env != nil && c.env.hub != nil {
+		_ = c.env.hub.Flush()
 	}
 	c.flushModeState()
 }

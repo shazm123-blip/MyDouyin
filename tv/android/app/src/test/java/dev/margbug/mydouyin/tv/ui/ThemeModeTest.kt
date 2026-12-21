@@ -1,14 +1,21 @@
 package dev.margbug.mydouyin.tv.ui
 
 import android.content.Context
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -46,6 +53,65 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w960dp-h540dp-land-xhdpi")
 class ThemeModeTest {
+    @Test fun displacedAnchorIsResolvedAwayFromCompositionThread() {
+        val app = RuntimeEnvironment.getApplication()
+        val scope = "off-main-anchor"
+        val prefs = FeedPositionStore.prefs(app)
+        prefs.edit().putString(scope, FeedAnchor(System.currentTimeMillis(), positionDigest("last"), 0, 70).encode()).apply()
+        val threads = java.util.concurrent.ConcurrentHashMap.newKeySet<Thread>()
+        val ids = object : AbstractList<String>() {
+            override val size = 120
+            override fun get(index: Int): String {
+                threads.add(Thread.currentThread())
+                return if (index == lastIndex) "last" else "id-$index"
+            }
+        }
+        var result: Pair<Int, Int>? = null
+        try {
+            composeRule.setContent { result = rememberFeedPosition(scope, ids)?.second }
+            composeRule.waitUntil(5_000) { result != null }
+            assertEquals(119 to 0, result)
+            assertTrue(threads.isNotEmpty())
+            assertFalse(Thread.currentThread() in threads)
+        } finally {
+            prefs.edit().remove(scope).apply()
+        }
+    }
+
+    @Test fun temporarilyDeniedFocusIsRetriedInsteadOfReportingSuccess() {
+        var attempts = 0
+        var result: Boolean? = null
+        val requester = FocusRequester()
+        composeRule.setContent {
+            Box(Modifier.size(60.dp).focusProperties {
+                onEnter = {
+                    attempts++
+                    if (attempts < 3) cancelFocusChange()
+                }
+            }.focusGroup()) {
+                Box(Modifier.size(40.dp).focusRequester(requester).focusable())
+            }
+            LaunchedEffect(Unit) { result = requester.retryFocus() }
+        }
+        composeRule.waitForIdle()
+        assertEquals(true, result)
+        assertEquals(3, attempts)
+    }
+
+
+    @Test fun smallLiveAndEarcLabelsMeetContrastThresholds() {
+        var live = Color.Transparent
+        var earc = Color.Transparent
+        composeRule.setContent {
+            MyDouyinTvTheme(Color.White, darkTheme = true) { live = liveBadgeColor() }
+            MyDouyinTvTheme(Color.Black, darkTheme = false) { earc = earcStatusColor() }
+        }
+        composeRule.waitForIdle()
+        assertEquals(Color(0xFFC62828), live)
+        assertEquals(Color(0xFFB45309), earc)
+        assertTrue(1.05f / (live.luminance() + .05f) >= 5.6f)
+        assertTrue(1.05f / (earc.luminance() + .05f) >= 4.9f)
+    }
 
     @get:Rule
     val composeRule = createComposeRule()

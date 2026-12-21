@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"douyin/internal/assetcache"
 )
@@ -260,7 +261,7 @@ func (c *Core) catalogWarmup(r *http.Request) (any, error) {
 			if err != nil {
 				continue
 			}
-			page, err := c.env.cachedFeed(ctx, j.Mode, a, FeedQuery{Channel: j.Channel}, "read", "")
+			page, err := c.env.warmHeader(ctx, j.Mode, a, FeedQuery{Channel: j.Channel})
 			if err != nil {
 				continue
 			}
@@ -271,7 +272,7 @@ func (c *Core) catalogWarmup(r *http.Request) (any, error) {
 					// filtered reads must never issue a directory request.
 					if source, ok := a.(interface{ warmTabs() []ChannelTab }); ok {
 						for _, tab := range directoryJobs(j.Mode, source.warmTabs()) {
-							p, err := c.env.cachedFeed(ctx, j.Mode, a, FeedQuery{Channel: tab.Channel}, "read", "")
+							p, err := c.env.warmHeader(ctx, j.Mode, a, FeedQuery{Channel: tab.Channel})
 							if err == nil {
 								out = append(out, filteredJobs(j.Mode, tab.Channel, p.Filters)...)
 							}
@@ -288,7 +289,7 @@ func (c *Core) catalogWarmup(r *http.Request) (any, error) {
 				if content == "" {
 					continue
 				}
-				child, err := c.env.cachedFeed(ctx, j.Mode, a, FeedQuery{Channel: j.Channel, Filter: url.Values{"content": {content}}}, "read", "")
+				child, err := c.env.warmHeader(ctx, j.Mode, a, FeedQuery{Channel: j.Channel, Filter: url.Values{"content": {content}}})
 				if err != nil {
 					continue
 				}
@@ -308,4 +309,29 @@ func (c *Core) catalogWarmup(r *http.Request) (any, error) {
 	default:
 		return nil, errBadRequest("未知预热阶段")
 	}
+}
+
+// warmHeader never resolves a provider or loads the 1..80 card packs. A
+// missing or stale dependency is not evidence for another prediction.
+func (e *env) warmHeader(ctx context.Context, m Mode, a adapter, q FeedQuery) (feedPreview, error) {
+	q = canonicalFeed(m, q)
+	scope := previewScope(a, q.Channel)
+	if e.catalog == nil || e.catalog.disk == nil || scope == "" || q.Channel == "live" {
+		return feedPreview{}, errIncompleteSnapshot
+	}
+	page, err := e.catalog.readManifest(ctx, m, feedIdentity(m, q, scope), scope)
+	if err != nil {
+		return feedPreview{}, err
+	}
+	for _, id := range page.Batches {
+		if ctx.Err() != nil || !e.catalog.disk.Contains(id) {
+			return feedPreview{}, errIncompleteSnapshot
+		}
+	}
+	h := page.Header
+	age := e.catalog.now().Sub(h.Saved)
+	if age < 0 || age >= 24*time.Hour || scope != previewScope(a, q.Channel) || ctx.Err() != nil {
+		return feedPreview{}, errIncompleteSnapshot
+	}
+	return h, nil
 }

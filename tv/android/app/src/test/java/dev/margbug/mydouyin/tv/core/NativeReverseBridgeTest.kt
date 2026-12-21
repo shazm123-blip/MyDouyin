@@ -1,12 +1,27 @@
 package dev.margbug.mydouyin.tv.core
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,6 +35,89 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class NativeReverseBridgeTest {
+    @Test fun websocketBoundsCallsKeepsControlSlotAndCancelsAllFramesOnPause() {
+        val entered = CountDownLatch(6)
+        val cancelled = CountDownLatch(6)
+        val busy = CountDownLatch(1)
+        val control = CountDownLatch(1)
+        val count = AtomicInteger()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path != "/api/v1/native/bridge") return MockResponse().setBody("{}")
+                    return MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            repeat(7) { webSocket.send("""{"id":"$it","method":"/spider/call"}""") }
+                            webSocket.send("""{"id":"cancel","method":"/spider/cancel"}""")
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val reply = CoreJson.decodeFromString(BridgeResponse.serializer(), text)
+                            if (reply.id == "6" && reply.error.contains("busy")) busy.countDown()
+                            if (reply.id == "cancel" && reply.error.isEmpty()) control.countDown()
+                        }
+                    })
+                }
+            }
+            server.start()
+            val client = CoreClient(CoreEndpoint(server.url("/").toString(), token = "tok"))
+            val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), client, scope) {
+                object : NativeReverseBridge.SpiderHandle {
+                    override suspend fun handle(request: BridgeRequest): JsonElement {
+                        if (request.method == "/spider/cancel") return JsonPrimitive("ok")
+                        count.incrementAndGet()
+                        entered.countDown()
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.countDown()
+                        }
+                    }
+                    override fun close() = Unit
+                }
+            }
+            try {
+                bridge.setLocalT3(true)
+                bridge.start()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(busy.await(5, TimeUnit.SECONDS))
+                assertTrue(control.await(5, TimeUnit.SECONDS))
+                bridge.pause()
+                assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+                assertEquals(6, count.get())
+                assertFalse(bridge.isSpiderProcessActive)
+            } finally {
+                bridge.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test fun staleFrameCannotRecreateDexWhilePausedOrAfterResume() = runTest {
+        val client = CoreClient(CoreEndpoint("http://127.0.0.1:1", token = "tok"))
+        var created = 0
+        val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), client, backgroundScope) {
+            created++
+            FakeSpider()
+        }
+        bridge.setLocalT3(true)
+        val frame = CoreJson.encodeToString(BridgeRequest.serializer(), BridgeRequest(id = "1", method = "/spider/call"))
+        val stale = bridge.generation
+        bridge.handle(frame, stale)
+        assertEquals(1, created)
+        bridge.pause()
+        bridge.handle(frame)
+        assertFalse(bridge.isSpiderProcessActive)
+        bridge.resume()
+        bridge.handle(frame, stale)
+        assertFalse(bridge.isSpiderProcessActive)
+        assertEquals(1, created)
+        bridge.handle(frame, bridge.generation)
+        assertEquals(2, created)
+        bridge.stop()
+    }
+
     private class FakeSpider : NativeReverseBridge.SpiderHandle {
         var calls = 0
         var closed = false
