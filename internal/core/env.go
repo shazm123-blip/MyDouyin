@@ -24,6 +24,8 @@ type env struct {
 	cacheDir                string
 	cacheMu                 sync.Mutex
 	splitFileMu             sync.Mutex
+	bgWg                    sync.WaitGroup
+	stopped                 bool
 	budgetGen               uint64
 	warmSlots               sync.Map // Mode -> chan struct{}, shared by speculative catalog operations
 	learning                cacheLearning

@@ -1598,6 +1598,9 @@ class AppViewModel internal constructor(
                 val phone = (remote as? RemoteState.Modal)?.takeIf {
                     it.kind == ModalKind.PHONE_REMOTE && phoneRemoteLoginMode == event.mode && event.signedIn
                 }
+                viewModelScope.launch(Dispatchers.IO) {
+                    imageLoader?.diskCache?.clear()
+                }
                 viewModelScope.launch {
                     val active = refreshAuth()?.modes?.get(event.mode.id)
                     if (phone != null && remote === phone && phoneRemoteLoginMode == event.mode &&

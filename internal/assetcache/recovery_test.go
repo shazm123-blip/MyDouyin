@@ -261,3 +261,43 @@ func TestCancelWhileWaitingForCacheCommit(t *testing.T) {
 		t.Fatalf("stale temporary files: %v %v", files, err)
 	}
 }
+
+func TestClearRemovesDirtyMarkerAndColdExpirySetsDirtyMarker(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	pol := policy()
+	pol.Retain = time.Hour
+
+	s := New(dir, pol)
+	s.now = func() time.Time { return now }
+	if !s.Put(key(1), []byte("payload")) {
+		t.Fatal("seed")
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.dirtyPath()); !os.IsNotExist(err) {
+		t.Fatalf("expected clean Clear to remove dirty marker, err=%v", err)
+	}
+	if !s.Put(key(2), []byte("expiring")) {
+		t.Fatal("seed2")
+	}
+	s.Close()
+
+	// Cold read of an expired entry unlinks the file and marks dirty even without Close.
+	cold := New(dir, pol)
+	cold.now = func() time.Time { return now.Add(2 * time.Hour) }
+	if _, err := cold.Get(t.Context(), key(2), nil); err != ErrMiss {
+		t.Fatalf("expected ErrMiss on expired cold read, got %v", err)
+	}
+	if _, err := os.Stat(cold.dirtyPath()); err != nil {
+		t.Fatalf("expected cold expiry unlink to write dirty marker, err=%v", err)
+	}
+	// Simulate crash (no Close) and reopen: reconciliation must NOT report key(2) as present.
+	reopened := New(dir, pol)
+	reopened.now = func() time.Time { return now }
+	defer reopened.Close()
+	if reopened.Contains(key(2)) {
+		t.Fatal("reopened store reported cold-deleted key as present")
+	}
+}

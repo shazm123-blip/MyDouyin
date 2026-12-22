@@ -1526,7 +1526,17 @@ func (s *Service) SetAuthCookieString(raw string) (AuthStatus, error) {
 }
 
 func (s *Service) SetAuthCookies(cookies map[string]string) (AuthStatus, error) {
-	return s.auth.SetCookies(cookies)
+	prevUID := strings.TrimSpace(s.auth.Status().UserID)
+	st, err := s.auth.SetCookies(cookies)
+	if err == nil && prevUID != "" && strings.TrimSpace(st.UserID) != prevUID {
+		// Switching accounts clears temporary chapter/directory caches so
+		// paid/VIP chapters unlocked by the previous account cannot leak.
+		s.dirMem.clear()
+		if s.cache != nil {
+			_ = s.cache.Clear()
+		}
+	}
+	return st, err
 }
 
 func (s *Service) SnapshotAuthSession() []byte {
@@ -1543,6 +1553,10 @@ func (s *Service) ClearAuth() error {
 	}
 	err := s.auth.Clear()
 	_ = s.store.ClearCloudVideoFavorites()
+	s.dirMem.clear()
+	if s.cache != nil {
+		_ = s.cache.Clear()
+	}
 	return err
 }
 

@@ -606,6 +606,9 @@ func (c *Core) Stop() {
 	if apiLn != nil {
 		_ = apiLn.Close()
 	}
+	if c.env != nil {
+		c.env.stopBackground()
+	}
 	if c.env.catalog != nil {
 		c.env.catalog.reset()
 		c.env.catalog.disk.Close()

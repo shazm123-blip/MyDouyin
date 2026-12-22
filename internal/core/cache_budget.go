@@ -219,11 +219,27 @@ func (e *env) cacheAccess(page bool, elapsed time.Duration, reused bool) {
 	if e.settings == nil || e.catalog == nil || e.thumbnails == nil || !e.cacheMu.TryLock() {
 		return
 	}
-	defer e.cacheMu.Unlock()
-	if !e.settings.adaptiveEnabled() || !e.learning.observe(time.Now(), page, elapsed, reused) {
+	if e.stopped || !e.settings.adaptiveEnabled() || !e.learning.observe(time.Now(), page, elapsed, reused) {
+		e.cacheMu.Unlock()
 		return
 	}
-	go e.rebalance()
+	e.bgWg.Add(1)
+	e.cacheMu.Unlock()
+	go func() {
+		defer e.bgWg.Done()
+		e.rebalance()
+	}()
+}
+
+func (e *env) stopBackground() {
+	if e == nil {
+		return
+	}
+	e.cacheMu.Lock()
+	e.stopped = true
+	e.budgetGen++
+	e.cacheMu.Unlock()
+	e.bgWg.Wait()
 }
 
 func (e *env) rebalance() {
@@ -231,12 +247,16 @@ func (e *env) rebalance() {
 		return
 	}
 	e.cacheMu.Lock()
+	if e.stopped {
+		e.cacheMu.Unlock()
+		return
+	}
 	gen := e.budgetGen
 	e.cacheMu.Unlock()
 	// Read store stats outside e.cacheMu so cold index loads never block settings updates.
 	art, page := e.thumbnails.Stats(), e.catalog.disk.Stats()
 	e.cacheMu.Lock()
-	if e.budgetGen != gen || !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
+	if e.stopped || e.budgetGen != gen || !e.settings.adaptiveEnabled() || e.learning.last.IsZero() {
 		e.cacheMu.Unlock()
 		return
 	}
@@ -252,7 +272,7 @@ func (e *env) rebalance() {
 	if changed {
 		e.splitFileMu.Lock()
 		e.cacheMu.Lock()
-		same := e.budgetGen == gen
+		same := !e.stopped && e.budgetGen == gen
 		e.cacheMu.Unlock()
 		if same {
 			saveCacheShares(cacheDir, sizeMiB, covers, pages)

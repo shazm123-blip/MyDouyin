@@ -57,8 +57,14 @@ func loadContent(ctx context.Context, e *env, a adapter, kind, id string, ttl ti
 			return
 		}
 		raw, err := json.Marshal(contentRecord{s.now(), redact()})
-		if err == nil && safeCatalogJSON(raw) {
-			s.disk.PutContext(pubCtx, key, raw)
+		if err == nil {
+			if safeCatalogJSON(raw) {
+				s.disk.PutContext(pubCtx, key, raw)
+			} else {
+				s.mu.Lock()
+				s.stats.Rejected++
+				s.mu.Unlock()
+			}
 		}
 	}
 	var mode Mode

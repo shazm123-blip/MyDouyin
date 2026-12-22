@@ -56,6 +56,22 @@ final class CoverResponseCache: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: db.path)
     }
 
+    private func evictOldestMetaLocked(nowTS: TimeInterval) {
+        let floor = state.floor
+        state.entryMeta = state.entryMeta.filter { _, meta in
+            meta.savedAt > floor && (0..<86400).contains(nowTS - meta.savedAt)
+        }
+        guard state.entryMeta.count >= Self.maxTrackedEntries else { return }
+        let dropCount = max(1, Self.maxTrackedEntries / 4)
+        let oldestKeys = state.entryMeta
+            .sorted { $0.value.savedAt < $1.value.savedAt }
+            .prefix(dropCount)
+            .map(\.key)
+        for k in oldestKeys {
+            state.entryMeta.removeValue(forKey: k)
+        }
+    }
+
     /// Lock-free fast check once initialized from `urlCache` usage or `store`/`clear`.
     var isEmpty: Bool {
         switch entriesState.load(ordering: .acquiring) {
@@ -191,7 +207,7 @@ final class CoverResponseCache: @unchecked Sendable {
                 .flatMap(Double.init) ?? ts
             Self.lock.withLock {
                 guard state.generation == capturedGen else { return }
-                if state.entryMeta.count >= Self.maxTrackedEntries { state.entryMeta.removeAll(keepingCapacity: true) }
+                if state.entryMeta.count >= Self.maxTrackedEntries { evictOldestMetaLocked(nowTS: ts) }
                 state.entryMeta[key] = EntryMeta(savedAt: oldTime, byteCount: data.count, digestPrefix: prefix)
                 state.emptyAfterClear = false
                 if let directory { Self.populatedDirectories.insert(directory) }
@@ -214,7 +230,7 @@ final class CoverResponseCache: @unchecked Sendable {
                 return true
             }
             if state.entryMeta.count >= Self.maxTrackedEntries {
-                state.entryMeta.removeAll(keepingCapacity: true)
+                evictOldestMetaLocked(nowTS: ts)
             }
             state.entryMeta[key] = EntryMeta(savedAt: ts, byteCount: data.count, digestPrefix: prefix)
             state.emptyAfterClear = false

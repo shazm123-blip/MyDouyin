@@ -209,6 +209,12 @@ func publicCards(m Mode, items []MediaCard, limit int) []MediaCard {
 		if card.Source != m || card.ID == "" || card.IsLive || card.Extra["token"] != nil || strings.Contains(card.ID, "://") {
 			continue
 		}
+		// Exclude a single card whose text contains URL/credential markers rather
+		// than rejecting the entire 300-card snapshot in safeCatalogJSON.
+		if !safeCatalogJSON([]byte(card.Title)) || !safeCatalogJSON([]byte(card.Subtitle)) ||
+			!safeCatalogJSON([]byte(card.Author)) || !safeCatalogJSON([]byte(card.Badge)) {
+			continue
+		}
 		var cover *url.URL
 		if card.Cover != "" {
 			cover, _ = url.Parse(card.Cover)

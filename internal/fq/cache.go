@@ -38,14 +38,15 @@ type cacheEntry struct {
 // DiskCache manages bounded O(1) LRU disk caching for decoded chapters, book
 // directories (with TTL), and unpacked fallback fonts under <dir>/cache/.
 type DiskCache struct {
-	mu           sync.Mutex
-	root         string
-	limitBytes   int64
-	directoryTTL time.Duration
-	now          func() time.Time
-	lru          *list.List
-	entries      map[string]*list.Element
-	totalBytes   int64
+	mu            sync.Mutex
+	root          string
+	limitBytes    int64
+	directoryTTL  time.Duration
+	now           func() time.Time
+	lru           *list.List
+	entries       map[string]*list.Element
+	totalBytes    int64
+	reservedBytes int64
 }
 
 // NewDiskCache initializes a disk cache under <dir>/cache/.
@@ -102,6 +103,7 @@ func (c *DiskCache) scanLocked() error {
 			return nil
 		}
 		if strings.HasPrefix(d.Name(), ".tmp-") {
+			_ = os.Remove(p)
 			return nil
 		}
 		info, err := d.Info()
@@ -323,8 +325,24 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	if hadPrev {
 		delta = size - prevEl.Value.(*cacheEntry).size
 	}
-	victims := c.planEvictionLocked(delta, path)
+	victims := c.planEvictionLocked(max(int64(0), delta), path)
+	// Reserve incoming bytes before unlocking so concurrent writers cannot
+	// collectively overshoot limitBytes while staging files off-lock.
+	if c.totalBytes+c.reservedBytes+max(int64(0), delta) > c.limitBytes {
+		c.mu.Unlock()
+		_ = c.removeVictims(victims, root)
+		return nil
+	}
+	reserved := size
+	c.reservedBytes += reserved
 	c.mu.Unlock()
+	defer func() {
+		if reserved > 0 {
+			c.mu.Lock()
+			c.reservedBytes = max(int64(0), c.reservedBytes-reserved)
+			c.mu.Unlock()
+		}
+	}()
 
 	if err := c.removeVictims(victims, root); err != nil {
 		return err
@@ -337,6 +355,8 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	}
 	now := c.now()
 	c.mu.Lock()
+	c.reservedBytes = max(int64(0), c.reservedBytes-reserved)
+	reserved = 0
 	if !c.enabledLocked() {
 		c.mu.Unlock()
 		return nil
@@ -392,11 +412,11 @@ func (c *DiskCache) touch(path string) {
 }
 
 func (c *DiskCache) planEvictionLocked(incoming int64, excludePath string) []*cacheEntry {
-	if c.totalBytes+incoming <= c.limitBytes {
+	if c.totalBytes+c.reservedBytes+incoming <= c.limitBytes {
 		return nil
 	}
 	var victims []*cacheEntry
-	for el := c.lru.Back(); el != nil && c.totalBytes+incoming > c.limitBytes; {
+	for el := c.lru.Back(); el != nil && c.totalBytes+c.reservedBytes+incoming > c.limitBytes; {
 		prev := el.Prev()
 		e := el.Value.(*cacheEntry)
 		if e.path == excludePath {
@@ -440,6 +460,9 @@ func (c *DiskCache) GetChapter(sourceID, bookID, itemID string) (*ChapterContent
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			c.mu.Lock()
+			c.detachEntryLocked(p)
+			c.mu.Unlock()
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -567,6 +590,9 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			c.mu.Lock()
+			c.detachEntryLocked(p)
+			c.mu.Unlock()
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -581,6 +607,11 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 		return nil, false, nil
 	}
 	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > ttl {
+		c.mu.Lock()
+		c.detachEntryLocked(p)
+		root := c.root
+		c.mu.Unlock()
+		_ = c.removeFile(p, root)
 		return nil, false, nil
 	}
 	c.touch(p)
@@ -626,13 +657,20 @@ func (c *DiskCache) GetFont(fontID, ext string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	p, err := c.fontPath(fontID, ext)
+	_, present := c.entries[p]
 	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
+	if !present {
+		return nil, false, nil
+	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			c.mu.Lock()
+			c.detachEntryLocked(p)
+			c.mu.Unlock()
 			return nil, false, nil
 		}
 		return nil, false, err

@@ -902,6 +902,9 @@ func (s *Store) removeExpiredOrCorrupt(digest [32]byte, expectedSeq uint64, expe
 	}
 	s.mu.Unlock()
 	if target.path != "" {
+		// Record a dirty marker before unlinking so a cold-start deletion
+		// without a clean Checkpoint/Close triggers reconciliation on restart.
+		_ = s.markMutation()
 		s.finishUnlink(target, true)
 	}
 	s.bucketMu[b].Unlock()
@@ -1902,8 +1905,15 @@ func (s *Store) Clear() error {
 		return err
 	}
 	s.mu.Lock()
+	clean := s.stats.UnlinkFailedBytes == 0
 	s.hasSnapshot, s.indexDirty = true, false
 	s.mu.Unlock()
+	if clean && s.marked.Load() {
+		if err := os.Remove(s.dirtyPath()); err == nil || os.IsNotExist(err) {
+			s.marked.Store(false)
+			s.createdMarker.Store(false)
+		}
+	}
 	return nil
 }
 

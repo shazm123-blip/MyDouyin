@@ -419,6 +419,11 @@ func sameProjection(old, next feedPreview, encoded []byte) bool {
 func (s *catalogCache) commitSnapshot(ctx context.Context, m Mode, key string, h feedPreview, verifyTTL time.Duration, parent *feedPreview, available map[string]bool, receipt *snapshotReceipt) bool {
 	plain, err := json.Marshal(h)
 	if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
+		if err == nil && len(plain) <= 2<<20 {
+			s.mu.Lock()
+			s.stats.Rejected++
+			s.mu.Unlock()
+		}
 		return false
 	}
 	// Reuse the prior page even after restart. Don't renew the persisted
@@ -473,6 +478,11 @@ func (s *catalogCache) commitSnapshot(ctx context.Context, m Mode, key string, h
 				h.Validated, h.Saved = h.Saved, old.Saved
 				plain, err = json.Marshal(h)
 				if err != nil || len(plain) > 2<<20 || !safeCatalogJSON(plain) {
+					if err == nil && len(plain) <= 2<<20 {
+						s.mu.Lock()
+						s.stats.Rejected++
+						s.mu.Unlock()
+					}
 					return false
 				}
 			}

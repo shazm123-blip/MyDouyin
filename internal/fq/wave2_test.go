@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -212,5 +214,66 @@ func TestDiskCacheConcurrentTouchAndEvictionOffLock(t *testing.T) {
 	}
 	if st := c.Stats(); st.Bytes > int64(len(raw)*2) {
 		t.Fatalf("cache exceeded reduced limit: %+v", st)
+	}
+}
+
+func TestDiskCacheDetachesMissingReclaimsExpiredAndCleansTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	clock := func() time.Time { return now }
+
+	// Seed an orphaned temp file before startup scan.
+	cacheRoot := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(cacheRoot, ".tmp-orphan")
+	if err := os.WriteFile(orphan, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := NewDiskCache(dir, 1<<20, time.Hour, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("expected scanLocked to remove orphan temp file, err=%v", err)
+	}
+
+	// Put chapter and simulate external file deletion: GetChapter must detach phantom bytes.
+	ch := &ChapterContent{BookID: "8001", ItemID: "1", Title: "Ch1", Paragraphs: []string{"hello"}}
+	if err := c.PutChapter(BuiltinSourceID, "8001", "1", ch); err != nil {
+		t.Fatal(err)
+	}
+	if c.Stats().Bytes == 0 {
+		t.Fatal("expected non-zero stats after PutChapter")
+	}
+	p, err := c.chapterPath(BuiltinSourceID, "8001", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := c.GetChapter(BuiltinSourceID, "8001", "1"); err != nil || ok {
+		t.Fatalf("expected miss after external removal, ok=%v err=%v", ok, err)
+	}
+	if st := c.Stats(); st.Bytes != 0 || st.Files != 0 {
+		t.Fatalf("expected phantom bytes detached, got %+v", st)
+	}
+
+	// Put directory and advance past TTL: GetDirectory must evict the expired file and reclaim quota.
+	if err := c.PutDirectory(BuiltinSourceID, "8001", &Directory{BookID: "8001", FetchedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Stats().Bytes == 0 {
+		t.Fatal("expected non-zero stats after PutDirectory")
+	}
+	now = now.Add(2 * time.Hour)
+	if _, ok, err := c.GetDirectory(BuiltinSourceID, "8001"); err != nil || ok {
+		t.Fatalf("expected expired directory miss, ok=%v err=%v", ok, err)
+	}
+	if st := c.Stats(); st.Bytes != 0 || st.Files != 0 {
+		t.Fatalf("expected expired directory removed from stats, got %+v", st)
 	}
 }

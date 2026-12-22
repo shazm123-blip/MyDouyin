@@ -3075,6 +3075,7 @@ public final class AppStore {
                 clearAllBrowseErrors()
                 purgeCoverBitmaps()
                 await catalogImages.clearMemory()
+                await catalogImages.clearEncodedCache()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
                 await refreshAuthAndSettings()
                 await refreshHistory()
@@ -3427,6 +3428,7 @@ public final class AppStore {
             }
             purgeCoverBitmaps()
             await catalogImages.clearMemory()
+            await catalogImages.clearEncodedCache()
             accountRevision = UUID()
             await refreshAuthAndSettings()
             if !inBackground && activeVideoSession == nil && activeReaderCard == nil {

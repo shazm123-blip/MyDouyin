@@ -54,7 +54,7 @@ type catalogEntry struct {
 type catalogStats struct {
 	Responses                                                            catalogResponses
 	NewTemplates, SharedTemplates, CompactHits, TemplateHits, RepeatHits int64
-	Hits, Misses, Joined, Evicted, Bypassed                              int64
+	Hits, Misses, Joined, Evicted, Bypassed, Rejected                    int64
 	Bytes                                                                int
 }
 type promoteCatalogKey struct{}
