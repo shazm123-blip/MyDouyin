@@ -59,6 +59,10 @@ object CoverImages {
     internal val consecutiveHeifFailures = AtomicInteger(0)
     private val activeHttpClient = AtomicReference<OkHttpClient?>(null)
 
+    fun cancelInFlight() {
+        runCatching { activeHttpClient.get()?.dispatcher?.cancelAll() }
+    }
+
     fun evictIdleConnections() {
         runCatching { activeHttpClient.get()?.connectionPool?.evictAll() }
     }

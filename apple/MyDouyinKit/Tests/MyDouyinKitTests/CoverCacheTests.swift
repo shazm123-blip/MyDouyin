@@ -549,3 +549,35 @@ private final class CountingURLCache: URLCache, @unchecked Sendable {
     #expect(cache.data(key: key, now: afterClear) == payload)
     #expect(spy.cachedResponseLookupCount == 2)
 }
+
+private final class ZeroDiskUsageURLCache: URLCache, @unchecked Sendable {
+    override var currentDiskUsage: Int { 0 }
+    override var currentMemoryUsage: Int { 0 }
+}
+
+@Test func coverResponseCacheColdStartWithExistingDatabaseDoesNotLatchEmpty() throws {
+    let dir = try coverTestDirectory()
+    // Simulate a pre-existing Cache.db from a previous launch whose SQLite
+    // diskUsage has not finished reporting > 0 yet on cold start.
+    try Data("sqlite".utf8).write(to: dir.appendingPathComponent("Cache.db"))
+    let spy = ZeroDiskUsageURLCache(memoryCapacity: 1024 * 1024, diskCapacity: 1024 * 1024, directory: dir)
+    let key = String(repeating: "8", count: 64)
+    let now = Date()
+    let payload = Data("preexisting-cover".utf8)
+    let url = try #require(URL(string: "https://covers.invalid/\(key)"))
+    let resp = try #require(HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: nil,
+        headerFields: ["X-Cover-Time": String(now.timeIntervalSince1970)]
+    ))
+    spy.storeCachedResponse(CachedURLResponse(response: resp, data: payload), for: URLRequest(url: url))
+
+    let coldCache = CoverResponseCache(urlCache: spy, directory: dir)
+    // Must not latch .empty merely because currentDiskUsage == 0 while Cache.db exists.
+    #expect(coldCache.isEmpty == false)
+    #expect(coldCache.data(key: key, now: now) == payload)
+}
+
+@Test func imagePipelineDirectSessionDoesNotDoubleWriteURLCache() async throws {
+    let images = ImagePipeline(cacheDirectory: try coverTestDirectory())
+    #expect(await images.directSessionUsesURLCache == false)
+}

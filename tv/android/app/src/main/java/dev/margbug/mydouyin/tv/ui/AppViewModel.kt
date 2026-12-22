@@ -319,6 +319,7 @@ data class CreatorUi(
 }
 
 private const val PREF_HONGGUO_LIST = "hongguoList"
+private val VIDEO_CACHE_MIB_OPTIONS = listOf(0, 64, 128, 256, 512)
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -816,6 +817,10 @@ class AppViewModel internal constructor(
         tvPlayerClockMode = TvPlayerClockMode.fromId(values[PREF_TV_PLAYER_CLOCK] as? String)
         groupMemory = ModeGroupMemory.decode(values["groupModes"] as? String)
         launchCatalogs = values["launchCatalogs"] as? Boolean ?: true
+        val savedVideoMiB = (values["videoCacheMiB"] as? Int)
+            ?.takeIf { it in VIDEO_CACHE_MIB_OPTIONS } ?: 128
+        videoCacheMiB = savedVideoMiB
+        MediaDiskCache.configure(enabled = savedVideoMiB > 0, maxBytes = savedVideoMiB.coerceAtLeast(64).toLong() * 1024L * 1024L)
         cinemaPrefs = cinema
     }
 
@@ -1753,6 +1758,19 @@ class AppViewModel internal constructor(
 
     var cacheUsageVersion by mutableStateOf(0)
     var clearingCache by mutableStateOf(false)
+    var videoCacheMiB by mutableStateOf(128)
+        private set
+
+    fun cycleVideoCacheMiB() {
+        val idx = VIDEO_CACHE_MIB_OPTIONS.indexOf(videoCacheMiB)
+        val next = VIDEO_CACHE_MIB_OPTIONS[(idx + 1) % VIDEO_CACHE_MIB_OPTIONS.size]
+        videoCacheMiB = next
+        if (::modePreferences.isInitialized) {
+            modePreferences.edit().putInt("videoCacheMiB", next).apply()
+        }
+        MediaDiskCache.configure(enabled = next > 0, maxBytes = next.coerceAtLeast(64).toLong() * 1024L * 1024L)
+        cacheUsageVersion++
+    }
 
     fun toggleLaunchCatalogs() {
         launchCatalogs = !launchCatalogs
@@ -1766,6 +1784,9 @@ class AppViewModel internal constructor(
         clearingCache = true
         cancelCatalogWarmup()
         channelsJob?.cancel()
+        // Cancel in-flight Coil HTTP image requests upfront so none race back
+        // into Go's thumb-v1 or Coil's covers-v2 while caches are being cleared.
+        CoverImages.cancelInFlight()
         // Drop active feed entries upfront so in-flight loadFeed/refreshFeed jobs
         // fail their ownership checks and cannot repopulate memory after clear.
         feeds.clear()
@@ -1774,9 +1795,16 @@ class AppViewModel internal constructor(
         knownChannels.clear()
         clearPrefetched()
         viewModelScope.launch {
-            val coreResult = runCatching { c.clearCache("all") }
-            val coilResult = runCatching {
+            val preCoilResult = runCatching {
                 withContext(Dispatchers.IO) {
+                    imageLoader?.memoryCache?.clear()
+                    imageLoader?.diskCache?.clear()
+                }
+            }
+            val coreResult = runCatching { c.clearCache("all") }
+            val postCoilResult = runCatching {
+                withContext(Dispatchers.IO) {
+                    CoverImages.cancelInFlight()
                     imageLoader?.memoryCache?.clear()
                     imageLoader?.diskCache?.clear()
                 }
@@ -1784,7 +1812,7 @@ class AppViewModel internal constructor(
             invalidateAllModes(restartWarmup = page != Page.SETTINGS)
             clearingCache = false
             cacheUsageVersion++
-            val failure = coreResult.exceptionOrNull() ?: coilResult.exceptionOrNull()
+            val failure = coreResult.exceptionOrNull() ?: preCoilResult.exceptionOrNull() ?: postCoilResult.exceptionOrNull()
             if (failure == null) {
                 showToast("已清理全部通用缓存")
             } else {
@@ -1798,11 +1826,17 @@ class AppViewModel internal constructor(
         clearingCache = true
         val prefetchJob = playback.cancelMediaPrefetch()
         clearPrefetched()
+        // Release any paused/background VOD player holding SimpleCache spans so
+        // removeResource can reclaim all cached bytes cleanly.
+        if (playback.session?.isLive == false) {
+            playback.close()
+        }
         viewModelScope.launch {
             try {
                 prefetchJob?.join()
                 when (val result = MediaDiskCache.clear(getApplication())) {
                     MediaDiskCache.ClearResult.Cleared -> showToast("已清理点播视频缓存")
+                    MediaDiskCache.ClearResult.Busy -> showToast("当前仍有视频占用缓存，请停止播放后再试", ToastLevel.WARN)
                     is MediaDiskCache.ClearResult.Failed -> {
                         val remaining = result.remainingBytes?.takeIf { it > 0 }?.let { "，剩余 ${cacheUsageText(it, 0L)}" }.orEmpty()
                         showToast("清理点播视频缓存失败$remaining，请稍后重试", ToastLevel.ERROR)

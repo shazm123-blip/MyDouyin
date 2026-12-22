@@ -69,6 +69,11 @@ internal object MediaDiskCache {
     private const val COLD_WAIT_MS = 120L
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile var enabled: Boolean = true
+        private set
+    @Volatile var maxCacheBytes: Long = MAX_CACHE_BYTES
+        private set
+
     private class Store(
         val disk: SimpleCache,
         val db: StandaloneDatabaseProvider,
@@ -84,6 +89,8 @@ internal object MediaDiskCache {
             users++
             true
         }
+
+        fun hasActiveUsers(): Boolean = lock.withLock { users > 0 }
 
         fun drop() = lock.withLock {
             if (--users == 0) drained.signalAll()
@@ -102,8 +109,8 @@ internal object MediaDiskCache {
         }
     }
 
-    private class Generation {
-        val meter = DiskCacheMeter(LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES))
+    private class Generation(val limitBytes: Long = maxCacheBytes) {
+        val meter = DiskCacheMeter(LeastRecentlyUsedCacheEvictor(limitBytes))
         @Volatile var ready: Store? = null
         @Volatile private var scanned = CountDownLatch(0)
         private var opening: Deferred<Store?>? = null
@@ -117,7 +124,8 @@ internal object MediaDiskCache {
             return cacheScope.async {
                 try {
                     synchronized(MediaDiskCache) {
-                        if (current !== this@Generation) null else open(context, meter).also { ready = it }
+                        if (current !== this@Generation || !enabled) null
+                        else open(context, meter).also { ready = it }
                     }
                 } finally {
                     latch.countDown()
@@ -142,6 +150,27 @@ internal object MediaDiskCache {
     private val ready: Store? get() = current.ready
 
     val isInitialized: Boolean get() = ready != null
+
+    /**
+     * Updates the independent VOD video disk cache switch and byte limit.
+     * Changing the limit or disabling retires the current store asynchronously
+     * once active data sources release their borrows.
+     */
+    fun configure(enabled: Boolean, maxBytes: Long = MAX_CACHE_BYTES) {
+        val clamped = maxBytes.coerceIn(16L * 1024L * 1024L, 1024L * 1024L * 1024L)
+        val retired: Store? = synchronized(this) {
+            val changed = this.enabled != enabled || this.maxCacheBytes != clamped
+            this.enabled = enabled
+            this.maxCacheBytes = clamped
+            if (!changed) return
+            val prev = current
+            current = Generation(clamped)
+            prev.ready
+        }
+        if (retired != null) {
+            cacheScope.async { retired.close() }
+        }
+    }
 
     fun stats() = current.meter.snapshot()
 
@@ -168,6 +197,7 @@ internal object MediaDiskCache {
 
     sealed interface ClearResult {
         data object Cleared : ClearResult
+        data object Busy : ClearResult
         data class Failed(val remainingBytes: Long?, val cause: Exception? = null) : ClearResult
     }
 
@@ -177,16 +207,22 @@ internal object MediaDiskCache {
         return withContext(Dispatchers.IO) {
             synchronized(this@MediaDiskCache) {
                 if (generation !== current) return@synchronized ClearResult.Failed(null)
-                val disk = generation.ready?.disk
+                val store = generation.ready
+                val disk = store?.disk
                 try {
-                    if (disk != null) {
+                    if (store != null && disk != null) {
+                        if (store.hasActiveUsers()) return@synchronized ClearResult.Busy
                         disk.keys.toList().forEach(disk::removeResource)
                         val remaining = disk.cacheSpace
                         if (remaining == 0L) ClearResult.Cleared else ClearResult.Failed(remaining)
                     } else {
-                        val dir = (context?.applicationContext ?: context)?.cacheDir?.resolve("media-cache")
+                        val app = context?.applicationContext ?: context
+                        val dir = app?.cacheDir?.resolve("media-cache")
                             ?: return@synchronized ClearResult.Failed(null)
                         val removed = !dir.exists() || dir.deleteRecursively()
+                        // Remove orphaned ExoPlayer SimpleCache metadata rows so cold
+                        // clear leaves no stale SQLite index entries behind.
+                        runCatching { app.deleteDatabase(StandaloneDatabaseProvider.DATABASE_NAME) }
                         if (removed && !dir.exists()) ClearResult.Cleared
                         else ClearResult.Failed(dir.walkTopDown().filter { it.isFile }.sumOf { it.length() })
                     }
@@ -200,10 +236,12 @@ internal object MediaDiskCache {
     // The first successful open owns the directory until release(). Switching it
     // while a player or prefetch still holds a data source would invalidate that source.
     fun prepare(context: Context) {
+        if (!enabled) return
         current.start(context)
     }
 
-    suspend fun initialize(context: Context): SimpleCache? = current.start(context).await()?.disk
+    suspend fun initialize(context: Context): SimpleCache? =
+        if (!enabled) null else current.start(context).await()?.disk
 
     private fun open(context: Context, meter: DiskCacheMeter): Store? {
         var db: StandaloneDatabaseProvider? = null
@@ -248,7 +286,7 @@ internal object MediaDiskCache {
     ): DataSource.Factory {
         // Only cache Core-certified reusable progressive VOD streams so single-use
         // HLS/DASH or unverified sessions cannot evict reusable vod-v1 entries.
-        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return upstream
+        if (!enabled || session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return upstream
         val generation = current
         if (context != null && generation.ready == null) generation.start(context)
         val first = AtomicBoolean(true)
@@ -328,7 +366,7 @@ internal object MediaDiskCache {
         lengthBytes: Long = PREFETCH_BYTES, audio: Boolean = false, onCancel: (() -> Unit)? = null,
     ) {
         val url = if (audio) session.audioUrl else session.streamUrl
-        if (session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return
+        if (!enabled || session.isLive || session.sessionId.isBlank() || !session.hasReusableDiskCacheKey(audio)) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         val store = current.start(context).await() ?: return
         if (!store.acquire()) return

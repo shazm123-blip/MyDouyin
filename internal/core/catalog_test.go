@@ -356,7 +356,7 @@ func TestCatalogSharedVersionsAndAnchors(t *testing.T) {
 }
 
 func TestCatalogBudgetAndSettings(t *testing.T) {
-	for os, reserve := range map[string]int{"ios": 50, "darwin": 50, "android": 64} {
+	for _, os := range []string{"ios", "darwin", "android"} {
 		want := 512
 		if os == "darwin" {
 			want = 2048
@@ -368,8 +368,9 @@ func TestCatalogBudgetAndSettings(t *testing.T) {
 		}
 		for _, mb := range []int{256, 512, 2048, 8192} {
 			covers, pages := cacheShares(os, mb)
+			reserve := cacheReservedMiB(os, mb)
 			if pages <= 0 || covers <= 0 || covers+pages+int64(reserve)<<20 != int64(mb)<<20 {
-				t.Fatal(os, mb)
+				t.Fatal(os, mb, covers, pages, reserve)
 			}
 		}
 	}

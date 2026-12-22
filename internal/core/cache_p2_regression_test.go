@@ -130,3 +130,64 @@ func TestAdaptiveCacheSplitPersistsAcrossRestartsAndResetsOnResize(t *testing.T)
 		t.Fatalf("cache-split.json should be removed on reset, err=%v", err)
 	}
 }
+
+func TestClearCacheScopesPreservePosterURLsAndAdaptiveSplit(t *testing.T) {
+	dataDir := t.TempDir()
+	cacheDir := t.TempDir()
+	size := defaultCacheMiB(runtime.GOOS)
+	defCovers, defPages := cacheShares(runtime.GOOS, size)
+	step := (defCovers + defPages) / 20 &^ 4095
+	shiftedCovers := defCovers - step
+	shiftedPages := defPages + step
+	saveCacheShares(cacheDir, size, shiftedCovers, shiftedPages)
+
+	c, err := Start(dataDir, cacheDir, Config{
+		EnabledModes:   []Mode{ModeBili, ModeHongguo},
+		DisablePlugins: true,
+		DisableWebView: true,
+		PreserveEnv:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+
+	// Seed posterURLs and a yt-js auxiliary file.
+	posterKey := publicPosterKey(ModeHongguo, "123456")
+	c.env.posterURLs.put(posterKey, "https://p3-novel.byteimg.com/origin/hg.jpg")
+	jsPath := filepath.Join(cacheDir, "yt-js", "base.js")
+	if err := os.MkdirAll(filepath.Dir(jsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jsPath, []byte("var player=1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var usage map[string]int64
+	if status := call(t, c, http.MethodGet, "/api/v1/cache/usage", nil, &usage); status != http.StatusOK {
+		t.Fatalf("usage status = %d", status)
+	}
+	if usage["auxCacheBytes"] == 0 || usage["usedBytes"] < usage["auxCacheBytes"] {
+		t.Fatalf("expected yt-js counted in auxCacheBytes and usedBytes, got %+v", usage)
+	}
+
+	// Scoped covers clear must retain posterURLs so visible Hongguo/Fanqie/Ximalaya
+	// cards can re-fetch directly without per-card detail API repair storms.
+	if status := call(t, c, http.MethodDelete, "/api/v1/cache?scope=covers", nil, nil); status != http.StatusOK {
+		t.Fatalf("clear covers status = %d", status)
+	}
+	if got, ok := c.env.posterURLs.get(posterKey); !ok || got == "" {
+		t.Fatal("scoped covers clear wiped posterURLs")
+	}
+
+	// Full cache clear must NOT reset the learned adaptive split.
+	if status := call(t, c, http.MethodDelete, "/api/v1/cache?scope=all", nil, nil); status != http.StatusOK {
+		t.Fatalf("clear all status = %d", status)
+	}
+	if got := c.env.thumbnails.Limit(); got != shiftedCovers {
+		t.Fatalf("clear all reset adaptive thumbnails limit: got %d, want %d", got, shiftedCovers)
+	}
+	if _, err := os.Stat(cacheSplitPath(cacheDir)); err != nil {
+		t.Fatalf("clear all unexpectedly removed cache-split.json: %v", err)
+	}
+}

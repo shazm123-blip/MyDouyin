@@ -50,6 +50,12 @@ final class CoverResponseCache: @unchecked Sendable {
         return isEmptyAfterClear ? 0 : Int64(urlCache.currentDiskUsage)
     }
 
+    private func hasOnDiskDatabase() -> Bool {
+        guard let directory else { return false }
+        let db = directory.appendingPathComponent("Cache.db", isDirectory: false)
+        return FileManager.default.fileExists(atPath: db.path)
+    }
+
     /// Lock-free fast check once initialized from `urlCache` usage or `store`/`clear`.
     var isEmpty: Bool {
         switch entriesState.load(ordering: .acquiring) {
@@ -65,8 +71,18 @@ final class CoverResponseCache: @unchecked Sendable {
                 return true
             }
             let populated = dirPopulated || urlCache.currentDiskUsage > 0 || urlCache.currentMemoryUsage > 0
-            entriesState.store(populated ? Self.statePopulated : Self.stateEmpty, ordering: .releasing)
-            return !populated
+            if populated {
+                entriesState.store(Self.statePopulated, ordering: .releasing)
+                return false
+            }
+            // URLCache opens SQLite asynchronously on cold start and can briefly
+            // report currentDiskUsage == 0 while Cache.db already holds entries.
+            // Never latch .empty when an existing database is present on disk.
+            if hasOnDiskDatabase() {
+                return false
+            }
+            entriesState.store(Self.stateEmpty, ordering: .releasing)
+            return true
         }
     }
 
@@ -121,7 +137,14 @@ final class CoverResponseCache: @unchecked Sendable {
             return nil
         }
         // Re-verify clear barrier in case clear() raced with the disk read.
-        let currentFloor = Self.lock.withLock { state.floor }
+        let currentFloor = Self.lock.withLock { () -> TimeInterval in
+            if state.floor <= floor {
+                state.emptyAfterClear = false
+                if let directory { Self.populatedDirectories.insert(directory) }
+                entriesState.store(Self.statePopulated, ordering: .releasing)
+            }
+            return state.floor
+        }
         guard currentFloor <= floor || valid(entry, floor: currentFloor, at: nowTS) else {
             return nil
         }

@@ -130,6 +130,33 @@ class PlaybackCachingAndPerfTest {
         assertNotNull(wrapped.createDataSource())
     }
 
+    @Test
+    fun mediaDiskCacheDisableSkipsCachingAndConfigureUpdatesLimit() = runBlocking {
+        val ctx = RuntimeEnvironment.getApplication()
+        val cacheableSession = PlaySession(
+            "session-cacheable", Mode.BILI, "id",
+            streamUrl = "http://127.0.0.1/video.mp4",
+            streamType = "progressive",
+            diskCacheKey = "a".repeat(64),
+        )
+        val upstream: DataSource.Factory = DefaultDataSource.Factory(ctx)
+        try {
+            MediaDiskCache.configure(enabled = false, maxBytes = 64L * 1024L * 1024L)
+            assertFalse(MediaDiskCache.enabled)
+            assertEquals(upstream, MediaDiskCache.wrapForVod(upstream, cacheableSession, context = ctx))
+            assertEquals(null, MediaDiskCache.initialize(ctx))
+
+            MediaDiskCache.configure(enabled = true, maxBytes = 256L * 1024L * 1024L)
+            assertTrue(MediaDiskCache.enabled)
+            assertEquals(256L * 1024L * 1024L, MediaDiskCache.maxCacheBytes)
+            assertNotNull(MediaDiskCache.initialize(ctx))
+            assertEquals(MediaDiskCache.ClearResult.Cleared, MediaDiskCache.clear(ctx))
+        } finally {
+            MediaDiskCache.configure(enabled = true, maxBytes = MediaDiskCache.MAX_CACHE_BYTES)
+            MediaDiskCache.release()
+        }
+    }
+
     private fun contrastRatio(a: Color, b: Color): Double {
         val l1 = maxOf(a.luminance(), b.luminance())
         val l2 = minOf(a.luminance(), b.luminance())

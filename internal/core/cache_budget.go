@@ -24,17 +24,41 @@ func defaultCacheMiB(os string) int {
 
 func validCacheMiB(size int) bool { return size >= 256 && size <= 8192 }
 
-// Reserve the full native artwork cache even when it happens to be empty.
+// cacheBookLimitMiB returns the general-pool disk budget allocated to Fanqie's
+// temporary book/chapter/directory cache. Android TV does not enable Fanqie.
+func cacheBookLimitMiB(goos string, size int) int {
+	if goos == "android" {
+		return 0
+	}
+	if !validCacheMiB(size) {
+		size = defaultCacheMiB(goos)
+	}
+	return min(100, size/5)
+}
+
+// cacheReservedMiB returns the portion of Settings.CacheMiB reserved outside
+// assetcache's thumbnail and catalog stores: native image disk cache, Fanqie's
+// temporary book cache, and auxiliary evictable caches (yt-js, score cache,
+// alignment cache, and .index metadata).
+func cacheReservedMiB(goos string, size int) int {
+	native := 50
+	aux := 14 // yt-js (~9 MiB) + scores/alignments/index metadata
+	if goos == "android" {
+		native = 64
+		aux = 10 // no Fanqie alignment/score caches on Android TV
+	}
+	return native + aux + cacheBookLimitMiB(goos, size)
+}
+
+// Reserve native artwork, book cache, and auxiliary evictable pools even when
+// currently empty so combined disk usage cannot exceed Settings.CacheMiB.
 // Playback and user downloads belong to independent pools.
 func cacheShares(os string, size int) (covers, pages int64) {
 	if !validCacheMiB(size) {
 		size = defaultCacheMiB(os)
 	}
-	native := 50
-	if os == "android" {
-		native = 64
-	}
-	available := int64(size-native) << 20
+	reserved := cacheReservedMiB(os, size)
+	available := int64(size-reserved) << 20
 	pages = available / 3 &^ 4095
 	return available - pages, pages
 }

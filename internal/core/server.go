@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1564,19 +1565,43 @@ func dirBytes(root string) int64 {
 	return total
 }
 
+func fileBytes(path string) int64 {
+	if path == "" {
+		return 0
+	}
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return info.Size()
+	}
+	return 0
+}
+
 func (c *Core) bookCacheBytes() int64 {
 	if c.env == nil {
 		return 0
 	}
+	var total int64
+	fromLoaded := false
 	if l := c.lazyModeOf(ModeFanqie); l != nil {
 		if f, ok := l.loaded().(interface{ diskCacheBytes() int64 }); ok {
-			return f.diskCacheBytes()
+			total = f.diskCacheBytes()
+			fromLoaded = true
 		}
 	}
-	if c.env.cacheDir != "" {
-		return dirBytes(filepath.Join(c.env.cacheDir, "fanqie", "cache"))
+	if !fromLoaded && c.env.cacheDir != "" {
+		total = dirBytes(filepath.Join(c.env.cacheDir, "fanqie", "cache"))
 	}
-	return 0
+	if c.env.cacheDir != "" {
+		total += fileBytes(filepath.Join(c.env.cacheDir, "fanqie", "fanqie-scores.json"))
+	}
+	return total
+}
+
+func (c *Core) auxCacheBytes() int64 {
+	if c.env == nil || c.env.cacheDir == "" {
+		return 0
+	}
+	return dirBytes(filepath.Join(c.env.cacheDir, "yt-js")) +
+		dirBytes(filepath.Join(c.env.cacheDir, "recommendations"))
 }
 
 func (c *Core) cacheUsageSnapshot() map[string]int64 {
@@ -1587,12 +1612,16 @@ func (c *Core) cacheUsageSnapshot() map[string]int64 {
 	if c.env != nil && c.env.catalog != nil && c.env.catalog.disk != nil {
 		pages = c.env.catalog.disk.Stats()
 	}
+	thumbBytes := images.Used + images.UnlinkFailedBytes
+	pageBytes := pages.Used + pages.UnlinkFailedBytes
 	books := c.bookCacheBytes()
+	aux := c.auxCacheBytes()
 	return map[string]int64{
-		"usedBytes":                   images.Used + pages.Used + books,
-		"pageBytes":                   pages.Used,
-		"thumbnailBytes":              images.Used,
+		"usedBytes":                   thumbBytes + pageBytes + books + aux,
+		"pageBytes":                   pageBytes,
+		"thumbnailBytes":              thumbBytes,
 		"bookCacheBytes":              books,
+		"auxCacheBytes":               aux,
 		"unusedPrefetchBytes":         images.Unused + pages.Unused,
 		"thumbnailPrefetchWrites":     images.PrefetchWrites,
 		"thumbnailPrefetchConsumed":   images.PrefetchConsumed,
@@ -1641,7 +1670,10 @@ func (c *Core) clearCacheLocked(scope string) error {
 				record(err)
 			}
 		}
-		if c.env.posterURLs != nil {
+		// Only wipe in-memory posterURLs on a full cache clear; a scoped covers
+		// clear keeps existing page cards mounted, and dropping posterURLs would
+		// force per-card detail API repair storms for Hongguo/Fanqie/Ximalaya.
+		if scope == "all" && c.env.posterURLs != nil {
 			c.env.posterURLs.clear()
 		}
 	}
@@ -1681,7 +1713,6 @@ func (c *Core) clearCacheLocked(scope string) error {
 			_ = os.RemoveAll(filepath.Join(c.env.cacheDir, "yt-js"))
 		}
 		media.TrimCaches()
-		c.env.resizeCache()
 	}
 	return firstErr
 }
@@ -1724,6 +1755,13 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 	}
 	if old.CacheMiB != cur.CacheMiB || old.AdaptiveCache != cur.AdaptiveCache {
 		c.env.resizeCache()
+		if old.CacheMiB != cur.CacheMiB {
+			if l := c.lazyModeOf(ModeFanqie); l != nil {
+				if f, ok := l.loaded().(interface{ setDiskCacheLimitMB(int) error }); ok {
+					_ = f.setDiskCacheLimitMB(cacheBookLimitMiB(runtime.GOOS, cur.CacheMiB))
+				}
+			}
+		}
 	}
 	if old.ProxyURL != cur.ProxyURL {
 		for _, l := range c.snapshotLazyModes() {

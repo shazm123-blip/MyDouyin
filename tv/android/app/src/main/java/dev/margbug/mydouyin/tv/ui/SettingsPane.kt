@@ -453,6 +453,18 @@ private fun LazyListScope.generalSettingsItems(
         )
     }
     item {
+        val videoCapLabel = when (vm.videoCacheMiB) {
+            0 -> "已关闭"
+            128 -> "128 MiB（默认）"
+            else -> "${vm.videoCacheMiB} MiB"
+        }
+        SettingRow(
+            label = "点播视频缓存上限",
+            value = videoCapLabel,
+            onClick = vm::cycleVideoCacheMiB,
+        )
+    }
+    item {
         var confirmClearVideo by remember { mutableStateOf(false) }
         SettingRow(
             label = if (confirmClearVideo) "确认清理点播视频缓存？" else "清理点播视频缓存",

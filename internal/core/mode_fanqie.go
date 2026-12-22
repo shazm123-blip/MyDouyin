@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ func newFanqieMode(e *env) (adapter, error) {
 		dir = filepath.Join(e.profileDir, "fanqie")
 	}
 	cfg := fq.DefaultConfig(dir)
+	if e.settings != nil {
+		cfg.CacheLimitMB = cacheBookLimitMiB(runtime.GOOS, e.settings.Get().CacheMiB)
+	}
 	if e.cacheDir != "" {
 		cfg.CacheDir = filepath.Join(e.cacheDir, "fanqie")
 		// Clean up legacy evictable caches previously stored inside profileDir.
@@ -84,6 +88,13 @@ func (f *fanqieMode) diskCacheBytes() int64 {
 		return 0
 	}
 	return f.svc.CacheStats().Bytes
+}
+
+func (f *fanqieMode) setDiskCacheLimitMB(mb int) error {
+	if f.svc == nil {
+		return nil
+	}
+	return f.svc.SetCacheLimitMB(mb)
 }
 
 func (f *fanqieMode) Info(ctx context.Context) ModeInfo {

@@ -80,7 +80,11 @@ public actor ImagePipeline {
     public init(cacheDirectory: URL? = nil) {
         let cfg = CoreClient.loopbackConfiguration(.default)
         cfg.timeoutIntervalForRequest = 20
-        cfg.requestCachePolicy = .useProtocolCachePolicy
+        // CoverResponseCache is the sole writer to `responses` so direct HTTPS
+        // fallback fetches are never double-stored (raw URL + digest key) and
+        // every persisted cover obeys CoverResponseCache's clear barrier and TTL.
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
         let cachesDir = cacheDirectory ?? (try? FileManager.default.url(
             for: .cachesDirectory,
             in: .userDomainMask,
@@ -98,7 +102,6 @@ public actor ImagePipeline {
             directory: cachesDir
         )
         encodedCache = CoverResponseCache(urlCache: responses, directory: cachesDir, persistClearFloor: cacheDirectory == nil)
-        cfg.urlCache = responses
         self.session = URLSession(configuration: cfg, delegate: PrivateRequestDelegate.shared, delegateQueue: nil)
         // Loopback fetches carry ephemeral ports, Bearer tokens, and prefetch=1
         // query params; keep them out of URLCache and persist validated bytes
@@ -117,6 +120,10 @@ public actor ImagePipeline {
                   base.query == nil, base.fragment == nil else { return nil }
             return value
         }
+    }
+
+    var directSessionUsesURLCache: Bool {
+        session.configuration.urlCache != nil
     }
 
     public var diskUsageBytes: Int64 {
@@ -549,12 +556,8 @@ public actor ImagePipeline {
                 return nil
             }
             if !Task.isCancelled {
-                if fetched.claimPersist() {
-                    if let digest = nativeDigest {
-                        encodedCache.store(fetched.data, key: digest, expectedClearGen: fetched.clearGen)
-                    } else if !local {
-                        encodedCache.markPopulated(expectedClearGen: fetched.clearGen)
-                    }
+                if fetched.claimPersist(), let digest = nativeDigest {
+                    encodedCache.store(fetched.data, key: digest, expectedClearGen: fetched.clearGen)
                 }
                 if let backfillEncodedKey {
                     encodedCache.store(fetched.data, key: backfillEncodedKey, expectedClearGen: fetched.clearGen)
