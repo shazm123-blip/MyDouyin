@@ -155,7 +155,10 @@ public struct MacShellView: View {
             .onChange(of: hasFullWindowOverlay) { _, active in
                 theaterPurgeTask?.cancel()
                 theaterPurgeTask = nil
-                guard active else { return }
+                guard active else {
+                    store.reloadCoverBitmapsIfPurged()
+                    return
+                }
                 theaterPurgeTask = Task {
                     do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
                     guard !Task.isCancelled, hasFullWindowOverlay else { return }
@@ -290,7 +293,12 @@ public struct MacAuxiliaryPlayerWindow: View {
         .task(id: "\(store.client != nil)-\(loadNonce)") {
             guard localSession == nil, let client = store.client else { return }
             do {
-                let s = try await client.play(request: CorePlayRequest(source: card.source, id: card.id, extra: card.extra))
+                let s = try await client.play(request: CorePlayRequest(
+                    source: card.source,
+                    id: card.id,
+                    extra: card.extra,
+                    maxHeight: store.defaultMaxVideoHeight(forRequestedQuality: "")
+                ))
                 localSession = s
                 await engine.load(
                     session: s,

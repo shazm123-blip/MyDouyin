@@ -511,3 +511,43 @@ func TestAndroidYouTubeShortVP9Profile2(t *testing.T) {
 		}
 	}
 }
+
+func TestYouTubeDirectSessionCapsMaxHeightAndAllowsManualOverride(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/video") {
+			w.Header().Set("Content-Type", "video/webm")
+		} else {
+			w.Header().Set("Content-Type", "audio/mp4")
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(strings.Repeat("x", 65536)))
+	}))
+	defer server.Close()
+	e := &env{settings: &settingsStore{}, applePlayback: true}
+	m := &ytMode{e: e, svc: &fakeYT{}}
+	ws := &yt.WatchSession{Formats: []yt.Format{
+		{Itag: 315, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", Width: 3840, Height: 2160, FPS: 60, URL: server.URL + "/video-2160"},
+		{Itag: 303, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", Width: 1920, Height: 1080, FPS: 60, URL: server.URL + "/video-1080"},
+		{Itag: 140, IsAudio: true, Codecs: "mp4a.40.2", MimeType: "audio/mp4", URL: server.URL + "/audio"},
+	}}
+	scope := newScope(e)
+	defer scope.release()
+
+	// Auto quality on cellular caps at 1080p while keeping 4K selectable.
+	capped, err := m.playDirectSession(context.Background(), scope, PlayRequest{MaxHeight: 1080}, "test", ws, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capped.Qualities) != 2 || capped.Qualities[0].ID != "2160" || capped.Qualities[0].Active ||
+		capped.Qualities[1].ID != "1080" || !capped.Qualities[1].Active {
+		t.Fatalf("expected 1080 active with 2160 selectable, got %+v", capped.Qualities)
+	}
+
+	// Explicit manual quality selection overrides MaxHeight.
+	manual, err := m.playDirectSession(context.Background(), scope, PlayRequest{Quality: "2160", MaxHeight: 1080}, "test", ws, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manual.Qualities) != 2 || manual.Qualities[0].ID != "2160" || !manual.Qualities[0].Active {
+		t.Fatalf("expected manual 2160 active, got %+v", manual.Qualities)
+	}
+}

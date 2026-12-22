@@ -36,25 +36,7 @@ public struct HubHomeView: View {
     @State private var spotlightBackdrop: (key: String, image: CGImage)?
     #endif
 
-    // Playback reports can reorder the store while this screen is under a detail or player.
-    // Freeze only this visit's ordering, keeping progress and explicit removals live.
-    @State private var historyOrder: [String]?
-    private var displayedHistory: [CoreMediaCard] {
-        guard let historyOrder else { return store.history }
-        let latest = Dictionary(store.history.map { ($0.stableKey, $0) }, uniquingKeysWith: { first, _ in first })
-        return historyOrder.compactMap { latest[$0] }
-    }
-
-    private func keepHistoryOrder() {
-        if historyOrder == nil && !store.history.isEmpty { historyOrder = store.history.map(\.stableKey) }
-    }
-
-    private func trackScroll(_ previous: ScrollPhase, _ phase: ScrollPhase) {
-        if phase == .tracking || phase == .interacting { keepHistoryOrder() }
-    }
-
     private func openDetail(_ card: CoreMediaCard) {
-        keepHistoryOrder()
         onOpenDetail(card)
     }
 
@@ -70,9 +52,6 @@ public struct HubHomeView: View {
             wideHome
             #endif
         }
-        .onChange(of: store.accountEpoch) { _, _ in
-            historyOrder = nil
-        }
         #if os(iOS)
         .onChange(of: store.memoryPurgeGeneration) { _, _ in
             spotlightBackdrop = nil
@@ -82,7 +61,7 @@ public struct HubHomeView: View {
 
     #if os(iOS)
     private var phoneHome: some View {
-        let history = displayedHistory
+        let history = store.history
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -163,12 +142,10 @@ public struct HubHomeView: View {
             .padding(.bottom, 32)
             .id("hub-phone-top")
         }
-        .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { historyOrder = nil; await store.refreshHistory() }
+        .refreshable { await store.refreshHistory() }
         .onChange(of: scrollToTopTrigger) { _, _ in
-            historyOrder = nil
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 proxy.scrollTo("hub-phone-top", anchor: .top)
             }
@@ -177,7 +154,6 @@ public struct HubHomeView: View {
     }
 
     private func resume(_ card: CoreMediaCard) {
-        keepHistoryOrder()
         Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
     }
 
@@ -323,18 +299,19 @@ public struct HubHomeView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                if let hero = displayedHistory.first {
+                if let hero = store.history.first {
                     heroContinueCard(hero)
+                        .id(hero.stableKey)
                 } else {
                     welcomeCard
                 }
 
-                if displayedHistory.count > 1 {
+                if store.history.count > 1 {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("继续观看与阅读")
                             .font(.title3.weight(.semibold))
                         PagedMediaGrid(
-                            items: Array(displayedHistory.dropFirst().prefix(20)),
+                            items: Array(store.history.dropFirst().prefix(20)),
                             columns: MediaCardView.gridColumns(for: nil)
                         ) { card in
                             MediaCardView(
@@ -343,7 +320,6 @@ public struct HubHomeView: View {
                                 showModeBadge: true,
                                 onSelect: { openDetail(card) },
                                 onPlayDirect: {
-                                    keepHistoryOrder()
                                     Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                                 },
                                 onRemoveHistory: {
@@ -351,7 +327,6 @@ public struct HubHomeView: View {
                                 }
                             )
                         }
-                        .onScrollPhaseChange(trackScroll)
                     }
                 }
 
@@ -379,10 +354,8 @@ public struct HubHomeView: View {
             .id("hub-wide-top")
         }
         .background(Color.appCanvasGrouped)
-        .onScrollPhaseChange(trackScroll)
         .navigationTitle("首页")
         .onChange(of: scrollToTopTrigger) { _, _ in
-            historyOrder = nil
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                 proxy.scrollTo("hub-wide-top", anchor: .top)
             }
@@ -437,7 +410,6 @@ public struct HubHomeView: View {
 
                 buttonLayout {
                     Button {
-                        keepHistoryOrder()
                         Task { await store.openCardForPlayback(card, episodeIndex: max(0, card.episode - 1)) }
                     } label: {
                         Label(actionLabel, systemImage: mode == .fanqie ? "book.fill" : "play.fill")
@@ -608,7 +580,6 @@ public struct HubHomeView: View {
                     Button {
                         let resolvedCover = book.resolvedCoverURL(client: store.client)
                         let card = CoreMediaCard(source: AppleMode.fanqie.rawValue, id: book.bookId, title: book.bookTitle, author: book.author, cover: resolvedCover)
-                        keepHistoryOrder()
                         Task { await store.openCardForPlayback(card) }
                     } label: {
                         HStack(spacing: 10) {
@@ -636,7 +607,6 @@ public struct HubHomeView: View {
                 ForEach(store.downloads.filter { $0.phase == .completed }.prefix(8)) { item in
                     Button {
                         let card = CoreMediaCard(source: item.source, id: item.mediaId, title: item.title, subtitle: item.subtitle, author: item.author, cover: item.cover)
-                        keepHistoryOrder()
                         Task { await store.openCardForPlayback(card, episodeIndex: item.episodeIndex, episodeId: item.episodeId) }
                     } label: {
                         HStack(spacing: 10) {

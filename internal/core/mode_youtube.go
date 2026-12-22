@@ -748,6 +748,9 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		return PlaySession{}, ErrUnsupported("没拿到 YouTube 的播放流（可能是受 DRM 保护或受限的视频）")
 	}
 	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
+	if req.Quality == "" && req.MaxHeight > 0 && (wantH <= 0 || wantH > req.MaxHeight) {
+		wantH = req.MaxHeight
+	}
 	vf, af := yt.PickFormatsWithAudio(ws.Formats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && (wantH > 1080 || m.e.applePlayback))
 	if vf == nil {
 		return PlaySession{}, ErrUnsupported("这个视频没有当前设备支持的画质")
@@ -851,6 +854,9 @@ func (m *ytMode) playDirectSession(
 		}
 	}
 	wantH, hdrPref := ytWantQuality(req.Quality, m.e.settings.Get().YouTubeQuality)
+	if req.Quality == "" && req.MaxHeight > 0 && (wantH <= 0 || wantH > req.MaxHeight) {
+		wantH = req.MaxHeight
+	}
 	vf, af := yt.PickFormatsWithAudio(directFormats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && (wantH > 1080 || m.e.applePlayback))
 	var audioQualities []Quality
 	if !isLive && len(m.e.androidAudioCodecs) > 0 {

@@ -118,6 +118,11 @@ public struct IPadShellView: View {
             }
             .storeToastHost(bottomInset: 16)
         }
+        .onChange(of: showSettingsSheet) { _, shown in
+            if !shown {
+                store.reloadCoverBitmapsIfPurged()
+            }
+        }
         .onChange(of: selectedTab) { _, tab in
             switch tab {
             case .videoHub: store.prepareRecommendations(entering: selectedVideoSubMode)

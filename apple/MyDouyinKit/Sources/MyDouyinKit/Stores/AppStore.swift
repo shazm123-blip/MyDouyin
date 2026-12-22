@@ -277,6 +277,7 @@ public final class AppStore {
     public var activeReaderCard: CoreMediaCard? {
         didSet {
             if oldValue != nil && activeReaderCard == nil {
+                reloadCoverBitmapsIfPurged()
                 idleGate.wake()
                 scheduleLaunchWarmup()
             }
@@ -291,10 +292,20 @@ public final class AppStore {
     public var cacheClearedNonce: Int = 0
     /// Monotonic signal observed by mounted `AsyncCoverImage` views (O(1) vs O(N) NotificationCenter publishers).
     public private(set) var memoryPurgeGeneration: UInt64 = 0
+    /// Monotonic signal triggering mounted `AsyncCoverImage` views to reload once visible after a purge.
+    public private(set) var coverReloadGeneration: UInt64 = 0
+    @ObservationIgnored private var coversPurged = false
     public var toastMessage: String?
 
     public func purgeCoverBitmaps() {
+        coversPurged = true
         memoryPurgeGeneration &+= 1
+    }
+
+    public func reloadCoverBitmapsIfPurged() {
+        guard coversPurged, !inBackground else { return }
+        coversPurged = false
+        coverReloadGeneration &+= 1
     }
 
     public func requestDestination(_ destination: AppDestination) {
@@ -373,6 +384,9 @@ public final class AppStore {
                 self.evictInactiveFeeds()
                 self.purgeCoverBitmaps()
                 await self.catalogImages.clearMemory()
+                if !self.inBackground && self.activeVideoSession == nil && self.activeReaderCard == nil {
+                    self.reloadCoverBitmapsIfPurged()
+                }
             }
         }
         liveActivityToggleObserver = NotificationCenter.default.addObserver(
@@ -398,7 +412,13 @@ public final class AppStore {
                 guard let self else { return }
                 self.evictInactiveFeeds()
                 self.purgeCoverBitmaps()
-                Task { await self.catalogImages.clearMemory() }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.catalogImages.clearMemory()
+                    if !self.inBackground && self.activeVideoSession == nil && self.activeReaderCard == nil {
+                        self.reloadCoverBitmapsIfPurged()
+                    }
+                }
             }
         }
         pressureSource.resume()
@@ -1344,11 +1364,14 @@ public final class AppStore {
 
     private func resumeFromBackground() async {
         guard !inBackground, !starting, client != nil else { return }
+        let oldEndpoint = client?.endpoint
         let state = await CoreRuntime.shared.resume()
         guard !inBackground else { return }
+        var endpointRebound = false
         if case .running(let endpoint) = state {
             runtimeState = state
             if client?.endpoint != endpoint {
+                endpointRebound = true
                 eventTask?.cancel()
                 eventTask = nil
                 if let rebuilt = try? CoreClient(endpoint: endpoint, embedded: true) {
@@ -1357,6 +1380,11 @@ public final class AppStore {
             }
         }
         await checkConnection()
+        guard !inBackground else { return }
+        if endpointRebound || client?.endpoint != oldEndpoint {
+            coversPurged = true
+        }
+        reloadCoverBitmapsIfPurged()
         scheduleLaunchWarmup()
     }
 
@@ -2368,6 +2396,7 @@ public final class AppStore {
         }
 
         do {
+            let maxHeight = defaultMaxVideoHeight(forRequestedQuality: quality)
             let req = CorePlayRequest(
                 source: card.source,
                 id: card.id,
@@ -2377,7 +2406,8 @@ public final class AppStore {
                 quality: quality,
                 audioQuality: coreSettings.biliAudioQuality,
                 audioTrack: audioTrack,
-                extra: card.extra
+                extra: card.extra,
+                maxHeight: maxHeight
             )
             let session = try await client.play(request: req)
             guard requestID == playbackRequestID, !Task.isCancelled,
@@ -2494,6 +2524,7 @@ public final class AppStore {
 
         await flushAndCloseSession(session, pos: pos, dur: dur, closeSession: true)
         await refreshHistory()
+        reloadCoverBitmapsIfPurged()
         idleGate.wake()
         scheduleLaunchWarmup()
     }
@@ -2679,6 +2710,26 @@ public final class AppStore {
 
     public func refreshOfflineBooks() async {
         offlineBooks = await OfflineBookCache.shared.listBooks()
+    }
+
+    public nonisolated static let cellularMaxVideoHeight = 1080
+
+    /// Caps automatic video quality at 1080p on cellular/expensive networks while
+    /// allowing users to manually pick any higher resolution (e.g. 2K/4K).
+    public nonisolated static func defaultMaxVideoHeight(isCellular: Bool, requestedQuality: String) -> Int {
+        guard isCellular, requestedQuality.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return 0
+        }
+        return cellularMaxVideoHeight
+    }
+
+    private var isCellularOrExpensiveNetwork: Bool {
+        let path = browsingNetwork.currentPath
+        return path.usesInterfaceType(.cellular) || path.isExpensive
+    }
+
+    public func defaultMaxVideoHeight(forRequestedQuality quality: String) -> Int {
+        Self.defaultMaxVideoHeight(isCellular: isCellularOrExpensiveNetwork, requestedQuality: quality)
     }
 
     private var allowsDownloadOnCurrentNetwork: Bool {
@@ -2949,6 +3000,9 @@ public final class AppStore {
                 clearAllBrowseErrors()
                 purgeCoverBitmaps()
                 await catalogImages.clearMemory()
+                if !inBackground && activeVideoSession == nil && activeReaderCard == nil {
+                    reloadCoverBitmapsIfPurged()
+                }
                 if !scheduleWarmupAfter {
                     scheduleLaunchWarmup()
                 }

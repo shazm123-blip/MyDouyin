@@ -148,6 +148,33 @@ struct SubtitleSelectionTests {
         #expect(audio.transcriptCues.map(\.primaryText) == ["A"])
     }
 
+    @Test func youtubeSubtitlesRespectGlobalToggleAndAllowManualSelection() async throws {
+        let client = try makeClient()
+        var session = CorePlaySession(sessionId: "yt-off", source: "youtube", id: "dQw4w9WgXcQ", streamUrl: "http://127.0.0.1:1/")
+        var bilingual = track("zh-en")
+        bilingual.bilingual = true
+        session.subtitles = [track("en"), bilingual]
+
+        let engine = VideoPlaybackEngine()
+        defer { engine.teardown() }
+
+        // Turning off YouTube subtitles in Settings must not auto-load any subtitle track.
+        await engine.load(session: session, client: client, defaultSpeed: 1, preferBilingualSubtitles: false)
+        #expect(engine.selectedSubtitleID.isEmpty)
+        #expect(engine.activeSubtitle == nil)
+
+        // Manual subtitle selection remains available when default subtitles are off.
+        await engine.selectSubtitle(bilingual, client: client)
+        #expect(engine.selectedSubtitleID == "zh-en")
+        #expect(engine.activeSubtitle?.primaryText == "zh-en")
+
+        // Turning YouTube subtitles back on auto-selects the bilingual track.
+        session.sessionId = "yt-on"
+        await engine.load(session: session, client: client, defaultSpeed: 1, preferBilingualSubtitles: true)
+        #expect(engine.selectedSubtitleID == "zh-en")
+        #expect(engine.activeSubtitle?.primaryText == "zh-en")
+    }
+
     private nonisolated static func longSubtitle() -> String {
         #expect(!Thread.isMainThread)
         let cues = (0..<7_200).reversed().map { n in

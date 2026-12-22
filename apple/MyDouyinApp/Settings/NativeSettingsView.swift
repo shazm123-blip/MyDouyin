@@ -551,6 +551,9 @@ public struct NativeSettingsView: View {
                     await FanqieAlignmentCache.shared.clearMemory()
                     store.trimInactiveFeeds()
                     await CoreRuntime.shared.trim(level: 15)
+                    #if os(macOS)
+                    store.reloadCoverBitmapsIfPurged()
+                    #endif
                     store.showToast("已释放运行内存（磁盘占用不变）")
                     await refreshCacheUsage(force: true)
                 }

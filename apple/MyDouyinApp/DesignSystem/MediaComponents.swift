@@ -221,7 +221,8 @@ public struct AsyncCoverImage: View {
 
     public var body: some View {
         let identity = source + "|" + (mediaID.isEmpty ? url : mediaID)
-        let taskKey = "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)"
+        let reloadGen = store?.coverReloadGeneration ?? 0
+        let taskKey = "\(source)|\(mediaID)|\(maxPixels)|\(url)|\(previous)|\(reloadGen)"
         let rendered: CGImage? = {
             if identity == loadedID, let image { return image }
             if failedTaskKey == taskKey { return nil }

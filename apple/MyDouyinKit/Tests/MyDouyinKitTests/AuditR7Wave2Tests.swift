@@ -241,10 +241,42 @@ struct AuditR7Wave2Tests {
 
         let store = AppStore(preferenceDefaults: defaults)
         let initial = store.memoryPurgeGeneration
+        let initialReload = store.coverReloadGeneration
+
+        // Reload without a prior purge is a no-op.
+        store.reloadCoverBitmapsIfPurged()
+        #expect(store.coverReloadGeneration == initialReload)
+
         store.purgeCoverBitmaps()
         #expect(store.memoryPurgeGeneration == initial + 1)
         store.purgeCoverBitmaps()
         #expect(store.memoryPurgeGeneration == initial + 2)
+
+        // Reload in foreground bumps coverReloadGeneration once and resets purged state.
+        store.reloadCoverBitmapsIfPurged()
+        #expect(store.coverReloadGeneration == initialReload + 1)
+        store.reloadCoverBitmapsIfPurged()
+        #expect(store.coverReloadGeneration == initialReload + 1)
+
+        // Purging while backgrounded must not trigger reload until foregrounded.
+        store.handleEnterBackground()
+        store.purgeCoverBitmaps()
+        store.reloadCoverBitmapsIfPurged()
+        #expect(store.coverReloadGeneration == initialReload + 1)
+    }
+
+    @Test func cellularVideoQualityCapAllowsManualOverride() throws {
+        #expect(AppStore.defaultMaxVideoHeight(isCellular: false, requestedQuality: "") == 0)
+        #expect(AppStore.defaultMaxVideoHeight(isCellular: true, requestedQuality: "") == 1080)
+        #expect(AppStore.defaultMaxVideoHeight(isCellular: true, requestedQuality: "   ") == 1080)
+        // Explicit user quality selection (e.g. 2K/4K) must bypass the cellular cap.
+        #expect(AppStore.defaultMaxVideoHeight(isCellular: true, requestedQuality: "2160") == 0)
+        #expect(AppStore.defaultMaxVideoHeight(isCellular: true, requestedQuality: "120") == 0)
+
+        let req = CorePlayRequest(source: "youtube", id: "dQw4w9WgXcQ", maxHeight: 1080)
+        let encoded = try CoreJSON.encoder().encode(req)
+        let decoded = try CoreJSON.decoder().decode(CorePlayRequest.self, from: encoded)
+        #expect(decoded.maxHeight == 1080)
     }
 
     // MARK: - P2-2: LiveActivityBridge latest-wins coalescing

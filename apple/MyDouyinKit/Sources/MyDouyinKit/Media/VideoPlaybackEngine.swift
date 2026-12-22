@@ -359,8 +359,15 @@ public final class VideoPlaybackEngine {
         guard self.session?.sessionId == session.sessionId, !usingYouTubePlayer, errorMessage == nil else { return }
         if autoplay && !countdown.expireIfDue() { play() }
 
-        // Default subtitle selection: Bilibili respects its own global toggle (default OFF).
-        let autoLoadSubtitles = session.source != "bili" || enableBiliSubtitles
+        // Default subtitle selection:
+        // - Bilibili respects `enableBiliSubtitles` (default OFF).
+        // - YouTube respects `preferBilingualSubtitles` ("YouTube 默认开启中英双语字幕");
+        //   when disabled in Settings, do not auto-enable any subtitle track.
+        let autoLoadSubtitles: Bool = switch session.source {
+        case "bili": enableBiliSubtitles
+        case "youtube": preferBilingualSubtitles
+        default: true
+        }
         // A manual choice (including Off) during the initial seek takes precedence.
         if autoLoadSubtitles && subtitleGeneration == initialSubtitleGeneration && !session.subtitles.isEmpty {
             let pick = (preferBilingualSubtitles ? session.subtitles.first(where: \.bilingual) : nil)

@@ -520,6 +520,7 @@ public struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient public var audioQuality: String = ""
     @Lenient public var audioTrack: String = ""
     @Lenient public var extra: [String: JSONValue] = [:]
+    @Lenient public var maxHeight: Int = 0
 
     public init(
         source: String,
@@ -530,7 +531,8 @@ public struct CorePlayRequest: Codable, Sendable, Hashable {
         quality: String = "",
         audioQuality: String = "",
         audioTrack: String = "",
-        extra: [String: JSONValue] = [:]
+        extra: [String: JSONValue] = [:],
+        maxHeight: Int = 0
     ) {
         self.source = source
         self.id = id
@@ -541,6 +543,7 @@ public struct CorePlayRequest: Codable, Sendable, Hashable {
         self.audioQuality = audioQuality
         self.audioTrack = audioTrack
         self.extra = extra
+        self.maxHeight = maxHeight
     }
 }
 
