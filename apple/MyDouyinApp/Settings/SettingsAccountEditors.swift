@@ -360,8 +360,6 @@ struct PureGoQRLoginSheet: View {
         #endif
     }
 
-    private nonisolated static let ciContext = CIContext()
-
     private nonisolated static func renderQRImage(from string: String) -> CGImage? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -380,7 +378,10 @@ struct PureGoQRLoginSheet: View {
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        return ciContext.createCGImage(scaled, from: scaled.extent)
+        // Use a local software CIContext so one-off QR generation never retains
+        // a 15–30 MB Metal context for the entire process lifetime.
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        return context.createCGImage(scaled, from: scaled.extent)
     }
 }
 

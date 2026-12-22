@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,13 +114,17 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
             .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
             .focusGroup(),
     ) {
+        val context = LocalContext.current
+        val (backdropW, backdropH) = remember(context) {
+            heroBackdropDecodeBounds(displayWidthPx = context.resources.displayMetrics.widthPixels)
+        }
         Cover(
             LocalCoverUrl.current(card),
             Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.75f).align(Alignment.TopEnd),
             alpha = if (TvColors.isDark) 0.5f else 0.26f,
             alignment = Alignment.TopCenter,
-            maxDecodeWidthPx = 1280,
-            maxDecodeHeightPx = 720,
+            maxDecodeWidthPx = backdropW,
+            maxDecodeHeightPx = backdropH,
         )
         // Keep horizontal scrim 100% opaque past the backdrop's left edge (x = 0.38f) so no hard vertical seam ever appears.
         Box(

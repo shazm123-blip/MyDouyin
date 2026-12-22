@@ -43,6 +43,9 @@ public struct FanqieReaderView: View {
     @State private var cachedChapterIDs: Set<String> = []
     @State private var isBatchCaching = false
     @State private var tocQuery = ""
+    @State private var debouncedTocQuery = ""
+    @State private var filteredTocChapters: [CoreEpisode] = []
+    @State private var filteredChapterParagraphs: [Int] = []
     @State private var markError: String?
     @State private var savingMark = false
     @State private var isAutoReading = false
@@ -1099,19 +1102,19 @@ public struct FanqieReaderView: View {
                             }
                         }
                     }
-                    if !tocQuery.isEmpty, let chapter {
+                    if !debouncedTocQuery.isEmpty, let chapter {
                         Section("本章正文") {
-                            ForEach(chapter.paragraphs.indices.filter { chapter.paragraphs[$0].localizedStandardContains(tocQuery) }, id: \.self) { index in
-                                Button { goTo(chapter.itemId, paragraph: index) } label: {
-                                    Text(chapter.paragraphs[index]).lineLimit(3)
+                            ForEach(filteredChapterParagraphs, id: \.self) { index in
+                                if chapter.paragraphs.indices.contains(index) {
+                                    Button { goTo(chapter.itemId, paragraph: index) } label: {
+                                        Text(chapter.paragraphs[index]).lineLimit(3)
+                                    }
                                 }
                             }
                         }
                     }
                     Section(cachedChapterIDs.isEmpty ? "章节（\(toc.count)）" : "章节（\(toc.count) · 已缓存 \(cachedChapterIDs.count)）") {
-                        let visibleChapters = tocQuery.isEmpty
-                            ? toc
-                            : toc.filter { $0.title.localizedStandardContains(tocQuery) }
+                        let visibleChapters = debouncedTocQuery.isEmpty ? toc : filteredTocChapters
                         ForEach(visibleChapters, id: \.stableID) { ep in
                             let isCurrentChapter = ep.id == chapter?.itemId
                             Button { goTo(ep.id) } label: {
@@ -1144,12 +1147,39 @@ public struct FanqieReaderView: View {
                 }
             }
             .searchable(text: $tocQuery, prompt: "搜索章节或本章正文")
+            .task(id: tocQuery) {
+                let query = tocQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                if query.isEmpty {
+                    debouncedTocQuery = ""
+                    filteredTocChapters = []
+                    filteredChapterParagraphs = []
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                guard !Task.isCancelled else { return }
+                let chaptersSnapshot = toc
+                let paragraphsSnapshot = chapter?.paragraphs ?? []
+                let (matchedChapters, matchedParagraphs) = await Task.detached(priority: .userInitiated) {
+                    let chs = chaptersSnapshot.filter { $0.title.localizedStandardContains(query) }
+                    let paras = paragraphsSnapshot.indices.filter { paragraphsSnapshot[$0].localizedStandardContains(query) }
+                    return (chs, paras)
+                }.value
+                guard !Task.isCancelled else { return }
+                debouncedTocQuery = query
+                filteredTocChapters = matchedChapters
+                filteredChapterParagraphs = matchedParagraphs
+            }
             .navigationTitle("目录与书签")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { showTOCSheet = false } }
             }
         }
-        .onDisappear { tocQuery = "" }
+        .onDisappear {
+            tocQuery = ""
+            debouncedTocQuery = ""
+            filteredTocChapters = []
+            filteredChapterParagraphs = []
+        }
         #if os(macOS)
         .frame(minWidth: 380, minHeight: 480)
         #endif
@@ -1229,9 +1259,9 @@ public struct FanqieReaderView: View {
                         await Task.yield()
                         guard !Task.isCancelled, paginationGeneration == gen,
                               self.chapter?.itemId == itemID, self.layout === next else { return }
-                        if next.layoutNextChunk(maxPages: 8) {
-                            pages = next.pages
-                        }
+                        // Advance chunk layout without reassigning @State pages every 8 pages
+                        // (which triggers full-screen BookPager setNeedsDisplay() redraws).
+                        _ = next.layoutNextChunk(maxPages: 12)
                     }
                     guard !Task.isCancelled, paginationGeneration == gen,
                           self.chapter?.itemId == itemID, self.layout === next else { return }
@@ -1529,9 +1559,25 @@ public struct FanqieReaderView: View {
             position["offset"] = layout.starts[pagePosition.index]
         }
         #endif
-        UserDefaults.standard.set(position, forKey: "reader.position." + book.id)
+        let posKey = "reader.position." + book.id
+        UserDefaults.standard.set(position, forKey: posKey)
+        Self.pruneReaderPositionDefaults(keeping: posKey)
         guard let client = store.client else { return }
         try? await client.saveFanqieProgress(CoreReadProgress(bookId: chapter.bookId, itemId: chapter.itemId, paragraph: para))
+    }
+
+    private static let readerPositionIndexKey = "reader.position._lru"
+    private static let maxReaderPositionEntries = 128
+
+    private static func pruneReaderPositionDefaults(keeping key: String, defaults: UserDefaults = .standard) {
+        var order = defaults.stringArray(forKey: readerPositionIndexKey) ?? []
+        order.removeAll { $0 == key }
+        order.append(key)
+        while order.count > maxReaderPositionEntries {
+            let evicted = order.removeFirst()
+            defaults.removeObject(forKey: evicted)
+        }
+        defaults.set(order, forKey: readerPositionIndexKey)
     }
 }
 

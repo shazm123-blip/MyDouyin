@@ -324,30 +324,12 @@ public struct VideoPlayerView: View {
                         preferences: store.preferences.danmaku
                     )
 
-                    // Bilingual / single-line subtitle overlay
-                    if let cue = engine.activeSubtitle {
-                        VStack(spacing: 4) {
-                            Spacer()
-                            VStack(spacing: 2) {
-                                Text(cue.primaryText)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .multilineTextAlignment(.center)
-                                if let secondary = cue.secondaryText, !secondary.isEmpty {
-                                    Text(secondary)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.white.opacity(0.9))
-                                        .multilineTextAlignment(.center)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .padding(.bottom, hudController.showHUD ? 116 : 34)
-                        }
-                        .padding(.horizontal, 32)
-                        .allowsHitTesting(false)
-                    }
+                    // Bilingual / single-line subtitle overlay (isolated to avoid full-player invalidation)
+                    VideoSubtitleOverlay(
+                        engine: engine,
+                        bottomPadding: hudController.showHUD ? 116 : 34,
+                        horizontalPadding: 32
+                    )
 
                     // Live gesture feedback overlays (brightness / volume / seek / 2x-3x boost)
                     gestureIndicatorOverlay

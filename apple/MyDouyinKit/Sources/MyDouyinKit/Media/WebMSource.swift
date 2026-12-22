@@ -135,14 +135,27 @@ public enum WebMSource {
         video.play().catch(()=>{});
         return pump;
       }
-      if (!Source?.isTypeSupported(mime)) { progressive(); return t=>t; }
+      function makeHandle(fn) {
+        fn.pause = () => {
+          pending?.abort();
+          pending = null;
+          try { video.pause(); } catch {}
+        };
+        fn.detach = () => {
+          stopped = true;
+          detach();
+          try { video.pause(); video.removeAttribute('src'); video.load(); } catch {}
+        };
+        return fn;
+      }
+      if (!Source?.isTypeSupported(mime)) { progressive(); return makeHandle(t=>t); }
       let pump;
       video.disableRemotePlayback = true;
       range(0, 262143).then(head=>{
         index = webmIndex(head, total);
         pump = start();
       }).catch(progressive);
-      return t=>{
+      return makeHandle(t=>{
         if (stopped) return t;
         const jump = Math.abs(t-target) > 1;
         target = t;
@@ -166,7 +179,7 @@ public enum WebMSource {
           pump();
           return buffered ? local : null;
         } catch { progressive(); return t; }
-      };
+      });
     }
     """#
 }

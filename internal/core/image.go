@@ -524,7 +524,7 @@ func fetchCheckedImage(ctx context.Context, raw string, headers map[string]strin
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer httpbody.DrainAndClose(resp)
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", errors.New("图片加载失败：" + resp.Status)
 	}

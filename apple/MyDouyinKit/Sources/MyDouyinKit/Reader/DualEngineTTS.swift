@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import os
 
 /// Maps chapter paragraph indices to audio millisecond offsets and back,
 /// using exact Fanqie paragraph timestamps when plausibly aligned and falling
@@ -705,6 +706,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     }
 
     @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private nonisolated let inBackgroundFlag = OSAllocatedUnfairLock(initialState: false)
 
     /// Removes the 4 Hz UI progress observer and defers heavy alignment while
     /// backgrounded/locked to avoid main-thread wakeups and AVAssetReader CPU
@@ -712,6 +714,7 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
     public func setBackgroundMode(_ background: Bool) {
         guard inBackground != background else { return }
         inBackground = background
+        inBackgroundFlag.withLock { $0 = background }
         if background {
             if let obs = cleanupBox.timeObserver, let obsPlayer = cleanupBox.timeObserverPlayer {
                 obsPlayer.removeTimeObserver(obs)
@@ -1096,8 +1099,14 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 await waitWhilePaused()
                 guard isSpeaking, isStreamMode, gen == streamGeneration, !Task.isCancelled, !streamIsEnd else { return }
             }
+            let bufferedAhead = max(0, streamSegments.count - streamIndex)
+            let effectiveGapMs = Self.streamPollDelayMs(
+                baseGapMs: gapMs,
+                bufferedAhead: bufferedAhead,
+                inBackground: inBackground
+            )
             do {
-                try await Task.sleep(for: .milliseconds(gapMs))
+                try await Task.sleep(for: .milliseconds(effectiveGapMs))
             } catch {
                 return
             }
@@ -1251,6 +1260,30 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
     }
 
+    nonisolated static func streamPollDelayMs(baseGapMs: Int, bufferedAhead: Int, inBackground: Bool) -> Int {
+        if bufferedAhead >= 8 {
+            return max(baseGapMs, inBackground ? 5_000 : 2_500)
+        }
+        if bufferedAhead >= 4 {
+            return max(baseGapMs, inBackground ? 3_000 : 1_600)
+        }
+        return baseGapMs
+    }
+
+    nonisolated static func shouldRunAudioAlignment(
+        hasDenseExact: Bool,
+        spokenParaCount: Int,
+        predownloaded: Bool,
+        sizeBytes: Int64,
+        lowPowerMode: Bool
+    ) -> Bool {
+        guard !hasDenseExact, spokenParaCount >= 2, !lowPowerMode else { return false }
+        // Never re-download >4 MiB or unknown-size chapters a second time while AVPlayer is
+        // already streaming them; rely on the phonetic timeline unless bytes were shared locally.
+        if predownloaded { return true }
+        return sizeBytes > 0 && sizeBytes <= 4 * 1024 * 1024
+    }
+
     static func shouldPredownloadChapterAudio(
         inBackground: Bool,
         hasDenseExact: Bool,
@@ -1375,10 +1408,15 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         }
 
         // Decode the chapter's audio envelope in the background and run Viterbi
-        // silence-boundary alignment (~0.5s on Apple Silicon) using the already-
-        // downloaded file when available (or best-effort fallback download).
-        // Defer heavy AVAssetReader + Viterbi work while backgrounded until foreground resume.
-        if !hasDenseExact, spokenParaCount >= 2 {
+        // silence-boundary alignment (~0.5s on Apple Silicon) only for compact
+        // chapters so large/unknown-size streaming chapters never download twice.
+        if Self.shouldRunAudioAlignment(
+            hasDenseExact: hasDenseExact,
+            spokenParaCount: spokenParaCount,
+            predownloaded: sharedLocalFileURL != nil,
+            sizeBytes: play.size,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        ) {
             let job = PendingAlignment(
                 player: player,
                 alignURL: url,
@@ -1673,6 +1711,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
         willSpeakRangeOfSpeechString characterRange: NSRange,
         utterance: AVSpeechUtterance
     ) {
+        // Screen-off background TTS does not render word progress; short-circuit
+        // off the main actor to avoid 3–5 Hz Task wakeups while locked.
+        guard !inBackgroundFlag.withLock({ $0 }) else { return }
         let utteranceID = ObjectIdentifier(utterance)
         let totalLen = (utterance.speechString as NSString).length
         let location = characterRange.location

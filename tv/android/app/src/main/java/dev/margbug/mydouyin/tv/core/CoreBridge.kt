@@ -38,4 +38,6 @@ object CoreBridge {
     external fun stopCore()
     external fun checkpointCaches()
     external fun trimMemory(level: Int)
+    external fun suspendCore()
+    external fun resumeCore(): String
 }

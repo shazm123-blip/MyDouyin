@@ -549,9 +549,10 @@ public enum FanqieAudioAligner {
         }
 
         let inf = 1e18
-        var dp = Array(repeating: Array(repeating: inf, count: candCount), count: blockCount + 1)
-        var prevIdx = Array(repeating: Array(repeating: -1, count: candCount), count: blockCount + 1)
-        dp[0][0] = 0
+        let strideLen = candCount
+        var dp = [Double](repeating: inf, count: (blockCount + 1) * strideLen)
+        var prevIdx = [Int](repeating: -1, count: (blockCount + 1) * strideLen)
+        dp[0] = 0
 
         let maxDrift = max(35_000.0, totalSpeechMs * 0.34)
         let driftScale = max(5_000.0, totalSpeechMs * 0.10)
@@ -569,8 +570,10 @@ public enum FanqieAudioAligner {
             let maxAllowedLongInternalGaps = block.internalStrongBreaks
             let maxAllowedMediumInternalGaps = block.internalStrongBreaks + block.internalSoftBreaks
 
+            let rowOffset = b * strideLen
+            let nextRowOffset = (b + 1) * strideLen
             for j in b..<maxJ {
-                let baseCost = dp[b][j]
+                let baseCost = dp[rowOffset + j]
                 if baseCost >= inf * 0.5 { continue }
                 let startSpeech = speechPrefix[candidates[j].bin]
                 let kStart = max(j + 1, minK)
@@ -630,22 +633,23 @@ public enum FanqieAudioAligner {
                     }
 
                     let totalCost = baseCost + durCost + drift * drift * 0.55 + internalGapPenalty + gapBonus
-                    if totalCost < dp[b + 1][k] {
-                        dp[b + 1][k] = totalCost
-                        prevIdx[b + 1][k] = j
+                    let nextSlot = nextRowOffset + k
+                    if totalCost < dp[nextSlot] {
+                        dp[nextSlot] = totalCost
+                        prevIdx[nextSlot] = j
                     }
                 }
             }
         }
 
-        let finalCost = dp[blockCount][candCount - 1]
+        let finalCost = dp[blockCount * strideLen + (candCount - 1)]
         guard finalCost < inf * 0.5 else { return nil }
 
         var boundary = [Int](repeating: 0, count: blockCount + 1)
         var cur = candCount - 1
         for b in stride(from: blockCount, through: 1, by: -1) {
             boundary[b] = cur
-            cur = prevIdx[b][cur]
+            cur = prevIdx[b * strideLen + cur]
             if cur < 0 { return nil }
         }
 

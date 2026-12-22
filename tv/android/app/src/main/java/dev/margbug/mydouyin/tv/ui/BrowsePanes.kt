@@ -388,9 +388,9 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
     }
     Column(Modifier.fillMaxSize()) {
         if (horizontal) {
-            HeroHeader(
-                card = vm.hero ?: page.hero ?: shelves.firstOrNull()?.items?.firstOrNull(),
-                compact = true,
+            ShelvesHeroSlot(
+                vm = vm,
+                fallback = page.hero ?: shelves.firstOrNull()?.items?.firstOrNull(),
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -425,6 +425,14 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
     }
 }
 
+@Composable
+private fun ShelvesHeroSlot(vm: AppViewModel, fallback: MediaCard?) {
+    HeroHeader(
+        card = vm.hero ?: fallback,
+        compact = true,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean, scope: String) {
@@ -436,8 +444,8 @@ private fun ShelfRow(vm: AppViewModel, key: String, shelf: Shelf, first: Boolean
     }
     val library = key == vm.feedKey(Mode.YOUTUBE, "library")
     if (library && shelf.id in setOf("FEhistory", "VLWL", "VLLL")) {
-        CatalogWindowEffect(vm, key + shelf.id, shelf.items, shelf.cursor,
-            { rowState.layoutInfo.visibleItemsInfo.map { it.index } }, localOnly = shelf.id == "FEhistory") {
+        CatalogWindowRangeEffect(vm, key + shelf.id, shelf.items, shelf.cursor,
+            { visibleListRange(rowState.layoutInfo.visibleItemsInfo, shelf.items.size) }, localOnly = shelf.id == "FEhistory") {
             vm.loadYouTubeShelf(shelf.id, shelf.cursor, it)
         }
     }
@@ -662,7 +670,7 @@ private fun GridFeed(
                 }
             }
             if (useWindow) {
-                CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "", { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
+                CatalogWindowRangeEffect(vm, key, items, if (page.hasMore) page.nextCursor else "", { visibleGridRange(grid.layoutInfo.visibleItemsInfo, items.size) }) {
                     vm.loadMore(mode, tab.id, prefetch = it, automatic = true)
                 }
             } else {
@@ -792,8 +800,8 @@ private fun YouTubeSubscriptionsPane(
     val activeChannelFocus = remember(key) { FocusRequester() }
     val rightGridFocus = remember(key) { FocusRequester() }
     val channelListState = rememberLazyListState()
-    CatalogWindowEffect(vm, key + "/channels", channels, "",
-        { channelListState.layoutInfo.visibleItemsInfo.map { it.index - 1 } }) {}
+    CatalogWindowRangeEffect(vm, key + "/channels", channels, "",
+        { visibleListRange(channelListState.layoutInfo.visibleItemsInfo, channels.size, indexOffset = 1) }) {}
 
     // Debounce focus-follow so pressing ↑/↓ down the channel rail previews channels smoothly.
     LaunchedEffect(focusedChannelId, selectedChannelId) {
@@ -970,8 +978,8 @@ private fun YouTubeSubscriptionsPane(
                                 if (!vm.returningToFeed && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.scrollToItem(index)
                             }
                         }
-                        CatalogWindowEffect(vm, activeFeedKey, items, activePage.nextCursor,
-                            { grid.layoutInfo.visibleItemsInfo.map { it.index } }) {
+                        CatalogWindowRangeEffect(vm, activeFeedKey, items, activePage.nextCursor,
+                            { visibleGridRange(grid.layoutInfo.visibleItemsInfo, items.size) }) {
                             vm.loadMore(Mode.YOUTUBE, activeFeedChannel, prefetch = it, automatic = true)
                         }
                         TvPivotGrid(
@@ -1158,8 +1166,8 @@ private fun HongguoSwipeStagePane(
             vm.loadMore(Mode.HONGGUO, tab.id, retry = true)
         }
     }
-    CatalogWindowEffect(vm, key, items, if (page.hasMore) page.nextCursor else "",
-        { rowState.layoutInfo.visibleItemsInfo.map { it.index } }) {
+    CatalogWindowRangeEffect(vm, key, items, if (page.hasMore) page.nextCursor else "",
+        { visibleListRange(rowState.layoutInfo.visibleItemsInfo, items.size) }) {
         vm.loadMore(Mode.HONGGUO, tab.id, prefetch = it, automatic = true)
     }
     Column(

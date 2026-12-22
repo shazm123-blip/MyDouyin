@@ -93,6 +93,12 @@ public struct XimalayaPlayerView: View {
             }
             .storeToastHost(bottomInset: 16)
         }
+        .onAppear {
+            engine.setTimelineVisible(true)
+        }
+        .onDisappear {
+            engine.setTimelineVisible(false)
+        }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 580)
         #endif
@@ -320,17 +326,10 @@ private struct XimalayaTimelineBar: View {
             .tint(tint)
             .accessibilityLabel("播放进度")
 
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    elapsed.fixedSize()
-                    Spacer(minLength: 8)
-                    remaining.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    elapsed
-                    remaining
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                elapsed.lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 8)
+                remaining.lineLimit(1).minimumScaleFactor(0.85)
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)

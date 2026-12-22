@@ -545,7 +545,7 @@ public struct EpisodeGroupBar: View {
         let groupCount = max(1, (totalCount + groupSize - 1) / groupSize)
         let safeGroup = min(max(0, selectedGroup), groupCount - 1)
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 ForEach(0..<groupCount, id: \.self) { g in
                     let from = g * groupSize + 1
                     let to = min(totalCount, (g + 1) * groupSize)

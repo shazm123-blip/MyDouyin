@@ -345,6 +345,17 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var reader: ReaderSettings = ReaderSettings()
     public var ximalayaAlbumRules: [String: AlbumAudioRule] = [:]
 
+    public static let maxXimalayaAlbumRules = 128
+
+    public mutating func pruneXimalayaAlbumRules(keeping albumID: String? = nil) {
+        guard ximalayaAlbumRules.count > Self.maxXimalayaAlbumRules else { return }
+        let overflow = ximalayaAlbumRules.count - Self.maxXimalayaAlbumRules
+        let candidates = ximalayaAlbumRules.keys.filter { $0 != albumID }.sorted()
+        for key in candidates.prefix(overflow) {
+            ximalayaAlbumRules.removeValue(forKey: key)
+        }
+    }
+
     public init() {}
 
     public init(from decoder: Decoder) throws {

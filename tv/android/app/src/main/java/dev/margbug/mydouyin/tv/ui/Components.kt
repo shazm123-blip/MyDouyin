@@ -136,6 +136,38 @@ import dev.margbug.mydouyin.tv.ui.theme.accentOf
 /** The TV app defaults to remote navigation. Touch layouts can opt out in a subtree. */
 val LocalIsTv = staticCompositionLocalOf { true }
 
+/**
+ * Cached `Settings.Global.ANIMATOR_DURATION_SCALE == 0f` provided once by [AppRoot]
+ * off the main thread so list cards and buttons never run synchronous Binder IPC
+ * during composition. `null` falls back to reading once per subtree in isolated tests.
+ */
+val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
+
+internal fun readReducedMotionSetting(context: Context): Boolean =
+    runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }.getOrDefault(false)
+
+/** Shared TextMeasurer provided at [AppRoot] so focused cards/pills reuse one measurer. */
+val LocalTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
+
+/** Finite marquee repeat count so idle focused cards stop animating and let the TV panel rest. */
+internal const val TV_MARQUEE_ITERATIONS = 3
+
+/**
+ * Maximum number of ahead-of-viewport cards allowed to decode bitmaps into Coil's
+ * memory cache. Tightened on 32-bit TVs so speculative warmup never evicts visible
+ * covers from the 8–16 MiB memory cache.
+ */
+internal fun catalogTailMemoryWriteBudget(is64Bit: Boolean): Int = if (is64Bit) 12 else 4
+
+internal fun is64BitProcess(): Boolean =
+    runCatching { android.os.Process.is64Bit() }.getOrDefault(true)
+
 internal fun Context.hasTouchscreen(): Boolean = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 
 /** Device capabilities determine theme and reader defaults independently of the UI layout. */
@@ -557,6 +589,10 @@ internal fun heroBackdropDecodeBounds(
     displayWidthPx: Int = 1920,
 ): Pair<Int, Int> = if (!is64Bit || displayWidthPx <= 1920) 960 to 540 else 1280 to 720
 
+internal fun galleryPhotoDecodeBounds(
+    is64Bit: Boolean = runCatching { android.os.Process.is64Bit() }.getOrDefault(true),
+): Pair<Int, Int> = if (is64Bit) 1280 to 1280 else 960 to 960
+
 internal fun coverRequest(
     context: Context, activeUrl: String, maxDecodeWidthPx: Int, maxDecodeHeightPx: Int,
     speculative: Boolean = false,
@@ -918,7 +954,7 @@ fun MediaCardView(
         val reducedMotion = rememberReducedMotion()
         val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
         val title = if (focused && !reducedMotion) {
-            val measurer = rememberTextMeasurer()
+            val measurer = LocalTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 8)
             remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) }
         } else {
             card.title
@@ -927,7 +963,7 @@ fun MediaCardView(
             title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
                 .semantics { hideFromAccessibility() }
-                .then(if (focused && !reducedMotion) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
+                .then(if (focused && !reducedMotion) Modifier.basicMarquee(iterations = TV_MARQUEE_ITERATIONS, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
             style = titleStyle,
             color = if (focused) TvColors.focusText else TvColors.text,
             minLines = 1,
@@ -1070,7 +1106,7 @@ fun PillButton(
                 )
             }
             val displayLabel = if (runMarquee) {
-                val measurer = rememberTextMeasurer()
+                val measurer = LocalTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 8)
                 remember(label, labelStyle, measurer) { marqueeText(label, labelStyle, measurer) }
             } else {
                 label
@@ -1083,7 +1119,7 @@ fun PillButton(
                 softWrap = false,
                 overflow = if (runMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
                 modifier = if (runMarquee) {
-                    Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS)
+                    Modifier.basicMarquee(iterations = TV_MARQUEE_ITERATIONS, initialDelayMillis = TvDims.MARQUEE_DELAY_MS)
                 } else {
                     Modifier
                 },
@@ -1094,15 +1130,10 @@ fun PillButton(
 
 @Composable
 fun rememberReducedMotion(): Boolean {
+    LocalReducedMotion.current?.let { return it }
     val context = LocalContext.current
     return remember(context) {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                context.contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        }.getOrDefault(false)
+        readReducedMotionSetting(context)
     }
 }
 

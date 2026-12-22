@@ -192,6 +192,10 @@ private class BulletLayouts {
     }
 }
 
+internal const val DANMAKU_SHADOW_BLUR_RADIUS = 0f
+internal const val DANMAKU_TEXT_MEASURER_CACHE_SIZE = 64
+internal const val DANMAKU_MIN_FRAME_INTERVAL_MS = 15L // Cap scroll danmaku to <= 60fps on 120Hz panels.
+
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
 @Composable
 fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, modifier: Modifier = Modifier) {
@@ -200,13 +204,18 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     if (!session.danmaku.supported) return
     var bullets by remember(session.sessionId) { mutableStateOf(emptyList<Bullet>()) }
     var now by remember { mutableLongStateOf(0L) }
-    val measurer = rememberTextMeasurer(cacheSize = 256)
-    val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f) }
+    val measurer = rememberTextMeasurer(cacheSize = DANMAKU_TEXT_MEASURER_CACHE_SIZE)
+    val bulletShadow = remember { Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), DANMAKU_SHADOW_BLUR_RADIUS) }
     val playing = pb.isPlaying && pb.samplingAllowed
     val rate = if (live) 1f else pb.rate
     LaunchedEffect(session.sessionId, live, playing, rate, pb.positionRevision) {
+        var lastFrameMs = 0L
         while (true) {
-            withFrameMillis { }
+            val frameMs = withFrameMillis { it }
+            if (lastFrameMs != 0L && frameMs - lastFrameMs < DANMAKU_MIN_FRAME_INTERVAL_MS && playing) {
+                continue
+            }
+            lastFrameMs = frameMs
             val pos = if (live) SystemClock.uptimeMillis() else pb.positionMs()
             bullets = pb.danmaku.tick(pos)
             now = pos
@@ -304,7 +313,8 @@ internal fun shouldShowTvPlayerClock(
     chromeVisible: Boolean,
     cleanScreen: Boolean = false,
     rightDrawerOpen: Boolean = false,
-): Boolean = !cleanScreen && !rightDrawerOpen && when (mode) {
+    activityStopped: Boolean = false,
+): Boolean = !activityStopped && !cleanScreen && !rightDrawerOpen && when (mode) {
     TvPlayerClockMode.OFF -> false
     TvPlayerClockMode.WITH_CONTROLS -> chromeVisible
     TvPlayerClockMode.ALWAYS -> true
@@ -480,13 +490,18 @@ internal fun FadingPanel(shown: Boolean, modifier: Modifier, content: @Composabl
 internal data class PlaybackProgress(val positionMs: Long, val durationMs: Long)
 
 @Composable
-internal fun rememberPlaybackProgressState(pb: PlaybackController, sessionId: String, seekRevision: Int = 0): State<PlaybackProgress> {
+internal fun rememberPlaybackProgressState(
+    pb: PlaybackController,
+    sessionId: String,
+    seekRevision: Int = 0,
+    intervalMs: Long = 250L,
+): State<PlaybackProgress> {
     val progress = remember(sessionId) { mutableStateOf(PlaybackProgress(pb.positionMs(), pb.durationMs())) }
-    LaunchedEffect(sessionId, seekRevision, pb.isPlaying && pb.samplingAllowed, pb.positionRevision) {
+    LaunchedEffect(sessionId, seekRevision, intervalMs, pb.isPlaying && pb.samplingAllowed, pb.positionRevision) {
         while (true) {
             progress.value = PlaybackProgress(pb.positionMs(), pb.durationMs())
             if (!pb.isPlaying || !pb.samplingAllowed) break
-            delay(250)
+            delay(intervalMs)
         }
     }
     return progress
@@ -592,7 +607,11 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 ),
             )
             val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer || phase == LongPhase.QuickBar
-            val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
+            val showClock = shouldShowTvPlayerClock(
+                vm.tvPlayerClockMode,
+                chromeVisible = chrome || panelOpen,
+                activityStopped = vm.activityStopped,
+            )
             AnimatedVisibility(chrome && !panelOpen && phase != LongPhase.Boost2x, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 // Keep subtitles above the controls until their fade-out finishes.
                 DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }

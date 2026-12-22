@@ -143,6 +143,28 @@ object CoreRuntime {
         }
     }
 
+    /** Suspend companion loops, background cache refreshes, loopback media, and idle sockets. */
+    fun suspend() {
+        if (!CoreBridge.isLoaded) return
+        try {
+            CoreBridge.suspendCore()
+        } catch (_: UnsatisfiedLinkError) {
+            // Older local native builds fall back to checkpoint-only behavior.
+            checkpointCaches()
+        }
+    }
+
+    /** Resume the suspended Go core and return updated endpoint info if the native bridge supports it. */
+    fun resume(): CoreStart? {
+        if (!CoreBridge.isLoaded) return null
+        val raw = try {
+            CoreBridge.resumeCore()
+        } catch (_: UnsatisfiedLinkError) {
+            return null
+        }
+        return parse(raw)
+    }
+
     fun trimMemory(level: Int) {
         if (CoreBridge.isLoaded) runCatching { CoreBridge.trimMemory(level) }
     }

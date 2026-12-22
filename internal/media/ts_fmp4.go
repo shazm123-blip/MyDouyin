@@ -19,14 +19,31 @@ import (
 )
 
 const (
-	tsProbeMaxBytes     = 128 << 10
-	tsHEVCProbeMaxBytes = 8 << 20
-	tsProbeTimeout      = 3 * time.Second
-	tsHEVCProbeTimeout  = 8 * time.Second
-	maxTSSegmentSize    = 64 << 20
-	hevcTimescale       = 90000
-	aacFrameSamples     = 1024
+	tsProbeMaxBytes         = 128 << 10
+	tsHEVCProbeMaxBytes     = 8 << 20
+	tsProbeTimeout          = 3 * time.Second
+	tsHEVCProbeTimeout      = 8 * time.Second
+	maxTSSegmentSize        = 64 << 20
+	maxTSSegmentSizeMobile  = 24 << 20
+	hevcTimescale           = 90000
+	aacFrameSamples         = 1024
 )
+
+// tsSegmentSizeLimit caps single-segment buffering below the desktop default on
+// mobile and 32-bit targets where GOMEMLIMIT is tight.
+func tsSegmentSizeLimit() int {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || strconv.IntSize == 32 {
+		return maxTSSegmentSizeMobile
+	}
+	return maxTSSegmentSize
+}
+
+func tsRemuxConcurrencyLimit() int {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || strconv.IntSize == 32 {
+		return 2
+	}
+	return 3
+}
 
 // enableHEVCToFMP4 controls whether the local proxy probes HLS TS playlists on
 // macOS, iOS, and Windows to transparently remux HEVC-in-MPEG-TS into fMP4 for

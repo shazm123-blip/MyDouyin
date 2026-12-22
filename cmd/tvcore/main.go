@@ -36,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -118,9 +119,16 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 		}
 	}
 	// Let GOMEMLIMIT throttle GC dynamically under memory pressure instead of
-	// running aggressive mark-sweep cycles at low RSS on TV SoCs.
-	debug.SetGCPercent(100)
-	debug.SetMemoryLimit(96 << 20)
+	// running aggressive mark-sweep cycles at low RSS on TV SoCs. Tighten the
+	// soft limit on 32-bit ARM TVs where Go shares a tight virtual address space
+	// with ART, ExoPlayer, Coil and MediaCodec.
+	if strconv.IntSize == 32 {
+		debug.SetGCPercent(75)
+		debug.SetMemoryLimit(56 << 20)
+	} else {
+		debug.SetGCPercent(100)
+		debug.SetMemoryLimit(96 << 20)
+	}
 	c, err := core.Start(dataDir, cacheDir, cfg)
 	if err != nil {
 		return infoJSON(core.Info{Error: err.Error()})
@@ -159,6 +167,36 @@ func Java_dev_margbug_mydouyin_tv_core_CoreBridge_checkpointCaches(env *C.JNIEnv
 	if c != nil {
 		c.CheckpointCaches()
 	}
+}
+
+//export Java_dev_margbug_mydouyin_tv_core_CoreBridge_suspendCore
+func Java_dev_margbug_mydouyin_tv_core_CoreBridge_suspendCore(env *C.JNIEnv, this C.jobject) {
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c != nil {
+		c.Suspend()
+	}
+}
+
+//export Java_dev_margbug_mydouyin_tv_core_CoreBridge_resumeCore
+func Java_dev_margbug_mydouyin_tv_core_CoreBridge_resumeCore(env *C.JNIEnv, this C.jobject) C.jstring {
+	return javaString(env, resumeCore())
+}
+
+func resumeCore() (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = infoJSON(core.Info{Error: fmt.Sprint("core panic: ", r)})
+		}
+	}()
+	mu.Lock()
+	c := running
+	mu.Unlock()
+	if c == nil {
+		return infoJSON(core.Info{Error: "core not running"})
+	}
+	return infoJSON(c.Resume())
 }
 
 func main() {}

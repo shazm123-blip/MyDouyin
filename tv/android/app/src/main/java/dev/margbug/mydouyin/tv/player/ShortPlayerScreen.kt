@@ -324,15 +324,6 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
             val canShowProgress = !cleanScreen && session != null && !session.isLive
             var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
-            val progressState = if (canShowProgress) rememberPlaybackProgressState(pb, session.sessionId, seekRevision) else null
-            val hasProgress by remember(canShowProgress, progressState) {
-                derivedStateOf { canShowProgress && (progressState?.value?.durationMs ?: 0L) > 0L }
-            }
-            fun seekToPosition(targetMs: Long) {
-                vm.showPlayerChrome()
-                pb.seekTo(targetMs)
-                seekRevision++
-            }
             val shortUserPaused = vm.pinsPlayerChrome()
             val controlsFocused = remember { mutableStateOf(false) }
             val autoChrome = rememberChromeVisible(
@@ -343,6 +334,21 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             // Centered Hongguo waits for ← / Menu to avoid covering the video's own captions (#886).
             val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
             val infoShown = !drawer && !options && !splitHongguo && chrome && !cleanScreen
+            val progressInteractive = infoShown || docked || shortUserPaused || isPointerSeeking
+            val progressIntervalMs = shortProgressPollIntervalMs(interactive = progressInteractive)
+            val progressState = if (canShowProgress) {
+                rememberPlaybackProgressState(pb, session.sessionId, seekRevision, intervalMs = progressIntervalMs)
+            } else {
+                null
+            }
+            val hasProgress by remember(canShowProgress, progressState) {
+                derivedStateOf { canShowProgress && (progressState?.value?.durationMs ?: 0L) > 0L }
+            }
+            fun seekToPosition(targetMs: Long) {
+                vm.showPlayerChrome()
+                pb.seekTo(targetMs)
+                seekRevision++
+            }
             val stageModifier = if (splitHongguo) {
                 Modifier.align(Alignment.CenterStart)
                     .padding(start = splitLayout.stageStartPadding)
@@ -507,6 +513,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             val showClock = shouldShowTvPlayerClock(
                 vm.tvPlayerClockMode, chromeVisible = chrome || docked,
                 cleanScreen = cleanScreen, rightDrawerOpen = drawer || options || splitHongguo,
+                activityStopped = vm.activityStopped,
             )
             TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             when {
@@ -1125,6 +1132,9 @@ private fun ActionDockSeekReadout(
         }
     }
 }
+
+internal fun shortProgressPollIntervalMs(interactive: Boolean): Long =
+    if (interactive) 250L else 1_000L
 
 /** Leaf scope for 1 Hz sleep timer countdown inside ShortFeed's ActionDock. */
 @Composable

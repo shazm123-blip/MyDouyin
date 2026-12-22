@@ -29,4 +29,30 @@ struct WebMSourceTests {
             context.exception = nil
         }
     }
+
+    @Test func attachWebMHandleExposesPauseAndDetach() throws {
+        let context = try #require(JSContext())
+        context.evaluateScript("var window = {};")
+        context.evaluateScript(WebMSource.script)
+        #expect(context.exception == nil)
+
+        context.evaluateScript("""
+            const state = { paused: 0, removedSrc: 0, loaded: 0, src: '' };
+            const video = {
+                set src(v) { state.src = v; },
+                get src() { return state.src; },
+                play() { return Promise.resolve(); },
+                pause() { state.paused++; },
+                removeAttribute(name) { if (name === 'src') { state.removedSrc++; state.src = ''; } },
+                load() { state.loaded++; }
+            };
+            const feed = attachWebM(video, 'http://127.0.0.1:9999/v.webm');
+            feed.pause();
+            feed.detach();
+            """)
+        #expect(context.exception == nil)
+        #expect(context.evaluateScript("state.paused")?.toInt32() == 2)
+        #expect(context.evaluateScript("state.removedSrc")?.toInt32() == 1)
+        #expect(context.evaluateScript("state.loaded")?.toInt32() == 1)
+    }
 }

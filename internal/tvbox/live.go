@@ -241,8 +241,14 @@ func parseM3U(text string, defaults map[string]string, allowLocal bool) []LiveCh
 				playlistDefaults = mergeHeaders(playlistDefaults, h)
 			}
 		case strings.HasPrefix(upper, "#EXTINF"):
-			ch := LiveChannel{Headers: mergeHeaders(playlistDefaults, pendingHeaders)}
-			pendingHeaders = nil
+			// Share immutable playlistDefaults map directly when a channel has no
+			// per-channel header overrides, avoiding thousands of map allocations.
+			headers := playlistDefaults
+			if len(pendingHeaders) > 0 {
+				headers = mergeHeaders(playlistDefaults, pendingHeaders)
+				pendingHeaders = nil
+			}
+			ch := LiveChannel{Headers: headers}
 			attrs, lastEnd := parseM3UAttrs(line)
 			if h := m3uAttrHeaders(attrs); len(h) > 0 {
 				ch.Headers = mergeHeaders(ch.Headers, h)

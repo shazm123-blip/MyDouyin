@@ -101,7 +101,7 @@ fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
                 }
             }
             if (ui.source == Mode.YOUTUBE && page != null) {
-                CatalogWindowEffect(vm, key, items, page.nextCursor, { grid.layoutInfo.visibleItemsInfo.map { it.index - 1 } }) {
+                CatalogWindowRangeEffect(vm, key, items, page.nextCursor, { visibleGridRange(grid.layoutInfo.visibleItemsInfo, items.size, indexOffset = 1) }) {
                     vm.loadMore(ui.source, ui.channel, prefetch = it, automatic = true)
                 }
             } else {

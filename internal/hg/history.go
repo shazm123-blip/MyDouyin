@@ -265,11 +265,13 @@ type HistoryStore struct {
 	// account's record of it from before stays out too (#348). Recording
 	// the series again lifts it.
 	hidden   map[string]time.Time
-	now      func() time.Time
-	dirty    bool
-	saving   bool
-	saveDone chan struct{}
-	writeFn  func(path string, data []byte) error
+	now         func() time.Time
+	dirty       bool
+	saving      bool
+	saveDone    chan struct{}
+	saveTimer   *time.Timer
+	lastFlushAt time.Time
+	writeFn     func(path string, data []byte) error
 }
 
 func NewHistoryStore(path string) (*HistoryStore, error) {
@@ -547,6 +549,18 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 
 	s.mu.Lock()
 	s.hidden[seriesID] = s.now()
+	if len(s.hidden) > maxNonFavoriteHistory*4 {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, t := range s.hidden {
+			if oldestKey == "" || t.Before(oldestAt) {
+				oldestKey, oldestAt = k, t
+			}
+		}
+		if oldestKey != "" {
+			delete(s.hidden, oldestKey)
+		}
+	}
 	if entry := s.entries[seriesID]; entry.Favorited {
 		entry.EpisodeID = ""
 		entry.EpisodeIndex = 0
@@ -566,6 +580,10 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 	return s.flushOnce()
 }
 
+// historySaveCooldown throttles repeated async progress disk writes after an
+// initial immediate flush so continuous playback coalesces into periodic writes.
+var historySaveCooldown = time.Second
+
 // Flush waits for any in-flight asynchronous save and writes any remaining
 // dirty state to disk synchronously.
 func (s *HistoryStore) Flush() error {
@@ -574,6 +592,10 @@ func (s *HistoryStore) Flush() error {
 	}
 	for {
 		s.mu.Lock()
+		if s.saveTimer != nil {
+			s.saveTimer.Stop()
+			s.saveTimer = nil
+		}
 		done := s.saveDone
 		dirty := s.dirty
 		s.mu.Unlock()
@@ -596,6 +618,30 @@ func (s *HistoryStore) scheduleSaveLocked() {
 	if s.saving {
 		return
 	}
+	if !s.lastFlushAt.IsZero() && historySaveCooldown > 0 {
+		if wait := historySaveCooldown - time.Since(s.lastFlushAt); wait > 0 {
+			if s.saveTimer == nil {
+				s.saveTimer = time.AfterFunc(wait, func() {
+					s.mu.Lock()
+					s.saveTimer = nil
+					if !s.dirty || s.saving || s.path == "" {
+						s.mu.Unlock()
+						return
+					}
+					s.saving = true
+					done := make(chan struct{})
+					s.saveDone = done
+					s.mu.Unlock()
+					s.flushLoop(done)
+				})
+			}
+			return
+		}
+	}
+	if s.saveTimer != nil {
+		s.saveTimer.Stop()
+		s.saveTimer = nil
+	}
 	s.saving = true
 	done := make(chan struct{})
 	s.saveDone = done
@@ -607,11 +653,35 @@ func (s *HistoryStore) flushLoop(done chan struct{}) {
 	for {
 		err := s.flushOnce()
 		s.mu.Lock()
+		if err == nil {
+			s.lastFlushAt = time.Now()
+		}
 		// A failed write leaves dirty set and stops here instead of spinning
 		// on a disk that keeps refusing: the next checkpoint or Flush retries.
 		if err != nil || !s.dirty {
 			s.saving = false
 			s.saveDone = nil
+			s.mu.Unlock()
+			return
+		}
+		if historySaveCooldown > 0 {
+			s.saving = false
+			s.saveDone = nil
+			if s.saveTimer == nil {
+				s.saveTimer = time.AfterFunc(historySaveCooldown, func() {
+					s.mu.Lock()
+					s.saveTimer = nil
+					if !s.dirty || s.saving || s.path == "" {
+						s.mu.Unlock()
+						return
+					}
+					s.saving = true
+					nextDone := make(chan struct{})
+					s.saveDone = nextDone
+					s.mu.Unlock()
+					s.flushLoop(nextDone)
+				})
+			}
 			s.mu.Unlock()
 			return
 		}
@@ -676,7 +746,10 @@ func atomicWriteFile(path string, data []byte) error {
 }
 
 func (s *HistoryStore) pruneLocked() {
-	nonFav := make([]WatchEntry, 0)
+	if len(s.entries) <= maxNonFavoriteHistory {
+		return
+	}
+	nonFav := make([]WatchEntry, 0, len(s.entries))
 	for _, entry := range s.entries {
 		if !entry.Favorited {
 			nonFav = append(nonFav, entry)

@@ -3,6 +3,8 @@ package dev.margbug.mydouyin.tv.ui
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onVisibilityChanged
@@ -13,6 +15,72 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import dev.margbug.mydouyin.tv.core.MediaCard
 import kotlinx.coroutines.flow.collectLatest
+
+internal const val EMPTY_VISIBLE_RANGE = -1L
+
+internal fun packVisibleRange(first: Int, count: Int): Long =
+    if (first < 0 || count <= 0) EMPTY_VISIBLE_RANGE
+    else (first.toLong() shl 32) or (count.toLong() and 0xffffffffL)
+
+internal fun unpackRangeFirst(packed: Long): Int = (packed ushr 32).toInt()
+internal fun unpackRangeCount(packed: Long): Int = packed.toInt()
+
+internal fun visibleListRange(
+    items: List<LazyListItemInfo>,
+    total: Int,
+    indexOffset: Int = 0,
+): Long {
+    var min = Int.MAX_VALUE
+    var max = -1
+    for (i in items.indices) {
+        val idx = items[i].index - indexOffset
+        if (idx in 0 until total) {
+            if (idx < min) min = idx
+            if (idx > max) max = idx
+        }
+    }
+    return if (max < min) EMPTY_VISIBLE_RANGE else packVisibleRange(min, max - min + 1)
+}
+
+internal fun visibleGridRange(
+    items: List<LazyGridItemInfo>,
+    total: Int,
+    indexOffset: Int = 0,
+): Long {
+    var min = Int.MAX_VALUE
+    var max = -1
+    for (i in items.indices) {
+        val idx = items[i].index - indexOffset
+        if (idx in 0 until total) {
+            if (idx < min) min = idx
+            if (idx > max) max = idx
+        }
+    }
+    return if (max < min) EMPTY_VISIBLE_RANGE else packVisibleRange(min, max - min + 1)
+}
+
+internal fun visibleSectionGridRange(
+    items: List<LazyListItemInfo>,
+    prefix: String,
+    columns: Int,
+    total: Int,
+): Long {
+    if (columns <= 0 || total <= 0) return EMPTY_VISIBLE_RANGE
+    var min = Int.MAX_VALUE
+    var max = -1
+    for (i in items.indices) {
+        val key = items[i].key.toString()
+        if (!key.startsWith(prefix)) continue
+        val row = key.removePrefix(prefix).substringBefore(':').toIntOrNull() ?: continue
+        val start = row * columns
+        val end = minOf(total - 1, start + columns - 1)
+        if (start <= end) {
+            if (start < min) min = start
+            if (end > max) max = end
+        }
+    }
+    return if (max < min) EMPTY_VISIBLE_RANGE else packVisibleRange(min, max - min + 1)
+}
 
 internal class CatalogWindow {
     private var filling = true
@@ -53,6 +121,34 @@ internal class CatalogWindow {
 }
 
 @Composable
+internal fun CatalogWindowRangeEffect(
+    vm: AppViewModel,
+    key: String,
+    cards: List<MediaCard>,
+    cursor: String,
+    visibleRange: () -> Long,
+    localOnly: Boolean = false,
+    refill: (Boolean) -> Unit,
+) {
+    val window = remember(key) { CatalogWindow() }
+    LaunchedEffect(key, cards, localOnly) {
+        if (!localOnly) vm.fillDramaPosters(cards)
+    }
+    LaunchedEffect(key, cards, cursor, localOnly) {
+        snapshotFlow { visibleRange() }.collectLatest { packed ->
+            if (packed == EMPTY_VISIBLE_RANGE) return@collectLatest
+            val first = unpackRangeFirst(packed)
+            val count = unpackRangeCount(packed)
+            val plan = window.update(first, count, cards.size, SystemClock.elapsedRealtime())
+                ?: return@collectLatest
+            val automatic = vm.canPrepareCatalog(cards[first].source)
+            if (!localOnly && cursor.isNotEmpty() && (if (automatic) plan.fill else plan.end == cards.size)) refill(automatic)
+            if (automatic) vm.prepareCatalogTail(cards.subList(plan.end, minOf(plan.end + plan.ahead, cards.size)), localOnly)
+        }
+    }
+}
+
+@Composable
 internal fun CatalogWindowEffect(
     vm: AppViewModel,
     key: String,
@@ -62,20 +158,27 @@ internal fun CatalogWindowEffect(
     localOnly: Boolean = false,
     refill: (Boolean) -> Unit,
 ) {
-    val window = remember(key) { CatalogWindow() }
-    LaunchedEffect(key, cards, localOnly) {
-        if (!localOnly) vm.fillDramaPosters(cards)
-    }
-    LaunchedEffect(key, cards, cursor, localOnly) {
-        snapshotFlow { visible().filter { it in cards.indices } }.collectLatest { indices ->
-            val first = indices.minOrNull() ?: return@collectLatest
-            val plan = window.update(first, indices.max() - first + 1, cards.size, SystemClock.elapsedRealtime())
-                ?: return@collectLatest
-            val automatic = vm.canPrepareCatalog(cards[first].source)
-            if (!localOnly && cursor.isNotEmpty() && (if (automatic) plan.fill else plan.end == cards.size)) refill(automatic)
-            if (automatic) vm.prepareCatalogTail(cards.subList(plan.end, minOf(plan.end + plan.ahead, cards.size)), localOnly)
-        }
-    }
+    CatalogWindowRangeEffect(
+        vm = vm,
+        key = key,
+        cards = cards,
+        cursor = cursor,
+        visibleRange = {
+            val indices = visible()
+            var min = Int.MAX_VALUE
+            var max = -1
+            for (i in indices.indices) {
+                val idx = indices[i]
+                if (idx in cards.indices) {
+                    if (idx < min) min = idx
+                    if (idx > max) max = idx
+                }
+            }
+            if (max < min) EMPTY_VISIBLE_RANGE else packVisibleRange(min, max - min + 1)
+        },
+        localOnly = localOnly,
+        refill = refill,
+    )
 }
 
 // Lazy layouts can compose beyond the viewport. A non-focusable marker

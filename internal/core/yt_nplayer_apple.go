@@ -49,6 +49,12 @@ static jsc_player* jsc_compile_player(const char* source, char** err_out) {
     }
     JSValueProtect(ctx, fn);
     jsc_player* p = (jsc_player*)malloc(sizeof(jsc_player));
+    if (!p) {
+        *err_out = strdup("out of memory allocating JavaScriptCore player");
+        JSValueUnprotect(ctx, fn);
+        JSGlobalContextRelease(ctx);
+        return NULL;
+    }
     p->ctx = ctx;
     p->fn = fn;
     return p;

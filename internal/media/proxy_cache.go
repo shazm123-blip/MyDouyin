@@ -63,6 +63,9 @@ func (p *streamProxy) trimRouteCaches() {
 		if r.flv != nil {
 			trimmers = append(trimmers, r.flv)
 		}
+		if r.split != nil {
+			trimmers = append(trimmers, r.split)
+		}
 	}
 	p.mu.RUnlock()
 	for _, t := range trimmers {
@@ -492,6 +495,12 @@ type vodCacheTransport struct {
 	base   http.RoundTripper
 	client *http.Client
 	cache  *vodRouteCache
+}
+
+func (t *vodCacheTransport) CloseIdleConnections() {
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
 }
 
 func (t *vodCacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {

@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -77,7 +79,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
     val focusManager = LocalFocusManager.current
     val inDrawer = LocalRailDrawerDismiss.current != null
     var expanded by remember(inDrawer) { mutableStateOf(inDrawer) }
-    val width by animateDpAsState(if (expanded) TvDims.railExpanded else TvDims.railCollapsed, tween(TvDims.FOCUS_ANIM_MS), label = "rail")
+    val widthState = animateDpAsState(if (expanded) TvDims.railExpanded else TvDims.railCollapsed, tween(TvDims.FOCUS_ANIM_MS), label = "rail")
     val interaction = Modifier
         .focusRequester(requester)
         .focusRestorer()
@@ -117,7 +119,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         vm.showPage(page)
         enterContent()
     }
-    val featherTail by animateDpAsState(if (expanded) 96.dp else 0.dp, tween(TvDims.FOCUS_ANIM_MS), label = "railFeather")
+    val featherTailState = animateDpAsState(if (expanded) 96.dp else 0.dp, tween(TvDims.FOCUS_ANIM_MS), label = "railFeather")
     val expandedStops = TvColors.railGradientExpanded
     val collapsedStops = TvColors.railGradientCollapsed
     val expandedBrush = remember(expandedStops) {
@@ -136,7 +138,13 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
     Box(
         modifier
             .fillMaxHeight()
-            .width(overscanH + width + featherTail)
+            // Read animated width/feather during layout so expand/collapse does not recompose RailItems every frame.
+            .layout { measurable, constraints ->
+                val targetW = (overscanH + widthState.value + featherTailState.value).roundToPx()
+                    .coerceIn(constraints.minWidth, constraints.maxWidth)
+                val placeable = measurable.measure(Constraints.fixed(targetW, constraints.maxHeight))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
             .background(if (expanded) expandedBrush else collapsedBrush)
             .padding(start = overscanH, top = overscanV, bottom = overscanV),
     ) {
@@ -145,7 +153,15 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         val scroll = if (!inDrawer) Modifier.verticalScroll(rememberScrollState()) else Modifier
         // Restore the item inside the scrolling focus group, not the viewport.
         Column(
-            Modifier.width(width).fillMaxHeight().then(scroll).then(interaction),
+            Modifier
+                .fillMaxHeight()
+                .layout { measurable, constraints ->
+                    val colW = widthState.value.roundToPx().coerceIn(0, constraints.maxWidth)
+                    val placeable = measurable.measure(constraints.copy(minWidth = colW, maxWidth = colW))
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                }
+                .then(scroll)
+                .then(interaction),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HUB,

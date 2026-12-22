@@ -57,6 +57,12 @@ type directTransport struct {
 	hadSuccessSinceRefresh bool
 }
 
+func (t *directTransport) CloseIdleConnections() {
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 func isTrustedGoogleVideoURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" &&

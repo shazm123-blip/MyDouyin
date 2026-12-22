@@ -362,6 +362,12 @@ type mediaRoundTripper struct {
 	c *Client
 }
 
+func (rt *mediaRoundTripper) CloseIdleConnections() {
+	if rt.c != nil && rt.c.mediaTr != nil {
+		rt.c.mediaTr.CloseIdleConnections()
+	}
+}
+
 func (rt *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL != nil && !isPrivateOrLocalHost(req.URL.Hostname()) {
 		req = req.Clone(withPublicDialGuard(req.Context()))
@@ -371,6 +377,12 @@ func (rt *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 
 type apiRoundTripper struct {
 	c *Client
+}
+
+func (rt *apiRoundTripper) CloseIdleConnections() {
+	if rt.c != nil && rt.c.tr != nil {
+		rt.c.tr.CloseIdleConnections()
+	}
 }
 
 func (rt *apiRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {

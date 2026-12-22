@@ -25,12 +25,32 @@ func openHidden(path string) *hiddenStore {
 	return h
 }
 
+const maxHiddenEntries = 2000
+
 func (h *hiddenStore) hide(key string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.at[key] = time.Now()
-	if b, err := json.Marshal(h.at); err == nil {
-		_ = writeFileAtomic(h.path, b)
+	if len(h.at) > maxHiddenEntries {
+		// Evict oldest tombstone entries so hiddenStore stays strictly bounded.
+		var oldestKey string
+		var oldestAt time.Time
+		for k, t := range h.at {
+			if oldestKey == "" || t.Before(oldestAt) {
+				oldestKey, oldestAt = k, t
+			}
+		}
+		if oldestKey != "" {
+			delete(h.at, oldestKey)
+		}
+	}
+	snapshot := make(map[string]time.Time, len(h.at))
+	for k, t := range h.at {
+		snapshot[k] = t
+	}
+	path := h.path
+	h.mu.Unlock()
+	if b, err := json.Marshal(snapshot); err == nil {
+		_ = writeFileAtomic(path, b)
 	}
 }
 

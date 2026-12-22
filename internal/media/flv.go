@@ -603,6 +603,10 @@ type flvPlan struct {
 	// float64 bits, 0 for none.
 	boost atomic.Uint64
 
+	// lastServe records UnixNano of the latest player HTTP request to this plan
+	// so abandoned live pullers stop automatically after liveIdleTimeout.
+	lastServe atomic.Int64
+
 	// delayMs holds back live playlist publication behind the live edge (live_delay.go).
 	delayMs          int64
 	delayReady       bool
@@ -874,6 +878,16 @@ func (t *tsCutter) broke() {
 	t.offset, t.base, t.disc = t.c.last+40, -1, true
 }
 
+// liveIdleTimeout stops an abandoned live puller (FLV, MPEG-TS, or SABR) when
+// no player requests its playlist or segments for this long.
+var liveIdleTimeout = 60 * time.Second
+
+var errLiveIdle = errors.New("media: live stream idle timeout")
+
+func (p *flvPlan) touchServe() {
+	p.lastServe.Store(time.Now().UnixNano())
+}
+
 // follow reads a stream on, cut makes it segments. A live stream that
 // breaks is opened again; anything else ends where its body does.
 func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body io.ReadCloser, live bool) {
@@ -887,17 +901,81 @@ func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body
 		err = ferr
 		return ferr == nil
 	}
+
+	var (
+		bodyMu      sync.Mutex
+		activeBody  io.ReadCloser
+		idleStopped atomic.Bool
+		idleMu      sync.Mutex
+		idleTimer   *time.Timer
+		idleDone    bool
+	)
+	setActiveBody := func(b io.ReadCloser) {
+		bodyMu.Lock()
+		activeBody = b
+		bodyMu.Unlock()
+	}
+	closeActiveBody := func() {
+		bodyMu.Lock()
+		b := activeBody
+		activeBody = nil
+		bodyMu.Unlock()
+		if b != nil {
+			_ = b.Close()
+		}
+	}
+	if live && liveIdleTimeout > 0 {
+		if p.lastServe.Load() == 0 {
+			p.touchServe()
+		}
+		var checkIdle func()
+		checkIdle = func() {
+			idleMu.Lock()
+			if idleDone || p.ctx.Err() != nil {
+				idleMu.Unlock()
+				return
+			}
+			timeout := liveIdleTimeout
+			elapsed := time.Since(time.Unix(0, p.lastServe.Load()))
+			if elapsed >= timeout {
+				idleDone = true
+				idleMu.Unlock()
+				idleStopped.Store(true)
+				closeActiveBody()
+				return
+			}
+			if idleTimer != nil {
+				idleTimer.Reset(timeout - elapsed)
+			}
+			idleMu.Unlock()
+		}
+		idleMu.Lock()
+		idleTimer = time.AfterFunc(liveIdleTimeout, checkIdle)
+		idleMu.Unlock()
+		defer func() {
+			idleMu.Lock()
+			idleDone = true
+			if idleTimer != nil {
+				idleTimer.Stop()
+			}
+			idleMu.Unlock()
+		}()
+	}
+
 	ok := true
 	for i := 0; ok && i < len(pending); i++ {
 		ok = feed(pending[i])
 	}
 	for {
-		curBody := body
-		var closeOnce sync.Once
-		closeBody := func() { closeOnce.Do(func() { _ = curBody.Close() }) }
-		stopClose := context.AfterFunc(p.ctx, closeBody)
+		if idleStopped.Load() {
+			_ = body.Close()
+			p.finish(errLiveIdle)
+			return
+		}
+		setActiveBody(body)
+		stopClose := context.AfterFunc(p.ctx, closeActiveBody)
 		for ok {
-			if p.ctx.Err() != nil {
+			if p.ctx.Err() != nil || idleStopped.Load() {
 				break
 			}
 			var f flvFrame
@@ -907,8 +985,12 @@ func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body
 			ok = feed(f)
 		}
 		stopClose()
-		closeBody()
+		closeActiveBody()
 		if p.ctx.Err() != nil {
+			return
+		}
+		if idleStopped.Load() {
+			p.finish(errLiveIdle)
 			return
 		}
 		cut.broke()
@@ -917,12 +999,20 @@ func (p *flvPlan) follow(cut liveCutter, d frameReader, pending []flvFrame, body
 			return
 		}
 		for {
+			if idleStopped.Load() {
+				p.finish(errLiveIdle)
+				return
+			}
 			fails++
 			if fails > 5 {
 				p.finish(err)
 				return
 			}
 			if !sleepCtx(p.ctx, time.Duration(fails)*time.Second) {
+				return
+			}
+			if idleStopped.Load() {
+				p.finish(errLiveIdle)
 				return
 			}
 			var b io.ReadCloser
@@ -1131,6 +1221,7 @@ func (p *flvPlan) playlist(audio bool) string {
 }
 
 func (p *flvPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Request, leaf string) {
+	p.touchServe()
 	if p.recoveryAudio && leaf == "stream.m3u8" {
 		serveBytesWithRange(w, r, "application/vnd.apple.mpegurl", []byte(avcRecoveryMaster))
 		return
@@ -1350,7 +1441,9 @@ func (p *flvPlan) fileSeg(ctx context.Context, seq int) ([]byte, error) {
 	p.mu.Lock()
 	p.cache = append(p.cache, flvSeg{seq: seq, data: ts})
 	if len(p.cache) > flvVODCache {
-		p.cache = p.cache[1:]
+		copy(p.cache, p.cache[1:])
+		p.cache[len(p.cache)-1] = flvSeg{}
+		p.cache = p.cache[:len(p.cache)-1]
 	}
 	p.mu.Unlock()
 	return ts, nil

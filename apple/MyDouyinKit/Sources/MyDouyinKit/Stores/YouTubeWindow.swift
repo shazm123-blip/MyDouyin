@@ -33,6 +33,8 @@ public final class YouTubeWindow {
         let tail = Array(items[plan.tail])
         let authorsInView = authors ? items.filter { visible.contains($0.stableKey) } + tail : []
         images = Task(priority: .utility) { [weak store] in
+            // Debounce rapid scrolling so transient card visibility changes do not churn tasks.
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             guard let store else { return }
             await store.runCatalogRequest(prefetch: true) {
                 await store.prepareYouTubeImages(tail, authors: authorsInView, localOnly: localOnly)

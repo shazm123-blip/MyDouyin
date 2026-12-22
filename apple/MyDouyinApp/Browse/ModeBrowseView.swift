@@ -249,7 +249,7 @@ public struct ModeBrowseView: View {
         let restoredWindow = (dramaHome || page?.needsCursor == true)
             && feedState.preview?.warmFresh == true && feedState.page == nil
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 if let page {
                     let visibleShelves = excludeYouTubeChannelShelf
                         ? page.shelves.filter { $0.id != "yt_channels" }

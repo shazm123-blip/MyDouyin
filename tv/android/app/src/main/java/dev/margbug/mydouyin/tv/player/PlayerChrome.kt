@@ -555,12 +555,12 @@ internal fun ChannelList(vm: AppViewModel, modifier: Modifier) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             ) {
-                itemsIndexed(live.groups) { i, g ->
+                itemsIndexed(live.groups, key = { i, g -> "${g.first}:$i" }) { i, g ->
                     PillButton(g.first.ifEmpty { "全部" }, { group = i }, Modifier.fillMaxWidth(), selected = i == group, onFocus = { if (it) group = i })
                 }
             }
         }
-        val offset = live.groups.take(group).sumOf { it.second.size }
+        val offset = remember(live.groups, group) { live.groups.take(group).sumOf { it.second.size } }
         val channels = live.groups.getOrNull(group)?.second.orEmpty()
         // Opens at the channel playing, which takes focus: one scrolled out of view could not (#222).
         val list = rememberLazyListState(initialFirstVisibleItemIndex = (live.index - offset).coerceIn(0, (channels.size - 1).coerceAtLeast(0)))
@@ -570,7 +570,7 @@ internal fun ChannelList(vm: AppViewModel, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
         ) {
-            itemsIndexed(channels) { i, ch ->
+            itemsIndexed(channels, key = { i, ch -> "${offset + i}:${ch.id.ifEmpty { ch.title }}" }) { i, ch ->
                 val flat = offset + i
                 PillButton(
                     "${flat + 1}  ${ch.title}",

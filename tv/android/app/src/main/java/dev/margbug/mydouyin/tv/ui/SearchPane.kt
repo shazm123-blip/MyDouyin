@@ -502,12 +502,12 @@ private fun SearchHorizontalRow(
         }
     }
     if (section.source == Mode.YOUTUBE) {
-        CatalogWindowEffect(
+        CatalogWindowRangeEffect(
             vm,
             qKey,
             section.items,
             section.nextCursor,
-            { rowState.layoutInfo.visibleItemsInfo.map { it.index } },
+            { visibleListRange(rowState.layoutInfo.visibleItemsInfo, section.items.size) },
         ) {
             vm.loadMoreSearch(section, prefetch = it)
         }
@@ -794,11 +794,7 @@ private fun YouTubeSearchGrid(
 ) {
     val columns = searchGridColumns(width, sectionGridAspect(section))
     val prefix = "sec-grid:${section.sectionKey}:"
-    CatalogWindowEffect(vm, searchQueueFeedKey(query, section.sectionKey), section.items, section.nextCursor, {
-        list.layoutInfo.visibleItemsInfo.flatMap { item ->
-            val key = item.key.toString()
-            val row = if (key.startsWith(prefix)) key.removePrefix(prefix).substringBefore(':').toIntOrNull() else null
-            if (row == null) emptyList() else (row * columns until (row + 1) * columns).toList()
-        }
+    CatalogWindowRangeEffect(vm, searchQueueFeedKey(query, section.sectionKey), section.items, section.nextCursor, {
+        visibleSectionGridRange(list.layoutInfo.visibleItemsInfo, prefix, columns, section.items.size)
     }) { vm.loadMoreSearch(section, prefetch = it) }
 }

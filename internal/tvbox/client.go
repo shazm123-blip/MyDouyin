@@ -295,6 +295,12 @@ func (t relayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+func (t relayTransport) CloseIdleConnections() {
+	if ci, ok := t.next.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 // MediaClient returns a client without a whole-request timeout for streams.
 func (c *Client) MediaClient() *http.Client { return c.media }
 
@@ -345,6 +351,12 @@ func (c *Client) markProxyHost(host string) {
 type mediaRoundTripper struct {
 	c          *Client
 	proxyFirst bool
+}
+
+func (m *mediaRoundTripper) CloseIdleConnections() {
+	if m.c != nil {
+		m.c.CloseIdleConnections()
+	}
 }
 
 func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {

@@ -146,15 +146,18 @@ type mkvPlan struct {
 	initMP4        []byte
 	segments       []mkvSegment
 
-	cacheMu sync.Mutex
-	cache   []mkvFragment // least recently used first
-	pending map[int]*mkvRemux
+	cacheMu  sync.Mutex
+	cache    []mkvFragment // least recently used first
+	pending  map[int]*mkvRemux
+	remuxSem chan struct{}
 }
 
 type mkvRemux struct {
-	done chan struct{}
-	data []byte
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	data    []byte
+	err     error
 }
 
 type mkvFragment struct {
@@ -646,37 +649,79 @@ func (p *mkvPlan) remuxSegment(ctx context.Context, idx int) ([]byte, error) {
 			return f.data, nil
 		}
 	}
+	if p.remuxSem == nil {
+		p.remuxSem = make(chan struct{}, tsRemuxConcurrencyLimit())
+	}
+	sem := p.remuxSem
 	job := p.pending[idx]
 	if job == nil {
 		if p.pending == nil {
 			p.pending = make(map[int]*mkvRemux)
 		}
-		job = &mkvRemux{done: make(chan struct{})}
+		parent := p.life
+		if parent == nil {
+			parent = context.Background()
+		}
+		jobCtx, jobCancel := context.WithCancel(parent)
+		job = &mkvRemux{done: make(chan struct{}), cancel: jobCancel, waiters: 1}
 		p.pending[idx] = job
-		go p.runRemux(idx, job)
+		go p.runRemux(jobCtx, sem, idx, job)
+	} else {
+		job.waiters++
 	}
 	p.cacheMu.Unlock()
 
 	select {
 	case <-job.done:
+		p.cacheMu.Lock()
+		if job.waiters > 0 {
+			job.waiters--
+		}
+		p.cacheMu.Unlock()
 		return job.data, job.err
 	case <-ctx.Done():
+		var cancel context.CancelFunc
+		p.cacheMu.Lock()
+		if job.waiters > 0 {
+			job.waiters--
+		}
+		if job.waiters == 0 && p.pending[idx] == job {
+			delete(p.pending, idx)
+			cancel = job.cancel
+		}
+		p.cacheMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		return nil, ctx.Err()
 	}
 }
 
-func (p *mkvPlan) runRemux(idx int, job *mkvRemux) {
-	seg := p.segments[idx]
-	data, err := fetchMKVRange(p.life, p.client, p.source, p.headers, p.head, seg.start, seg.end)
-	if err == nil {
-		job.data, err = p.remuxClustersToFMP4(data, uint32(idx+1))
+func (p *mkvPlan) runRemux(jobCtx context.Context, sem chan struct{}, idx int, job *mkvRemux) {
+	defer job.cancel()
+	var (
+		data []byte
+		err  error
+	)
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+		seg := p.segments[idx]
+		data, err = fetchMKVRange(jobCtx, p.client, p.source, p.headers, p.head, seg.start, seg.end)
+		if err == nil {
+			job.data, err = p.remuxClustersToFMP4(data, uint32(idx+1))
+		}
+	case <-jobCtx.Done():
+		err = jobCtx.Err()
 	}
 	job.err = err
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
-	delete(p.pending, idx)
+	if p.pending[idx] == job {
+		delete(p.pending, idx)
+	}
 	defer close(job.done)
-	if err != nil {
+	if err != nil || jobCtx.Err() != nil {
 		return
 	}
 	p.cache = append(p.cache, mkvFragment{idx: idx, data: job.data})
@@ -1431,6 +1476,9 @@ func fetchMKVRange(ctx context.Context, client *http.Client, source string, hdrs
 		return nil, fmt.Errorf("media: MKV range %d exceeds hard limit %d", want, mkvHardMaxFetchBytes)
 	}
 	if resp.StatusCode == http.StatusOK && start > 0 {
+		if start > vodCacheMaxReadSpan {
+			return nil, fmt.Errorf("media: upstream ignored Range at offset %d", start)
+		}
 		if _, err := io.CopyN(io.Discard, resp.Body, start); err != nil {
 			return nil, err
 		}

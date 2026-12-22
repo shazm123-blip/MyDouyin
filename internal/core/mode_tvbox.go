@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,13 +95,20 @@ type tvboxCaches struct {
 	disc     adaptCache[tvboxDisc]
 }
 
+func tvboxLiveDataCacheSize() int {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || strconv.IntSize == 32 {
+		return 12
+	}
+	return 64
+}
+
 func newTVBoxCaches() tvboxCaches {
 	return tvboxCaches{
 		homes: newModeCache[*tvbox.HomeResult](64, tvboxCacheTTL),
 		// vodDetail checks freshness for playback. Interact can still use
 		// the last known title and artwork until eviction or a config change.
 		details:  newModeCache[tvboxDetail](tvboxDetailCache, 0),
-		liveData: newModeCache[[]tvbox.LiveGroup](64, tvboxCacheTTL),
+		liveData: newModeCache[[]tvbox.LiveGroup](tvboxLiveDataCacheSize(), tvboxCacheTTL),
 		disc:     newModeCache[tvboxDisc](128, tvboxCacheTTL),
 	}
 }

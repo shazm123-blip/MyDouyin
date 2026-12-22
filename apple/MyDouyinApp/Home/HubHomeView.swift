@@ -252,6 +252,7 @@ public struct HubHomeView: View {
                             .scaledToFill()
                             .scaleEffect(1.35)
                             .blur(radius: 30)
+                            .drawingGroup(opaque: false)
                     }
                     LinearGradient(colors: [.black.opacity(0.58), .black.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
@@ -302,7 +303,7 @@ public struct HubHomeView: View {
     private var wideHome: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                LazyVStack(alignment: .leading, spacing: 28) {
                 if let hero = store.history.first {
                     heroContinueCard(hero)
                         .id(hero.stableKey)

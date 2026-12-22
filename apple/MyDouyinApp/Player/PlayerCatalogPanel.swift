@@ -164,7 +164,7 @@ struct PlayerCatalogPanel: View {
     }
 
     private var seasonsAndNovelSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 14) {
             if let desc = detail?.description, !desc.isEmpty {
                 Text(desc)
                     .font(.subheadline)

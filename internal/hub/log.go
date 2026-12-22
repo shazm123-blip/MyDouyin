@@ -21,7 +21,7 @@ const (
 )
 
 // hubSaveDelay is the debounce window for coalescing hub log saves.
-var hubSaveDelay = 1500 * time.Millisecond
+var hubSaveDelay = 10 * time.Second
 
 // Query is one search typed into the app, and the mode it was typed in.
 type Query struct {
@@ -292,6 +292,19 @@ func (l *Log) Forget(src Source, id string) bool {
 	}
 	delete(l.watched, key)
 	l.hidden[key] = l.now()
+	if len(l.hidden) > maxWatched {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, t := range l.hidden {
+			if oldestKey == "" || t.Before(oldestAt) {
+				oldestKey, oldestAt = k, t
+			}
+		}
+		if oldestKey != "" {
+			delete(l.hidden, oldestKey)
+			delete(l.forgottenAt, oldestKey)
+		}
+	}
 	l.scheduleLocked()
 	return true
 }
@@ -432,7 +445,6 @@ func (l *Log) writeWithMode(scheduled bool) error {
 	for _, it := range l.watched {
 		items = append(items, it)
 	}
-	sortNewest(items)
 	searches := append([]Query(nil), l.searches...)
 	cleared := make(map[Source]time.Time, len(l.cleared))
 	for src, t := range l.cleared {
@@ -445,6 +457,8 @@ func (l *Log) writeWithMode(scheduled bool) error {
 	l.dirty = false
 	path, baseDir, writeFn := l.path, l.baseDir, l.writeFn
 	l.mu.Unlock()
+
+	sortNewest(items)
 
 	if scheduled && baseDir != "" {
 		if _, err := os.Stat(baseDir); errors.Is(err, os.ErrNotExist) {

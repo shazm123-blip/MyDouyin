@@ -88,7 +88,9 @@ func startCore(dataDir, cacheDir, configJSON string) (out string) {
 	if runtime.GOOS == "ios" {
 		debug.SetMemoryLimit(96 << 20)
 	} else {
-		debug.SetMemoryLimit(192 << 20)
+		// macOS runs with desktop-sized VOD (64 MiB), SABR (64 MiB/route), and
+		// catalog (32 MiB) caches; 320 MiB avoids GC thrashing at the soft limit.
+		debug.SetMemoryLimit(320 << 20)
 	}
 	c, err := core.Start(dataDir, cacheDir, cfg)
 	if err != nil {

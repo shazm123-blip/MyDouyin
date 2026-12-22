@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +133,13 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
         darkTheme = darkTheme,
         onAccent = if (useModeAccent) onAccentInkOf(vm.mode, darkTheme = darkTheme) else onBrandAccentInk(darkTheme),
     ) {
-        CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
+        val sharedTextMeasurer = rememberTextMeasurer(cacheSize = 32)
+        CompositionLocalProvider(
+            LocalImageLoader provides vm.imageLoader,
+            LocalCoverUrl provides vm::coverUrl,
+            LocalReducedMotion provides vm.reducedMotion,
+            LocalTextMeasurer provides sharedTextMeasurer,
+        ) {
             Box(Modifier.fillMaxSize().background(TvColors.ground)) {
                 when (val core = vm.core) {
                     CoreUi.Starting -> StatusMessage("正在启动 MyMedia TV 内核…", Modifier.align(Alignment.Center))

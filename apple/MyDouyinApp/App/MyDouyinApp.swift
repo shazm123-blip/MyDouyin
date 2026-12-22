@@ -41,6 +41,12 @@ struct MyDouyinAppleApp: App {
                 .onContinueUserActivity(HandoffPayload.Kind.listen.rawValue) { act in
                     Task { await store.handleHandoff(act) }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
+                    store.handleEnterBackground()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in
+                    store.handleEnterForeground()
+                }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {

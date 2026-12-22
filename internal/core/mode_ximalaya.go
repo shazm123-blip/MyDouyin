@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,11 +64,18 @@ type ximalayaMode struct {
 	maintainRunning bool
 }
 
+func ximalayaBundleCacheSize() int {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || strconv.IntSize == 32 {
+		return 6
+	}
+	return 16
+}
+
 func newXimalayaMode(e *env) (adapter, error) {
 	return &ximalayaMode{
 		e:            e,
 		svc:          newXMService(xm.Config{ProfileDir: e.profileDir, Direct: true}),
-		bundles:      newAdaptCache[xmAlbumBundle](16),
+		bundles:      newAdaptCache[xmAlbumBundle](ximalayaBundleCacheSize()),
 		activeTracks: map[string]string{},
 		lastReport:   map[string]time.Time{},
 		quotaTracks:  map[string]bool{},
@@ -330,6 +338,16 @@ func (x *ximalayaMode) rankFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 		} else if background {
 			if x.emptyRanks == nil {
 				x.emptyRanks = make(map[string]emptyRank)
+			} else if len(x.emptyRanks) >= 256 {
+				now := time.Now()
+				for k, v := range x.emptyRanks {
+					if !now.Before(v.until) {
+						delete(x.emptyRanks, k)
+					}
+				}
+				if len(x.emptyRanks) >= 256 {
+					clear(x.emptyRanks)
+				}
 			}
 			x.emptyRanks[sel] = emptyRank{scope, time.Now().Add(pageTTL(ModeXimalaya, q))}
 		}

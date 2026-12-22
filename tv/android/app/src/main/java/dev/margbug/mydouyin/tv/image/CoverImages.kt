@@ -199,8 +199,7 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
         if (android.os.Process.is64Bit()) decodeFile() else lowMemoryDecoder.withPermit { decodeFile() }
 
     private fun decodeFile(): DecodeResult {
-        // Coil owns and removes the temporary file when a network source is not already on disk.
-        val imageSource = ImageDecoder.createSource(source.file().toFile())
+        val imageSource = createImageSource()
         try {
             return decodeBitmap(imageSource, ImageDecoder.ALLOCATOR_DEFAULT).also {
                 CoverImages.recordHeifSuccess()
@@ -216,6 +215,19 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
             CoverImages.recordHeifFailure(e)
             throw e
         }
+    }
+
+    private fun createImageSource(): ImageDecoder.Source {
+        // Already on disk (e.g. Coil disk cache hit): decode directly without copying into RAM.
+        source.fileOrNull()?.let { return ImageDecoder.createSource(it.toFile()) }
+        // Small network/memory thumbnails (<= 512 KiB): decode from ByteBuffer to avoid
+        // churning temporary files in /cache on every card decode.
+        val bytes = readSmallInMemoryBytes(source.source())
+        if (bytes != null) {
+            return ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        }
+        // Larger images fall back to Coil's managed temp file so peak RAM stays bounded.
+        return ImageDecoder.createSource(source.file().toFile())
     }
 
     private fun decodeBitmap(imageSource: ImageDecoder.Source, allocator: Int): DecodeResult {
@@ -243,8 +255,23 @@ class HeifDecoder(private val source: ImageSource, private val options: Options)
     }
 
     companion object {
+        internal const val IN_MEMORY_HEIF_MAX_BYTES = 512 * 1024
         private val lowMemoryDecoder = Semaphore(1)
         private val BRANDS = setOf("heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1")
+
+        /**
+         * Reads the full payload into memory only when it fits within [maxBytes],
+         * leaving [source] untouched via `peek()` when the stream is larger.
+         */
+        internal fun readSmallInMemoryBytes(
+            source: BufferedSource,
+            maxBytes: Int = IN_MEMORY_HEIF_MAX_BYTES,
+        ): ByteArray? {
+            if (maxBytes <= 0) return null
+            val peek = source.peek()
+            if (peek.request(maxBytes.toLong() + 1L)) return null
+            return source.readByteArray()
+        }
 
         /** ISO-BMFF `ftyp` box with a HEIF major brand, read without consuming [source]. */
         fun isHeif(source: BufferedSource): Boolean {

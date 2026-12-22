@@ -358,6 +358,7 @@ class PlaybackController(
 
     /** Stops the current stream at once while the next video or episode is being resolved (#265). */
     fun prepareSwitch(targetCard: MediaCard? = null) {
+        cancelMediaPrefetch()
         cancelSubtitle()
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
@@ -401,6 +402,7 @@ class PlaybackController(
             prepareSwitch()
             return
         }
+        cancelMediaPrefetch()
         cancelSubtitle()
         if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
@@ -429,6 +431,7 @@ class PlaybackController(
     fun failSwitch(message: String) {
         // A foreground reopen has a retained session but no player to return to.
         if (!switching && reopenRequestAfterSuspend() == null) return
+        cancelMediaPrefetch()
         firstFrameJob?.cancel()
         firstFrameJob = null
         switching = false

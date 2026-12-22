@@ -2,6 +2,9 @@ import Foundation
 
 /// Keep per-part positions when the hub switches its single entry to a different part.
 enum OfflineProgress {
+    static let maxStoredEntries = 128
+    private static let indexKey = "offline.progress._lru"
+
     static func key(_ source: String, _ id: String) -> String {
         "offline.progress." + Data(source.utf8).base64EncodedString() + "." + id
     }
@@ -17,6 +20,18 @@ enum OfflineProgress {
         parts[part(session)] = resumable(position, duration)
         parts["updated-" + part(session)] = Date()
         defaults.set(parts, forKey: name)
+        recordLRUKey(name, defaults: defaults)
+    }
+
+    private static func recordLRUKey(_ name: String, defaults: UserDefaults) {
+        var order = defaults.stringArray(forKey: indexKey) ?? []
+        order.removeAll { $0 == name }
+        order.append(name)
+        while order.count > maxStoredEntries {
+            let evicted = order.removeFirst()
+            defaults.removeObject(forKey: evicted)
+        }
+        defaults.set(order, forKey: indexKey)
     }
 
     static func start(for session: CorePlaySession, history: CoreMediaCard?, defaults: UserDefaults = .standard) -> Int {

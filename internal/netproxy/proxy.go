@@ -385,6 +385,7 @@ var sysProxy struct {
 	s          systemProxies
 	loaded     bool
 	refreshing bool
+	initDone   chan struct{}
 }
 
 // runtimeSystem is the system proxy a host process reports at run time
@@ -404,16 +405,31 @@ func SetRuntimeSystemProxy(raw string) error {
 }
 
 // System returns the OS-configured proxy for scheme ("http" or "https"), cached
-// for 30 seconds. After the initial read, stale refreshes happen asynchronously
-// off-lock so callers never stall on subprocess probes (e.g., macOS scutil).
+// for 30 seconds. Both the initial probe and stale refreshes execute off-lock so
+// concurrent callers never stall on sysProxy.Mutex while scutil runs.
 func System(scheme string) *url.URL {
 	if u := runtimeSystem.Load(); u != nil {
 		return u
 	}
 	sysProxy.Lock()
 	if !sysProxy.loaded {
-		s := readSystemProxies()
-		sysProxy.s, sysProxy.at, sysProxy.loaded = s, time.Now(), true
+		done := sysProxy.initDone
+		if done == nil {
+			done = make(chan struct{})
+			sysProxy.initDone = done
+			sysProxy.Unlock()
+			s := readSystemProxies()
+			sysProxy.Lock()
+			sysProxy.s, sysProxy.at, sysProxy.loaded = s, time.Now(), true
+			sysProxy.initDone = nil
+			sysProxy.Unlock()
+			close(done)
+			return s.pick(scheme)
+		}
+		sysProxy.Unlock()
+		<-done
+		sysProxy.Lock()
+		s := sysProxy.s
 		sysProxy.Unlock()
 		return s.pick(scheme)
 	}

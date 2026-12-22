@@ -86,24 +86,75 @@ func (s *ytSigner) solveN(ctx context.Context, jsURL, origN string) (string, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, ytSignTimeout)
 	defer cancel()
-	s.local.mu.Lock()
-	defer s.local.mu.Unlock()
-	return s.local.solveNLocked(ctx, jsURL, origN)
+	return s.local.solveN(ctx, jsURL, origN)
 }
 
 type ytLocalSigner struct {
 	e   *env
 	svc yt.Service
 
-	mu     sync.Mutex
-	player ytNPlayer
+	mu      sync.Mutex
+	player  ytNPlayer
+	loading map[string]*ytJSLoad
+}
+
+type ytJSLoad struct {
+	done chan struct{}
+	code string
+	err  error
 }
 
 const ytSignTimeout = 45 * time.Second
 
-func (w *ytLocalSigner) solveNLocked(ctx context.Context, jsURL, origN string) (string, error) {
+func (w *ytLocalSigner) solveN(ctx context.Context, jsURL, origN string) (string, error) {
+	w.mu.Lock()
+	if w.player.url == jsURL {
+		solved, err := w.player.call(ctx, origN)
+		w.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		if solved == "" || solved == origN {
+			return "", errors.New("求解 n 参数失败")
+		}
+		return solved, nil
+	}
+	// Singleflight fetch of base.js off w.mu so network download never blocks
+	// concurrent callers or trim() calls.
+	if w.loading == nil {
+		w.loading = make(map[string]*ytJSLoad)
+	}
+	load := w.loading[jsURL]
+	owner := false
+	if load == nil {
+		load = &ytJSLoad{done: make(chan struct{})}
+		w.loading[jsURL] = load
+		owner = true
+	}
+	w.mu.Unlock()
+
+	if owner {
+		code, err := w.fetchJS(ctx, jsURL)
+		load.code, load.err = code, err
+		w.mu.Lock()
+		delete(w.loading, jsURL)
+		w.mu.Unlock()
+		close(load.done)
+	} else {
+		select {
+		case <-load.done:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if load.err != nil {
+		return "", fmt.Errorf("下载播放器脚本失败：%w", load.err)
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.player.url != jsURL {
-		if err := w.loadSignerLocked(ctx, jsURL); err != nil {
+		if err := w.compileSignerLocked(ctx, jsURL, load.code); err != nil {
 			return "", err
 		}
 	}
@@ -117,11 +168,27 @@ func (w *ytLocalSigner) solveNLocked(ctx context.Context, jsURL, origN string) (
 	return solved, nil
 }
 
-func (w *ytLocalSigner) loadSignerLocked(ctx context.Context, jsURL string) error {
-	code, err := w.fetchJS(ctx, jsURL)
-	if err != nil {
-		return fmt.Errorf("下载播放器脚本失败：%w", err)
+func (w *ytLocalSigner) solveNLocked(ctx context.Context, jsURL, origN string) (string, error) {
+	if w.player.url != jsURL {
+		code, err := w.fetchJS(ctx, jsURL)
+		if err != nil {
+			return "", fmt.Errorf("下载播放器脚本失败：%w", err)
+		}
+		if err := w.compileSignerLocked(ctx, jsURL, code); err != nil {
+			return "", err
+		}
 	}
+	solved, err := w.player.call(ctx, origN)
+	if err != nil {
+		return "", err
+	}
+	if solved == "" || solved == origN {
+		return "", errors.New("求解 n 参数失败")
+	}
+	return solved, nil
+}
+
+func (w *ytLocalSigner) compileSignerLocked(ctx context.Context, jsURL, code string) error {
 	signer, err := yt.FindPlayerSigner(code)
 	if err != nil {
 		return err

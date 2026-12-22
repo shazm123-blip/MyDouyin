@@ -102,4 +102,38 @@ struct DanmakuWindowTests {
         player.teardown()
         #expect(player.danmakuEngine.isEmpty)
     }
+
+    @Test func activeFramesCheckAndNextEventTimeSkipEmptyGapsAndRespectFilters() {
+        var engine = DanmakuEngine()
+        let v0 = engine.version
+        engine.append([
+            CoreDanmakuItem(timeSec: 10, text: "scroll", color: "#FFFFFF", mode: 1),
+            CoreDanmakuItem(timeSec: 40, text: "pinned", color: "#FF0000", mode: 5),
+            CoreDanmakuItem(timeSec: 70, text: "colored", color: "#00FF00", mode: 1),
+            CoreDanmakuItem(timeSec: 120, text: "white-later", color: "#FFFFFF", mode: 1),
+        ])
+        #expect(engine.version != v0)
+
+        var prefs = DanmakuPreferences()
+        prefs.enabled = true
+        prefs.speedMultiplier = 1.0 // scrollDuration = 8s
+
+        // Before first danmaku: empty gap, next event at 10s.
+        #expect(!engine.hasActiveFrames(at: 2, prefs: prefs))
+        #expect(engine.nextEventTime(after: 2, prefs: prefs) == 10)
+
+        // During first danmaku window [10, 18]: active.
+        #expect(engine.hasActiveFrames(at: 14, prefs: prefs))
+
+        // Between 18s and 40s: empty gap, next event at 40s.
+        #expect(!engine.hasActiveFrames(at: 25, prefs: prefs))
+        #expect(engine.nextEventTime(after: 25, prefs: prefs) == 40)
+
+        // Blocking pinned & colored skips both 40s and 70s, landing on 120s.
+        prefs.blockTopBottom = true
+        prefs.blockColored = true
+        #expect(!engine.hasActiveFrames(at: 41, prefs: prefs))
+        #expect(engine.nextEventTime(after: 25, prefs: prefs) == 120)
+        #expect(engine.nextEventTime(after: 120, prefs: prefs) == nil)
+    }
 }

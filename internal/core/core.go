@@ -104,8 +104,25 @@ type Core struct {
 	stopped    bool
 	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
 
+	// Bounded coalescing progress reporter so slow upstream Report calls never
+	// hold profileMu.RLock() or outlive Core.Stop().
+	reportMu      sync.Mutex
+	reportPending map[progressReportKey]progressReportJob
+	reportRunning bool
+
 	diagMu       sync.RWMutex
 	diagSnapshot DiagnosticsSnapshot
+}
+
+type progressReportKey struct {
+	source    Mode
+	id        string
+	episodeID string
+}
+
+type progressReportJob struct {
+	adapter  adapter
+	progress ProgressReport
 }
 
 // keepSessions is how many play sessions keep their streams: the one
@@ -448,7 +465,12 @@ func (c *Core) Suspend() {
 	if c.env != nil && c.env.hub != nil {
 		_ = c.env.hub.Flush()
 	}
-	c.visitLoadedModes(func(a adapter) { _ = flushState(a) })
+	c.visitLoadedModes(func(a adapter) {
+		_ = flushState(a)
+		if ym, ok := a.(*ytMode); ok && ym.sign != nil {
+			ym.sign.local.trim()
+		}
+	})
 }
 
 // Resume recovers the core after OS background suspension or network changes:
@@ -820,27 +842,28 @@ func (e *env) loadedPeerMode(m Mode) adapter {
 	return l.loaded()
 }
 
-// addSession keeps s and releases the sessions it pushes out. When s is a live
-// session, older live sessions are released immediately so background FLV/TS/SABR
-// live pullers never stack up across channel switches (#468). A keepLive live
-// session joins a live grid instead: the older live sessions stay, up to
-// maxMultiLiveSessions with s, and do not count against keepSessions.
+// addSession keeps s and releases the sessions it pushes out. Unless s joins
+// a live grid (keepLive), any older live sessions are released immediately —
+// whether s is another live stream or a VOD — so background FLV/TS/SABR live
+// pullers never keep downloading and remuxing after switching away (#468).
+// A keepLive live session keeps up to maxMultiLiveSessions-1 older live
+// sessions beside it and does not count against keepSessions.
 func (c *Core) addSession(s *PlayScope, keepLive bool) {
 	c.mu.Lock()
 	var drop []*PlayScope
 	live := s.isLive()
 	grid := live && keepLive
-	if live {
-		older := 0 // older live sessions s keeps beside it
-		if grid {
-			older = maxMultiLiveSessions - 1
+	older := 0 // older live sessions kept beside s (0 unless joining a live grid)
+	if grid {
+		older = maxMultiLiveSessions - 1
+	}
+	lives := 0
+	for _, old := range c.sessions {
+		if old.isLive() {
+			lives++
 		}
-		lives := 0
-		for _, old := range c.sessions {
-			if old.isLive() {
-				lives++
-			}
-		}
+	}
+	if lives > older {
 		kept := make([]*PlayScope, 0, len(c.sessions))
 		for _, old := range c.sessions { // oldest first
 			if lives > older && old.isLive() {

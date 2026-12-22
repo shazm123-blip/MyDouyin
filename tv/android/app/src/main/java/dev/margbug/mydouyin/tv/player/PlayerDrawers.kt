@@ -562,10 +562,13 @@ internal fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, 
                         }
                     }
                     DrawerTab.SLEEP -> items(SleepTimerPreset.entries) { preset ->
+                        val activeSleepPreset by remember(vm) {
+                            derivedStateOf { vm.sleepTimer.state.activePreset }
+                        }
                         PillButton(
                             preset.label,
                             { vm.selectSleepTimer(preset); picked() },
-                            selected = vm.sleepTimer.state.activePreset == preset,
+                            selected = activeSleepPreset == preset,
                         )
                     }
                 }

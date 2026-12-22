@@ -53,6 +53,12 @@ type releaseMirror struct {
 	skipPrimaryUntil atomic.Int64
 }
 
+func (m *releaseMirror) CloseIdleConnections() {
+	if ci, ok := m.rt.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 func (m *releaseMirror) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Release artifacts may move to a different HTTPS CDN. Only local
 	// endpoints may start on HTTP, never a redirect from HTTPS.

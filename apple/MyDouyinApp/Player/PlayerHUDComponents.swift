@@ -1,5 +1,7 @@
 import AVFoundation
 import AVKit
+import CoreGraphics
+import CoreText
 import MyDouyinKit
 import SwiftUI
 #if canImport(AppKit)
@@ -237,12 +239,114 @@ private struct IOSAirPlayPicker: UIViewRepresentable {
 }
 #endif
 
+private final class DanmakuSprite: @unchecked Sendable {
+    let image: CGImage
+    let scale: CGFloat
+
+    init(image: CGImage, scale: CGFloat) {
+        self.image = image
+        self.scale = scale
+    }
+}
+
+/// Thread-safe bounded CoreText rasterization cache so each scrolling danmaku
+/// is shaped and rasterized once on entry instead of 60 times per second.
+private final class DanmakuSpriteCache: @unchecked Sendable {
+    static let shared = DanmakuSpriteCache()
+    private let cache = NSCache<NSString, DanmakuSprite>()
+
+    private init() {
+        cache.countLimit = 192
+        cache.totalCostLimit = 8 * 1024 * 1024
+        #if os(iOS)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak cache] _ in
+            cache?.removeAllObjects()
+        }
+        #endif
+    }
+
+    func sprite(text: String, colorHex: UInt32, fontSize: CGFloat, opacity: Double, scale: CGFloat) -> DanmakuSprite? {
+        let clampedScale = max(1, min(3, scale))
+        let roundedFont = (fontSize * 2).rounded() / 2
+        let opacityBucket = Int((opacity * 100).rounded())
+        let key = "\(text)|\(colorHex)|\(roundedFont)|\(opacityBucket)|\(Int((clampedScale * 10).rounded()))" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+
+        let r = CGFloat((colorHex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((colorHex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(colorHex & 0xFF) / 255.0
+        let a = CGFloat(max(0.05, min(1.0, opacity)))
+
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: roundedFont, weight: .semibold)
+        let color = UIColor(red: r, green: g, blue: b, alpha: a)
+        #elseif canImport(AppKit)
+        let font = NSFont.systemFont(ofSize: roundedFont, weight: .semibold)
+        let color = NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+        #endif
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+        ]
+        let attrString = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrString)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        guard width > 0 else { return nil }
+
+        let pad: CGFloat = 2
+        let ptWidth = ceil(width) + pad * 2
+        let ptHeight = ceil(ascent + descent) + pad * 2
+        let pxWidth = max(1, min(2048, Int(ceil(ptWidth * clampedScale))))
+        let pxHeight = max(1, min(256, Int(ceil(ptHeight * clampedScale))))
+
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: pxWidth,
+                height: pxHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        ctx.scaleBy(x: clampedScale, y: clampedScale)
+        ctx.setShouldAntialias(true)
+        ctx.setShouldSmoothFonts(false)
+        ctx.setShadow(
+            offset: CGSize(width: 1, height: -1),
+            blur: 0,
+            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.75 * a)
+        )
+        ctx.textPosition = CGPoint(x: pad, y: pad + descent)
+        CTLineDraw(line, ctx)
+        guard let cgImage = ctx.makeImage() else { return nil }
+
+        let sprite = DanmakuSprite(image: cgImage, scale: clampedScale)
+        let cost = pxWidth * pxHeight * 4
+        cache.setObject(sprite, forKey: key, cost: cost)
+        return sprite
+    }
+}
+
 /// Single-layer zero-allocation SwiftUI Canvas danmaku renderer (OFF by default).
 public struct DanmakuCanvasOverlay: View {
     public let engine: DanmakuEngine
     public let currentTimeSec: Double
     public let preferences: DanmakuPreferences
     public var reduceMotion: Bool
+    @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .body) private var danmakuScaleReference: CGFloat = 18
 
     public init(
@@ -260,6 +364,7 @@ public struct DanmakuCanvasOverlay: View {
     public var body: some View {
         if preferences.enabled && !engine.isEmpty {
             let scaledFontSize = max(12, preferences.fontSize * (danmakuScaleReference / 18.0))
+            let scale = max(1, displayScale)
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 let laneHeight = max(24, scaledFontSize + 8)
                 let areaHeight = size.height * max(0.2, min(0.85, preferences.areaFraction))
@@ -269,34 +374,70 @@ public struct DanmakuCanvasOverlay: View {
                 if reduceMotion {
                     for (slot, frame) in frames.suffix(maxLanes).enumerated() {
                         let y = CGFloat(slot) * laneHeight + 16
-                        let text = Text(frame.text)
-                            .font(.system(size: scaledFontSize, weight: .semibold))
-                            .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
-                        context.draw(text, at: CGPoint(x: size.width * 0.5, y: y), anchor: .center)
+                        drawFrame(frame, at: CGPoint(x: size.width * 0.5, y: y), anchor: .center,
+                                  fontSize: scaledFontSize, scale: scale, in: &context)
                     }
                 } else {
                     for frame in frames {
                         let y = CGFloat(frame.lane) * laneHeight + 16
                         let x = frame.isPinned ? size.width * 0.5 : CGFloat(frame.normalizedX) * size.width
-                        let text = Text(frame.text)
-                            .font(.system(size: scaledFontSize, weight: .semibold))
-                            .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
-                        context.draw(text, at: CGPoint(x: x, y: y), anchor: frame.isPinned ? .center : .leading)
+                        drawFrame(frame, at: CGPoint(x: x, y: y), anchor: frame.isPinned ? .center : .leading,
+                                  fontSize: scaledFontSize, scale: scale, in: &context)
                     }
                 }
             }
             .allowsHitTesting(false)
         }
     }
+
+    private func drawFrame(
+        _ frame: ActiveDanmakuFrame,
+        at point: CGPoint,
+        anchor: UnitPoint,
+        fontSize: CGFloat,
+        scale: CGFloat,
+        in context: inout GraphicsContext
+    ) {
+        if let sprite = DanmakuSpriteCache.shared.sprite(
+            text: frame.text,
+            colorHex: frame.colorHex,
+            fontSize: fontSize,
+            opacity: preferences.opacity,
+            scale: scale
+        ) {
+            context.draw(Image(decorative: sprite.image, scale: sprite.scale), at: point, anchor: anchor)
+            return
+        }
+        let text = Text(frame.text)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(Color(hex: frame.colorHex, alpha: preferences.opacity))
+        context.draw(text, at: point, anchor: anchor)
+    }
 }
 
 /// Scoped danmaku host driven by a gated TimelineView(.animation) while actively
-/// playing supported non-empty danmaku in the foreground (zero idle/120Hz churn).
+/// playing supported non-empty danmaku in the foreground. Pauses the TimelineView
+/// completely during empty danmaku gaps and halves FPS under Low Power Mode.
 struct LiveDanmakuLayer: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let videoEngine: VideoPlaybackEngine
     let preferences: DanmakuPreferences
+
+    @State private var isInEmptyGap = false
+    @State private var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    private struct GateKey: Hashable {
+        let active: Bool
+        let isPlaying: Bool
+        let version: UInt64
+        let wakeNonce: UInt64
+        let segment: Int
+        let speedBucket: Int
+        let rateBucket: Int
+        let blockTopBottom: Bool
+        let blockColored: Bool
+    }
 
     private var shouldRender: Bool {
         preferences.enabled
@@ -305,26 +446,107 @@ struct LiveDanmakuLayer: View {
             && scenePhase == .active
     }
 
+    private var liveTimeSec: Double {
+        if videoEngine.isPlaying && !videoEngine.usingYouTubePlayer && videoEngine.player.currentItem != nil {
+            let t = videoEngine.player.currentTime().seconds
+            if t.isFinite && t >= 0 { return t }
+        }
+        return videoEngine.currentTimeSec
+    }
+
+    private var gateKey: GateKey {
+        GateKey(
+            active: shouldRender,
+            isPlaying: videoEngine.isPlaying,
+            version: videoEngine.danmakuEngine.version,
+            wakeNonce: videoEngine.danmakuWakeNonce,
+            segment: videoEngine.currentDanmakuSegment,
+            speedBucket: Int((preferences.speedMultiplier * 10).rounded()),
+            rateBucket: Int((videoEngine.playbackRate * 100).rounded()),
+            blockTopBottom: preferences.blockTopBottom,
+            blockColored: preferences.blockColored
+        )
+    }
+
+    private var frameInterval: TimeInterval {
+        if reduceMotion { return 0.5 }
+        return isLowPowerMode ? (1.0 / 30.0) : (1.0 / 60.0)
+    }
+
     var body: some View {
         if shouldRender {
             TimelineView(.animation(
-                minimumInterval: reduceMotion ? 0.5 : (1.0 / 60.0),
-                paused: !videoEngine.isPlaying
+                minimumInterval: frameInterval,
+                paused: !videoEngine.isPlaying || isInEmptyGap
             )) { _ in
-                let liveSec: Double = {
-                    if videoEngine.isPlaying && !videoEngine.usingYouTubePlayer && videoEngine.player.currentItem != nil {
-                        let t = videoEngine.player.currentTime().seconds
-                        if t.isFinite && t >= 0 { return t }
-                    }
-                    return videoEngine.currentTimeSec
-                }()
                 DanmakuCanvasOverlay(
                     engine: videoEngine.danmakuEngine,
-                    currentTimeSec: liveSec,
+                    currentTimeSec: liveTimeSec,
                     preferences: preferences,
                     reduceMotion: reduceMotion
                 )
             }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+            .task(id: gateKey) {
+                guard shouldRender else {
+                    isInEmptyGap = false
+                    return
+                }
+                while !Task.isCancelled {
+                    let now = liveTimeSec
+                    if videoEngine.danmakuEngine.hasActiveFrames(at: now, prefs: preferences) {
+                        if isInEmptyGap { isInEmptyGap = false }
+                        guard videoEngine.isPlaying else { return }
+                        do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
+                    } else {
+                        if !isInEmptyGap { isInEmptyGap = true }
+                        guard videoEngine.isPlaying else { return }
+                        guard let next = videoEngine.danmakuEngine.nextEventTime(after: now, prefs: preferences) else {
+                            // No remaining items in loaded segments; sleep until version/segment/seek changes.
+                            return
+                        }
+                        let rate = max(0.25, videoEngine.playbackRate)
+                        let delaySec = max(0.05, (next - now) / rate - 0.04)
+                        do { try await Task.sleep(for: .seconds(delaySec)) } catch { return }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated subtitle overlay so 1–3s cue changes do not invalidate the full
+/// VideoPlayerView or AuxiliaryVideoSurface body tree.
+struct VideoSubtitleOverlay: View {
+    let engine: VideoPlaybackEngine
+    let bottomPadding: CGFloat
+    var horizontalPadding: CGFloat = 32
+
+    var body: some View {
+        if let cue = engine.activeSubtitle {
+            VStack(spacing: 4) {
+                Spacer()
+                VStack(spacing: 2) {
+                    Text(cue.primaryText)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    if let secondary = cue.secondaryText, !secondary.isEmpty {
+                        Text(secondary)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.bottom, bottomPadding)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .allowsHitTesting(false)
         }
     }
 }
@@ -337,6 +559,7 @@ struct VideoTimelineRow: View {
     @Binding var scrubTimeSec: Double
     let onSeekCommitted: () -> Void
     var short = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var elapsed: String {
         MediaFormatting.duration(Int(isScrubbing ? scrubTimeSec : engine.currentTimeSec))
@@ -344,20 +567,27 @@ struct VideoTimelineRow: View {
 
     private var total: String { MediaFormatting.duration(Int(engine.durationSec)) }
 
+    private var useStackedLayout: Bool {
+        short && dynamicTypeSize.isAccessibilitySize
+    }
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                Text(elapsed).foregroundStyle(Color.theaterInkPrimary).fixedSize()
-                scrubber.frame(minWidth: 120)
-                Text(total).foregroundStyle(Color.theaterInkSecondary).fixedSize()
-            }
-            VStack(spacing: 0) {
-                Text("\(elapsed) / \(total)")
-                    .foregroundStyle(Color.theaterInkPrimary)
-                    .lineLimit(short ? 1 : 2)
-                    .minimumScaleFactor(0.92)
-                    .multilineTextAlignment(.center)
-                scrubber
+        Group {
+            if useStackedLayout {
+                VStack(spacing: 0) {
+                    Text("\(elapsed) / \(total)")
+                        .foregroundStyle(Color.theaterInkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                        .multilineTextAlignment(.center)
+                    scrubber
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Text(elapsed).foregroundStyle(Color.theaterInkPrimary).fixedSize()
+                    scrubber.frame(minWidth: 100)
+                    Text(total).foregroundStyle(Color.theaterInkSecondary).fixedSize()
+                }
             }
         }
         .font(.caption.weight(.medium).monospacedDigit())

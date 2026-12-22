@@ -47,6 +47,7 @@ type DiskCache struct {
 	entries       map[string]*list.Element
 	totalBytes    int64
 	reservedBytes int64
+	scanned       bool
 }
 
 // NewDiskCache initializes a disk cache under <dir>/cache/.
@@ -72,12 +73,21 @@ func NewDiskCache(dir string, limitBytes int64, directoryTTL time.Duration, now 
 	if dir != "" {
 		c.root = filepath.Clean(filepath.Join(dir, cacheSubdirName))
 		if c.limitBytes > 0 {
+			c.scanned = true
 			if err := c.scanLocked(); err != nil {
 				return nil, err
 			}
 		}
 	}
 	return c, nil
+}
+
+func (c *DiskCache) ensureScannedLocked() error {
+	if c.scanned || !c.enabledLocked() {
+		return nil
+	}
+	c.scanned = true
+	return c.scanLocked()
 }
 
 func (c *DiskCache) enabledLocked() bool {
@@ -302,6 +312,10 @@ func (c *DiskCache) writeEntry(path string, data []byte) error {
 	if !c.enabledLocked() {
 		c.mu.Unlock()
 		return nil
+	}
+	if err := c.ensureScannedLocked(); err != nil {
+		c.mu.Unlock()
+		return err
 	}
 	root := c.root
 	if size > c.limitBytes {
@@ -698,17 +712,30 @@ func (c *DiskCache) PutFont(fontID, ext string, data []byte) error {
 }
 
 // Clear removes all cached files under <dir>/cache/.
+// Renames the cache directory atomically under mu and removes it off-lock so
+// concurrent readers/writers are never stalled by large directory removals.
 func (c *DiskCache) Clear() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	clear(c.entries)
 	c.lru.Init()
 	c.totalBytes = 0
-	if c.root == "" {
-		return nil
+	c.scanned = true
+	root := c.root
+	var trash string
+	if root != "" {
+		candidate := fmt.Sprintf("%s.trash-%d", root, time.Now().UnixNano())
+		if err := os.Rename(root, candidate); err == nil {
+			trash = candidate
+		} else if !errors.Is(err, os.ErrNotExist) {
+			// Fallback to direct removal off-lock if rename failed across mounts.
+			trash = root
+		}
 	}
-	if err := os.RemoveAll(c.root); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	c.mu.Unlock()
+	if trash != "" {
+		if err := os.RemoveAll(trash); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -717,6 +744,7 @@ func (c *DiskCache) Clear() error {
 func (c *DiskCache) Stats() CacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	_ = c.ensureScannedLocked()
 	return CacheStats{
 		Bytes:      c.totalBytes,
 		Files:      len(c.entries),
@@ -737,7 +765,8 @@ func (c *DiskCache) SetLimitBytes(limitBytes int64) error {
 		c.mu.Unlock()
 		return nil
 	}
-	if !wasEnabled {
+	if !wasEnabled || !c.scanned {
+		c.scanned = true
 		if err := c.scanLocked(); err != nil {
 			c.mu.Unlock()
 			return err

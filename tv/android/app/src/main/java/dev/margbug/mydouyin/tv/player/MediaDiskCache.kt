@@ -109,7 +109,10 @@ internal object MediaDiskCache {
         }
     }
 
-    private class Generation(val limitBytes: Long = maxCacheBytes) {
+    private class Generation(
+        val limitBytes: Long = maxCacheBytes,
+        private val closingBarrier: Deferred<Unit>? = null,
+    ) {
         val meter = DiskCacheMeter(LeastRecentlyUsedCacheEvictor(limitBytes))
         @Volatile var ready: Store? = null
         @Volatile private var scanned = CountDownLatch(0)
@@ -123,6 +126,7 @@ internal object MediaDiskCache {
             scanned = latch
             return cacheScope.async {
                 try {
+                    runCatching { closingBarrier?.await() }
                     synchronized(MediaDiskCache) {
                         if (current !== this@Generation || !enabled) null
                         else open(context, meter).also { ready = it }
@@ -147,6 +151,7 @@ internal object MediaDiskCache {
     }
 
     @Volatile private var current = Generation()
+    @Volatile private var pendingClose: Deferred<Unit>? = null
     private val ready: Store? get() = current.ready
 
     val isInitialized: Boolean get() = ready != null
@@ -154,21 +159,30 @@ internal object MediaDiskCache {
     /**
      * Updates the independent VOD video disk cache switch and byte limit.
      * Changing the limit or disabling retires the current store asynchronously
-     * once active data sources release their borrows.
+     * once active data sources release their borrows, and serializes any
+     * subsequent reopen behind the outgoing store's release so SimpleCache
+     * never contends on the directory lock.
      */
     fun configure(enabled: Boolean, maxBytes: Long = MAX_CACHE_BYTES) {
         val clamped = maxBytes.coerceIn(16L * 1024L * 1024L, 1024L * 1024L * 1024L)
-        val retired: Store? = synchronized(this) {
+        synchronized(this) {
             val changed = this.enabled != enabled || this.maxCacheBytes != clamped
             this.enabled = enabled
             this.maxCacheBytes = clamped
             if (!changed) return
             val prev = current
-            current = Generation(clamped)
-            prev.ready
-        }
-        if (retired != null) {
-            cacheScope.async { retired.close() }
+            val prevClose = pendingClose
+            val retired = prev.ready
+            val closeJob = if (retired != null) {
+                cacheScope.async {
+                    runCatching { prevClose?.await() }
+                    retired.close()
+                }
+            } else {
+                prevClose
+            }
+            pendingClose = closeJob
+            current = Generation(clamped, closeJob)
         }
     }
 
@@ -204,7 +218,11 @@ internal object MediaDiskCache {
     /** Verify the live index or cold directory before reporting success. */
     suspend fun clear(context: Context? = null): ClearResult {
         val generation = current
+        val closing = pendingClose
         return withContext(Dispatchers.IO) {
+            if (generation.ready == null) {
+                runCatching { closing?.await() }
+            }
             synchronized(this@MediaDiskCache) {
                 if (generation !== current) return@synchronized ClearResult.Failed(null)
                 val store = generation.ready
@@ -265,7 +283,7 @@ internal object MediaDiskCache {
     @Synchronized
     fun release() {
         val retired = current
-        current = Generation()
+        current = Generation(maxCacheBytes, pendingClose)
         retired.ready?.close()
     }
 

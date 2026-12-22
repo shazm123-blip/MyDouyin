@@ -501,6 +501,20 @@ type sabrPlan struct {
 	progMu    sync.Mutex
 	progress  chan struct{}
 	initMetas map[int]sabrFormatInitMeta
+
+	lastServe atomic.Int64 // UnixNano of the latest player request (live idle stop)
+}
+
+func (p *sabrPlan) touchServe() {
+	p.lastServe.Store(time.Now().UnixNano())
+}
+
+func (p *sabrPlan) isLiveIdle() bool {
+	if liveIdleTimeout <= 0 {
+		return false
+	}
+	last := p.lastServe.Load()
+	return last > 0 && time.Since(time.Unix(0, last)) >= liveIdleTimeout
 }
 
 // changed returns what the next segment to land, or request to end, closes.
@@ -798,10 +812,17 @@ func (p *sabrPlan) finalizeTrackInit(ts *sabrTrackState, initMeta sabrFormatInit
 }
 
 // followLive keeps a live plan's caches at the broadcast head until ctx (the
-// route's) ends: each request reports the newest run as buffered, so the
-// server answers with the segments after it.
+// route's) ends or no player requests the live plan for liveIdleTimeout: each
+// request reports the newest run as buffered, so the server answers with the
+// segments after it.
 func (p *sabrPlan) followLive(ctx context.Context) {
+	if p.lastServe.Load() == 0 {
+		p.touchServe()
+	}
 	for ctx.Err() == nil {
+		if p.isLiveIdle() {
+			return
+		}
 		p.fetchMu.Lock()
 		before := p.video.liveRun(1)
 		var ranges []sabrBufferedRange
@@ -1517,6 +1538,7 @@ func (ts *sabrTrackState) segIndexAtMs(ms int64) int {
 }
 
 func (p *sabrPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Request, leaf string) {
+	p.touchServe()
 	switch {
 	case p.src.Live && p.useTS && leaf == "stream.m3u8":
 		serveM3U8(w, r, buildSABRLivePlaylist(p.video, "", "seg_"))

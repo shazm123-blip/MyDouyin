@@ -123,8 +123,11 @@ func decodeLiveFramesDepth(raw []byte, depth int, budget *int) ([]liveFrame, err
 			}
 			out = append(out, nested...)
 		case liveProtoBrotli:
-			br := brotli.NewReader(bytes.NewReader(body))
+			br := liveBrotliPool.Get().(*brotli.Reader)
+			_ = br.Reset(bytes.NewReader(body))
 			inflated, rerr := readLiveBounded(br, budget)
+			_ = br.Reset(bytes.NewReader(nil))
+			liveBrotliPool.Put(br)
 			if errors.Is(rerr, errLiveDecompressLimit) {
 				return nil, rerr
 			}
@@ -141,6 +144,12 @@ func decodeLiveFramesDepth(raw []byte, depth int, budget *int) ([]liveFrame, err
 		}
 	}
 	return out, nil
+}
+
+var liveBrotliPool = sync.Pool{
+	New: func() any {
+		return brotli.NewReader(bytes.NewReader(nil))
+	},
 }
 
 // parseLiveCommand decodes a Bilibili live JSON command payload into a LiveEvent.
@@ -401,6 +410,7 @@ func (c *Client) LiveConnect(ctx context.Context, roomID int64, onEvent func(Liv
 					werr := active.Write(wctx, websocket.MessageBinary, encodeLivePacket(liveProtoInt, liveOpHeartbeat, []byte("[object Object]")))
 					wcancel()
 					if werr != nil {
+						_ = active.CloseNow()
 						return
 					}
 				}

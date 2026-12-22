@@ -82,14 +82,22 @@ public final class AudioPlaybackEngine {
     @ObservationIgnored private var finishHandled = false
     @ObservationIgnored private var progressReportCounter = 0
     @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var isTimelineVisible = false
+    @ObservationIgnored private var currentObserverInterval: Double = 0
     @ObservationIgnored private var pendingSeek: UUID?
     @ObservationIgnored private var outroGeneration: UInt64 = 0
     @ObservationIgnored private var backgroundProgressTask: Task<Void, Never>?
 
+    public static func foregroundObserverInterval(timelineVisible: Bool, hasTranscript: Bool) -> Double {
+        (timelineVisible || hasTranscript) ? 0.5 : 2.0
+    }
+
+    var activeObserverIntervalSec: Double { currentObserverInterval }
+
     public init() {
         player.preventsDisplaySleepDuringVideoPlayback = false
         self.cleanupBox = CleanupBox(player: player)
-        installTimeObserver()
+        updateForegroundTimeObserver()
     }
 
     deinit {
@@ -118,12 +126,21 @@ public final class AudioPlaybackEngine {
             if let obs = cleanupBox.timeObserver {
                 player.removeTimeObserver(obs)
                 cleanupBox.timeObserver = nil
+                currentObserverInterval = 0
             }
         } else {
-            if cleanupBox.timeObserver == nil { installTimeObserver() }
+            updateForegroundTimeObserver()
             updateActiveTranscript(at: samplePosition())
         }
         syncBackgroundPlayback()
+    }
+
+    /// Lowers foreground periodic observer cadence from 2 Hz to 0.5 Hz when the
+    /// expanded audio player timeline is collapsed and no transcript is displayed.
+    public func setTimelineVisible(_ visible: Bool) {
+        guard isTimelineVisible != visible else { return }
+        isTimelineVisible = visible
+        updateForegroundTimeObserver()
     }
 
     private func syncBackgroundPlayback() {
@@ -133,7 +150,8 @@ public final class AudioPlaybackEngine {
         guard inBackground, isPlaying, session != nil else { return }
         backgroundProgressTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                // Match AVPlayerItem's 60s preferredForwardBufferDuration so iOS Audio Offload can sleep.
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 guard !Task.isCancelled, let self, self.inBackground, self.isPlaying,
                       self.session != nil else { return }
                 self.samplePosition()
@@ -152,7 +170,7 @@ public final class AudioPlaybackEngine {
     private func bindBackgroundOutro() {
         outroGeneration &+= 1
         cleanupBox.removeOutroObservers()
-        guard inBackground, isPlaying, skipOutroSec > 0, let item = player.currentItem else { return }
+        guard isPlaying, skipOutroSec > 0, let item = player.currentItem else { return }
         let generation = outroGeneration
         let itemID = ObjectIdentifier(item)
         // Duration is often indefinite when playback starts, especially on
@@ -182,7 +200,7 @@ public final class AudioPlaybackEngine {
         let time = CMTime(seconds: trigger, preferredTimescale: 600)
         cleanupBox.outroBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time)], queue: .main) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.outroGeneration == generation, self.inBackground, self.isPlaying,
+                guard let self, self.outroGeneration == generation, self.isPlaying,
                       let current = self.player.currentItem, ObjectIdentifier(current) == itemID else { return }
                 self.finishPlayback()
             }
@@ -377,8 +395,22 @@ public final class AudioPlaybackEngine {
         }
     }
 
-    private func installTimeObserver() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+    private func updateForegroundTimeObserver() {
+        guard !inBackground else { return }
+        let target = Self.foregroundObserverInterval(
+            timelineVisible: isTimelineVisible,
+            hasTranscript: !transcriptCues.isEmpty
+        )
+        if cleanupBox.timeObserver != nil && currentObserverInterval == target {
+            return
+        }
+        if let obs = cleanupBox.timeObserver {
+            player.removeTimeObserver(obs)
+            cleanupBox.timeObserver = nil
+        }
+        currentObserverInterval = target
+        let ticksPerReport = max(1, Int((15.0 / target).rounded()))
+        let interval = CMTime(seconds: target, preferredTimescale: 600)
         cleanupBox.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let sec = time.seconds
             MainActor.assumeIsolated {
@@ -403,7 +435,7 @@ public final class AudioPlaybackEngine {
                 }
                 if self.isPlaying && self.session != nil {
                     self.progressReportCounter += 1
-                    if self.progressReportCounter >= 30 {
+                    if self.progressReportCounter >= ticksPerReport {
                         self.progressReportCounter = 0
                         self.onPeriodicProgress?()
                     }

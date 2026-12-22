@@ -316,6 +316,16 @@ public final class AppStore {
         memoryPurgeGeneration &+= 1
     }
 
+    /// Responds to OS memory pressure without purging & immediately re-decoding
+    /// visible covers on-screen (which creates a decoding spike near Jetsam limits).
+    public func handleMemoryPressure() async {
+        evictInactiveFeeds()
+        if inBackground || activeVideoSession != nil || activeReaderCard != nil {
+            purgeCoverBitmaps()
+        }
+        await catalogImages.clearMemory()
+    }
+
     public func reloadCoverBitmapsIfPurged() {
         guard !inBackground else { return }
         if coversPurged {
@@ -419,13 +429,7 @@ public final class AppStore {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.evictInactiveFeeds()
-                self.purgeCoverBitmaps()
-                await self.catalogImages.clearMemory()
-                if !self.inBackground && self.activeVideoSession == nil && self.activeReaderCard == nil {
-                    self.reloadCoverBitmapsIfPurged()
-                }
+                await self?.handleMemoryPressure()
             }
         }
         liveActivityToggleObserver = NotificationCenter.default.addObserver(
@@ -447,17 +451,8 @@ public final class AppStore {
         #elseif os(macOS)
         let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressureSource.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.evictInactiveFeeds()
-                self.purgeCoverBitmaps()
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    await self.catalogImages.clearMemory()
-                    if !self.inBackground && self.activeVideoSession == nil && self.activeReaderCard == nil {
-                        self.reloadCoverBitmapsIfPurged()
-                    }
-                }
+            Task { @MainActor [weak self] in
+                await self?.handleMemoryPressure()
             }
         }
         pressureSource.resume()
@@ -709,6 +704,18 @@ public final class AppStore {
         }
     }
 
+    static func launchWarmupLaneLimit(expensiveNetwork: Bool) -> Int {
+        expensiveNetwork ? 1 : 2
+    }
+
+    var feedStateCountForTesting: Int {
+        feedStates.count
+    }
+
+    private var isExpensiveNetwork: Bool {
+        browsingNetwork.currentPath.isExpensive
+    }
+
     // Jobs use the normal request owner for primary pages. Secondary feeds stay
     // in Go so background work never evicts the reader's active SwiftUI feed.
     func scheduleLaunchWarmup() {
@@ -736,12 +743,26 @@ public final class AppStore {
             await Task.yield()
             guard let self, self.client === client, !Task.isCancelled else { return }
             let preferred = self.history.first(where: { $0.appleMode != nil })?.appleMode
+            let expensive = self.isExpensiveNetwork
             guard await self.waitForIdle(),
-                  let jobs = try? await client.warmPlan(preferred: preferred, light: false),
+                  let jobs = try? await client.warmPlan(preferred: preferred, light: expensive),
                   !Task.isCancelled, self.client === client else { return }
-            let lanes = CatalogBatch.lanes(jobs)
-            await CatalogBatch.run(lanes, limit: lanes.count) { lane in
-                await self.warmPlatform(client, lane)
+            let allLanes = CatalogBatch.lanes(jobs)
+            let lanes: [[CatalogJob]]
+            if expensive {
+                // On cellular / hotspot, warm only the single most recently used platform's
+                // first screen to avoid burning cellular data and battery.
+                if let preferred, let match = allLanes.first(where: { $0.first?.mode == preferred }) {
+                    lanes = [match]
+                } else {
+                    lanes = Array(allLanes.prefix(1))
+                }
+            } else {
+                lanes = allLanes
+            }
+            let laneLimit = Self.launchWarmupLaneLimit(expensiveNetwork: expensive)
+            await CatalogBatch.run(lanes, limit: laneLimit) { lane in
+                await self.warmPlatform(client, lane, light: expensive)
                 return !Task.isCancelled
             }
             if !Task.isCancelled, self.client === client {
@@ -753,7 +774,7 @@ public final class AppStore {
 
     // One worker owns the whole platform, including dynamic tabs, covers and
     // nested menus. A slow provider never holds another platform's queue.
-    private func warmPlatform(_ client: CoreClient, _ jobs: [CatalogJob]) async {
+    private func warmPlatform(_ client: CoreClient, _ jobs: [CatalogJob], light: Bool = false) async {
         guard let mode = jobs.first?.mode else { return }
         if mode == .youtube, authStatus.modes[mode.rawValue]?.signedIn == true {
             for channel in ["subs", "library"] {
@@ -763,11 +784,14 @@ public final class AppStore {
         }
         if mode == .fanqie {
             await warmLaunchBooks(client)
-            await warmBatch(jobs.filter(\.secondary))
-            await fillBookCategories(client, enabled: true)
+            if !light {
+                await warmBatch(jobs.filter(\.secondary))
+                await fillBookCategories(client, enabled: true)
+            }
         } else {
-            await warmBatch(jobs)
+            await warmBatch(light ? Array(jobs.prefix(1)) : jobs)
         }
+        if light { return }
         guard await waitForIdle(), self.client === client else { return }
         if mode == .ximalaya,
            let extra = try? await client.warmPlan(preferred: nil, light: false, stage: "channels", mode: mode) {
@@ -1023,7 +1047,10 @@ public final class AppStore {
 
     private func prepareWindow(_ page: CoreFeedPage, mode: AppleMode, home: Bool) async {
         fillPosters(page, background: true)
-        let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 3)
+        // Only decode bitmaps into NSCache for platforms the user has entered;
+        // unvisited platforms remain disk-warmed so they never evict visible covers.
+        guard activeChannelByMode[mode] != nil else { return }
+        let count = home ? CatalogWindow.launchTarget(mode: mode, size: catalogSize, screens: 1)
             : CatalogWindow.count(mode: mode, size: catalogSize)
         await prepareImages(CatalogWindow.cards(page, count: count), mode: mode)
     }
@@ -1120,6 +1147,8 @@ public final class AppStore {
             windowCovers.removeAll()
             if !cards.isEmpty {
                 windowTask = Task(priority: .utility) { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                    guard !Task.isCancelled else { return }
                     await self?.prepareImages(cards, mode: mode, list: list, interactive: true)
                 }
             }
@@ -1351,6 +1380,7 @@ public final class AppStore {
             stopEventStream()
         }
         if canTrimInBackground {
+            AudioSessionCoordinator.shared.activate(.idle)
             var steps: [@MainActor () async -> Void] = [
                 { [weak self] in
                     self?.purgeCoverBitmaps()
@@ -1513,6 +1543,7 @@ public final class AppStore {
             .union(activeFiltersByFeed.keys)
             .union(filterGroupsByFeed.keys)
             .union(feedVisits.keys)
+            .union(feedStates.keys)
         for key in allKeys { evictFeed(key) }
         launchFallbacks.removeAll()
         heads.removeAll()
@@ -2179,6 +2210,9 @@ public final class AppStore {
         setLoadMoreError(nil, for: key)
         feedLRUOrder.removeAll { $0 == key }
         reusedFeeds.removeAll { $0 == key }
+        if !visibleFeedKeys.contains(key) {
+            feedStates.removeValue(forKey: key)
+        }
     }
 
     private func touchFeedLRU(_ key: String, reused: Bool = false) {
@@ -2211,7 +2245,7 @@ public final class AppStore {
         let activeKeys = visibleFeedKeys
         heads.removeAll { !activeKeys.contains($0.0.feed) }
         detailCache.removeAll()
-        for key in Set(feedLRUOrder).union(feedRequests.keys).subtracting(activeKeys) {
+        for key in Set(feedLRUOrder).union(feedRequests.keys).union(feedStates.keys).subtracting(activeKeys) {
             evictFeed(key)
         }
     }
@@ -2731,6 +2765,7 @@ public final class AppStore {
 
     public func updateXimalayaAlbumRule(albumID: String, rule: AlbumAudioRule) {
         preferences.ximalayaAlbumRules[albumID] = rule
+        preferences.pruneXimalayaAlbumRules(keeping: albumID)
         if audioEngine.session?.id == albumID {
             audioEngine.setRate(rule.playbackRate)
             audioEngine.setSkipOutro(rule.skipOutroSec)
@@ -3260,6 +3295,26 @@ public final class AppStore {
             downloads.insert(item, at: 0)
         }
         syncDownloadLiveActivity(latest: item)
+        if inBackground && activeDownloadCount == 0 {
+            stopEventStream()
+            if canTrimInBackground && backgroundTrimTask == nil {
+                AudioSessionCoordinator.shared.activate(.idle)
+                let steps: [@MainActor () async -> Void] = [
+                    { [weak self] in
+                        self?.purgeCoverBitmaps()
+                        await self?.catalogImages.clearMemory()
+                    },
+                    { [weak self] in self?.evictInactiveFeeds() },
+                    { await CoreRuntime.shared.trim(level: 15) },
+                    { await CoreRuntime.shared.suspend() },
+                ]
+                backgroundTrimTask = Self.scheduleBackgroundTrim(
+                    after: { try? await Task.sleep(for: .seconds(5)) },
+                    whileIdle: { [weak self] in self?.canTrimInBackground == true },
+                    steps: steps
+                )
+            }
+        }
     }
 
     private func syncDownloadLiveActivity(latest: CoreDownloadItem) {
@@ -3298,20 +3353,29 @@ public final class AppStore {
                 let channel: String?
                 let requestId: String?
                 let stage: String?
+                let page: CoreFeedPage
+
+                enum CodingKeys: String, CodingKey {
+                    case channel, requestId, stage
+                }
+
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    channel = try c.decodeIfPresent(String.self, forKey: .channel)
+                    requestId = try c.decodeIfPresent(String.self, forKey: .requestId)
+                    stage = try c.decodeIfPresent(String.self, forKey: .stage)
+                    page = try CoreFeedPage(from: decoder)
+                }
             }
             struct PreviewEvent: Decodable {
                 let payload: PreviewPayload
             }
-            struct PreviewPageEvent: Decodable {
-                let payload: CoreFeedPage
-            }
-            guard let meta = try? CoreJSON.decoder().decode(PreviewEvent.self, from: data),
-                  let page = try? CoreJSON.decoder().decode(PreviewPageEvent.self, from: data) else { return nil }
+            guard let ev = try? CoreJSON.decoder().decode(PreviewEvent.self, from: data) else { return nil }
             return .hongguoPreview(
-                channel: meta.payload.channel ?? "discover",
-                requestId: meta.payload.requestId ?? "",
-                stage: meta.payload.stage ?? "",
-                page: page.payload
+                channel: ev.payload.channel ?? "discover",
+                requestId: ev.payload.requestId ?? "",
+                stage: ev.payload.stage ?? "",
+                page: ev.payload.page
             )
         case CoreEvent.downloadUpdated:
             struct DownloadEvent: Decodable {

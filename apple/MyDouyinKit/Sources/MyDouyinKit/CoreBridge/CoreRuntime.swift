@@ -39,6 +39,16 @@ public actor CoreRuntime {
         self.externalEndpoint = externalEndpoint
     }
 
+    private let cgoQueue = DispatchQueue(label: "dev.margbug.mydouyin.core-cgo", qos: .userInitiated)
+
+    private func runOffCooperativePool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            cgoQueue.async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
     @discardableResult
     public func start() async -> CoreRuntimeState {
         if case .running = state { return state }
@@ -52,19 +62,23 @@ public actor CoreRuntime {
             let paths = try Self.directories()
             let config = await Self.startConfig()
             let configJSON = String(decoding: try CoreJSON.encoder().encode(config), as: UTF8.self)
-            let raw = paths.data.withCString { dataPtr in
-                paths.cache.withCString { cachePtr in
-                    configJSON.withCString { cfgPtr in
-                        MyDouyinCoreStart(dataPtr, cachePtr, cfgPtr)
+            let infoJSON: String? = await runOffCooperativePool {
+                let raw = paths.data.withCString { dataPtr in
+                    paths.cache.withCString { cachePtr in
+                        configJSON.withCString { cfgPtr in
+                            MyDouyinCoreStart(dataPtr, cachePtr, cfgPtr)
+                        }
                     }
                 }
+                guard let raw else { return nil }
+                let text = String(cString: raw)
+                MyDouyinCoreFreeString(raw)
+                return text
             }
-            guard let raw else {
+            guard let infoJSON else {
                 state = .failed("Go 内核未返回启动信息")
                 return state
             }
-            let infoJSON = String(cString: raw)
-            MyDouyinCoreFreeString(raw)
             let endpoint = try CoreJSON.decoder().decode(CoreEndpoint.self, from: Data(infoJSON.utf8))
             if !endpoint.error.isEmpty {
                 state = .failed(endpoint.error)
@@ -97,7 +111,9 @@ public actor CoreRuntime {
         guard case .running = state else { return }
         #if canImport(MyDouyinCore)
         if externalEndpoint == nil {
-            MyDouyinCoreStop()
+            await runOffCooperativePool {
+                MyDouyinCoreStop()
+            }
         }
         #endif
         state = .stopped
@@ -105,18 +121,23 @@ public actor CoreRuntime {
     }
 
     /// Triggers Go Core cache eviction & OS memory release (called on background / memory warning).
-    public func trim(level: Int = 15) {
+    public func trim(level: Int = 15) async {
         guard !Task.isCancelled, case .running = state, externalEndpoint == nil else { return }
         #if canImport(MyDouyinCore)
-        MyDouyinCoreTrim(Int32(clamping: level))
+        let clamped = Int32(clamping: level)
+        await runOffCooperativePool {
+            MyDouyinCoreTrim(clamped)
+        }
         #endif
     }
 
     /// Drops idle loopback and upstream sockets before OS background suspension.
-    public func suspend() {
+    public func suspend() async {
         guard !Task.isCancelled, case .running = state, externalEndpoint == nil else { return }
         #if canImport(MyDouyinCore)
-        MyDouyinCoreSuspend()
+        await runOffCooperativePool {
+            MyDouyinCoreSuspend()
+        }
         #endif
     }
 
@@ -185,8 +206,8 @@ public actor CoreRuntime {
             object: nil,
             queue: nil
         ) { [weak self] _ in
+            // AppStore owns ImagePipeline.clearMemory() on memory pressure; avoid duplicate clears.
             Task {
-                await ImagePipeline.shared.clearMemory()
                 await FanqieAlignmentCache.shared.clearMemory()
                 await self?.trim(level: 15)
             }
@@ -195,8 +216,8 @@ public actor CoreRuntime {
         guard memoryPressureSource == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
         source.setEventHandler { [weak self] in
+            // AppStore owns ImagePipeline.clearMemory() on memory pressure; avoid duplicate clears.
             Task {
-                await ImagePipeline.shared.clearMemory()
                 await FanqieAlignmentCache.shared.clearMemory()
                 await self?.trim(level: 15)
             }

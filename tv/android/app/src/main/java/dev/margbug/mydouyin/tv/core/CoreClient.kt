@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.core
 
 import java.io.IOException
+import java.io.PushbackInputStream
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.ContinuationInterceptor
@@ -17,8 +18,10 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
@@ -85,6 +88,12 @@ class CoreClient(
                 chain.proceed(req)
             }
         }
+        .build()
+
+    /** Shares connection pool with [http] while bounding quick LAN discovery requests to 10s. */
+    private val discoverHttp: OkHttpClient = http.newBuilder()
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     /** Dedicated HTTP client for ExoPlayer media streaming so streams never contend with API or Coil. */
@@ -462,7 +471,8 @@ class CoreClient(
 
     // --- companion ---
 
-    suspend fun discoverCompanions(): List<CompanionPeer> = get<CompanionPeers>(v1("companion", "discover")).peers
+    suspend fun discoverCompanions(): List<CompanionPeer> =
+        executeAndDecode("GET", v1("companion", "discover").build(), serializer<CompanionPeers>(), discoverHttp) { null }.peers
     suspend fun pair(request: PairRequest): PairResult = post(v1("companion", "pair"), request)
     suspend fun companionStatus(): CompanionStatus = get(v1("companion", "status"))
     suspend fun companionSync() { post<Map<String, String>, Unit>(v1("companion", "sync"), emptyMap()) }
@@ -565,6 +575,7 @@ class CoreClient(
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun <T> executeAndDecodeOnIO(
         method: String,
         url: HttpUrl,
@@ -575,13 +586,27 @@ class CoreClient(
         val body = buildBody()
         val request = Request.Builder().url(url).method(method, body ?: if (method == "GET") null else EMPTY).build()
         return transport.newCall(request).await().use { response ->
-            val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val text = runCatching { response.peekBody(4096).string() }.getOrDefault("")
                 val detail = runCatching { CoreJson.decodeFromString(ErrorBody.serializer(), text).error }
                     .getOrDefault(ErrorDetail())
                 throw CoreException(response.code, detail.takeIf { it.message.isNotEmpty() } ?: detail.copy(message = "HTTP ${response.code}"))
             }
-            decode(responseSerializer, text)
+            @Suppress("UNCHECKED_CAST")
+            if (responseSerializer.descriptor.serialName == "kotlin.Unit") return@use Unit as T
+            val respBody = response.body
+            if (respBody == null || respBody.contentLength() == 0L) {
+                return@use CoreJson.decodeFromString(responseSerializer, "{}")
+            }
+            // Stream-decode directly from UTF-8 bytes to avoid 2x-3x UTF-16 String heap spikes on 32-bit TVs.
+            val stream = PushbackInputStream(respBody.byteStream(), 1)
+            val first = stream.read()
+            if (first == -1) {
+                CoreJson.decodeFromString(responseSerializer, "{}")
+            } else {
+                stream.unread(first)
+                CoreJson.decodeFromStream(responseSerializer, stream)
+            }
         }
     }
 

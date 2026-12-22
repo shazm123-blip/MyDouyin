@@ -29,17 +29,31 @@ public actor ImagePipeline {
 
     // NSCache synchronizes lookups and mutations. SwiftUI can use a decoded
     // hit during body evaluation without waiting for an actor hop or doing I/O.
-    private final class Decoded: NSCache<NSString, Box>, @unchecked Sendable {}
-    private nonisolated let cache: Decoded = {
-        let c = Decoded()
-        c.countLimit = 180
-        #if os(macOS)
-        c.totalCostLimit = 60 * 1024 * 1024
-        #else
-        c.totalCostLimit = 28 * 1024 * 1024
-        #endif
-        return c
-    }()
+    private final class Decoded: @unchecked Sendable {
+        private let storage: NSCache<NSString, Box> = {
+            let c = NSCache<NSString, Box>()
+            c.countLimit = 180
+            #if os(macOS)
+            c.totalCostLimit = 60 * 1024 * 1024
+            #else
+            c.totalCostLimit = 28 * 1024 * 1024
+            #endif
+            return c
+        }()
+
+        func object(forKey key: NSString) -> Box? {
+            storage.object(forKey: key)
+        }
+
+        func setObject(_ obj: Box, forKey key: NSString, cost: Int) {
+            storage.setObject(obj, forKey: key, cost: cost)
+        }
+
+        func removeAllObjects() {
+            storage.removeAllObjects()
+        }
+    }
+    private nonisolated let cache = Decoded()
 
     private var endpoint: CoreEndpoint?
     private var embedded = false
@@ -280,18 +294,44 @@ public actor ImagePipeline {
         }
     }
 
+    private final class DigestCache: @unchecked Sendable {
+        private let cache: NSCache<NSString, NSString> = {
+            let c = NSCache<NSString, NSString>()
+            c.countLimit = 512
+            return c
+        }()
+
+        func object(forKey key: NSString) -> NSString? {
+            cache.object(forKey: key)
+        }
+
+        func setObject(_ value: NSString, forKey key: NSString) {
+            cache.setObject(value, forKey: key)
+        }
+    }
+
+    private nonisolated static let memoryDigestCache = DigestCache()
+
     nonisolated static func memoryDigest(rawURL: String, source: String) -> String {
         if rawURL.hasPrefix("cached-cover:") {
             return String(rawURL.dropFirst("cached-cover:".count))
         }
-        if let url = URL(string: rawURL) {
-            if let ck = Self.coverKey(url) { return ck }
-            if let pid = Self.publicCoverDigest(url, source: source) { return pid }
+        let cacheKey = "\(source)|\(rawURL)" as NSString
+        if let hit = memoryDigestCache.object(forKey: cacheKey) {
+            return hit as String
         }
-        if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
-            return cdn
+        let computed: String
+        if let url = URL(string: rawURL), let ck = Self.coverKey(url) {
+            computed = ck
+        } else if let url = URL(string: rawURL), let pid = Self.publicCoverDigest(url, source: source) {
+            computed = pid
+        } else if let cdn = Self.staticCDNDigest(forRawURL: rawURL, source: source) {
+            computed = cdn
+        } else {
+            computed = Self.unwrapProxyURL(rawURL)
         }
-        return Self.unwrapProxyURL(rawURL)
+        memoryDigestCache.setObject(computed as NSString, forKey: cacheKey)
+        return computed
     }
 
     public nonisolated func memoryCover(rawURL: String, source: String, maxPixels: Int) -> CGImage? {

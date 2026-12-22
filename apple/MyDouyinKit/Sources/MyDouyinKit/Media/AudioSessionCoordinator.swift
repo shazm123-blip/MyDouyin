@@ -30,11 +30,18 @@ public final class AudioSessionCoordinator {
         installObservers()
     }
 
+    #if os(iOS)
+    private var activationGeneration: UInt64 = 0
+    #endif
+
     public func activate(_ context: AudioContext) {
         guard activeContext != context else { return }
+        let previous = activeContext
         activeContext = context
         #if os(iOS)
-        audioQueue.async {
+        activationGeneration &+= 1
+        let gen = activationGeneration
+        audioQueue.async { [weak self] in
             let session = AVAudioSession.sharedInstance()
             do {
                 switch context {
@@ -48,7 +55,14 @@ public final class AudioSessionCoordinator {
                     try session.setActive(true)
                 }
             } catch {
-                // Non-fatal on simulator or restricted audio hardware.
+                // Roll back activeContext on activation failure so subsequent play()
+                // attempts can retry instead of hitting the guard short-circuit.
+                if context != .idle {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activationGeneration == gen, self.activeContext == context else { return }
+                        self.activeContext = previous
+                    }
+                }
             }
         }
         #endif

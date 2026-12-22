@@ -448,7 +448,11 @@ func (p *cencPlan) fetchRange(ctx context.Context, start, end int64) ([]byte, in
 		if wantLen < 0 {
 			wantLen = 0
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, wantLen+1))
+		expected := wantLen
+		if resp.ContentLength > 0 && resp.ContentLength <= wantLen {
+			expected = resp.ContentLength
+		}
+		body, rerr := readBounded(resp.Body, expected, int(wantLen))
 		if rerr != nil {
 			return nil, 0, rerr
 		}
@@ -458,6 +462,9 @@ func (p *cencPlan) fetchRange(ctx context.Context, start, end int64) ([]byte, in
 		return body, total, nil
 	}
 	if resp.StatusCode == http.StatusOK {
+		if start > vodCacheMaxReadSpan {
+			return nil, 0, fmt.Errorf("media: upstream ignored Range at offset %d", start)
+		}
 		total := resp.ContentLength
 		if start > 0 {
 			if _, err := io.CopyN(io.Discard, resp.Body, start); err != nil {

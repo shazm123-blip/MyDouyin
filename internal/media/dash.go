@@ -567,7 +567,11 @@ func (p *dashPlan) fetchUpstreamRange(ctx context.Context, ts *dashTrackState, s
 			if hasTotal {
 				ts.setTotalSize(total)
 			}
-			body, rerr := io.ReadAll(io.LimitReader(&progressReader{r: resp.Body, onBytes: p.noteBytes}, want+1))
+			expected := want
+			if resp.ContentLength > 0 && resp.ContentLength <= want {
+				expected = resp.ContentLength
+			}
+			body, rerr := readBounded(&progressReader{r: resp.Body, onBytes: p.noteBytes}, expected, int(want))
 			resp.Body.Close()
 			atEOF := allowEOF && hasTotal && len(body) > 0 && start+int64(len(body)) == total
 			if rerr == nil && (int64(len(body)) == want || atEOF) {
@@ -582,11 +586,16 @@ func (p *dashPlan) fetchUpstreamRange(ctx context.Context, ts *dashTrackState, s
 			continue
 		}
 		if resp.StatusCode == http.StatusOK {
+			if start > vodCacheMaxReadSpan {
+				resp.Body.Close()
+				lastErr = fmt.Errorf("media: upstream ignored Range at offset %d", start)
+				continue
+			}
 			if resp.ContentLength > 0 {
 				ts.setTotalSize(resp.ContentLength)
 			}
 			counted := &progressReader{r: resp.Body, onBytes: p.noteBytes}
-			// Rare origin ignoring Range: skip to start and read want bytes.
+			// Rare origin ignoring Range: skip to start (bounded) and read want bytes.
 			if start > 0 {
 				if _, derr := io.CopyN(io.Discard, counted, start); derr != nil {
 					resp.Body.Close()

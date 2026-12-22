@@ -35,6 +35,7 @@ public final class VideoPlaybackEngine {
     public private(set) var subtitleErrorMessage: String?
     public private(set) var danmakuEngine = DanmakuEngine()
     public private(set) var currentDanmakuSegment: Int = 0
+    public private(set) var danmakuWakeNonce: UInt64 = 0
     public private(set) var currentChapter: CoreChapter?
     let countdown = PlaybackCountdown()
     public var sleepTimerRemainingSec: Int? { countdown.remaining }
@@ -90,6 +91,7 @@ public final class VideoPlaybackEngine {
     @ObservationIgnored private var inBackground = false
     @ObservationIgnored private var isHUDVisible = true
     @ObservationIgnored private var currentObserverInterval: Double = 0
+    @ObservationIgnored private var currentOfflineURL: URL?
     @ObservationIgnored private var backgroundProgressTask: Task<Void, Never>?
     // Initial HLS seek may report an earlier keyframe, even when no media
     // ever arrived. Do not move the saved resume point back on each retry.
@@ -177,10 +179,12 @@ public final class VideoPlaybackEngine {
     private func syncBackgroundPlayback() {
         backgroundProgressTask?.cancel()
         backgroundProgressTask = nil
+        syncStallCheck()
         guard inBackground, isPlaying, !usingYouTubePlayer, session != nil else { return }
         backgroundProgressTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                // Match AVPlayer's 60s audio offload buffer instead of waking AP every 15s.
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 guard !Task.isCancelled, let self, self.inBackground, self.isPlaying,
                       !self.usingYouTubePlayer, self.session != nil else { return }
                 if let item = self.player.currentItem {
@@ -197,6 +201,54 @@ public final class VideoPlaybackEngine {
                 self.onPeriodicProgress?()
             }
         }
+    }
+
+    /// Runs the 8s YouTube HLS stall watchdog only while actively playing or
+    /// seeking on load in the foreground; cancelled immediately when paused or backgrounded.
+    private func syncStallCheck() {
+        let shouldRun = !inBackground
+            && (isPlaying || seekingOnLoad)
+            && !usingYouTubePlayer
+            && session?.source == "youtube"
+            && session?.isLive == false
+            && currentOfflineURL == nil
+            && !waitingForVideo
+            && errorMessage == nil
+            && player.currentItem != nil
+        guard shouldRun, let item = player.currentItem else {
+            cleanupBox.stallCheck?.cancel()
+            cleanupBox.stallCheck = nil
+            return
+        }
+        guard cleanupBox.stallCheck == nil else { return }
+        cleanupBox.stallCheck = Task { @MainActor [weak self, weak item] in
+            defer {
+                if let self {
+                    self.cleanupBox.stallCheck = nil
+                }
+            }
+            var last: Double?
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                guard let self, let item, self.player.currentItem === item,
+                      !self.inBackground, (self.isPlaying || self.seekingOnLoad),
+                      self.errorMessage == nil else { return }
+                let seconds = item.currentTime().seconds
+                let current = seconds.isFinite ? seconds : 0
+                if let last, abs(current - last) < 0.1 {
+                    self.pause()
+                    self.isBuffering = false
+                    self.errorMessage = "YouTube 视频流长时间无响应，请重试或用官方播放器续播。"
+                    item.cancelPendingSeeks()
+                    return
+                }
+                last = current
+            }
+        }
+    }
+
+    var isStallCheckActive: Bool {
+        cleanupBox.stallCheck != nil
     }
 
     public func load(
@@ -217,6 +269,7 @@ public final class VideoPlaybackEngine {
         let initialSubtitleGeneration = subtitleGeneration
         finishHandled = false
         self.session = session
+        self.currentOfflineURL = offlineURL
         waitingForVideo = session.streamType == "webm-vp9"
         self.durationSec = Double(max(session.durationSec, 0))
         let effectiveStart = overrideStartAtSec ?? max(session.resumePositionSec, session.skipIntroSec)
@@ -322,39 +375,15 @@ public final class VideoPlaybackEngine {
             }
         }
 
-        if session.source == "youtube", !session.isLive, offlineURL == nil, !waitingForVideo {
-            // AVPlayer may keep retrying a rejected HLS segment without reporting
-            // item failure. Check the media clock, including the initial resume seek.
-            cleanupBox.stallCheck = Task { @MainActor [weak self, weak item] in
-                var last: Double?
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                    guard let self, let item, self.player.currentItem === item,
-                          self.errorMessage == nil else { return }
-                    guard self.isPlaying || self.seekingOnLoad else {
-                        last = nil
-                        continue
-                    }
-                    let seconds = item.currentTime().seconds
-                    let current = seconds.isFinite ? seconds : 0
-                    if let last, abs(current - last) < 0.1 {
-                        self.pause()
-                        self.isBuffering = false
-                        self.errorMessage = "YouTube 视频流长时间无响应，请重试或用官方播放器续播。"
-                        item.cancelPendingSeeks()
-                        return
-                    }
-                    last = current
-                }
-            }
-        }
         if effectiveStart > 0 {
             let cm = CMTime(seconds: Double(effectiveStart), preferredTimescale: 600)
             let tol = CMTime(seconds: sameEpisode ? 0.25 : 1.0, preferredTimescale: 600)
             seekingOnLoad = true
+            syncStallCheck()
             await player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol)
             guard self.player.currentItem === item, seekingOnLoad else { return }
             seekingOnLoad = false
+            syncStallCheck()
         }
         guard self.session?.sessionId == session.sessionId, !usingYouTubePlayer, errorMessage == nil else { return }
         if autoplay && !countdown.expireIfDue() { play() }
@@ -455,6 +484,7 @@ public final class VideoPlaybackEngine {
         if waitingForVideo { isPlaying = true; updateNowPlaying(); return }
         player.playImmediately(atRate: Float(playbackRate))
         isPlaying = true
+        syncStallCheck()
         updateNowPlaying()
     }
 
@@ -463,6 +493,7 @@ public final class VideoPlaybackEngine {
         if usingYouTubePlayer { youtubeCommand?("pauseVideo()") }
         player.pause()
         isPlaying = false
+        syncStallCheck()
         updateNowPlaying()
     }
 
@@ -478,11 +509,13 @@ public final class VideoPlaybackEngine {
         if usingYouTubePlayer {
             isSeeking = false
             seekGeneration &+= 1
+            danmakuWakeNonce &+= 1
             youtubeCommand?("seekTo(\(clamped), true)")
             updateNowPlaying()
             return
         }
         seekGeneration &+= 1
+        danmakuWakeNonce &+= 1
         let gen = seekGeneration
         if player.currentItem != nil {
             isSeeking = true

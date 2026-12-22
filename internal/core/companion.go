@@ -37,7 +37,8 @@ type companionState struct {
 
 	mu       sync.Mutex
 	caps     []string
-	syncTime *time.Timer // a pending history sync
+	syncTime        *time.Timer // a pending history sync
+	lastHistorySync time.Time
 
 	// syncMu runs one desktop sync or snapshot switch at a time, export through
 	// import, so an older snapshot cannot land after a newer one.
@@ -152,8 +153,12 @@ func (s *companionState) onEvent(ev companion.Event) {
 	})
 }
 
-// historyChanged syncs the timeline with the desktop 10 s after the last
-// change, so a playing video's progress reports make one sync.
+// historySyncCooldown caps how often continuous playback progress pushes the
+// full timeline to the paired desktop companion.
+const historySyncCooldown = 30 * time.Second
+
+// historyChanged syncs the timeline with the desktop after changes settle,
+// throttled to at most once per historySyncCooldown during continuous playback.
 func (s *companionState) historyChanged() {
 	if !s.client.Online() {
 		return
@@ -163,16 +168,26 @@ func (s *companionState) historyChanged() {
 	if s.ctx.Err() != nil {
 		return
 	}
+	wait := 10 * time.Second
+	if !s.lastHistorySync.IsZero() {
+		if rem := historySyncCooldown - time.Since(s.lastHistorySync); rem > wait {
+			wait = rem
+		}
+	}
 	if s.syncTime != nil {
 		s.syncTime.Stop()
 	}
-	s.syncTime = time.AfterFunc(10*time.Second, func() {
+	s.syncTime = time.AfterFunc(wait, func() {
 		if s.ctx.Err() != nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()
-		_, _ = s.syncHistory(ctx)
+		if _, err := s.syncHistory(ctx); err == nil {
+			s.mu.Lock()
+			s.lastHistorySync = time.Now()
+			s.mu.Unlock()
+		}
 	})
 }
 

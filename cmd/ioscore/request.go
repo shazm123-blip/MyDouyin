@@ -10,6 +10,7 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -107,16 +108,35 @@ func MyDouyinCoreRequest(method, target, auth *C.char, body unsafe.Pointer, size
 	return serveRequest(nil, false, C.GoString(method), target, auth, body, size, status, length)
 }
 
+const maxPooledEmbeddedBuf = 256 << 10
+
+var embeddedBufPool = sync.Pool{
+	New: func() any { return new(bytes.Buffer) },
+}
+
 type embeddedRecorder struct {
 	code      int
 	header    http.Header
 	immutable []byte
-	body      bytes.Buffer
+	body      *bytes.Buffer
 	discard   func()
 }
 
 func newEmbeddedRecorder() *embeddedRecorder {
-	return &embeddedRecorder{code: http.StatusOK, header: make(http.Header)}
+	buf := embeddedBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	return &embeddedRecorder{code: http.StatusOK, header: make(http.Header), body: buf}
+}
+
+func (r *embeddedRecorder) release() {
+	if r.body == nil {
+		return
+	}
+	if r.body.Cap() <= maxPooledEmbeddedBuf {
+		r.body.Reset()
+		embeddedBufPool.Put(r.body)
+	}
+	r.body = nil
 }
 
 func (r *embeddedRecorder) Header() http.Header { return r.header }
@@ -204,7 +224,11 @@ func serveRequest(slotCtx context.Context, imageOnly bool, method string, target
 	}
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, raw, bytes.NewReader(C.GoBytes(body, size)))
+	var reqBody io.Reader = http.NoBody
+	if size > 0 && body != nil {
+		reqBody = bytes.NewReader(C.GoBytes(body, size))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, raw, reqBody)
 	if err != nil {
 		return nil
 	}
@@ -220,6 +244,7 @@ func serveRequest(slotCtx context.Context, imageOnly bool, method string, target
 		return nil
 	}
 	res := newEmbeddedRecorder()
+	defer res.release()
 	c.ServeEmbedded(res, req)
 	return res.response(slotCtx, status, length)
 }

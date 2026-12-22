@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -303,12 +304,13 @@ func (c *bookScoreCache) Flush() {
 	}
 	gen := c.persistGen
 	path := c.path
+	entriesCopy := maps.Clone(c.entries)
+	c.mu.Unlock()
 	st := bookScoreDiskState{
 		Version: 1,
-		Scores:  c.entries,
+		Scores:  entriesCopy,
 	}
 	snapshot, err := json.Marshal(st)
-	c.mu.Unlock()
 	if err != nil || len(snapshot) == 0 {
 		return
 	}

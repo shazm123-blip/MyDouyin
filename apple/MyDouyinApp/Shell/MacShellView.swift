@@ -432,29 +432,11 @@ private struct AuxiliaryVideoSurface: View {
                 preferences: store.preferences.danmaku
             )
 
-            if let cue = engine.activeSubtitle {
-                VStack(spacing: 4) {
-                    Spacer()
-                    VStack(spacing: 2) {
-                        Text(cue.primaryText)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                        if let secondary = cue.secondaryText, !secondary.isEmpty {
-                            Text(secondary)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .multilineTextAlignment(.center)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .padding(.bottom, hudController.showHUD ? 104 : 28)
-                }
-                .padding(.horizontal, 28)
-                .allowsHitTesting(false)
-            }
+            VideoSubtitleOverlay(
+                engine: engine,
+                bottomPadding: hudController.showHUD ? 104 : 28,
+                horizontalPadding: 28
+            )
 
             PlayerStatusOverlay(
                 errorMessage: engine.errorMessage,
@@ -584,20 +566,15 @@ private struct AuxiliaryVideoSurface: View {
                 await engine.loadDanmakuIfNeeded(client: client, enabled: store.preferences.danmaku.enabled)
             }
         }
-        .task(id: "\(session.sessionId)-\(engine.isPlaying)") {
-            guard engine.isPlaying, !session.sessionId.isEmpty else { return }
-            while !Task.isCancelled && engine.isPlaying {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                guard !Task.isCancelled else { return }
-                await reportAuxiliaryProgress(flush: false)
-            }
-        }
         .sheet(isPresented: $showOptionsSheet) {
             PlayerOptionsSheet(session: session, engine: engine, onSwitchStream: onSwitchStream) {
                 showOptionsSheet = false
             }
         }
         .onAppear {
+            engine.onPeriodicProgress = {
+                Task { await reportAuxiliaryProgress(flush: false) }
+            }
             engine.setHUDVisible(hudController.showHUD)
             engine.setBackgroundMode(scenePhase == .background)
             wireMacControls()
@@ -722,16 +699,25 @@ struct MacVolumeControl: View {
     @ObservationIgnored var onEscape: (() -> Void)?
     @ObservationIgnored var onPointerActivity: (() -> Void)?
 
-    @ObservationIgnored private var keysMonitor: Any?
-    @ObservationIgnored private var mouseMonitor: Any?
+    @ObservationIgnored private nonisolated(unsafe) var keysMonitor: Any?
+    @ObservationIgnored private nonisolated(unsafe) var mouseMonitor: Any?
     @ObservationIgnored private var lastMouseActivity: CFTimeInterval = 0
-    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
-    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
+    @ObservationIgnored private nonisolated(unsafe) var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private nonisolated(unsafe) var workspaceObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private weak var home: NSView?
     @ObservationIgnored private weak var pinnedWindow: NSWindow?
     @ObservationIgnored private var pinnedOriginalBehavior: NSWindow.CollectionBehavior?
     @ObservationIgnored private var theater: TheaterWindow?
     @ObservationIgnored private var switching = false
+
+    deinit {
+        if let m = keysMonitor { NSEvent.removeMonitor(m) }
+        if let m = mouseMonitor { NSEvent.removeMonitor(m) }
+        let nc = NotificationCenter.default
+        for o in observers { nc.removeObserver(o) }
+        let wsnc = NSWorkspace.shared.notificationCenter
+        for o in workspaceObservers { wsnc.removeObserver(o) }
+    }
 
     private final class TheaterWindow: NSWindow {
         override var canBecomeKey: Bool { true }
@@ -992,19 +978,25 @@ struct MacVolumeControl: View {
                 self?.syncTheaterScreenFrame()
             }
         })
-        observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { [weak self] note in
+            let win = note.object as? NSWindow
             MainActor.assumeIsolated {
-                self?.syncTopSafeInset()
+                guard let self, win == nil || win === self.home?.window || win === self.theater else { return }
+                self.syncTopSafeInset()
             }
         })
-        observers.append(nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) { [weak self] note in
+            let win = note.object as? NSWindow
             MainActor.assumeIsolated {
-                self?.syncTopSafeInset()
+                guard let self, win == nil || win === self.home?.window || win === self.theater else { return }
+                self.syncTopSafeInset()
             }
         })
-        observers.append(nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] note in
+            let win = note.object as? NSWindow
             MainActor.assumeIsolated {
-                self?.syncTopSafeInset()
+                guard let self, win == nil || win === self.home?.window || win === self.theater else { return }
+                self.syncTopSafeInset()
             }
         })
 

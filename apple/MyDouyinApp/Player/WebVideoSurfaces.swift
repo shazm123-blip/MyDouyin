@@ -16,12 +16,16 @@ private typealias PlatformWebViewRepresentable = NSViewRepresentable
 /// Shared `WKWebView` creation and teardown helper for embedded video surfaces.
 @MainActor
 enum WebVideoSurfaceFactory {
+    /// Share one non-persistent data store across video surfaces so switching videos
+    /// or opening windows does not spawn a separate WebContent process every time.
+    private static let sharedNonPersistentStore = WKWebsiteDataStore.nonPersistent()
+
     static func makeWebView(
         messageHandler: (any WKScriptMessageHandler, name: String)? = nil,
         transparentNonScrolling: Bool = false
     ) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = sharedNonPersistentStore
         config.mediaTypesRequiringUserActionForPlayback = []
         #if os(iOS)
         config.allowsInlineMediaPlayback = true
@@ -44,6 +48,10 @@ enum WebVideoSurfaceFactory {
         if let messageHandlerName {
             view.configuration.userContentController.removeScriptMessageHandler(forName: messageHandlerName)
         }
+        view.evaluateJavaScript(
+            "try{window.detachWebVideo?.();document.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load();});}catch{}",
+            completionHandler: nil
+        )
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
     }
@@ -108,6 +116,7 @@ struct WebMVideoSurface: View {
         private var fill = false
         private var pausedPosition: Double?
         private var inBackground = false
+        private var pausedForBackground = false
         private let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         #if os(macOS)
         private var sleepAssertionID: IOPMAssertionID = 0
@@ -147,6 +156,12 @@ struct WebMVideoSurface: View {
             inBackground = parent.isBackgrounded
             if inBackground {
                 updateSleepPrevention(active: false)
+                if !pausedForBackground {
+                    pausedForBackground = true
+                    webView.evaluateJavaScript("window.pauseWebVideo?.()", completionHandler: nil)
+                }
+            } else {
+                pausedForBackground = false
             }
             changes.continuation.yield(())
         }
@@ -169,7 +184,10 @@ struct WebMVideoSurface: View {
                 function attachWebM(video,url) {
                   video.src=url;
                   video.play().catch(e=>{if(e.name!='AbortError')failed=true});
-                  return t=>t;
+                  const fn = t=>t;
+                  fn.pause = ()=>{try{video.pause();}catch{}};
+                  fn.detach = ()=>{try{video.pause();video.removeAttribute('src');video.load();}catch{}};
+                  return fn;
                 }
                 """
             #endif
@@ -183,6 +201,14 @@ struct WebMVideoSurface: View {
                 \(loader)
                 const feed=attachWebM(v, \(String(decoding: encoded, as: UTF8.self)));
                 let failed=false;
+                window.pauseWebVideo=()=>{
+                  try{feed.pause?.();}catch{}
+                  try{v.pause();}catch{}
+                };
+                window.detachWebVideo=()=>{
+                  try{feed.detach?.();}catch{}
+                  try{v.pause();v.removeAttribute('src');v.load();}catch{}
+                };
                 window.syncFrame=(t,rate,fill,paused)=>{
                   t=feed(t);
                   if(v.error || failed) return -1;
@@ -208,6 +234,10 @@ struct WebMVideoSurface: View {
                 while !Task.isCancelled, let view, let self, engine.session?.sessionId == id {
                     if self.inBackground {
                         self.updateSleepPrevention(active: false)
+                        if !self.pausedForBackground {
+                            self.pausedForBackground = true
+                            _ = try? await view.evaluateJavaScript("window.pauseWebVideo?.()")
+                        }
                         guard await changes.next() != nil else { break }
                         waiting = 0
                         continue

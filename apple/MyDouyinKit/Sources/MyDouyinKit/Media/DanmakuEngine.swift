@@ -31,6 +31,9 @@ public struct DanmakuEngine: Sendable {
 
     private var segments: [Int: Segment] = [:]
     private var totalItemCount: Int = 0
+    /// Monotonic counter bumped whenever retained segments change, so render gates
+    /// can wake from an empty gap immediately after a new segment arrives.
+    public private(set) var version: UInt64 = 0
 
     /// O(1) indicator for whether any retained danmaku segment contains items.
     public var isEmpty: Bool {
@@ -62,12 +65,16 @@ public struct DanmakuEngine: Sendable {
 
     mutating func retain(around index: Int) {
         var removedCount = 0
+        let oldCount = segments.count
         segments = segments.filter { key, segment in
             let keep = abs(key - index) <= 1
             if !keep { removedCount += segment.items.count }
             return keep
         }
         totalItemCount = max(0, totalItemCount - removedCount)
+        if segments.count != oldCount {
+            version &+= 1
+        }
     }
 
     func contains(_ index: Int) -> Bool { segments[index] != nil }
@@ -76,6 +83,69 @@ public struct DanmakuEngine: Sendable {
         let previousCount = segments[index]?.items.count ?? 0
         segments[index] = segment
         totalItemCount = max(0, totalItemCount - previousCount + segment.items.count)
+        version &+= 1
+    }
+
+    /// Zero-allocation check for whether at least one danmaku item is visible at `timeSec`.
+    public func hasActiveFrames(at timeSec: Double, prefs: DanmakuPreferences) -> Bool {
+        guard prefs.enabled, !isEmpty, timeSec.isFinite else { return false }
+        let scrollDuration = max(3.5, 8.0 / max(0.5, prefs.speedMultiplier))
+        let pinnedDuration = 4.0
+        let windowStart = timeSec - max(scrollDuration, pinnedDuration)
+        for index in Self.segmentIndex(at: windowStart)...Self.segmentIndex(at: timeSec) {
+            guard let page = segments[index], !page.items.isEmpty else { continue }
+            var lo = 0
+            var hi = page.items.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if page.items[mid].timeSec < windowStart {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            for idx in lo..<page.items.count {
+                let item = page.items[idx]
+                if item.timeSec > timeSec { break }
+                let pinned = item.mode == 4 || item.mode == 5
+                if prefs.blockTopBottom && pinned { continue }
+                if prefs.blockColored && page.colors[idx] != 0xFFFFFF { continue }
+                let elapsed = timeSec - item.timeSec
+                if elapsed <= (pinned ? pinnedDuration : scrollDuration) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns the timestamp of the next retained danmaku item strictly after `timeSec`
+    /// that passes `prefs`, or `nil` when no subsequent item is loaded.
+    public func nextEventTime(after timeSec: Double, prefs: DanmakuPreferences) -> Double? {
+        guard prefs.enabled, !isEmpty, timeSec.isFinite else { return nil }
+        let startSeg = Self.segmentIndex(at: timeSec)
+        let candidateKeys = segments.keys.filter { $0 >= startSeg }.sorted()
+        for key in candidateKeys {
+            guard let page = segments[key], !page.items.isEmpty else { continue }
+            var lo = 0
+            var hi = page.items.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if page.items[mid].timeSec <= timeSec {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            for idx in lo..<page.items.count {
+                let item = page.items[idx]
+                let pinned = item.mode == 4 || item.mode == 5
+                if prefs.blockTopBottom && pinned { continue }
+                if prefs.blockColored && page.colors[idx] != 0xFFFFFF { continue }
+                return item.timeSec
+            }
+        }
+        return nil
     }
 
     public func activeFrames(at timeSec: Double, prefs: DanmakuPreferences, maxLanes: Int) -> [ActiveDanmakuFrame] {

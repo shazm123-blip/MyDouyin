@@ -845,21 +845,29 @@ private fun GalleryPhoto(
     url: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
-    maxDecodeWidthPx: Int = 1280,
-    maxDecodeHeightPx: Int = 1280,
+    maxDecodeWidthPx: Int = 0,
+    maxDecodeHeightPx: Int = 0,
 ) {
     val loader = LocalImageLoader.current
     if (url.isBlank() || loader == null) {
         Box(modifier.background(TvColors.surfaceHigh))
         return
     }
+    var activeUrl by remember(url) { mutableStateOf(url) }
+    val (decodeW, decodeH) = remember(maxDecodeWidthPx, maxDecodeHeightPx) {
+        if (maxDecodeWidthPx > 0 && maxDecodeHeightPx > 0) maxDecodeWidthPx to maxDecodeHeightPx
+        else galleryPhotoDecodeBounds()
+    }
     val context = LocalContext.current
-    val model = remember(url, maxDecodeWidthPx, maxDecodeHeightPx) {
-        coverRequest(context, url, maxDecodeWidthPx, maxDecodeHeightPx)
+    val model = remember(context, activeUrl, decodeW, decodeH) {
+        coverRequest(context, activeUrl, decodeW, decodeH)
     }
     AsyncImage(
         model = model,
         imageLoader = loader,
+        onError = {
+            jpegFallbackCoverUrl(activeUrl)?.let { activeUrl = it }
+        },
         contentDescription = null,
         contentScale = contentScale,
         filterQuality = FilterQuality.High,

@@ -301,6 +301,12 @@ type progressTransport struct {
 	onBytes  func(int)
 }
 
+func (t *progressTransport) CloseIdleConnections() {
+	if ci, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 func (t *progressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
@@ -700,6 +706,68 @@ type streamProxy struct {
 	mu           sync.RWMutex
 	probeSummary string
 	routes       map[string]*proxyRoute
+	remuxSem     chan struct{}
+}
+
+func (p *streamProxy) acquireRemuxSlot(ctx context.Context) (func(), error) {
+	p.mu.RLock()
+	sem := p.remuxSem
+	p.mu.RUnlock()
+	if sem == nil {
+		p.mu.Lock()
+		if p.remuxSem == nil {
+			p.remuxSem = make(chan struct{}, tsRemuxConcurrencyLimit())
+		}
+		sem = p.remuxSem
+		p.mu.Unlock()
+	}
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func readBounded(r io.Reader, contentLen int64, limit int) ([]byte, error) {
+	if contentLen > int64(limit) {
+		return nil, fmt.Errorf("media: segment over %d bytes", limit)
+	}
+	if contentLen > 0 {
+		buf := make([]byte, int(contentLen))
+		n, err := io.ReadFull(r, buf)
+		if err == nil {
+			var extra [1]byte
+			en, _ := r.Read(extra[:])
+			if en == 0 {
+				return buf, nil
+			}
+			out := make([]byte, n, min(limit+1, n+max(4096, n/2)))
+			copy(out, buf[:n])
+			out = append(out, extra[0])
+			rest, rerr := io.ReadAll(io.LimitReader(r, int64(limit-len(out)+1)))
+			if rerr != nil {
+				return nil, rerr
+			}
+			out = append(out, rest...)
+			if len(out) > limit {
+				return nil, fmt.Errorf("media: segment over %d bytes", limit)
+			}
+			return out, nil
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return buf[:n], nil
+		}
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("media: segment over %d bytes", limit)
+	}
+	return data, nil
 }
 
 func mediaCipherSuites() []uint16 {
@@ -2312,6 +2380,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			// (never retry 403 so expired signed URLs fail fast and refresh).
 			if ferr == nil && sentRange && urlExt(cand, "") == "" &&
 				(r.StatusCode == http.StatusBadRequest || r.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+				_, _ = io.CopyN(io.Discard, r.Body, 4096)
 				r.Body.Close()
 				reqNoRange, nrErr := http.NewRequestWithContext(rCtx, http.MethodGet, cand, nil)
 				if nrErr == nil {
@@ -2922,6 +2991,12 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if remuxPlan != nil {
+		releaseSlot, err := p.acquireRemuxSlot(reqCtx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer releaseSlot()
 		// Fetch the upstream MPEG-TS segment (or declared #EXT-X-BYTERANGE slice) and remux into fMP4 (moof+mdat).
 		upReq, err := http.NewRequestWithContext(contextWithRouteGuard(reqCtx, route.sourcePrivate), http.MethodGet, target, nil)
 		if err != nil {
@@ -2942,8 +3017,8 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("upstream HTTP %d", resp.StatusCode), http.StatusBadGateway)
 			return
 		}
-		tsBytes, err := io.ReadAll(io.LimitReader(&progressReader{r: resp.Body, onBytes: route.noteBytes}, maxTSSegmentSize+1))
-		if err != nil || len(tsBytes) > maxTSSegmentSize {
+		tsBytes, err := readBounded(&progressReader{r: resp.Body, onBytes: route.noteBytes}, resp.ContentLength, tsSegmentSizeLimit())
+		if err != nil {
 			http.Error(w, "segment read failed", http.StatusBadGateway)
 			return
 		}
@@ -3091,15 +3166,29 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// MPEG-TS behind a fake image header: the player would take it
 			// for a picture. Serve the bare TS, sized, for the player's own
 			// Range (Media Foundation asks for "bytes=0-").
-			data, err := io.ReadAll(io.LimitReader(br, maxTSSegmentSize+1))
-			if err == nil && gz {
-				var zr *gzip.Reader
-				if zr, err = gzip.NewReader(bytes.NewReader(data)); err == nil {
-					data, err = io.ReadAll(io.LimitReader(zr, maxTSSegmentSize+1))
+			releaseSlot, serr := p.acquireRemuxSlot(reqCtx)
+			if serr != nil {
+				http.Error(w, serr.Error(), http.StatusBadGateway)
+				return
+			}
+			defer releaseSlot()
+			limit := tsSegmentSizeLimit()
+			var data []byte
+			if gz {
+				zr, zerr := gzip.NewReader(br)
+				if zerr != nil {
+					http.Error(w, "segment read failed", http.StatusBadGateway)
+					return
+				}
+				data, err = readBounded(zr, -1, limit)
+				_ = zr.Close()
+				if err == nil {
 					off = tsStart(data[:min(len(data), tsDisguisePeek)])
 				}
+			} else {
+				data, err = readBounded(br, resp.ContentLength, limit)
 			}
-			if err != nil || len(data) > maxTSSegmentSize {
+			if err != nil {
 				http.Error(w, "segment read failed", http.StatusBadGateway)
 				return
 			}

@@ -27,6 +27,7 @@ import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.CompanionStatus
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.PosterWarmResult
 import dev.margbug.mydouyin.tv.core.CoreEvent
 import dev.margbug.mydouyin.tv.core.CoreException
@@ -750,10 +751,14 @@ class AppViewModel internal constructor(
     sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
     runtimeLifecycle: TvRuntimeLifecycle = TvRuntimeLifecycle.process,
     private val checkpoint: () -> Unit = CoreRuntime::checkpointCaches,
+    private val suspendCore: () -> Unit = CoreRuntime::suspend,
+    private val resumeCore: () -> CoreStart? = CoreRuntime::resume,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
 
     var core by mutableStateOf<CoreUi>(CoreUi.Starting)
+        private set
+    var reducedMotion by mutableStateOf(false)
         private set
     var client: CoreClient? = null
         private set
@@ -765,6 +770,8 @@ class AppViewModel internal constructor(
     private var eventsJob: Job? = null
     private val runtimeLease = runtimeLifecycle.acquire()
     private var checkpointJob: Job? = null
+    private var resumeJob: Job? = null
+    @Volatile private var coreSuspended = false
     private val warmNetwork = WarmNetworkMonitor(app)
     private val posterReceipts = PosterReceipts()
 
@@ -1047,7 +1054,7 @@ class AppViewModel internal constructor(
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
     var liveList by mutableStateOf<LiveList?>(null)
-        private set
+        internal set
     private val livePreferredQualityBySource = HashMap<Mode, String>()
     /** The on-demand quality a source plays at, this run, after a finer one failed to decode (#763). */
     private val decodableQualityBySource = HashMap<Mode, String>()
@@ -1143,7 +1150,7 @@ class AppViewModel internal constructor(
         private set
     private var commentsJob: Job? = null
     var replyThreads by mutableStateOf(ReplyThreads())
-        private set
+        internal set
     var videoDownload by mutableStateOf<VideoDownload?>(null)
         private set
     private var videoDownloadJob: Job? = null
@@ -1197,6 +1204,7 @@ class AppViewModel internal constructor(
         private set
     var peers by mutableStateOf<Load<List<CompanionPeer>>?>(null)
         private set
+    private var discoverJob: Job? = null
     var pairing by mutableStateOf<PairUi?>(null)
         private set
     var companionManualOpen by mutableStateOf(false)
@@ -1216,7 +1224,16 @@ class AppViewModel internal constructor(
     private var hongguoCloudSyncJob: Job? = null
 
     init {
+        refreshReducedMotionAsync()
         startCore(checkPreviousCrash = true)
+    }
+
+    private fun refreshReducedMotionAsync() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val value = withContext(Dispatchers.IO) { readReducedMotionSetting(app) }
+            if (reducedMotion != value) reducedMotion = value
+        }
     }
 
     fun startCore() = startCore(checkPreviousCrash = false)
@@ -1250,8 +1267,12 @@ class AppViewModel internal constructor(
                 is CoreStart.LibraryMissing -> core = CoreUi.Missing(r.reason)
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
+                    val previousClient = client
                     val c = CoreClient(r.endpoint)
                     client = c
+                    if (previousClient != null) {
+                        viewModelScope.launch(Dispatchers.IO) { runCatching { previousClient.close() } }
+                    }
                     imageLoader?.shutdown()
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
@@ -1964,12 +1985,35 @@ class AppViewModel internal constructor(
     internal suspend fun prepareCatalogTail(cards: List<MediaCard>, localOnly: Boolean) {
         val c = client ?: return
         val loader = imageLoader ?: return
+        val app = getApplication<Application>()
+        val memoryBudget = catalogTailMemoryWriteBudget(is64BitProcess())
         catalogQuietUntil = SystemClock.elapsedRealtime() + 800
         delay(100)
+        var memoryWrites = 0
         for (card in cards.distinctBy { it.cover }) {
             currentCoroutineContext().ensureActive()
             if (client !== c || !canPrepareCatalog(card.source)) return
-            runCatching { prepareCover(getApplication<Application>(), loader, c, card, localOnly = localOnly, interactive = true) }
+            val allowMemoryWrite = memoryWrites < memoryBudget
+            if (allowMemoryWrite) {
+                memoryWrites++
+                runCatching { prepareCover(app, loader, c, card, localOnly = localOnly, interactive = true, memoryWrite = true) }
+            } else if (!localOnly) {
+                when (coreThumbnailMode(card.cover)) {
+                    "live" -> if (posterReceipts.wanted(card)) {
+                        runCatching {
+                            if (card.source == Mode.HONGGUO) {
+                                posterReceipts.request(card, c::warmDramaPoster)
+                            } else {
+                                posterReceipts.request(card, c::warmVideoThumbnail)
+                            }
+                        }
+                    }
+                    "preview" -> Unit
+                    else -> runCatching {
+                        prepareCover(app, loader, c, card, localOnly = false, interactive = true, memoryWrite = false)
+                    }
+                }
+            }
         }
     }
 
@@ -2005,17 +2049,20 @@ class AppViewModel internal constructor(
         val c = client ?: return
         val loader = imageLoader ?: return
         val app = getApplication<Application>()
+        val memoryBudget = catalogTailMemoryWriteBudget(is64BitProcess())
         catalogQuietUntil = SystemClock.elapsedRealtime() + 800
         coverJob?.cancel()
         coverJob = viewModelScope.launch {
             delay(180)
-            val window = cards.asSequence().drop(first).take(visible.coerceAtMost(30) * 2).distinctBy { it.cover }
-            window.toList().warmParallel(1) { card ->
+            val window = cards.asSequence().drop(first).take(visible.coerceAtMost(30) * 2).distinctBy { it.cover }.toList()
+            val indexed = window.withIndex().toList()
+            indexed.warmParallel(1) { (idx, card) ->
                 ensureActive()
                 if (activityStopped || pendingPlay != null || playback.session != null || client !== c ||
                     warmNetwork.state != WarmNetwork.FULL || card.source in hiddenModes
                 ) return@warmParallel
-                runCatching { prepareCover(app, loader, c, card) }
+                val allowMemoryWrite = idx < memoryBudget
+                runCatching { prepareCover(app, loader, c, card, memoryWrite = allowMemoryWrite) }
             }
         }
     }
@@ -2146,6 +2193,7 @@ class AppViewModel internal constructor(
     fun showPage(p: Page) {
         resetBrowseTarget()
         rootVisit = ++nextVisit
+        if (p != Page.COMPANION) cancelCompanionDiscovery()
         if (p != Page.SEARCH) {
             searchReturnPage = null
             searchReturnFocusKey = null
@@ -4763,11 +4811,17 @@ class AppViewModel internal constructor(
         runCatching { c.companionStatus() }.onSuccess { companion = it }
     }
 
+    internal fun cancelCompanionDiscovery() {
+        discoverJob?.cancel()
+        discoverJob = null
+    }
+
     /** mDNS needs a multicast lock on Android, held only while the core searches. */
     fun discoverCompanions() {
         val c = client ?: return
+        cancelCompanionDiscovery()
         peers = Load.Loading
-        viewModelScope.launch {
+        discoverJob = viewModelScope.launch {
             val appContext = getApplication<Application>().applicationContext
             val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             val lock = runCatching { wifi?.createMulticastLock("mydouyin-companion")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
@@ -5097,29 +5151,75 @@ class AppViewModel internal constructor(
         checkpointJob?.cancel()
         checkpointJob = null
         activityStopped = false
+        refreshReducedMotionAsync()
         playback.enterForeground()
         if (disk?.needsReload == true && remote is RemoteState.Browse && page == Page.FEED) listDisk()
         warmNetwork.start()
-        client?.let(::resumeQrLogin)
-        resumeSmsCooldown()
-        sleepTimer.setBackgrounded(false)
-        client?.let(::startEvents)
-        bridge?.resume()
-        restartCatalogs()
         val wasStopped = playbackStopped
         playbackStopped = false
-        if (sleepTimer.state.isExpired) return
-        val target = pendingPlay ?: failedReopen
-        if (target != null) {
-            if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
+        val restorePlayback: () -> Unit = {
+            if (!sleepTimer.state.isExpired && !activityStopped) {
+                val target = pendingPlay ?: failedReopen
+                if (target != null) {
+                    if (wasStopped) resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
+                } else {
+                    val reopen = playback.reopenRequestAfterSuspend()
+                    if (reopen != null) {
+                        resolve(reopen.first, reopen.second, playWhenReady = playback.resumePlaying)
+                    } else {
+                        playback.resume()
+                    }
+                }
+            }
+        }
+        if (coreSuspended) {
+            coreSuspended = false
+            resumeJob?.cancel()
+            resumeJob = viewModelScope.launch {
+                val resumed = runtimeLease.start { resumeCore() }
+                if (activityStopped) return@launch
+                if (resumed is CoreStart.Ready) {
+                    applyResumedEndpointIfChanged(resumed.endpoint)
+                }
+                client?.let(::resumeQrLogin)
+                client?.let(::startEvents)
+                bridge?.resume()
+                restartCatalogs()
+                restorePlayback()
+            }
+        } else {
+            client?.let(::resumeQrLogin)
+            client?.let(::startEvents)
+            bridge?.resume()
+            restartCatalogs()
+            restorePlayback()
+        }
+        resumeSmsCooldown()
+        sleepTimer.setBackgrounded(false)
+    }
+
+    private fun applyResumedEndpointIfChanged(endpoint: CoreEndpoint) {
+        val current = client
+        if (current != null &&
+            current.endpoint.apiBaseUrl == endpoint.apiBaseUrl &&
+            current.endpoint.token == endpoint.token
+        ) {
+            if (endpoint.remoteWebUrl.isNotBlank()) remoteWebUrl = endpoint.remoteWebUrl
             return
         }
-        val reopen = playback.reopenRequestAfterSuspend()
-        if (reopen != null) {
-            resolve(reopen.first, reopen.second, playWhenReady = playback.resumePlaying)
-        } else {
-            playback.resume()
+        val app = getApplication<Application>()
+        val next = CoreClient(endpoint)
+        client = next
+        current?.close()
+        imageLoader?.shutdown()
+        imageLoader = CoverImages.loader(app, next)
+        remoteWebUrl = endpoint.remoteWebUrl
+        bridge?.stop()
+        bridge = NativeReverseBridge(app, next, viewModelScope).also {
+            it.setLocalT3(settings.tvboxLocalT3)
+            if (!activityStopped) it.start()
         }
+        stopEvents()
     }
 
     fun onPictureInPictureChanged(active: Boolean) {
@@ -5131,16 +5231,9 @@ class AppViewModel internal constructor(
     fun onStop() {
         activityStopped = true
         warmNetwork.stop()
-        checkpointJob?.cancel()
-        checkpointJob = viewModelScope.launch {
-            delay(1_500)
-            if (!activityStopped) return@launch
-            val caller = currentCoroutineContext()
-            runtimeLease.start {
-                // Queued behind any ongoing start. A foreground return may have cancelled the caller.
-                if (caller.isActive) checkpoint()
-            }
-        }
+        resumeJob?.cancel()
+        resumeJob = null
+        cancelCompanionDiscovery()
         if (login != null) {
             loginJob?.cancel()
             loginJob = null
@@ -5150,6 +5243,7 @@ class AppViewModel internal constructor(
         sleepTimer.setBackgrounded(true)
         cancelCatalogWarmup()
         playbackStopped = !playback.shouldKeepAliveOnSuspend()
+        val shouldSuspendCore = playbackStopped
         if (playbackStopped) {
             // Cancel the worker only. A fresh resolve owns the target after onStart.
             resolveJob?.cancel()
@@ -5158,6 +5252,22 @@ class AppViewModel internal constructor(
             bridge?.pause()
         }
         playback.suspend()
+        checkpointJob?.cancel()
+        checkpointJob = viewModelScope.launch {
+            delay(1_500)
+            if (!activityStopped) return@launch
+            val caller = currentCoroutineContext()
+            runtimeLease.start {
+                // Queued behind any ongoing start. A foreground return may have cancelled the caller.
+                if (caller.isActive) {
+                    checkpoint()
+                    if (shouldSuspendCore && activityStopped) {
+                        coreSuspended = true
+                        suspendCore()
+                    }
+                }
+            }
+        }
     }
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
@@ -5189,9 +5299,11 @@ class AppViewModel internal constructor(
             if (!isPlayerRemoteState(remote)) {
                 commentsJob?.cancel()
                 comments = null
+                replyThreads = ReplyThreads()
                 relatedWorksJob?.cancel()
                 relatedWorks = null
                 relatedWorksForId = null
+                if (channelId != "live") liveList = null
             }
             clearPrefetched()
         }
@@ -5219,6 +5331,13 @@ class AppViewModel internal constructor(
             val focused = focusedTarget as? FocusedTarget.Card
             if (focused != null && focused.feedKey in evictedSet) {
                 focusedTarget = FocusedTarget.ContentOther
+            }
+            if (plan.evictInactiveModes) {
+                val keepModes = buildSet {
+                    add(mode)
+                    creator?.source?.let(::add)
+                }
+                knownChannels.keys.retainAll(keepModes)
             }
         }
     }

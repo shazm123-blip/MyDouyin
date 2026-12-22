@@ -26,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/httpbody"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 )
@@ -631,7 +632,7 @@ func (r *dlRun) getContext(ctx context.Context, u string, off, n int64) (*http.R
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		resp.Body.Close()
+		httpbody.DrainAndClose(resp)
 		return nil, ErrUpstream(fmt.Errorf("下载失败：HTTP %d", resp.StatusCode))
 	}
 	if n > 0 {

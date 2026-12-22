@@ -244,7 +244,9 @@ func (s *hlsSplit) segment(url string, fetchTS func(context.Context, string) ([]
 	c := &splitSeg{url: url, done: make(chan struct{})}
 	s.cache = append(s.cache, c)
 	if len(s.cache) > splitKeep {
-		s.cache = s.cache[1:]
+		copy(s.cache, s.cache[1:])
+		s.cache[len(s.cache)-1] = nil
+		s.cache = s.cache[:len(s.cache)-1]
 	}
 	s.mu.Unlock()
 	VideoDiagf("split fetch %s", url)
@@ -309,6 +311,28 @@ func (s *hlsSplit) waitFor(ctx context.Context, i int) error {
 	}
 }
 
+// trimCache drops completed split segments so memory pressure frees retained TS buffers.
+func (s *hlsSplit) trimCache() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	kept := s.cache[:0]
+	for _, seg := range s.cache {
+		select {
+		case <-seg.done:
+			// Completed segment: drop from RAM cache.
+		default:
+			kept = append(kept, seg)
+		}
+	}
+	for i := len(kept); i < len(s.cache); i++ {
+		s.cache[i] = nil
+	}
+	s.cache = kept
+	s.mu.Unlock()
+}
+
 // leadOf returns the lead of segment i, once audio.ts began there.
 func (s *hlsSplit) leadOf(i int) time.Duration {
 	s.mu.Lock()
@@ -319,12 +343,14 @@ func (s *hlsSplit) leadOf(i int) time.Duration {
 // bareTS is the MPEG-TS in a segment as fetched: gunzipped, and without
 // the image some sites disguise it behind; nil when it is no TS.
 func bareTS(data []byte) []byte {
+	limit := tsSegmentSizeLimit()
 	if bytes.HasPrefix(data, []byte{0x1f, 0x8b, 0x08}) {
 		zr, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
 			return nil
 		}
-		if data, err = io.ReadAll(io.LimitReader(zr, maxTSSegmentSize+1)); err != nil || len(data) > maxTSSegmentSize {
+		defer zr.Close()
+		if data, err = io.ReadAll(io.LimitReader(zr, int64(limit)+1)); err != nil || len(data) > limit {
 			return nil
 		}
 	}
@@ -350,12 +376,10 @@ func (route *proxyRoute) fetchTS(ctx context.Context, target string) ([]byte, er
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("media: segment HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTSSegmentSize+1))
+	limit := tsSegmentSizeLimit()
+	data, err := readBounded(resp.Body, resp.ContentLength, limit)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > maxTSSegmentSize {
-		return nil, fmt.Errorf("media: segment over %d bytes", maxTSSegmentSize)
 	}
 	ts := bareTS(data)
 	if ts == nil {

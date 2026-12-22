@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -490,7 +491,7 @@ func (c *Client) call(ctx context.Context, method, pathQuery string, in, out any
 		return fmt.Errorf("电脑伴侣不在线：%w", err)
 	}
 	defer httpbody.DrainAndClose(resp)
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, companionMaxResponseBytes()))
 	if err != nil {
 		return err
 	}
@@ -498,6 +499,13 @@ func (c *Client) call(ctx context.Context, method, pathQuery string, in, out any
 		return fmt.Errorf("电脑伴侣：%s", bytes.TrimSpace(raw))
 	}
 	return open(key, dirResponse, raw, out)
+}
+
+func companionMaxResponseBytes() int64 {
+	if strconv.IntSize == 32 || runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return 16 << 20
+	}
+	return 64 << 20
 }
 
 // Ping asks the desktop what it offers.
@@ -653,6 +661,7 @@ func (c *Client) stream(ctx context.Context, onEvent func(Event), onStatus func(
 	stopClose := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stopClose()
 	conn.SetReadLimit(4 << 20)
+	connectedAt := time.Now()
 	c.mu.Lock()
 	wentOnline := ctx.Err() == nil && c.setOnline(true)
 	if wentOnline {
@@ -687,7 +696,13 @@ func (c *Client) stream(ctx context.Context, onEvent func(Event), onStatus func(
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			return wentOnline, nil
+			// Only reset reconnect backoff after a stable session; a rapid
+			// disconnect right after handshake must back off exponentially
+			// instead of spinning in a 1-second reconnect storm.
+			if time.Since(connectedAt) >= clientMinStableDuration {
+				return wentOnline, nil
+			}
+			return wentOnline, err
 		}
 		var ev Event
 		if onEvent != nil && open(key, dirResponse, data, &ev) == nil && ctx.Err() == nil {
@@ -695,3 +710,7 @@ func (c *Client) stream(ctx context.Context, onEvent func(Event), onStatus func(
 		}
 	}
 }
+
+// clientMinStableDuration is how long a companion WebSocket must stay alive
+// before a disconnect resets the reconnect backoff to 1s.
+var clientMinStableDuration = 30 * time.Second

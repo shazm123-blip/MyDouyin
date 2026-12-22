@@ -1020,18 +1020,88 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	c.env.hub.Record(it)
 	c.env.catalog.invalidatePersonal(p.Source)
 	if loadedAdapter != nil {
-		go func(a adapter) {
-			defer c.profileMu.RUnlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_ = a.Report(ctx, p)
-			c.env.catalog.invalidatePersonal(p.Source)
-		}(loadedAdapter)
+		// Transfers the caller's profileMu.RLock() to the single bounded
+		// progress worker when starting it (so companion/WebDAV profile imports
+		// wait for pending local history writes), or releases it immediately if
+		// the worker already holds the lock. Core.Stop() cancels c.stopCtx first,
+		// so slow network reports abort immediately instead of stalling shutdown.
+		c.enqueueProgressReportHoldingRLock(loadedAdapter, p)
 	} else {
 		c.profileMu.RUnlock()
 	}
 	c.comp.historyChanged()
 	return map[string]bool{"ok": true}, nil
+}
+
+const maxPendingProgressReports = 64
+
+// enqueueProgressReportHoldingRLock coalesces upstream progress reports per
+// (source, id, episodeId) onto a single bounded background worker tied to
+// c.stopCtx. The caller must hold c.profileMu.RLock(), which is either handed
+// to the newly launched worker or released immediately if a worker is already
+// active and holding its own read lock.
+func (c *Core) enqueueProgressReportHoldingRLock(a adapter, p ProgressReport) {
+	key := progressReportKey{source: p.Source, id: p.ID, episodeID: p.EpisodeID}
+	c.reportMu.Lock()
+	if c.reportPending == nil {
+		c.reportPending = make(map[progressReportKey]progressReportJob, 4)
+	}
+	if _, exists := c.reportPending[key]; !exists && len(c.reportPending) >= maxPendingProgressReports {
+		for k := range c.reportPending {
+			delete(c.reportPending, k)
+			break
+		}
+	}
+	c.reportPending[key] = progressReportJob{adapter: a, progress: p}
+	if c.reportRunning {
+		c.reportMu.Unlock()
+		c.profileMu.RUnlock()
+		return
+	}
+	c.reportRunning = true
+	c.reportMu.Unlock()
+
+	go c.runProgressReporter()
+}
+
+func (c *Core) runProgressReporter() {
+	defer c.profileMu.RUnlock()
+	for {
+		c.reportMu.Lock()
+		var (
+			job progressReportJob
+			ok  bool
+		)
+		for k, v := range c.reportPending {
+			job, ok = v, true
+			delete(c.reportPending, k)
+			break
+		}
+		if !ok {
+			c.reportRunning = false
+			c.reportMu.Unlock()
+			return
+		}
+		c.reportMu.Unlock()
+
+		parent := c.stopCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		if parent.Err() != nil {
+			c.reportMu.Lock()
+			clear(c.reportPending)
+			c.reportRunning = false
+			c.reportMu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+		_ = job.adapter.Report(ctx, job.progress)
+		cancel()
+		if c.env != nil && c.env.catalog != nil {
+			c.env.catalog.invalidatePersonal(job.progress.Source)
+		}
+	}
 }
 
 // rawCover undoes ImageURL, so the hub keeps the site's own address.
