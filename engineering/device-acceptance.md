@@ -9,8 +9,9 @@
 ```sh
 go test -short . ./internal/...
 go test -race -short -count=3 ./internal/core -run '^Test(HundredVODSwitchesRetireProxyRoutes|TrimKeepsPlaybackWhilePrefetchCloses)$'
-swift test --package-path apple/MyDouyinKit --filter PlaybackStabilityTests
-(cd tv/android && ./gradlew testDebugUnitTest --tests '*MediaDiskCacheTest' --tests '*PlaybackStabilityAndDiagnosticsTest' --tests '*PrefetchGateTest')
+go test -race -count=1 ./internal/companion ./internal/core ./internal/fq ./internal/hg ./internal/media ./internal/netproxy ./internal/tvbox -run 'AuditPerf|PerfP'
+swift test --package-path apple/MyDouyinKit --filter 'PlaybackStabilityTests|AuditPerfP0Tests|AuditPerfP1Tests|AuditPerfP2P3Tests'
+(cd tv/android && ./gradlew testDebugUnitTest --tests '*MediaDiskCacheTest' --tests '*PlaybackStabilityAndDiagnosticsTest' --tests '*PrefetchGateTest' --tests '*AuditPerfP0Test' --tests '*AuditPerfP1Test' --tests '*AuditPerfP2P3Test')
 python3 -B -m unittest discover -s scripts -p 'test_playback_acceptance.py'
 ```
 

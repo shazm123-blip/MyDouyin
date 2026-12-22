@@ -168,6 +168,7 @@ mkdir -p data && chown 10001:10001 data && docker compose up -d --build
 - **macOS 刷视频零写盘**：显式启用 `AVURLAssetUsesNoPersistentCacheKey`，避免连看 8 条视频向 `$TMPDIR/MediaCache` 写入约 300 MB 临时文件。
 - **按需签名页闲置自动释放**：抖音写操作签名页约 80 MB（闲置 10 秒销毁）；YouTube 隐藏 WebView 仅在铸造 PoToken / 签名时拉起（闲置 3 分钟销毁）。
 - **起播延迟与并发控制**：虚拟化列表与 12 路封面下载 / 4 路解码上传 GPU 即释放 CPU 像素；红果 CENC 首轮 512 KiB 单次探测拉齐 `moov` 盒；代理分块缓存与 B 站 6 路多 CDN 并发加速显著缩短起播与拖拽等待。
+- **三端后台休眠与 32 位 TV 内存优化**：Apple 与 Android TV 贯通 Go 内核 `CoreSuspend/CoreResume` 原生挂起与恢复，退后台停用空闲计时器、事件流与时钟协程；32 位 Android TV（`armeabi-v7a`）收紧大图解码边界并对 `≤ 512 KiB` HEIF 缩略图采用内存 `ByteBuffer` 直解零临时文件落盘。
 
 ---
 

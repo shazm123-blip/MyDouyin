@@ -76,8 +76,8 @@
 |---|---|---|
 | [Go 封面](../../internal/core/cover.go) | 部分公开资源已有稳定标识，排除本机临时端口及令牌 | 同视频的不同入口还存在普通图片地址、不同裁剪或分辨率。需补齐资源身份和变体规则 |
 | [Go 页面快照](../../internal/core/catalog_feed.go) | 按来源、账号范围、频道与筛选持久化可展示内容，完整首屏及可复用分页限当前会话 | 跨重启不复用游标。已接入会话卡片复用、位置恢复和通用额度，磁盘实体索引仍待完善 |
-| [Apple 图片](../../apple/MyDouyinKit/Sources/MyDouyinKit/Cache/ImagePipeline.swift) 与 [页面](../../apple/MyDouyinKit/Sources/MyDouyinKit/Stores/AppStore.swift) | iOS、Mac 解码图成本限制为 32、64 MiB，编码图磁盘配置 50 MiB，8 个信息流，每流最多 300 条 | 按尺寸合并的下载仍可能重复。快照与完整列表切换时需要保护滚动位置 |
-| [TV 图片](../../tv/android/app/src/main/java/dev/margbug/mydouyin/tv/image/CoverImages.kt) 与 [视频](../../tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/MediaDiskCache.kt) | Coil 图片磁盘配置 192 MiB，点播缓存 128 MiB，按最近使用回收 | 将真实占用、在途写入及清理结果接入统一账本，保留原生播放路径 |
+| [Apple 图片](../../apple/MyDouyinKit/Sources/MyDouyinKit/Cache/ImagePipeline.swift) 与 [页面](../../apple/MyDouyinKit/Sources/MyDouyinKit/Stores/AppStore.swift) | iOS、Mac 解码图成本限制为 28、60 MiB（带 512 项并发安全 `memoryDigest` 缓存），编码图磁盘配置 50 MiB，8 个信息流，每流最多 300 条；`UserDefaults` 进度/规则限 128 项 LRU | 按尺寸合并的下载仍可能重复。快照与完整列表切换时需要保护滚动位置 |
+| [TV 图片](../../tv/android/app/src/main/java/dev/margbug/mydouyin/tv/image/CoverImages.kt) 与 [视频](../../tv/android/app/src/main/java/dev/margbug/mydouyin/tv/player/MediaDiskCache.kt) | Coil 图片磁盘配置 192 MiB（`≤ 512 KiB` 未落盘 HEIF 缩略图走 `ByteBuffer` 内存直解），点播缓存 128 MiB 按最近使用回收并串行化 `configure()` 重开与旧 `Store.close()` | 将真实占用、在途写入及清理结果接入统一账本，保留原生播放路径 |
 
 上述为开发工作区快照。范围为 Apple 原生 iPhone、iPad、Mac 和 Android TV。旧桌面客户端、归档 UIKit 客户端不纳入本次三端统计。三端按实际启用平台验收，不给 TV 虚构番茄入口。
 

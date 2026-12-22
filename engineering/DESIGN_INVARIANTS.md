@@ -21,7 +21,7 @@ Check shared UX changes on both shipping clients. After Go wire changes, regener
 go test ./internal/core -run '^TestContractFixturesInSync$' -update-contract
 ```
 
-Run `./scripts/test-mobile-contracts.sh` from an Apple Silicon Mac with Xcode, Go, JDK 17 and the Android SDK. It checks Go, Swift and Kotlin without rewriting fixtures. It builds the Apple framework if absent. After changes to the native bridge, rebuild it with `./scripts/build-apple-core.sh --copy-to apple` before testing.
+Run `./scripts/test-mobile-contracts.sh` from an Apple Silicon Mac with Xcode, Go, JDK 17 and the Android SDK. It checks Go, Swift and Kotlin without rewriting fixtures. It builds the Apple framework if absent. After changes to the native bridge (including lifecycle hooks `MyDouyinCoreSuspend`/`MyDouyinCoreResume` on Apple [13 exported symbols] and `nativeSuspend`/`nativeResume` on Android TV [6 JNI symbols, verified by `internal/core/tv_contract_test.go`]), rebuild both cores with `./scripts/build-apple-core.sh --copy-to apple` and `./scripts/build-android-tv-core.sh` before testing or device installs.
 
 The icon master is `apple/MyDouyinApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-iOS.png`. Use `./scripts/build-ios-icon.sh` to export assets and `./scripts/test-export-icons.sh` to check isolation in a temporary directory.
 

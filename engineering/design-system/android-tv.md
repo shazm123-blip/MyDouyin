@@ -21,7 +21,8 @@
 - **视频硬解通道**：播放画面强制使用 `SurfaceView`（零 GPU 二次合成，保障 Dolby Vision / HDR10 / HLG 直出与 24p 无缝帧率匹配）。
 - **GPU-Only 焦点动效**：卡片聚焦缩放严格使用 `Modifier.graphicsLayer { scaleX; scaleY }`，不触发 Compose Re-measure / Re-layout。
 - **单层零分配弹幕**：弹幕默认关闭；开启时由单一 `Canvas` 节点按帧绘制，禁止为每条弹幕创建独立 Composable。
-- **封面图精准解码**：Coil 按卡片实际物理尺寸下采样解码并上传纹理后释放 CPU 像素缓冲；**绝不预缓冲下一集视频流**。
+- **封面图精准解码**：Coil 按卡片实际物理尺寸下采样解码并上传纹理后释放 CPU 像素缓冲；32 位设备（`armeabi-v7a`）额外收紧 Hero 背景（`960×540`）与相册大图（`960×960`）上限，`≤ 512 KiB` 未落盘 HEIF 缩略图走 `ByteBuffer` 内存直解避免 `/cache` 临时文件反复写删；**绝不预缓冲下一集视频流**。
+- **后台原生挂起与零时钟唤醒**：Activity 进入 `onStop` 时调用 Go Core `nativeSuspend`（回前台 `nativeResume`），停止播放器 60s 时钟协程与非必要后台任务；切换播放或失败时立即取消媒体预取。
 
 ---
 

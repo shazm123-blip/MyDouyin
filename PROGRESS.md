@@ -1,5 +1,25 @@
 # PROGRESS
 
+## 已修复 · 三端性能、内存与耗电专项审核治理（P0–P3，2026-12-22）
+
+关联提交 `1b3ac29d`，审核报告归档于 [engineering/audit-perf-2026-12-22.md](engineering/audit-perf-2026-12-22.md)，摘要已同步至 [PERFORMANCE.md](PERFORMANCE.md)。
+
+- [x] **Go Core（P0–P3 全量修复）**：
+  - 生命周期与后台省电：新增 `CoreSuspend` / `CoreResume` 并在 `cmd/ioscore`（13 个 C 符号）与 `cmd/tvcore`（6 个 JNI 符号）贯通，挂起时停止后台定时器与空闲传输，恢复时重建。
+  - 内存边界与缓冲复用：收紧 TS/MKV/FLV/HLS/SABR/DASH/CENC、伴侣 SSE、隐藏墓碑、喜马拉雅与 TVBox 缓存上限并置零淘汰槽位；为 `cmd/ioscore` 响应与 B 站直播 Brotli 解压引入 `sync.Pool` 复用；非 200 响应排空复用连接。
+  - 锁竞争消除：番茄评分落盘与 `DiskCache.Clear()`、macOS 首次 `scutil` 探测、YouTube 签名器 JS 单飞拉取全部移出互斥锁。
+- [x] **Apple（macOS / iOS，P0–P3 全量修复）**：
+  - 后台/空闲低功耗：空闲与后台（含 macOS `NSApplication.didHide/didUnhide`）停止 60Hz HUD/弹幕计时器、WebView/AVPlayer 唤醒与事件流；后台最后下载结束后自动触发 `trim/suspend`；`AudioSessionCoordinator` 激活失败回滚并在可裁剪后台切回 `.idle`。
+  - 热路径与内存控制：弹幕窗口改为二分查找；`ImagePipeline` 新增 512 项并发安全 `memoryDigest` 缓存（Swift 6 `Sendable`）；尾图预取与番茄目录/段内搜索防抖，后台分页完成后一次性提交状态；长列表切换为 `LazyVStack`/`LazyHStack`；同步 CGO 生命周期卸载至独立 `cgoQueue`；`UserDefaults` 进度与专辑规则加入 128 项 LRU 裁剪；补齐 `MacVideoScreen.deinit` 监听器清理。
+- [x] **Android TV（含 32 位 `armeabi-v7a` 专项，P0–P3 全量修复）**：
+  - 后台休眠与时钟停转：接入 `nativeSuspend`/`nativeResume`；播放器时钟接入 `activityStopped` 退后台停转；切换/失败时立即取消媒体预取；覆盖 `CoreClient` 时关闭旧实例。
+  - 32 位内存与零分配热路径：限制 32 位设备 Hero（`960×540`）与相册（`960×960`）解码尺寸并补齐 HEIF→JPEG 回退；`≤ 512 KiB` 未落盘 HEIF 缩略图改为 `ImageDecoder.createSource(ByteBuffer)` 内存直解；`CatalogWindowRangeEffect` 以 `Long` 打包区间消除滚动帧临时列表分配；`ChannelList` 补齐稳定 `key` 与 `remember` 偏移；睡眠定时抽屉以 `derivedStateOf` 隔离 1 Hz 重组。
+  - 缓存稳定性：`MediaDiskCache.configure()` 与 `clear()` 串行等待旧 `Store.close()`，消除 `SimpleCache` 目录锁竞争；`trimMemory` 扩展清理 `replyThreads`、非直播 `liveList` 与非活跃 `knownChannels`。
+- **原生产物与全量回归验证**：
+  - 原生核心重新编译并校验：`./scripts/build-apple-core.sh --copy-to apple`（3 切片各 13 符号）、`./scripts/build-android-tv-core.sh`（`arm64-v8a` / `armeabi-v7a` 各 6 JNI 符号，16 KB 对齐）。
+  - 全量自动化回归通过：`go test -short -count=1 . ./internal/...`、`cd apple/MyDouyinKit && swift test`、`xcodebuild -project apple/MyDouyinApple.xcodeproj -scheme MyDouyinMac ... build`、`cd tv/android && ./gradlew --console=plain testDebugUnitTest`、`./scripts/test-mobile-contracts.sh`，共新增 16 个回归测试文件。
+  - 真机实测待补：32 位 Sony BRAVIA 7 长时间滚动与退后台功耗/PSS、Apple 真机 Instruments Energy Log & Allocations。
+
 ## 已修复 · Android TV & Apple 浏览分页、YouTube 订阅频道、红果刷剧与影视海报白板（2026-12-18）
 
 - [x] **YouTube / B站推荐页与分类页视频少、滑到底不续加载**：

@@ -199,3 +199,21 @@ go test ./internal/app -run '^$' -bench BenchmarkPictureDecode -benchtime=5x
 | 同次真实应用主进程 footprint | 177 MB | 158 MB |
 
 修改后解码进程只剩解码器自己的 `&8v0` 压缩参考帧。真实应用两版 30 秒内解码进程 CPU 时间 0.45 s / 0.38 s，说明都在正常解码。这台机器上的会话没有截屏权限，未取得系统级窗口截图；暂停状态下原生图层能拿到首帧由 `TestLayerReleasesPixelsAndNativeObjects` 断言（`isReadyForDisplay`），对照程序 `-check` 的暂停/恢复/跳转通过。
+
+## 第六轮：Go Core / Apple / Android TV 全平台性能、内存与耗电专项审核（2026-12-22）
+
+本轮针对共享 Go 内核（`internal/core`、`internal/media`、`internal/netproxy`、`cmd/ioscore`、`cmd/tvcore`）、Apple 原生客户端（`apple/`：macOS 15+ / iOS 18+）及 Android TV 客户端（`tv/android/`，含 32 位 `armeabi-v7a` 索尼 BRAVIA 7 内存约束）完成全量 P0–P3 共 49 项性能、内存与耗电专项治理（提交 `1b3ac29d`，完整条目与证据见 [engineering/audit-perf-2026-12-22.md](engineering/audit-perf-2026-12-22.md)）。
+
+### 关键治理项
+
+| 端侧 | 核心问题 | 已落地的治理方案 |
+| --- | --- | --- |
+| **Go Core** | 后台退场仅裁剪缓存、未暂停内核定时/连接；流式媒体与伴侣 SSE 缓存缺上限或滑窗引用未置零；锁内同步磁盘/网络/系统命令阻塞请求 | 打通 `CoreSuspend` / `CoreResume`（Apple 13 个 C 符号、Android TV 6 个 JNI 符号），挂起停用后台定时器与空闲传输；为 TS/MKV/FLV/HLS/SABR/DASH/CENC、伴侣 SSE、隐藏墓碑、喜马拉雅与 TVBox 缓存设置边界并置零淘汰槽位；引入 `embeddedBufPool` / `liveBrotliPool`；将番茄落盘序列化与清理、macOS 首次 `scutil` 与 YouTube JS 拉取移出互斥锁；非 200 响应排空复用连接 |
+| **Apple（SwiftUI / MyDouyinKit）** | 空闲/后台仍维持 60Hz HUD/弹幕计时器或音频会话；主线程执行同步 CGO 与长列表即时布局；`UserDefaults` 进度与规则无上限增长 | 退后台/隐藏窗口（含 macOS `didHide` / `didUnhide`）停止空闲计时器、WebView/AVPlayer 唤醒与 Core 活动；弹幕窗口改二分检索，图片 `memoryDigest` 增 512 项并发安全缓存，尾图预取与番茄目录/搜索防抖，分页完成一次提交；同步 CGO 生命周期卸载到独立 `cgoQueue`；`UserDefaults` 进度/专辑规则接入 128 项 LRU 裁剪；`AudioSessionCoordinator` 激活失败回滚并在可裁剪后台切回 `.idle` |
+| **Android TV（Kotlin / Compose / Media3）** | 后台未挂起 Go Core 且 60s 时钟协程持续运行；32 位设备详情背景与相册按高分辨率解码且缩略图写临时文件；快速调整缓存上限存在 `SimpleCache` 目录锁竞争；滚动帧分配临时索引列表 | 接入 `nativeSuspend` / `nativeResume`，`activityStopped` 时停止播放器时钟/遥测/预取；32 位设备限制 Hero（`960×540`）与相册（`960×960`）解码上限并补齐 HEIF→JPEG 回退；`≤ 512 KiB` 未落盘 HEIF 缩略图改用 `ImageDecoder.createSource(ByteBuffer)` 内存直解；`MediaDiskCache.configure()` 串行化重开与旧 `Store.close()`；`CatalogWindowRangeEffect` 以 `Long` 打包区间消除滚动帧堆分配；`trimMemory` 扩展清理 `replyThreads` / 非直播 `liveList` / 非活跃 `knownChannels` |
+
+### 回归验证与待补真机实测
+
+- 原生核心已全量重建并核验符号：`./scripts/build-apple-core.sh --copy-to apple`（3 切片 × 13 符号）、`./scripts/build-android-tv-core.sh`（`arm64-v8a` / `armeabi-v7a` 各 6 个 JNI 符号、16 KB 对齐）。
+- 自动化回归全绿：`go test -short -count=1 . ./internal/...`、`cd apple/MyDouyinKit && swift test`、`xcodebuild ... -scheme MyDouyinMac ... build`、`cd tv/android && ./gradlew --console=plain testDebugUnitTest`、`./scripts/test-mobile-contracts.sh`，共新增 16 个行为级性能/内存/耗电回归测试文件。
+- **尚未覆盖**：32 位实体电视连续播放/后台 10 分钟功率计读数与长时间连续滚动 PSS 曲线、macOS/iPhone 真机 Xcode Instruments Energy Log 与 Allocations 采样，后续按 [engineering/device-acceptance.md](engineering/device-acceptance.md) 补测。

@@ -375,7 +375,7 @@ iPadOS Regular / macOS 宽屏（自动双栏对开页）                 iPhone 
 | --- | --- | --- | --- |
 | **视频播放（B 站 / YouTube / 红果）** | `.playback` + `.moviePlayback` | `.longFormVideo` | 自动激活多声道 **空间音频与头部追踪**；AirPods Pro / Max 跨 Mac / iPad / iPhone 自动切换 |
 | **音频 / 听书（喜马拉雅 / 番茄双引擎听书）** | `.playback` + `.spokenAudio` | `.longFormAudio` | 高德/苹果地图导航语音或 Siri 播报时自动暂停/压低并优雅恢复（`AVAudioSession.interruptionNotification` 检查 `.shouldResume`） |
-| **纯浏览 / 静态阅读** | 释放活跃会话（`.notifyOthersOnDeactivation`） | — | 不打断用户正在播放的 Apple Music / 播客，零音频引擎驻留功耗 |
+| **纯浏览 / 静态阅读** | 释放活跃会话（`.notifyOthersOnDeactivation`） | — | 不打断用户正在播放的 Apple Music / 播客，零音频引擎驻留功耗；激活失败自动回滚状态，可裁剪后台主动切回 `.idle` |
 
 - **全链路耳机控制**：
   - 监听 `AVAudioSession.routeChangeNotification`：摘下 AirPods / 拔出耳机自动暂停，重新佩戴按系统习惯续播。
@@ -411,7 +411,7 @@ apple/
 ├── project.yml                         # XcodeGen 定义：macOS / iOS(+iPadOS) / 可选 MyDouyinLiveActivity
 ├── MyDouyinCore.xcframework            # scripts/build-apple-core.sh 产物（ios-arm64 / sim / macos-arm64）
 ├── MyDouyinKit/                        # 纯 Swift 6 Package（0 WebKit，0 UIKit/AppKit 业务逻辑耦合）
-│   ├── CoreBridge/                     # CoreRuntime（启动/停止/Trim）、CoreClient（async/await HTTP+WS）
+│   ├── CoreBridge/                     # CoreRuntime（独立 cgoQueue 启停/Trim/Suspend/Resume，13 个 C 符号）、CoreClient（async/await HTTP+WS）
 │   ├── Models/                         # WireModels（对齐 internal/core JSON 契约）
 │   ├── Stores/                         # @Observable：AppModel、BrowseStore、ReaderStore、AudioStore、DownloadStore
 │   ├── Media/                          # VideoEngine（AVPlayerLayer）、AudioSessionCoordinator、NowPlaying、DanmakuEngine、SubtitleEngine

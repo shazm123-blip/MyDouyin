@@ -156,6 +156,7 @@ Full benchmarks live in [PERFORMANCE.md](PERFORMANCE.md); release history lives 
 - **Zero persistent video disk writes on macOS**: `AVURLAssetUsesNoPersistentCacheKey` eliminates ~300 MB of temporary MP4 writes to `$TMPDIR/MediaCache` per 8 watched videos.
 - **Auto-freed helper pages**: Douyin's ~80 MB signing page destroys after 10 seconds idle; YouTube's hidden BotGuard/signature WebView destroys after 3 minutes idle.
 - **Fast startup and bounded lists**: Virtualized lists with 12-way cover download and 4-way decode releasing CPU pixels after GPU upload; `512 KiB` single-RTT Hongguo CENC probes; chunked RAM caching and 6-way multi-CDN bilibili DASH acceleration.
+- **Cross-platform background suspend and 32-bit TV memory bounds**: Apple and Android TV wire native Go core `CoreSuspend/CoreResume` hooks, stopping idle timers, event streams, and background clock coroutines; 32-bit Android TV (`armeabi-v7a`) caps large image decode bounds and decodes `<= 512 KiB` HEIF thumbnails directly from in-memory `ByteBuffer` without temporary `/cache` files.
 
 ---
 

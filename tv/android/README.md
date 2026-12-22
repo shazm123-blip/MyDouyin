@@ -32,7 +32,7 @@ scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/r
 
 PR 检查使用 `--local-sign release` 核对版本、架构和签名。运行 `python3 scripts/check-tv-apk-sizes.py` 可比较三包与各自的本机签名 Release 基线。任一包增长超过 5% 时提示人工复核。更新基线前请用相同构建配置确认增长原因。
 
-Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标，保留 32 位旧系统的时间系统调用兼容处理，并逐包检查 ABI 集合、Go 库 ELF 架构和 ZIP 完整性。只修改 Kotlin 时可加 `--skip-core` 复用已有的两套库。Go、JNI 或 NDK 变更后应完整重建。单独排查原生库问题可用 `scripts/build-android-tv-core.sh --abi armeabi-v7a`，出包前再运行完整构建。
+Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标，保留 32 位旧系统的时间系统调用兼容处理，并逐包检查 ABI 集合、Go 库 ELF 架构、6 个 CoreBridge JNI 导出符号（含 `nativeSuspend` / `nativeResume`）、16 KB 页面对齐和 ZIP 完整性。只修改 Kotlin 时可加 `--skip-core` 复用已有的两套库。Go、JNI 或 NDK 变更后应完整重建。单独排查原生库问题可用 `scripts/build-android-tv-core.sh --abi armeabi-v7a`，出包前再运行完整构建。
 
 ## 正式签名与发布前核验
 
