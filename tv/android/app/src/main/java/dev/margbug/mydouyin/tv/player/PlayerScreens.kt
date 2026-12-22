@@ -325,7 +325,7 @@ internal fun TvPlayerClockBadge(visible: Boolean, modifier: Modifier = Modifier)
         }
         Text(
             remember(now) { formatWallClockHm(now) },
-            modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(10.dp))
+            modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             color = Color.White,
@@ -532,7 +532,9 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     // Where a pointer holds the seek bar, which keeps the chrome up until it lets go (#365).
     var pointerSeekMs by remember(session?.sessionId) { mutableStateOf<Long?>(null) }
     var controlsHeight by remember { mutableIntStateOf(0) }
+    var drawerHeight by remember { mutableIntStateOf(0) }
     val controlsInset = with(LocalDensity.current) { controlsHeight.toDp() }
+    val drawerInset = with(LocalDensity.current) { drawerHeight.toDp() }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
@@ -545,9 +547,14 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             .playerWheel(vm) { pointerSeekMs != null },
     ) {
         PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
-        DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
+        DanmakuLayer(
+            pb,
+            vm.settings,
+            state.live,
+            Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV),
+        )
         val subtitleInset = when (phase) {
-            LongPhase.BottomDrawer -> 268.dp
+            LongPhase.BottomDrawer -> maxOf(268.dp, drawerInset + 12.dp)
             else -> maxOf(64.dp, controlsInset)
         }
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = subtitleInset, start = 96.dp, end = 96.dp))
@@ -569,15 +576,12 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 )
             }
             pb.error?.let {
-                if (state.live) {
-                    LiveErrorOverlay(
-                        message = it,
-                        onRetry = vm::reconnectLive,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                } else {
-                    PlayerErrorMessage(it, Modifier.align(Alignment.Center).padding(top = 60.dp))
-                }
+                PlaybackErrorOverlay(
+                    message = it,
+                    hint = if (state.live) "按确认键重新连接" else "按确认键重试播放",
+                    onRetry = vm::retryPlayback,
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
             val controlsFocused = remember { mutableStateOf(false) }
             val chrome = rememberChromeVisible(
@@ -619,7 +623,10 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             when (phase) {
                 LongPhase.QuickBar -> TopQuickBar(vm, session, Modifier.align(Alignment.TopCenter))
-                LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter))
+                LongPhase.BottomDrawer -> {
+                    DisposableEffect(Unit) { onDispose { drawerHeight = 0 } }
+                    BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter).onSizeChanged { drawerHeight = it.height })
+                }
                 LongPhase.ChannelList -> ChannelList(vm, Modifier.align(Alignment.CenterStart))
                 else -> Unit
             }
@@ -662,21 +669,23 @@ private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun LiveErrorOverlay(
+internal fun PlaybackErrorOverlay(
     message: String,
+    hint: String = "按确认键重试播放",
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val retryFocus = remember { FocusRequester() }
     Column(
         modifier
-            .background(Color(0xD9141414), RoundedCornerShape(16.dp))
+            .background(Color(0xE6141414), RoundedCornerShape(16.dp))
+            .border(1.dp, TvColors.border, RoundedCornerShape(16.dp))
             .padding(horizontal = 24.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(message, color = TvColors.danger, style = MaterialTheme.typography.titleSmall)
-        Text("按确认键重新连接", color = TvColors.textDim, style = MaterialTheme.typography.bodySmall)
+        Text(hint, color = TvColors.textDim, style = MaterialTheme.typography.bodySmall)
         PillButton("重试", onRetry, Modifier.focusRequester(retryFocus), selected = true)
     }
     LaunchedEffect(message) {

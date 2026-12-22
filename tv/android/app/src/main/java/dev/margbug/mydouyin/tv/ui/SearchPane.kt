@@ -10,13 +10,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -77,16 +81,27 @@ fun SearchPane(vm: AppViewModel) {
     val keyboardOpen = s.keyboardOpen
 
     // Result loading and pagination must not dismiss an active picker or steal its focus.
+    val resultsReady = s.submission?.load is Load.Ready
     LaunchedEffect(locked, s.layout, keyboardOpen) {
         if (!keyboardOpen) {
             withFrameNanos { }
-            queryBoxFocus.requestFocusSafely()
-        } else if (s.picking == null && (locked != null || s.submission != null)) {
+            if (resultsReady) {
+                if (!resultsFocus.requestFocusSafely()) queryBoxFocus.requestFocusSafely()
+            } else {
+                queryBoxFocus.requestFocusSafely()
+            }
+        } else if (s.picking == null) {
             repeat(3) {
                 withFrameNanos { }
                 if (vm.search.picking != null) return@LaunchedEffect
                 if (firstKeyFocus.requestFocusSafely()) return@LaunchedEffect
             }
+        }
+    }
+    LaunchedEffect(resultsReady) {
+        if (!keyboardOpen && resultsReady) {
+            withFrameNanos { }
+            resultsFocus.requestFocusSafely()
         }
     }
     val submission = s.submission
@@ -186,7 +201,12 @@ fun SearchPane(vm: AppViewModel) {
                     } else {
                         LetterKeypad(vm, firstKeyFocus)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillButton("⌫", vm::backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
+                            PillButton(
+                                "⌫",
+                                vm::backspace,
+                                modifier = Modifier.semantics { contentDescription = "退格删除" },
+                                onFocus = { if (it) vm.onNonCardContentFocused() },
+                            )
                             PillButton("清空", vm::clearInput, onFocus = { if (it) vm.onNonCardContentFocused() })
                             PillButton("T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
                         }
@@ -217,7 +237,23 @@ fun SearchPane(vm: AppViewModel) {
                                 color = TvColors.textDim,
                             )
                             if (s.suggest.recent.isNotEmpty()) {
-                                PillButton("清空最近搜索", { vm.deleteRecent("") }, onFocus = { if (it) vm.onNonCardContentFocused() })
+                                var confirmClearRecent by remember { mutableStateOf(false) }
+                                PillButton(
+                                    if (confirmClearRecent) "确认清空搜索历史" else "清空最近搜索",
+                                    {
+                                        if (confirmClearRecent) {
+                                            confirmClearRecent = false
+                                            vm.deleteRecent("")
+                                        } else {
+                                            confirmClearRecent = true
+                                        }
+                                    },
+                                    selected = confirmClearRecent,
+                                    onFocus = {
+                                        if (it) vm.onNonCardContentFocused()
+                                        else confirmClearRecent = false
+                                    },
+                                )
                             }
                         }
                     }
@@ -592,6 +628,7 @@ private fun UserCardView(card: MediaCard, onClick: () -> Unit, onFocused: (() ->
 
 @Composable
 private fun LetterKeypad(vm: AppViewModel, firstKeyFocus: FocusRequester) {
+    val minKey = if (LocalIsTv.current) 37.dp else 44.dp
     LETTER_KEY_ROWS.forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             row.forEach { k ->
@@ -603,11 +640,11 @@ private fun LetterKeypad(vm: AppViewModel, firstKeyFocus: FocusRequester) {
                         if (it) vm.onNonCardContentFocused()
                     },
                     modifier = Modifier
-                        .size(37.dp)
+                        .defaultMinSize(minWidth = minKey, minHeight = minKey)
                         .then(if (k == "A") Modifier.focusRequester(firstKeyFocus) else Modifier),
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Text(k, style = MaterialTheme.typography.titleSmall, color = if (keyFocused) TvColors.focusText else TvColors.text, modifier = Modifier.align(Alignment.Center))
+                    Text(k, style = MaterialTheme.typography.titleSmall, color = if (keyFocused) TvColors.focusText else TvColors.text, modifier = Modifier.align(Alignment.Center).padding(horizontal = 6.dp, vertical = 4.dp))
                 }
             }
         }
@@ -650,11 +687,11 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                                 keyFocused = it
                                 if (it) vm.onNonCardContentFocused()
                             },
-                            modifier = Modifier.size(width = 82.dp, height = 54.dp).focusRequester(keyFocus.getValue(k))
+                            modifier = Modifier.width(82.dp).heightIn(min = 54.dp).focusRequester(keyFocus.getValue(k))
                                 .focusProperties { canFocus = picking == null },
                             shape = RoundedCornerShape(8.dp),
                         ) {
-                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(k, style = MaterialTheme.typography.titleSmall, color = if (keyFocused) TvColors.focusText else TvColors.text)
                                 Text(T9.KEYS[k].orEmpty(), style = MaterialTheme.typography.labelSmall, color = if (keyFocused) TvColors.focusText.copy(alpha = 0.78f) else TvColors.textDim)
                             }
@@ -671,7 +708,11 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                         bsFocused = it
                         if (it) vm.onNonCardContentFocused()
                     },
-                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusProperties { canFocus = picking == null },
+                    modifier = Modifier
+                        .width(82.dp)
+                        .heightIn(min = 54.dp)
+                        .semantics { contentDescription = "退格删除" }
+                        .focusProperties { canFocus = picking == null },
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text("⌫", style = MaterialTheme.typography.titleMedium, color = if (bsFocused) TvColors.focusText else TvColors.text, modifier = Modifier.align(Alignment.Center))
@@ -683,7 +724,7 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                         zeroFocused = it
                         if (it) vm.onNonCardContentFocused()
                     },
-                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusRequester(keyFocus.getValue("0"))
+                    modifier = Modifier.width(82.dp).heightIn(min = 54.dp).focusRequester(keyFocus.getValue("0"))
                         .focusProperties { canFocus = picking == null },
                     shape = RoundedCornerShape(8.dp),
                 ) {
@@ -696,7 +737,7 @@ private fun T9Keypad(vm: AppViewModel, picking: String?, firstKeyFocus: FocusReq
                         clrFocused = it
                         if (it) vm.onNonCardContentFocused()
                     },
-                    modifier = Modifier.size(width = 82.dp, height = 54.dp).focusProperties { canFocus = picking == null },
+                    modifier = Modifier.width(82.dp).heightIn(min = 54.dp).focusProperties { canFocus = picking == null },
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text("清空", style = MaterialTheme.typography.labelLarge, color = if (clrFocused) TvColors.focusText else TvColors.textDim, modifier = Modifier.align(Alignment.Center))

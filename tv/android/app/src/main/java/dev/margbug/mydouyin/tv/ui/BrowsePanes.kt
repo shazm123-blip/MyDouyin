@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -1103,6 +1105,7 @@ private fun YouTubeChannelRailItem(
                     Modifier
                         .size(7.dp)
                         .clip(CircleShape)
+                        .semantics { contentDescription = if (isLive) "直播中" else "有新更新" }
                         .background(if (isLive) Color(0xFFFF4D4F) else Color(0xFF1D74F5)),
                 )
             }

@@ -427,7 +427,7 @@ private fun ArticleParagraph(block: PostBlock) {
     Text(
         text, color = color, style = style,
         modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.focusable()
-            .border(1.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp)).padding(5.dp).then(modifier),
+            .border(TvDims.focusBorder, if (focused) accent else Color.Transparent, RoundedCornerShape(8.dp)).padding(6.dp).then(modifier),
     )
 }
 
@@ -780,7 +780,7 @@ internal fun FullscreenImageOverlay(
                     userScrollEnabled = false,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 56.dp, horizontal = 48.dp),
+                        .padding(bottom = 58.dp),
                 ) { page ->
                     GalleryPhoto(
                         url = images[page],
@@ -794,12 +794,24 @@ internal fun FullscreenImageOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (images.size > 1) {
-                        PillButton("上一张", { onStep(-1) })
+                        val stepMod = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(TvColors.surface.copy(alpha = 0.88f))
+                            .border(1.dp, TvColors.border, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                        Text(
+                            text = "← 上一张",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TvColors.text,
+                            modifier = stepMod.pointerInput(onStep) {
+                                detectTapGestures { onStep(-1) }
+                            },
+                        )
                         Spacer(Modifier.width(12.dp))
                         Text(
                             text = "${selectedIndex + 1} / ${images.size}",
@@ -807,7 +819,14 @@ internal fun FullscreenImageOverlay(
                             color = Color.White,
                         )
                         Spacer(Modifier.width(12.dp))
-                        PillButton("下一张", { onStep(+1) })
+                        Text(
+                            text = "下一张 →",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TvColors.text,
+                            modifier = stepMod.pointerInput(onStep) {
+                                detectTapGestures { onStep(+1) }
+                            },
+                        )
                         Spacer(Modifier.width(16.dp))
                     }
                     PillButton(closeLabel, onClose, Modifier.focusRequester(closeFocus))

@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -108,9 +111,22 @@ fun CompanionPane(vm: AppViewModel) {
                 if (c.lastSyncAt.isNotEmpty()) Text("上次同步：${c.lastSyncAt}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
             }
             if (c.paired && c.saved.isEmpty()) {
+                var confirmUnpair by remember { mutableStateOf(false) }
                 PillButton("立即同步", vm::syncCompanion, selected = true)
                 Spacer(Modifier.width(10.dp))
-                PillButton("断开", vm::unpairCompanion)
+                PillButton(
+                    if (confirmUnpair) "确认断开" else "断开",
+                    {
+                        if (confirmUnpair) {
+                            confirmUnpair = false
+                            vm.unpairCompanion()
+                        } else {
+                            confirmUnpair = true
+                        }
+                    },
+                    selected = confirmUnpair,
+                    onFocus = { if (!it) confirmUnpair = false },
+                )
             }
         }
         if (pairing != null) {
@@ -183,7 +199,7 @@ fun CompanionPane(vm: AppViewModel) {
                                 }
                             },
                             onFocus = { peerFocused = it },
-                            modifier = Modifier.size(width = 236.dp, height = 96.dp),
+                            modifier = Modifier.width(236.dp).heightIn(min = 96.dp),
                             shape = RoundedCornerShape(14.dp),
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -293,11 +309,37 @@ private fun SavedCompanionRow(item: SavedCompanion, vm: AppViewModel) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        var confirmUnpair by remember(item.peerId) { mutableStateOf(false) }
+        var confirmRemove by remember(item.peerId) { mutableStateOf(false) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (item.active) {
                 PillButton("立即同步", vm::syncCompanion, selected = true)
-                PillButton("断开", vm::unpairCompanion)
-                PillButton("移除", { vm.removeSavedCompanion(item.peerId) })
+                PillButton(
+                    if (confirmUnpair) "确认断开" else "断开",
+                    {
+                        if (confirmUnpair) {
+                            confirmUnpair = false
+                            vm.unpairCompanion()
+                        } else {
+                            confirmUnpair = true
+                        }
+                    },
+                    selected = confirmUnpair,
+                    onFocus = { if (!it) confirmUnpair = false },
+                )
+                PillButton(
+                    if (confirmRemove) "确认移除" else "移除",
+                    {
+                        if (confirmRemove) {
+                            confirmRemove = false
+                            vm.removeSavedCompanion(item.peerId)
+                        } else {
+                            confirmRemove = true
+                        }
+                    },
+                    selected = confirmRemove,
+                    onFocus = { if (!it) confirmRemove = false },
+                )
             } else {
                 PillButton("切换", { vm.activateCompanion(item.peerId, item.peerName) }, selected = true)
                 PillButton(
@@ -314,7 +356,19 @@ private fun SavedCompanionRow(item: SavedCompanion, vm: AppViewModel) {
                         )
                     },
                 )
-                PillButton("移除", { vm.removeSavedCompanion(item.peerId) })
+                PillButton(
+                    if (confirmRemove) "确认移除" else "移除",
+                    {
+                        if (confirmRemove) {
+                            confirmRemove = false
+                            vm.removeSavedCompanion(item.peerId)
+                        } else {
+                            confirmRemove = true
+                        }
+                    },
+                    selected = confirmRemove,
+                    onFocus = { if (!it) confirmRemove = false },
+                )
             }
         }
     }
@@ -333,13 +387,17 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
         Text("输入「${p.peer.name.ifEmpty { p.peer.host }}」上显示的 6 位配对码", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             (0 until 6).forEach { i ->
-                Text(
-                    p.code.getOrNull(i)?.toString() ?: "",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TvColors.text,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.size(width = 52.dp, height = 64.dp).background(TvColors.surface, RoundedCornerShape(10.dp)).padding(top = 10.dp),
-                )
+                Box(
+                    modifier = Modifier.width(52.dp).heightIn(min = 64.dp).background(TvColors.surface, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        p.code.getOrNull(i)?.toString() ?: "",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TvColors.text,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
         if (p.error.isNotEmpty()) Text(p.error, color = TvColors.danger, style = MaterialTheme.typography.bodySmall)
@@ -350,7 +408,9 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
                     PillButton(
                         d,
                         { vm.pairDigit(d) },
-                        modifier = if (d == "1") Modifier.focusRequester(firstDigit) else Modifier,
+                        modifier = Modifier
+                            .then(if (d == "1") Modifier.focusRequester(firstDigit) else Modifier)
+                            .then(if (d == "⌫") Modifier.semantics { contentDescription = "退格删除" } else Modifier),
                     )
                 }
             }

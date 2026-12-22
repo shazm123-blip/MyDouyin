@@ -558,7 +558,11 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
                             Text(
                                 text = listOfNotNull(action.leading, action.label).joinToString(" "),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (destructiveFocused) Color.White else TvColors.text,
+                                color = if (destructiveFocused) {
+                                    if (TvColors.isDark) Color(0xFF121214) else Color.White
+                                } else {
+                                    TvColors.text
+                                },
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,

@@ -145,8 +145,9 @@ class CompanionHistoryPaneTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("当前使用 · 离线缓存生效中").assertIsDisplayed()
 
-        // Click 移除 on the second entry (peer-nas).
+        // Click 移除 on the second entry (peer-nas), then confirm 2-step removal.
         composeRule.onAllNodesWithText("移除")[1].performClick()
+        composeRule.onNodeWithText("确认移除").assertIsDisplayed().performClick()
         val delDeadline = System.currentTimeMillis() + 5_000
         while ((removedIds.isEmpty() || vm.companion.saved.size != 1) && System.currentTimeMillis() < delDeadline) {
             ShadowLooper.idleMainLooper()

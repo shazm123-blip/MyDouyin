@@ -22,6 +22,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -304,10 +306,14 @@ internal fun ManualCompanionPad(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PillButton("⌫", {
-                onError("")
-                onValueChange(applyManualKey(value, "⌫"))
-            })
+            PillButton(
+                "⌫",
+                {
+                    onError("")
+                    onValueChange(applyManualKey(value, "⌫"))
+                },
+                modifier = Modifier.semantics { contentDescription = "退格删除" },
+            )
             PillButton("清空", {
                 onError("")
                 onValueChange("")

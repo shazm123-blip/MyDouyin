@@ -9,6 +9,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +93,7 @@ import dev.margbug.mydouyin.tv.ui.retryFocus
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.VideoDownload
+import dev.margbug.mydouyin.tv.ui.designsystem.LocalOnAccent
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.valueOrNull
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -262,6 +264,24 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
     val options = state.phase == ShortPhase.OPTIONS && session != null
     val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.isExpired
+    val isTv = dev.margbug.mydouyin.tv.ui.LocalIsTv.current
+    val touchSwipeMod = if (!isTv && !docked && !drawer && !options && !overlayBlocking) {
+        Modifier.pointerInput(vm, isPointerSeeking) {
+            if (isPointerSeeking) return@pointerInput
+            var dragDelta = 0f
+            detectVerticalDragGestures(
+                onDragStart = { dragDelta = 0f },
+                onVerticalDrag = { _, dragAmount: Float -> dragDelta += dragAmount },
+                onDragEnd = {
+                    if (dragDelta <= -96f) vm.onKey(KeyInput(RemoteKey.CHANNEL_DOWN, KeyPhase.DOWN))
+                    else if (dragDelta >= 96f) vm.onKey(KeyInput(RemoteKey.CHANNEL_UP, KeyPhase.DOWN))
+                    dragDelta = 0f
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
@@ -271,6 +291,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             }
             .focusable()
             .playerPointerInput(vm)
+            .then(touchSwipeMod)
             .playerWheel(vm) { isPointerSeeking },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -350,7 +371,27 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 } else null,
             )
             // Over the whole screen, not the narrow stage of a 9:16 video (#1017).
-            DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
+            DanmakuLayer(
+                pb,
+                vm.settings,
+                session?.isLive == true,
+                Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV),
+            )
+
+            // Discoverable remote shortcut hint for centered Hongguo without covering bottom captions.
+            FadingPanel(
+                shown = autoChrome && !docked && !drawer && !options && !splitHongguo && !cleanScreen && session?.source == Mode.HONGGUO,
+                modifier = Modifier.align(Alignment.TopStart).padding(top = TvDims.overscanV, start = TvDims.overscanH),
+            ) {
+                Text(
+                    "↑↓ 切集 · ← 播控 · → 选集 · 菜单更多",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.textDim,
+                    modifier = Modifier
+                        .background(Color(0xB30B0D12), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
 
             // Hongguo Split Mode: single persistent right panel across FEED_PLAYING and SIDE_DRAWER.
             // During FEED_PLAYING focus is disabled so D-Pad stays with RemoteMachine; pressing RIGHT
@@ -423,6 +464,13 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         SideDrawer(vm, activeSession, interactive = drawer, handleLeftEdge = false)
                     }
+                    Text(
+                        "↑↓ 切集 · ← 播控 · → 选集 · 菜单更多",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -690,7 +738,11 @@ private fun ShortVideoStage(
             )
         }
         pb.error?.let {
-            PlayerErrorMessage(it, Modifier.align(Alignment.Center).padding(horizontal = 24.dp))
+            PlaybackErrorOverlay(
+                message = it,
+                onRetry = vm::retryPlayback,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+            )
         }
         if (tvProgress != null) {
             TvShortProgressBar(
@@ -824,7 +876,7 @@ private fun ShortInfo(
                     if (followed) "已关注" else "+ 关注",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (followed) Color(0xE6FFFFFF) else Color.White,
+                    color = if (followed) Color(0xE6FFFFFF) else LocalOnAccent.current,
                     maxLines = 1,
                     modifier = Modifier.clip(CircleShape)
                         .background(if (followed) Color(0x99000000) else LocalAccent.current)

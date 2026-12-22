@@ -1110,7 +1110,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
         assertTrue("fresh-error" in copied)
         assertEquals(body.fetchSemanticsNode().config[SemanticsProperties.Text].single().text, copied)
-        assertEquals("已复制诊断信息", ShadowToast.getTextOfLatestToast())
+        assertEquals("已复制诊断信息", vm.toast?.message)
         compose.onNodeWithText("关闭").performClick()
         copy.assertDoesNotExist()
     }

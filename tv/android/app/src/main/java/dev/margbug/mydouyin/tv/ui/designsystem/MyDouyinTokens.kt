@@ -53,10 +53,10 @@ val PorcelainLightTokens = MyDouyinColorTokens(
     textTertiary = Color(0xAD0E1525),    // rgba(14,21,37,0.68) WCAG AA >= 4.5:1 on surfaceElevated
     hairline = Color(0x140E1A33),        // rgba(14,26,51,0.08)
     hairlineStrong = Color(0x290E1A33),  // rgba(14,26,51,0.16)
-    positive = Color(0xFF15803D),
+    positive = Color(0xFF146C32),
     warning = Color(0xFFB45309),
     danger = Color(0xFFDC2626),
-    scoreGold = Color(0xFFD97706),
+    scoreGold = Color(0xFF9A4D00),
     scrim = Color(0x700A1429),
     dockSurface = Color(0xEBFFFFFF),     // High-clarity frosted capsule light
     dockHighlight = Color(0x140E1A33),   // Option A iOS full-tab capsule highlight
@@ -107,9 +107,14 @@ private val BuiltInModeAccents: Map<String, ModeAccentPair> = mapOf(
     Mode.HONGGUO.id to ModeAccentPair(Color(0xFFC93314), Color(0xFFFF6947), onDarkFill = Color(0xFF121214)),
     Mode.BILI.id to ModeAccentPair(Color(0xFFC22758), Color(0xFFFB7299), onDarkFill = Color(0xFF121214)),
     Mode.YOUTUBE.id to ModeAccentPair(Color(0xFFD70015), Color(0xFFFF5A52), onDarkFill = Color(0xFF121214)),
-    Mode.RENREN.id to ModeAccentPair(light = Color(0xFF006CE0), dark = Color(0xFF0A84FF)),
+    Mode.RENREN.id to ModeAccentPair(
+        light = Color(0xFF006CE0),
+        dark = Color(0xFF0A84FF),
+        onLightFill = Color.White,
+        onDarkFill = Color(0xFF0B0D12),
+    ),
     Mode.TVBOX.id to ModeAccentPair(
-        light = Color(0xFF0284C7),
+        light = Color(0xFF0369A1),
         dark = Color(0xFF38BDF8),
         onLightFill = Color.White,
         onDarkFill = Color(0xFF0B0D12),

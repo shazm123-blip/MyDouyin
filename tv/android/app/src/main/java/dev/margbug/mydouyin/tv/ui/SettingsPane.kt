@@ -17,6 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -426,17 +431,47 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item {
+        var confirmClearGeneral by remember { mutableStateOf(false) }
         SettingRow(
-            label = "清理通用缓存",
-            value = if (vm.clearingCache) "清理中…" else "清空页面与封面（保留账号与历史）",
-            onClick = vm::clearGeneralCache,
+            label = if (confirmClearGeneral) "确认清理通用缓存？" else "清理通用缓存",
+            value = when {
+                vm.clearingCache -> "清理中…"
+                confirmClearGeneral -> "再次点击确认清空页面与封面"
+                else -> "清空页面与封面（保留账号与历史）"
+            },
+            valueColor = if (confirmClearGeneral) TvColors.danger else TvColors.textDim,
+            modifier = Modifier.onFocusChanged { if (!it.hasFocus) confirmClearGeneral = false },
+            onClick = {
+                if (vm.clearingCache) return@SettingRow
+                if (confirmClearGeneral) {
+                    confirmClearGeneral = false
+                    vm.clearGeneralCache()
+                } else {
+                    confirmClearGeneral = true
+                }
+            },
         )
     }
     item {
+        var confirmClearVideo by remember { mutableStateOf(false) }
         SettingRow(
-            label = "清理点播视频缓存",
-            value = if (vm.clearingCache) "清理中…" else "清空本地视频分片缓存",
-            onClick = vm::clearVideoCache,
+            label = if (confirmClearVideo) "确认清理点播视频缓存？" else "清理点播视频缓存",
+            value = when {
+                vm.clearingCache -> "清理中…"
+                confirmClearVideo -> "再次点击确认清空本地视频分片"
+                else -> "清空本地视频分片缓存"
+            },
+            valueColor = if (confirmClearVideo) TvColors.danger else TvColors.textDim,
+            modifier = Modifier.onFocusChanged { if (!it.hasFocus) confirmClearVideo = false },
+            onClick = {
+                if (vm.clearingCache) return@SettingRow
+                if (confirmClearVideo) {
+                    confirmClearVideo = false
+                    vm.clearVideoCache()
+                } else {
+                    confirmClearVideo = true
+                }
+            },
         )
     }
     item { SettingsHeader("索尼影院与音画（HDMI eARC）") }
@@ -707,7 +742,9 @@ private fun SettingsHeader(text: String) {
         text,
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         color = TvColors.textDim,
-        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+        modifier = Modifier
+            .padding(top = 14.dp, bottom = 2.dp)
+            .semantics { heading() },
     )
 }
 
@@ -716,10 +753,15 @@ private fun CacheBudgetDialog(current: Int, dismiss: () -> Unit, save: (Int) -> 
     var value by remember { mutableStateOf(current.toString()) }
     val first = remember { FocusRequester() }
     val size = value.toIntOrNull() ?: 0
-    Dialog(onDismissRequest = dismiss) {
+    Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Column(
             Modifier
                 .padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
                 .background(TvColors.surface, RoundedCornerShape(20.dp))
                 .padding(22.dp)
                 .focusProperties { onExit = { cancelFocusChange() } }

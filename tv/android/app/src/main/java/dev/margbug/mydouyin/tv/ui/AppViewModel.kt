@@ -1070,6 +1070,38 @@ class AppViewModel internal constructor(
         resolve(target.request, target.startAtSec, target.playWhenReady, target.autoAdvance, target.beforeOpen)
     }
 
+    /** Unified player recovery for Live, VOD, and Short-Feed playback errors. */
+    fun retryPlayback() {
+        if (failedReopen != null) {
+            retryReopen()
+            return
+        }
+        val session = playback.session
+        if (session?.isLive == true) {
+            reconnectLive()
+            return
+        }
+        if (session != null) {
+            val ep = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }
+            val posSec = (playback.positionMs() / 1000L).toInt().takeIf { it > 0 }
+            resolve(
+                PlayRequest(
+                    source = session.source,
+                    id = session.id,
+                    episodeIndex = session.currentEpisodeIndex,
+                    episodeId = ep?.id.orEmpty(),
+                    routeId = session.routes.firstOrNull { it.active }?.id.orEmpty(),
+                    quality = session.qualities.firstOrNull { it.active }?.id.orEmpty(),
+                    audioTrack = session.audioTracks.firstOrNull { it.active }?.id.orEmpty(),
+                ),
+                startAtSec = posSec,
+            )
+            return
+        }
+        val current = playbackQueue?.current ?: return
+        resolve(PlayRequest(current.source, current.id))
+    }
+
     /** True while an automatic end-of-playback transition is loading or buffering the next item. */
     var isAutoAdvancing by mutableStateOf(false)
         private set
@@ -3874,7 +3906,7 @@ class AppViewModel internal constructor(
         }
         searchJob?.cancel()
         suggestJob?.cancel()
-        val restoreKey = if (returnPage == Page.FEED || returnPage == Page.HISTORY) {
+        val restoreKey = if (returnPage == Page.FEED || returnPage == Page.HISTORY || returnPage == Page.HUB) {
             (focusedTarget as? FocusedTarget.Card)?.takeIf { it.fromPage == returnPage }?.focusKey
         } else {
             null

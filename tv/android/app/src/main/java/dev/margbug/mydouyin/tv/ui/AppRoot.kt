@@ -137,12 +137,12 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
                 when (val core = vm.core) {
                     CoreUi.Starting -> StatusMessage("正在启动 MyMedia TV 内核…", Modifier.align(Alignment.Center))
                     is CoreUi.Missing -> CoreProblem(
-                        "这个安装包没有带内核（libmydouyin_core.so）",
-                        "用 scripts/build-android-tv.sh 不带 --skip-core 重新打包后再装。\n${core.reason}",
+                        "应用核心组件缺失，无法启动",
+                        "请重新安装完整版应用后再试。\n${core.reason}",
                         vm::startCore,
                     )
-                    is CoreUi.Failed -> CoreProblem("内核启动失败", core.message, vm::startCore)
-                    is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
+                    is CoreUi.Failed -> CoreProblem("服务启动失败", core.message, vm::startCore)
+                    is CoreUi.Crashed -> CoreProblem("上次运行意外中断", core.report, vm::startCore, log = true)
                     CoreUi.Ready -> ReadyRoot(vm, onExit)
                 }
                 AppToastOverlay(vm, Modifier.align(Alignment.BottomCenter))
@@ -442,7 +442,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
             ) {
                 Text("切换模式", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
                 Text(
-                    "模式会记住各自的浏览位置 · 同组可直接切换子平台",
+                    "各平台会记住各自的浏览位置",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvColors.textDim,
                     modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
@@ -518,12 +518,13 @@ private fun ModeGroupTile(
                 onClick = { onPick(primary) },
                 onFocus = { tileFocused = it },
                 modifier = Modifier
-                    .size(width = MODE_PICKER_CARD_WIDTH, height = MODE_PICKER_CARD_HEIGHT)
+                    .width(MODE_PICKER_CARD_WIDTH)
+                    .heightIn(min = MODE_PICKER_CARD_HEIGHT)
                     .focusRequester(requester),
                 shape = RoundedCornerShape(16.dp),
                 container = if (isActiveGroup) accent.copy(alpha = 0.18f) else TvColors.surface,
             ) {
-                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -723,13 +724,27 @@ private fun AccountModal(vm: AppViewModel) {
         val saved = vm.savedAccounts
         if (saved.isEmpty()) {
             val account = vm.auth.modes[mode.id]?.account.orEmpty()
+            var confirmLogout by remember { mutableStateOf(false) }
             Text(account.ifBlank { "已登录" }, color = TvColors.text)
-            PillButton("退出登录", { vm.logout(mode) })
+            PillButton(
+                if (confirmLogout) "确认退出登录" else "退出登录",
+                {
+                    if (confirmLogout) {
+                        confirmLogout = false
+                        vm.logout(mode)
+                    } else {
+                        confirmLogout = true
+                    }
+                },
+                selected = confirmLogout,
+                onFocus = { if (!it) confirmLogout = false },
+            )
             return@ModalFrame
         }
-        // Several logins kept (#758): one tap switches, 移除 forgets one, 添加账号 signs another in.
+        // Several logins kept (#758): one tap switches, 移除 uses 2-step confirm, 添加账号 signs another in.
         Text("点账号即可切换，切换后重新加载推荐与媒体库", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
         saved.forEach { a ->
+            var confirmRemove by remember(a.id) { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
                     listOf(a.name, a.handle).filter { it.isNotBlank() }.distinct().joinToString(" · "),
@@ -739,7 +754,19 @@ private fun AccountModal(vm: AppViewModel) {
                     leading = if (a.active) "✓" else null,
                     marqueeOnFocus = true,
                 )
-                PillButton("移除", { vm.removeAccount(mode, a) })
+                PillButton(
+                    if (confirmRemove) "确认移除" else "移除",
+                    {
+                        if (confirmRemove) {
+                            confirmRemove = false
+                            vm.removeAccount(mode, a)
+                        } else {
+                            confirmRemove = true
+                        }
+                    },
+                    selected = confirmRemove,
+                    onFocus = { if (!it) confirmRemove = false },
+                )
             }
         }
         PillButton("添加账号", { vm.startLogin(mode) }, leading = "+")

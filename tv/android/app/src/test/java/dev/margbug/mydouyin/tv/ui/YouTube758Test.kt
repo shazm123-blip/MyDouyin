@@ -214,6 +214,7 @@ class YouTube758UiTest {
         compose.onNodeWithText("✓ Bob").assertIsDisplayed()
 
         compose.onAllNodesWithText("移除")[0].performClick()
+        compose.onNodeWithText("确认移除").assertIsDisplayed().performClick()
         await { vm.savedAccounts.map { it.name } == listOf("Bob") }
         assertEquals(1, sent("DELETE", "/api/v1/auth/youtube/accounts/dev-a").size)
         compose.onNodeWithText("+ 添加账号").assertIsDisplayed()

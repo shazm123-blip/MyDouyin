@@ -497,7 +497,7 @@ private fun SourceRow(group: SourceGroup, sources: TvboxSources, vm: AppViewMode
                     onClick = { onOpen(src) },
                     onLongClick = { if (selected == null) selected = src },
                     onFocus = { cardFocused = it },
-                    modifier = Modifier.size(width = 236.dp, height = 84.dp)
+                    modifier = Modifier.width(236.dp).heightIn(min = 84.dp)
                         .then(if (index == target) Modifier.focusRequester(focus) else Modifier),
                     shape = RoundedCornerShape(14.dp),
                 ) {

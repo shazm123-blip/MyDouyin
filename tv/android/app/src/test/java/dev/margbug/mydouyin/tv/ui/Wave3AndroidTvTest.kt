@@ -55,8 +55,14 @@ class Wave3AndroidTvTest {
 
     @Test
     fun porcelainLightStatusTokensAndFocusedSecondaryTextClearWcagAA() {
-        assertEquals(Color(0xFF15803D), PorcelainLightTokens.positive)
+        assertEquals(Color(0xFF146C32), PorcelainLightTokens.positive)
         assertEquals(Color(0xFFB45309), PorcelainLightTokens.warning)
+        assertEquals(Color(0xFF9A4D00), PorcelainLightTokens.scoreGold)
+
+        val positiveOnElevated = contrastRatio(PorcelainLightTokens.positive, PorcelainLightTokens.surfaceElevated)
+        val scoreOnCanvas = contrastRatio(PorcelainLightTokens.scoreGold, PorcelainLightTokens.canvas)
+        assertTrue("positive on surfaceElevated must clear 4.5:1 (got $positiveOnElevated)", positiveOnElevated >= 4.5)
+        assertTrue("scoreGold on canvas must clear 4.5:1 (got $scoreOnCanvas)", scoreOnCanvas >= 4.5)
 
         val positiveOnWhite = contrastRatio(PorcelainLightTokens.positive, Color.White)
         val warningOnWhite = contrastRatio(PorcelainLightTokens.warning, Color.White)

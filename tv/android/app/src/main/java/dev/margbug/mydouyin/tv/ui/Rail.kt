@@ -47,7 +47,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -144,12 +146,12 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
         // Restore the item inside the scrolling focus group, not the viewport.
         Column(
             Modifier.width(width).fillMaxHeight().then(scroll).then(interaction),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             RailItem(TvIcons.History, "继续观看", expanded, selected = vm.page == Page.HUB,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.HISTORY) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HUB) }
-            Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
+            Box(Modifier.padding(vertical = 2.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
             // Flat 6-platform pure Android TV navigation (secondary channels live in the top horizontal bar).
             val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
             val hidden = vm.settings.hiddenModes
@@ -175,7 +177,7 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 }
             }
             Spacer(Modifier.weight(1f))
-            Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
+            Box(Modifier.padding(vertical = 2.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(TvColors.border))
             RailItem(TvIcons.Search, "全局搜索", expanded, selected = vm.page == Page.SEARCH,
                 onFocus = { if (it) vm.onRailItemFocused(RailFocusItem.SEARCH) },
                 afterPointerClick = ::leaveRailAfterPointerClick) { vm.openGlobalSearch(); enterContent() }
@@ -205,15 +207,17 @@ private fun RailItem(
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val dismissDrawer = LocalRailDrawerDismiss.current
+    val isTv = LocalIsTv.current
     val itemSemantics = Modifier.semantics {
         // The expanded TV label already supplies the name through merged text.
         if (!expanded) contentDescription = label
+        role = Role.Tab
         this.selected = selected
         if (signedIn != null) stateDescription = if (signedIn) "已登录" else "未登录"
     }
     val itemInk = when {
         focused -> TvColors.focusPillText
-        selected -> accent
+        selected -> if (TvColors.isDark) accent else TvColors.text
         else -> TvColors.text
     }
     TvSurface(
@@ -231,7 +235,7 @@ private fun RailItem(
                 afterClick()
             }
         },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).then(itemSemantics),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (isTv) 38.dp else 48.dp).then(itemSemantics),
         shape = RoundedCornerShape(12.dp),
         container = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
         focusedContainer = TvColors.focusPillFill,

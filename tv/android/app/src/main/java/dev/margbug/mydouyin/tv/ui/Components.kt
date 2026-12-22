@@ -85,6 +85,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -914,8 +915,9 @@ fun MediaCardView(
                 )
             }
         }
+        val reducedMotion = rememberReducedMotion()
         val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
-        val title = if (focused) {
+        val title = if (focused && !reducedMotion) {
             val measurer = rememberTextMeasurer()
             remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) }
         } else {
@@ -925,13 +927,13 @@ fun MediaCardView(
             title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
                 .semantics { hideFromAccessibility() }
-                .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
+                .then(if (focused && !reducedMotion) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
             style = titleStyle,
             color = if (focused) TvColors.focusText else TvColors.text,
             minLines = 1,
             maxLines = 1,
             softWrap = false,
-            overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
+            overflow = if (focused && !reducedMotion) TextOverflow.Clip else TextOverflow.Ellipsis,
         )
         val meta = cardMeta(card)
         Text(
@@ -1027,17 +1029,21 @@ fun PillButton(
     val labelStyle = MaterialTheme.typography.labelLarge
     val ink = when {
         focused -> TvColors.focusPillText
-        watched && !selected -> accent
+        watched && !selected -> if (TvColors.isDark) accent else TvColors.text
         else -> TvColors.text
     }
     val label = listOfNotNull(if (leadingIcon == null) leading else null, text).joinToString(" ")
-    val runMarquee = marqueeOnFocus && focused
+    val reducedMotion = rememberReducedMotion()
+    val runMarquee = marqueeOnFocus && focused && !reducedMotion
+    val isTv = LocalIsTv.current
     TvSurface(
         onClick = onClick,
-        modifier = modifier.semantics {
-            this.selected = selected
-            if (watched) stateDescription = WATCHED_LABEL
-        },
+        modifier = modifier
+            .then(if (!isTv) Modifier.heightIn(min = 48.dp) else Modifier)
+            .semantics {
+                this.selected = selected
+                if (watched) stateDescription = WATCHED_LABEL
+            },
         shape = RoundedCornerShape(50),
         container = when {
             selected -> accent.copy(alpha = 0.28f)
@@ -1087,6 +1093,20 @@ fun PillButton(
 }
 
 @Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
+
+@Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
@@ -1095,7 +1115,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
-        modifier = modifier.padding(bottom = 10.dp),
+        modifier = modifier.padding(bottom = 10.dp).semantics { heading() },
     )
 }
 

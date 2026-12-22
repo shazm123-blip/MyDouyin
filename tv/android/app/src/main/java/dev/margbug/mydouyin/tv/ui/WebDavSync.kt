@@ -87,9 +87,43 @@ internal fun WebDavSyncSection(
         WebDavField("账号口令", passphrase, if (v.passphraseSet) "已保存，留空不改" else "至少 8 个字符，各设备填同一个", colors, secret = true) { passphrase = it }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val busy = vm.webdavBusy
-            button(if (busy == "test") "连接中…" else "测试连接") { run("test") }
-            button(if (busy == "upload") "上传中…" else "上传登录账号") { run("upload") }
-            button(if (busy == "restore") "恢复中…" else "从云端恢复账号") { run("restore") }
+            var confirmUpload by remember { mutableStateOf(false) }
+            var confirmRestore by remember { mutableStateOf(false) }
+            button(if (busy == "test") "连接中…" else "测试连接") {
+                confirmUpload = false
+                confirmRestore = false
+                run("test")
+            }
+            button(
+                when {
+                    busy == "upload" -> "上传中…"
+                    confirmUpload -> "确认覆盖云端账号"
+                    else -> "上传登录账号"
+                },
+            ) {
+                if (confirmUpload) {
+                    confirmUpload = false
+                    run("upload")
+                } else {
+                    confirmRestore = false
+                    confirmUpload = true
+                }
+            }
+            button(
+                when {
+                    busy == "restore" -> "恢复中…"
+                    confirmRestore -> "确认覆盖本机账号"
+                    else -> "从云端恢复账号"
+                },
+            ) {
+                if (confirmRestore) {
+                    confirmRestore = false
+                    run("restore")
+                } else {
+                    confirmUpload = false
+                    confirmRestore = true
+                }
+            }
         }
     }
 }

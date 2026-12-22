@@ -250,7 +250,7 @@ internal fun DiagnosticsDialog(vm: AppViewModel) {
             ) {
                 PillButton("复制诊断信息", {
                     val copied = copyDiagnosticsToClipboard(context, report)
-                    Toast.makeText(context, if (copied) "已复制诊断信息" else "无法访问剪贴板", Toast.LENGTH_SHORT).show()
+                    vm.showToast(if (copied) "已复制诊断信息" else "无法访问剪贴板")
                 }, Modifier.focusRequester(focus))
                 PillButton("刷新", {
                     revision++
