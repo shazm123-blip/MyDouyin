@@ -1305,6 +1305,11 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
             || (!serverParaStartMs.isEmpty && serverParaStartMs.count * 5 >= max(1, spokenParaCount * 4))
         let alignFileExt = play.codec.lowercased().contains("mp3") ? "mp3" : "mp4"
         var sharedLocalFileURL: URL?
+        defer {
+            if !adopted, let fileURL = sharedLocalFileURL {
+                try? FileManager.default.removeItem(at: fileURL)
+            }
+        }
         if Self.shouldPredownloadChapterAudio(
             inBackground: self.inBackground,
             hasDenseExact: hasDenseExact,
@@ -1316,11 +1321,6 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 sharedLocalFileURL = downloaded
             }
             try Task.checkCancellation()
-        }
-        defer {
-            if !adopted, let fileURL = sharedLocalFileURL {
-                try? FileManager.default.removeItem(at: fileURL)
-            }
         }
 
         let playbackURL = sharedLocalFileURL ?? url
@@ -1647,7 +1647,9 @@ public final class DualEngineTTS: NSObject, AVSpeechSynthesizerDelegate, AVAudio
                 guard !Task.isCancelled else { return }
                 self.fallbackNotice = "OpenAI TTS 暂不可用，已自动回落至 Apple 离线语音"
                 self.activeEngineLabel = "Apple 离线语音（自动回落）"
-                self.speakWithSystemVoice(text: text)
+                if !self.isPaused {
+                    self.speakWithSystemVoice(text: text)
+                }
             }
         }
     }

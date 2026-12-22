@@ -206,9 +206,9 @@ public struct CoreModesResponse: Codable, Sendable, Hashable {
     @Lenient public var modes: [CoreModeInfo] = []
 }
 
-public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable {
-    public var source: String
-    public var id: String
+public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable, WireDefaultable {
+    @Lenient public var source: String = ""
+    @Lenient public var id: String = ""
     @Lenient public var title: String = ""
     @Lenient public var subtitle: String = ""
     @Lenient public var author: String = ""
@@ -227,6 +227,10 @@ public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var isVertical: Bool = false
     public var watchedAt: String? = nil
     @Lenient public var extra: [String: JSONValue] = [:]
+
+    public init() {
+        self.init(source: "", id: "")
+    }
 
     public init(
         source: String,
@@ -277,22 +281,31 @@ public struct CoreMediaCard: Codable, Sendable, Hashable, Identifiable {
     /// rather than generic recommendations.
     public var isHongguoSameWork: Bool {
         if let kind = extra["adaptationKind"]?.stringValue, !kind.isEmpty {
-            return kind != "recommend"
+            return kind == "season" || kind == "same_novel" || kind == "same_title"
         }
-        return extra["kind"]?.stringValue == "adaptation"
+        if extra["kind"]?.stringValue == "adaptation" {
+            return true
+        }
+        return badge == "同系列" || badge == "同原著" || badge == "同名改编"
+            || (badge.hasPrefix("第") && badge.hasSuffix("季"))
     }
 
     /// True when a Hongguo season/adaptation card is announced but not yet released ("待上线").
+    /// Note: Go sets `extra["isReservation"] = true` for ALL reservation cards (both already
+    /// online and unreleased), and sets `extra["reservationOnly"] = true` only when unplayable.
     public var isReservationOnly: Bool {
         if badge == "待上线" || subtitle.contains("待上线") {
             return true
         }
-        for key in ["reservationOnly", "isReservation", "reservation"] {
+        for key in ["reservationOnly", "reservation"] {
             guard let value = extra[key] else { continue }
             if value.boolValue == true { return true }
             if let raw = value.stringValue?.lowercased(), raw == "true" || raw == "1" {
                 return true
             }
+        }
+        if extra["isReservation"]?.boolValue == true, extra["reservationOnline"]?.boolValue == false {
+            return true
         }
         return false
     }
@@ -383,6 +396,7 @@ public struct CoreEpisode: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var ref: Int64 = 0
     @Lenient public var durationSec: Int = 0
     @Lenient public var url: String = ""
+    @Lenient public var watched: Bool = false
     @Lenient public var extra: [String: JSONValue] = [:]
 
     public var stableID: String {
@@ -406,8 +420,9 @@ public struct CoreRoute: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct CoreDetail: Codable, Sendable, Hashable {
-    public var card: CoreMediaCard
+    @Lenient public var card: CoreMediaCard = CoreMediaCard()
     @Lenient public var description: String = ""
+    @Lenient public var postBody: String = ""
     @Lenient public var tags: [String] = []
     @Lenient public var year: String = ""
     @Lenient public var area: String = ""
@@ -522,6 +537,10 @@ public struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient public var extra: [String: JSONValue] = [:]
     @Lenient public var maxHeight: Int = 0
 
+    public init() {
+        self.init(source: "", id: "")
+    }
+
     public init(
         source: String,
         id: String,
@@ -557,6 +576,7 @@ public struct CoreRouteRef: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var id: String = ""
     @Lenient public var name: String = ""
     @Lenient public var active: Bool = false
+    @Lenient public var episodes: [CoreEpisode] = []
 }
 
 public struct CoreSubtitle: Codable, Sendable, Hashable, Identifiable {
@@ -568,7 +588,7 @@ public struct CoreSubtitle: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var bilingual: Bool = false
 }
 
-public struct CoreDanmakuInfo: Codable, Sendable, Hashable {
+public struct CoreDanmakuInfo: Codable, Sendable, Hashable, WireDefaultable {
     @Lenient public var supported: Bool = false
     @Lenient public var mode: String = ""
     @Lenient public var endpoint: String = ""
@@ -577,7 +597,7 @@ public struct CoreDanmakuInfo: Codable, Sendable, Hashable {
     public init() {}
 }
 
-public struct CorePlayActions: Codable, Sendable, Hashable {
+public struct CorePlayActions: Codable, Sendable, Hashable, WireDefaultable {
     @Lenient public var canLike: Bool = false
     @Lenient public var liked: Bool = false
     @Lenient public var canCollect: Bool = false
@@ -634,8 +654,8 @@ public struct CorePlaySession: Codable, Sendable, Hashable, Identifiable {
     @Lenient public var currentEpisodeIndex: Int = 0
     @Lenient public var chapters: [CoreChapter] = []
     @Lenient public var subtitles: [CoreSubtitle] = []
-    public var danmaku: CoreDanmakuInfo = CoreDanmakuInfo()
-    public var actions: CorePlayActions = CorePlayActions()
+    @Lenient public var danmaku: CoreDanmakuInfo = CoreDanmakuInfo()
+    @Lenient public var actions: CorePlayActions = CorePlayActions()
     public var nextCard: CoreMediaCard? = nil
 
     public var appleMode: AppleMode? { AppleMode(rawValue: source) }
@@ -957,6 +977,7 @@ public struct CoreWebDAVPatch: Encodable, Sendable, Hashable {
 
 public struct CoreWebDAVResult: Codable, Sendable, Hashable {
     @Lenient public var logins: Int = 0
+    @Lenient public var unchanged: Bool = false
 }
 
 public struct CoreDownloadRequest: Encodable, Sendable, Hashable {
@@ -972,6 +993,10 @@ public struct CoreDownloadRequest: Encodable, Sendable, Hashable {
     public var episodeId: String
     public var quality: String
     public var audioQuality: String
+
+    public init() {
+        self.init(source: "", id: "")
+    }
 
     public init(
         source: String,

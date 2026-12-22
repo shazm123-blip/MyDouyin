@@ -1141,10 +1141,31 @@ func (t *tvboxMode) searchProgress(ctx context.Context, q string, emit func([]Me
 }
 
 // Image fetches a cover as a TVBox client does: its inline @Referer=
-// headers, Douban's Referer, the proxy rules of the client.
+// headers, Douban's Referer, the proxy rules of the client, routed through
+// core's SSRF-hardened image transport (allowing LAN/loopback while blocking
+// link-local/metadata/non-http(s) on every hop and dial).
 func (t *tvboxMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
-	data, err := t.svc.FetchImage(ctx, raw, nil)
+	var useProxy bool
+	var proxyURL string
+	if t.e != nil && t.e.settings != nil {
+		st := t.e.settings.Get()
+		useProxy = st.TVBoxUseProxy
+		proxyURL = st.ProxyURL
+	}
+	data, err := t.svc.FetchImageWith(ctx, raw, nil, func(ctx context.Context, target string, hdrs map[string]string) ([]byte, error) {
+		reqHeaders := make(map[string]string, len(hdrs)+1)
+		reqHeaders["User-Agent"] = tvbox.DefaultUserAgent
+		for k, v := range hdrs {
+			reqHeaders[k] = v
+		}
+		b, _, err := fetchCheckedImage(ctx, target, reqHeaders, true, useProxy, proxyURL)
+		return b, err
+	})
 	if err != nil {
+		var coreErr *Error
+		if errors.As(err, &coreErr) {
+			return nil, "", false, coreErr
+		}
 		return nil, "", false, ErrUpstream(err)
 	}
 	return data, http.DetectContentType(data), true, nil

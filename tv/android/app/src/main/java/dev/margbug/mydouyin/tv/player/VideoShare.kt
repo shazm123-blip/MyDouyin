@@ -16,8 +16,14 @@ import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private val BVID = Regex("BV[0-9A-Za-z]{10}")
 private val YOUTUBE_ID = Regex("[0-9A-Za-z_-]{11}")
@@ -86,9 +92,21 @@ internal fun buildSaveVideoRequest(core: CoreClient, s: PlaySession): Request =
  */
 internal suspend fun saveVideo(context: Context, core: CoreClient, s: PlaySession, name: String, onProgress: suspend (Float) -> Unit): String {
     val request = buildSaveVideoRequest(core, s)
-    core.mediaHttp.newCall(request).execute().use { response ->
-        check(response.isSuccessful) { "HTTP ${response.code}" }
-        val body = checkNotNull(response.body)
+    val call = core.mediaHttp.newCall(request)
+    val response = suspendCancellableCoroutine<Response> { cont ->
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) cont.resume(response) else response.close()
+            }
+        })
+    }
+    response.use { resp ->
+        check(resp.isSuccessful) { "HTTP ${resp.code}" }
+        val body = checkNotNull(resp.body)
         val type = body.contentType()?.let { "${it.type}/${it.subtype}" }?.takeIf { it.startsWith("video/") } ?: "video/mp4"
         val ext = when (type) {
             "video/x-flv" -> "flv"
@@ -117,14 +135,20 @@ internal suspend fun saveVideo(context: Context, core: CoreClient, s: PlaySessio
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            val file = File(dir, "$name.$ext")
+            val target = File(dir, "$name.$ext")
+            val tmp = File(dir, "$name.$ext.${System.nanoTime()}.part")
             try {
-                file.outputStream().use { copy(it) }
+                tmp.outputStream().use { copy(it) }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
             } catch (e: Throwable) {
-                file.delete()
+                tmp.delete()
                 throw e
             }
-            return file.absolutePath
+            return target.absolutePath
         }
         val resolver = context.contentResolver
         val folder = "${Environment.DIRECTORY_MOVIES}/MyDouyin"

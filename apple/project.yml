@@ -74,9 +74,10 @@ targets:
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.entertainment
-        # Custom HTTP media remains supported. Restore default ATS on known service domains.
+        # Custom HTTP media and local LAN/loopback services remain supported; default ATS protects public HTTPS.
         NSAppTransportSecurity: &serviceTransport
-          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsForMedia: true
           NSExceptionDomains:
             api.openai.com: { NSIncludesSubdomains: true }
             dav.jianguoyun.com: { NSIncludesSubdomains: true }

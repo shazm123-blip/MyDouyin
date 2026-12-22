@@ -1392,6 +1392,7 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 		infoErr error
 	)
 	sctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer wg.Wait()
 	defer cancel()
 	wg.Add(1)
 	go func() { defer wg.Done(); info, infoErr = svc.PlayerInfo(sctx, d.BVID, pg.CID) }()
@@ -2051,7 +2052,25 @@ func (b *biliMode) Report(ctx context.Context, r ProgressReport) error {
 }
 
 func (b *biliMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
-	data, err := b.service().FetchImage(ctx, raw)
+	svc := b.service()
+	if _, real := svc.(*bili.Client); real {
+		u := bili.NormalizeImageURL(raw)
+		if u == "" {
+			return nil, "", false, errBadRequest("图片地址无效")
+		}
+		data, ct, err := fetchCheckedImage(ctx, u, map[string]string{
+			"User-Agent": bili.DefaultUA,
+			"Referer":    imageReferer[ModeBili],
+		}, false, false, "")
+		if err != nil {
+			return nil, "", false, err
+		}
+		if ct == "" {
+			ct = http.DetectContentType(data)
+		}
+		return data, ct, true, nil
+	}
+	data, err := svc.FetchImage(ctx, raw)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -2118,24 +2137,34 @@ func (b *biliMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error
 	if b.cfg.ProfileDir == "" {
 		return AuthState{}, errBadRequest("没有可写的配置目录")
 	}
+	sessionPath := filepath.Join(b.cfg.ProfileDir, "bilibili-session.json")
+	prevBytes, prevErr := os.ReadFile(sessionPath)
 	data, _ := json.MarshalIndent(s, "", "  ")
-	if err := writeFileAtomic(filepath.Join(b.cfg.ProfileDir, "bilibili-session.json"), data); err != nil {
+	if err := writeFileAtomic(sessionPath, data); err != nil {
 		return AuthState{}, err
 	}
 	svc := newBiliService(b.cfg)
 	if _, ok, err := svc.NavAccount(ctx); err != nil || !ok {
-		_ = os.Remove(filepath.Join(b.cfg.ProfileDir, "bilibili-session.json"))
-		b.mu.Lock()
-		b.svc = newBiliService(b.cfg)
-		b.mu.Unlock()
+		if prevErr == nil {
+			_ = writeFileAtomic(sessionPath, prevBytes)
+		} else {
+			_ = os.Remove(sessionPath)
+		}
+		if closer, ok := svc.(interface{ CloseIdleConnections() }); ok {
+			closer.CloseIdleConnections()
+		}
 		if err == nil {
 			err = errors.New("Cookie 已失效")
 		}
 		return AuthState{}, ErrNeedLogin("导入的哔哩哔哩登录无效：" + err.Error())
 	}
 	b.mu.Lock()
+	oldSvc := b.svc
 	b.svc = svc
 	b.mu.Unlock()
+	if closer, ok := oldSvc.(interface{ CloseIdleConnections() }); ok && oldSvc != svc {
+		closer.CloseIdleConnections()
+	}
 	b.resetAccountState()
 	return b.Auth(ctx), nil
 }

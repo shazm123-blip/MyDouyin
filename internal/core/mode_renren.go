@@ -787,6 +787,23 @@ func (r *renrenMode) Report(ctx context.Context, p ProgressReport) error {
 }
 
 func (r *renrenMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
+	if _, real := r.svc.(*rr.Client); real {
+		u := rr.NormalizeImageURL(raw, true)
+		if u == "" {
+			return nil, "", false, errBadRequest("图片地址无效")
+		}
+		data, ct, err := fetchCheckedImage(ctx, u, map[string]string{
+			"User-Agent": rr.DefaultUserAgent,
+			"Referer":    rr.DefaultWebReferer,
+		}, false, false, "")
+		if err != nil {
+			return nil, "", false, err
+		}
+		if ct == "" {
+			ct = http.DetectContentType(data)
+		}
+		return data, ct, true, nil
+	}
 	data, err := r.svc.Image(ctx, raw)
 	if err != nil {
 		return nil, "", false, err

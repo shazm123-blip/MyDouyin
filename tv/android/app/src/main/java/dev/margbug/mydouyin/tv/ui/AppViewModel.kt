@@ -703,6 +703,7 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
 }
 
 internal const val MAX_LIVE_AUTO_DOWNGRADES = 4
+internal const val MAX_VOD_STREAM_RECOVERIES = 3
 
 /** Picks the next lower quality tier from a finest-first live quality list, or null at the lowest tier. */
 internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption? {
@@ -953,6 +954,10 @@ class AppViewModel internal constructor(
             return
         }
         pendingWatchNext = null
+        if (sleepTimer.state.isExpired) return
+        leaveOverlays()
+        diagnosticsOpen = false
+        liveList = null
         val card = MediaCard(
             source = launch.source,
             id = launch.id,
@@ -967,6 +972,7 @@ class AppViewModel internal constructor(
         val startAt = launch.positionSec.takeIf { it > 0 }
         playOrigin = card
         playbackQueue = PlaybackQueue(listOf(card), 0, null)
+        playback.prepareSwitch(card)
         if (launch.source == Mode.HONGGUO) {
             intent(UiIntent.PlayShort)
             resolve(req, startAtSec = startAt)
@@ -1027,6 +1033,10 @@ class AppViewModel internal constructor(
     )
     private var youtubeRecoveryAttempted = false
     private var vodRecoveredSessionId: String? = null
+    private var vodRecoveryItemKey: String? = null
+    private val vodTriedRoutes = mutableSetOf<String>()
+    private val vodTriedQualities = mutableSetOf<String>()
+    private var vodRecoveryAttempts = 0
     private var deferredPostFrameJob: Job? = null
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
@@ -2851,10 +2861,19 @@ class AppViewModel internal constructor(
 
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null, autoAdvance: Boolean = false) {
-        youtubeRecoveryAttempted = false
+        resetVodRecovery()
         if (!autoAdvance) clearAutoAdvance()
-        if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
+        if ((remote as? RemoteState.LongPlayer)?.live != live) intent(UiIntent.PlayLong(live))
         resolve(if (live) request else request.withDecodableQuality(), startAtSec, autoAdvance = autoAdvance)
+    }
+
+    private fun resetVodRecovery() {
+        youtubeRecoveryAttempted = false
+        vodRecoveredSessionId = null
+        vodRecoveryItemKey = null
+        vodTriedRoutes.clear()
+        vodTriedQualities.clear()
+        vodRecoveryAttempts = 0
     }
 
     private fun PlayRequest.withDecodableQuality(): PlayRequest =
@@ -2955,30 +2974,53 @@ class AppViewModel internal constructor(
         val r = playback.request ?: return false
         if (s.isLive) return false
         val sessionKey = s.sessionId.ifBlank { "${s.source.id}:${s.id}:${s.currentEpisodeIndex}:${s.streamUrl}" }
-        if (!manualRetry && vodRecoveredSessionId == sessionKey) return false
+        val itemKey = "${s.source.id}:${s.id}:${s.currentEpisodeIndex}"
+        if (manualRetry) {
+            resetVodRecovery()
+        } else {
+            if (vodRecoveredSessionId == sessionKey) return false
+            if (vodRecoveryItemKey != itemKey) {
+                resetVodRecovery()
+                vodRecoveryItemKey = itemKey
+            }
+            if (vodRecoveryAttempts >= MAX_VOD_STREAM_RECOVERIES) return false
+        }
+        val currentRouteId = r.routeId.ifBlank { s.routes.firstOrNull { it.active }?.id.orEmpty() }
+        if (currentRouteId.isNotEmpty()) vodTriedRoutes.add(currentRouteId)
+        val currentQualityId = r.quality.ifBlank { s.qualities.firstOrNull { it.active }?.id.orEmpty() }
+        if (currentQualityId.isNotEmpty()) vodTriedQualities.add(currentQualityId)
+
         val resumeSec = (playback.positionMs() / 1000).toInt().coerceAtLeast(0)
-        val activeRouteIdx = s.routes.indexOfFirst { it.active }
-        val nextRoute = if (s.routes.size > 1) {
-            s.routes.getOrNull(if (activeRouteIdx >= 0) (activeRouteIdx + 1) % s.routes.size else 1)
-                ?.takeIf { it.id != r.routeId }
+        val candidateRoutes = s.routes.filter { route ->
+            !(s.source == Mode.BILI && route.id == "season")
+        }
+        val activeRouteIdx = candidateRoutes.indexOfFirst { it.active || it.id == currentRouteId }
+        val nextRoute = if (candidateRoutes.size > 1) {
+            val ordered = (1 until candidateRoutes.size).map { offset ->
+                candidateRoutes[(if (activeRouteIdx >= 0) activeRouteIdx + offset else offset) % candidateRoutes.size]
+            }
+            ordered.firstOrNull { it.id != currentRouteId && it.id !in vodTriedRoutes }
         } else null
         // A fresh session ID must not restart recovery indefinitely. A rejected
         // resume range can fail before ExoPlayer renders its first frame.
         val youtube = s.source == Mode.YOUTUBE
         if (youtube && youtubeRecoveryAttempted && !manualRetry) return false
         val nextQuality = if (youtube && !manualRetry && r.quality.isEmpty()) {
-            lowerResolutionQuality(s.qualities)
+            lowerResolutionQuality(s.qualities)?.takeIf { it.id !in vodTriedQualities }
         } else if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
-            val activeQ = s.qualities.indexOfFirst { it.active }
-            s.qualities.getOrNull(if (activeQ >= 0) (activeQ + 1) % s.qualities.size else 1)
-                ?.takeIf { it.id != r.quality }
+            val activeQ = s.qualities.indexOfFirst { it.active || it.id == currentQualityId }
+            (1 until s.qualities.size).map { offset ->
+                s.qualities[(if (activeQ >= 0) activeQ + offset else offset) % s.qualities.size]
+            }.firstOrNull { it.id != currentQualityId && it.id !in vodTriedQualities }
         } else null
         val retryReq = when {
             nextQuality != null -> {
+                vodTriedQualities.add(nextQuality.id)
                 showToast("播放线路异常，已自动切换至 ${nextQuality.label}")
                 r.copy(quality = nextQuality.id)
             }
             nextRoute != null -> {
+                vodTriedRoutes.add(nextRoute.id)
                 showToast("当前线路异常，已自动切换至 ${nextRoute.name}")
                 r.copy(routeId = nextRoute.id, quality = "")
             }
@@ -2990,6 +3032,8 @@ class AppViewModel internal constructor(
         }
         if (youtube) youtubeRecoveryAttempted = true
         vodRecoveredSessionId = sessionKey
+        vodRecoveryItemKey = itemKey
+        if (!manualRetry) vodRecoveryAttempts++
         playback.prepareSwitch(playOrigin)
         resolve(retryReq, startAtSec = resumeSec)
         return true
@@ -5122,10 +5166,16 @@ class AppViewModel internal constructor(
         playback.close()
         val images = imageLoader
         imageLoader = null
+        val oldClient = client
+        client = null
         eventsJob?.cancel()
         eventsJob = null
         bridge?.stop()
-        runtimeLease.close(writer) { images?.shutdown() }
+        runtimeLease.close(writer) {
+            images?.shutdown()
+            CoverImages.shutdown()
+            oldClient?.close()
+        }
     }
 
     companion object {

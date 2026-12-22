@@ -5,6 +5,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -151,7 +152,12 @@ func (t *tvboxMode) allLiveGroups(ctx context.Context) ([]liveGroup, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errs[0]
+		for _, err := range errs {
+			if err != nil {
+				return nil, err
+			}
+		}
+		return nil, ErrUpstream(errors.New("直播源里没有可用频道"))
 	}
 	return out, nil
 }
@@ -174,6 +180,9 @@ func (t *tvboxMode) liveFeed(ctx context.Context, group string) (FeedPage, error
 	groups, err := t.allLiveGroups(ctx)
 	if err != nil {
 		return FeedPage{}, err
+	}
+	if len(groups) == 0 {
+		return FeedPage{}, ErrUpstream(errors.New("直播源里没有可用频道"))
 	}
 	fg := FilterGroup{Key: "group", Label: "分组"}
 	pick := 0

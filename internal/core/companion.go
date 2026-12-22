@@ -160,6 +160,9 @@ func (s *companionState) historyChanged() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return
+	}
 	if s.syncTime != nil {
 		s.syncTime.Stop()
 	}

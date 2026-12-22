@@ -92,13 +92,14 @@ func decodeLiveFramesDepth(raw []byte, depth int, budget *int) ([]liveFrame, err
 	var out []liveFrame
 	pos := 0
 	for pos+liveHeaderLen <= len(raw) {
-		pktLen := int(binary.BigEndian.Uint32(raw[pos : pos+4]))
+		rawPktLen := binary.BigEndian.Uint32(raw[pos : pos+4])
 		hdrLen := int(binary.BigEndian.Uint16(raw[pos+4 : pos+6]))
 		protoVer := binary.BigEndian.Uint16(raw[pos+6 : pos+8])
 		op := binary.BigEndian.Uint32(raw[pos+8 : pos+12])
-		if pktLen < liveHeaderLen || hdrLen < liveHeaderLen || hdrLen > pktLen || pos+pktLen > len(raw) {
+		if rawPktLen < liveHeaderLen || hdrLen < liveHeaderLen || uint32(hdrLen) > rawPktLen || uint64(rawPktLen) > uint64(len(raw)-pos) {
 			break
 		}
+		pktLen := int(rawPktLen)
 		body := raw[pos+hdrLen : pos+pktLen]
 		pos += pktLen
 

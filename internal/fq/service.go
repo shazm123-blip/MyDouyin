@@ -1529,6 +1529,14 @@ func (s *Service) SetAuthCookies(cookies map[string]string) (AuthStatus, error) 
 	return s.auth.SetCookies(cookies)
 }
 
+func (s *Service) SnapshotAuthSession() []byte {
+	return s.auth.SnapshotRawSession()
+}
+
+func (s *Service) RestoreAuthSession(raw []byte) error {
+	return s.auth.RestoreRawSession(raw)
+}
+
 func (s *Service) ClearAuth() error {
 	if s.smsAuth != nil {
 		s.smsAuth.Reset()

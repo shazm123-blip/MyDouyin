@@ -152,11 +152,17 @@ func (c *Client) saveSessionLocked() {
 
 func (c *Client) clearSession() {
 	c.mu.Lock()
+	c.clearSessionLocked()
+	c.mu.Unlock()
+}
+
+func (c *Client) clearSessionLocked() {
 	mid := c.activeMID
 	if mid == "" {
 		mid = sessionMID(c.session)
 	}
 	c.session = Session{}
+	c.sessionGen++
 	c.activeMID = ""
 	c.wbiKey = ""
 	c.wbiAt = time.Time{}
@@ -171,7 +177,6 @@ func (c *Client) clearSession() {
 	}
 	c.saveSessionLocked()
 	c.saveAccountsLocked()
-	c.mu.Unlock()
 }
 
 // LoggedIn reports whether a Bilibili user session cookie is currently stored.
@@ -245,6 +250,7 @@ func (c *Client) csrfToken() string {
 func (c *Client) SetSession(s Session) {
 	c.mu.Lock()
 	c.session = s
+	c.sessionGen++
 	c.wbiKey = ""
 	c.wbiAt = time.Time{}
 	if sessionValid(s) && sessionMID(s) != "" {
@@ -345,6 +351,7 @@ func (c *Client) QRPoll(ctx context.Context, key string) (QRPollResult, error) {
 		}
 		c.mu.Lock()
 		c.session = sess
+		c.sessionGen++
 		c.wbiKey = ""
 		c.wbiAt = time.Time{}
 		if sessionMID(sess) != "" {
@@ -562,6 +569,7 @@ func (c *Client) appQRPoll(ctx context.Context, authCode string, adoptWebCookies
 			cookieSess.AppRefreshToken = appRefresh
 			cookieSess.AppTokenExpiresAt = expiresAt
 			c.session = cookieSess
+			c.sessionGen++
 			c.wbiKey = ""
 			c.wbiAt = time.Time{}
 			if sessionMID(cookieSess) != "" {
@@ -586,6 +594,7 @@ func (c *Client) appQRPoll(ctx context.Context, authCode string, adoptWebCookies
 						}
 						c.activeMID = midStr
 						c.session = c.accounts[i].Session
+						c.sessionGen++
 						matched = true
 						break
 					}
@@ -1035,24 +1044,33 @@ func (c *Client) fetchNavAccount(ctx context.Context, cookie string) (Account, b
 // NavAccount fetches /x/web-interface/nav to verify the stored login state,
 // populate the signed-in Account profile, and refresh cached WBI keys.
 func (c *Client) NavAccount(ctx context.Context) (Account, bool, error) {
+	c.mu.RLock()
+	gen := c.sessionGen
+	wasLoggedIn := sessionValid(c.session)
+	c.mu.RUnlock()
+
 	acc, ok, err := c.fetchNavAccount(ctx, c.cookieHeader(ctx))
 	if err != nil {
 		return Account{}, false, err
 	}
 	if !ok {
-		if c.LoggedIn() {
-			c.clearSession()
+		c.mu.Lock()
+		if c.sessionGen == gen && wasLoggedIn && sessionValid(c.session) {
+			c.clearSessionLocked()
 		}
+		c.mu.Unlock()
 		return Account{}, false, nil
 	}
 	c.mu.Lock()
-	c.session.Account = acc
-	if c.session.DedeUserID == "" && acc.MID > 0 {
-		c.session.DedeUserID = strconv.FormatInt(acc.MID, 10)
+	if c.sessionGen == gen && sessionValid(c.session) {
+		c.session.Account = acc
+		if c.session.DedeUserID == "" && acc.MID > 0 {
+			c.session.DedeUserID = strconv.FormatInt(acc.MID, 10)
+		}
+		c.upsertAccountLocked(c.session, true)
+		c.saveSessionLocked()
+		c.saveAccountsLocked()
 	}
-	c.upsertAccountLocked(c.session, true)
-	c.saveSessionLocked()
-	c.saveAccountsLocked()
 	c.mu.Unlock()
 	return acc, true, nil
 }
@@ -1060,8 +1078,12 @@ func (c *Client) NavAccount(ctx context.Context) (Account, bool, error) {
 // CheckAndRefreshCookie checks /x/passport-login/web/cookie/info and performs
 // the 4-step RSA-OAEP cookie refresh flow when Bilibili requests rotation.
 func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+
 	c.mu.RLock()
 	sess := c.session
+	gen := c.sessionGen
 	c.mu.RUnlock()
 	if sess.SESSDATA == "" || sess.BiliJCT == "" || sess.RefreshToken == "" {
 		return false, nil
@@ -1189,7 +1211,12 @@ func (c *Client) CheckAndRefreshCookie(ctx context.Context) (bool, error) {
 
 	oldRefreshToken := sess.RefreshToken
 	c.mu.Lock()
+	if c.sessionGen != gen {
+		c.mu.Unlock()
+		return false, nil
+	}
 	c.session = nextSess
+	c.sessionGen++
 	c.wbiKey = ""
 	c.wbiAt = time.Time{}
 	c.upsertAccountLocked(nextSess, true)
@@ -1243,6 +1270,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	}
 	if mid == "" || !c.removeAccountLocked(mid) {
 		c.session = Session{}
+		c.sessionGen++
 		c.activeMID = ""
 		c.wbiKey = ""
 		c.wbiAt = time.Time{}

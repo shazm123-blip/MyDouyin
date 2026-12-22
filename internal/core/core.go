@@ -97,9 +97,11 @@ type Core struct {
 	update    tvUpdater
 	downloads *downloads
 
-	resumeMu sync.Mutex
-	mu       sync.Mutex
-	stopped  bool
+	resumeMu   sync.Mutex
+	mu         sync.Mutex
+	stopCtx    context.Context
+	stopCancel context.CancelFunc
+	stopped    bool
 	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
 
 	diagMu       sync.RWMutex
@@ -191,8 +193,11 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	if len(cfg.EnabledModes) > 0 && slices.Contains(baseModes, ModeTVBox) {
 		seedDefaultTVBoxSubscription(profileDir)
 	}
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	c := &Core{
 		cfg:         cfg,
+		stopCtx:     stopCtx,
+		stopCancel:  stopCancel,
 		baseModes:   baseModes,
 		modes:       map[Mode]*lazyMode{},
 		pluginModes: map[Mode]pluginManifestInfo{},
@@ -577,6 +582,10 @@ func (c *Core) Close() error {
 
 // Stop saves state and closes the listeners and every mode.
 func (c *Core) Stop() {
+	if c.stopCancel != nil {
+		c.stopCancel()
+	}
+	_, _ = c.cancelDownload(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if c.comp != nil {

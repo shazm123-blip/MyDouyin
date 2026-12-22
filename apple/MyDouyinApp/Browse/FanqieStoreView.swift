@@ -28,6 +28,7 @@ struct FanqieStoreView: View {
         let refreshID: UUID?
         let account: UUID
         let revision: UUID?
+        let feedReload: UInt64
     }
 
     /// Zero-allocation random-access wrapper supplying `(offset, element)` without copying into `Array`.
@@ -65,7 +66,7 @@ struct FanqieStoreView: View {
     @State private var searchTicket = UUID()
 
     private var currentVisit: Visit {
-        Visit(request: request, id: visit, refreshID: refreshID, account: store.accountEpoch, revision: store.recommendationRevision[.fanqie])
+        Visit(request: request, id: visit, refreshID: refreshID, account: store.accountEpoch, revision: store.recommendationRevision[.fanqie], feedReload: store.feedReloadGeneration)
     }
 
     private var request: Request {
@@ -230,9 +231,6 @@ struct FanqieStoreView: View {
         }
         .task(id: currentVisit) {
             if loadedVisit != currentVisit { await load(refresh: loadedVisit != nil && loadedVisit?.refreshID != refreshID) }
-        }
-        .onChange(of: store.cacheClearedNonce) { _, _ in
-            loadedVisit = nil
         }
     }
 

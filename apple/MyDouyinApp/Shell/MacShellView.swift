@@ -270,6 +270,45 @@ public struct MacAuxiliaryPlayerWindow: View {
                             }
                             loadNonce &+= 1
                         },
+                        onSwitchStream: { quality, audioTrack in
+                            guard let client = store.client, let current = self.localSession else { return }
+                            let resumeSec = max(0, Int(engine.currentTimeSec))
+                            let activeEp = current.episodes.first { $0.index == current.currentEpisodeIndex }
+                            let activeRoute = current.routes.first(where: \.active)?.id ?? ""
+                            let oldSessionID = current.sessionId
+                            do {
+                                let req = CorePlayRequest(
+                                    source: current.source,
+                                    id: current.id,
+                                    routeId: activeRoute,
+                                    episodeIndex: current.currentEpisodeIndex,
+                                    episodeId: activeEp?.id ?? "",
+                                    quality: quality,
+                                    audioQuality: store.coreSettings.biliAudioQuality,
+                                    audioTrack: audioTrack,
+                                    extra: card.extra,
+                                    maxHeight: store.defaultMaxVideoHeight(forRequestedQuality: quality)
+                                )
+                                var next = try await client.play(request: req)
+                                if resumeSec > 0 && !next.isLive {
+                                    next.resumePositionSec = resumeSec
+                                }
+                                engine.teardown()
+                                self.localSession = next
+                                if !oldSessionID.isEmpty && oldSessionID != next.sessionId {
+                                    Task { try? await client.closePlay(sessionId: oldSessionID) }
+                                }
+                                await engine.load(
+                                    session: next,
+                                    client: client,
+                                    defaultSpeed: store.preferences.defaultPlaybackSpeed,
+                                    preferBilingualSubtitles: store.preferences.youtubeBilingualSubtitles,
+                                    enableBiliSubtitles: store.preferences.biliSubtitlesEnabled
+                                )
+                            } catch {
+                                store.showToast(error.localizedDescription)
+                            }
+                        },
                         onClose: { dismissWindow() }
                     )
                 }
@@ -355,6 +394,7 @@ private struct AuxiliaryVideoSurface: View {
     let session: CorePlaySession
     let engine: VideoPlaybackEngine
     let onRetry: () -> Void
+    let onSwitchStream: (_ quality: String, _ audioTrack: String) async -> Void
     let onClose: () -> Void
 
     @State private var hudController = PlayerHUDAutoHideController()
@@ -550,7 +590,7 @@ private struct AuxiliaryVideoSurface: View {
             }
         }
         .sheet(isPresented: $showOptionsSheet) {
-            PlayerOptionsSheet(session: session, engine: engine) {
+            PlayerOptionsSheet(session: session, engine: engine, onSwitchStream: onSwitchStream) {
                 showOptionsSheet = false
             }
         }

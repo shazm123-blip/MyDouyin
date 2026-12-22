@@ -110,6 +110,19 @@ class CoreClient(
         }
     }
 
+    /** Releases HTTP connection pools and dispatcher executors when this client is retired. */
+    fun close() {
+        evictIdleConnections()
+        runCatching { http.dispatcher.cancelAll() }
+        runCatching { http.dispatcher.executorService.shutdown() }
+        runCatching { localHttp.dispatcher.cancelAll() }
+        runCatching { localHttp.dispatcher.executorService.shutdown() }
+        if (mediaHttpLazy.isInitialized()) {
+            runCatching { mediaHttp.dispatcher.cancelAll() }
+            runCatching { mediaHttp.dispatcher.executorService.shutdown() }
+        }
+    }
+
     fun isCoreUrl(url: HttpUrl): Boolean = url.scheme == api.scheme && url.host == api.host &&
         url.port == api.port && url.username.isEmpty() && url.password.isEmpty()
 

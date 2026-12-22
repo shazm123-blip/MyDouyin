@@ -198,10 +198,16 @@ type alistObj struct {
 	Headers  json.RawMessage `json:"headers"`
 }
 
-// A zero maxPages reads the whole directory for browsing and playlists.
+// A zero maxPages reads the whole directory for browsing and playlists,
+// capped at maxRemoteAutoPages so a misbehaving server cannot OOM the client.
 func (c *Client) alistList(ctx context.Context, lib RemoteLibrary, dir string, maxPages int) ([]remoteItem, error) {
+	const maxRemoteAutoPages = 500
+	limit := maxPages
+	if limit <= 0 {
+		limit = maxRemoteAutoPages
+	}
 	var out []remoteItem
-	for page := 1; maxPages == 0 || page <= maxPages; page++ {
+	for page := 1; page <= limit; page++ {
 		var data struct {
 			Content []alistObj `json:"content"`
 			Total   int        `json:"total"`

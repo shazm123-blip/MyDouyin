@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"strings"
 	"time"
 
 	"douyin/internal/netproxy"
@@ -54,6 +55,9 @@ func tolerantDialTLS(roots *x509.CertPool) func(ctx context.Context, network, ad
 func verifyAllowingExpiry(certs []*x509.Certificate, host string, roots *x509.CertPool) error {
 	if len(certs) == 0 {
 		return errors.New("tvbox: server sent no certificate")
+	}
+	if strings.TrimSpace(host) == "" {
+		return errors.New("tvbox: missing TLS server host")
 	}
 	leaf := certs[0]
 	opts := x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: x509.NewCertPool()}

@@ -1292,6 +1292,28 @@ internal fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mo
                 )
             }
         }
+        if (s.source == Mode.HONGGUO) {
+            Text("短剧布局", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val splitOn = vm.cinemaPrefs.hongguoSplitLayout
+                PillButton(
+                    "分屏选集",
+                    {
+                        vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = true) }
+                        picked()
+                    },
+                    selected = splitOn,
+                )
+                PillButton(
+                    "纯黑居中",
+                    {
+                        vm.updateCinemaPrefs { it.copy(hongguoSplitLayout = false) }
+                        picked()
+                    },
+                    selected = !splitOn,
+                )
+            }
+        }
     }
     LaunchedEffect(s.sessionId) {
         first.retryFocus(afterLayout = true)

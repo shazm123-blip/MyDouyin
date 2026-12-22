@@ -1859,6 +1859,13 @@ func (h *hongguoMode) report(ctx context.Context, r ProgressReport, asyncUpload 
 }
 
 func (h *hongguoMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
+	if _, real := h.svc.(*hg.Client); real {
+		data, _, err := fetchCheckedImage(ctx, raw, nil, false, false, "")
+		if err != nil {
+			return nil, "", false, err
+		}
+		return data, hgImageType(data), true, nil
+	}
 	data, err := h.svc.Image(ctx, raw)
 	if err != nil {
 		return nil, "", false, err

@@ -289,6 +289,41 @@ func (a *AuthManager) persistLocked(st persistedSession) error {
 	return a.store.Set(authSecretKey, string(raw))
 }
 
+// SnapshotRawSession returns a serialized copy of the current persisted
+// session (or empty bytes if signed out) so callers can roll back a failed
+// auth import without losing a previously valid session.
+func (a *AuthManager) SnapshotRawSession() []byte {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if len(a.session.Cookies) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(a.session)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// RestoreRawSession restores a session previously captured by SnapshotRawSession.
+func (a *AuthManager) RestoreRawSession(raw []byte) error {
+	if len(raw) == 0 {
+		return a.Clear()
+	}
+	var st persistedSession
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.persistLocked(st); err != nil {
+		return err
+	}
+	a.session = st
+	a.gen++
+	return nil
+}
+
 // Status returns current session metadata without exposing raw cookie values.
 func (a *AuthManager) Status() AuthStatus {
 	a.mu.RLock()

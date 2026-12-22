@@ -147,16 +147,17 @@ func (f *fanqieMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, err
 	if err != nil {
 		return AuthState{}, errBadRequest(err.Error())
 	}
+	prev := f.svc.SnapshotAuthSession()
 	st, err := f.svc.SetAuthCookies(cookies)
 	if err != nil {
 		return AuthState{}, errBadRequest("Cookie 格式不对或不含番茄小说登录凭证：" + err.Error())
 	}
 	if !st.Authenticated {
-		_ = f.svc.ClearAuth()
+		_ = f.svc.RestoreAuthSession(prev)
 		return AuthState{}, errBadRequest("这份 Cookie 里没有有效的番茄小说登录凭证，请确认已登录后再导出")
 	}
 	if _, verr := f.svc.VerifyWebSession(ctx); errors.Is(verr, fq.ErrSessionExpired) {
-		_ = f.svc.ClearAuth()
+		_ = f.svc.RestoreAuthSession(prev)
 		return AuthState{}, ErrNeedLogin("这份番茄小说 Cookie 已失效，请重新登录后再导入")
 	}
 	f.Trim()

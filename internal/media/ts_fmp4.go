@@ -997,7 +997,7 @@ func (br *bitReader) readBits(n int) (uint64, error) {
 	if n == 0 {
 		return 0, nil
 	}
-	if br.bitPos+n > len(br.data)*8 {
+	if n < 0 || n > 64 || n > len(br.data)*8-br.bitPos {
 		return 0, io.ErrUnexpectedEOF
 	}
 	var val uint64
@@ -1011,7 +1011,7 @@ func (br *bitReader) readBits(n int) (uint64, error) {
 }
 
 func (br *bitReader) skipBits(n int) error {
-	if br.bitPos+n > len(br.data)*8 {
+	if n < 0 || n > len(br.data)*8-br.bitPos {
 		return io.ErrUnexpectedEOF
 	}
 	br.bitPos += n
@@ -1257,7 +1257,11 @@ func parseHEVCSPS(spsNALU []byte) (hevcSPSInfo, error) {
 // colour description of its vui_parameters() (H.265 7.3.2.2.1, E.2.1).
 func readHEVCSPSColour(b *bitFields, maxSubLayersMinus1 uint64) *videoColour {
 	bit, ue := b.u, b.ue
-	log2MaxPocLsb := int(ue()) + 4
+	log2Minus4 := ue()
+	if b.err != nil || log2Minus4 > 12 {
+		return nil
+	}
+	log2MaxPocLsb := int(log2Minus4) + 4
 	first := maxSubLayersMinus1
 	if bit(1) == 1 { // sps_sub_layer_ordering_info_present_flag
 		first = 0

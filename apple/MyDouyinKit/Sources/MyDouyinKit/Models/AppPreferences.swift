@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 // MARK: - Fanqie Reader Preferences (Apple Books caliber, 100% user-configurable)
 
@@ -147,9 +148,76 @@ public struct OpenAITTSConfig: Codable, Sendable, Hashable {
 
     public init() {}
 
+    private enum CodingKeys: String, CodingKey {
+        case baseURL, apiKey, model, voice, speed
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? "https://api.openai.com/v1"
+        // Legacy plaintext UserDefaults values are still decoded so AppStore can migrate them to Keychain.
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? "tts-1"
+        voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? "alloy"
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1.0
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(baseURL, forKey: .baseURL)
+        // Never persist apiKey in plaintext UserDefaults; AppStore stores it in Keychain.
+        try c.encode(model, forKey: .model)
+        try c.encode(voice, forKey: .voice)
+        try c.encode(speed, forKey: .speed)
+    }
+
     public var isConfigured: Bool {
         !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+public enum OpenAITTSKeychain {
+    private static let service = "dev.margbug.mydouyin.openai-tts"
+    private static let account = "api-key"
+
+    public static func load() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func save(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        if trimmed.isEmpty {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let data = Data(trimmed.utf8)
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
     }
 }
 

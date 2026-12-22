@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,6 +87,10 @@ func (m *companion) relayURL(u *url.URL) *url.URL {
 	if !ok {
 		return nil
 	}
+	pnum, err := strconv.Atoi(port)
+	if err != nil || pnum < 1 || pnum > 65535 {
+		return nil
+	}
 	m.mu.Lock()
 	base := m.externalURL
 	m.mu.Unlock()
@@ -93,7 +98,23 @@ func (m *companion) relayURL(u *url.URL) *url.URL {
 	if base == "" || err != nil || isLoopbackHost(b.Hostname()) {
 		return nil
 	}
-	rel := LoopbackRelaySegment + "/" + port + u.EscapedPath()
+	rawPath := u.EscapedPath()
+	if strings.Contains(rawPath, "\\") {
+		return nil
+	}
+	for _, seg := range strings.Split(rawPath, "/") {
+		if seg == ".." {
+			return nil
+		}
+		if dec, decErr := url.PathUnescape(seg); decErr == nil && (dec == ".." || strings.ContainsAny(dec, "/\\")) {
+			return nil
+		}
+	}
+	clean := path.Clean("/" + u.Path)
+	if clean == "." || !strings.HasPrefix(clean, "/") {
+		clean = "/"
+	}
+	rel := LoopbackRelaySegment + "/" + strconv.Itoa(pnum) + (&url.URL{Path: clean}).EscapedPath()
 	if u.RawQuery != "" {
 		rel += "?" + u.RawQuery
 	}

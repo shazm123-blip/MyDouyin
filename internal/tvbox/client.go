@@ -50,9 +50,10 @@ const (
 type Client struct {
 	cfg          Config
 	ua           string
-	tr           *http.Transport
-	directTr     *http.Transport
-	mediaProxyTr *http.Transport
+	tr             *http.Transport
+	directTr       *http.Transport
+	mediaProxyTr   *http.Transport
+	mediaProxyIPTr *http.Transport
 	api          *http.Client
 	media        *http.Client
 	liveMedia    *http.Client
@@ -185,6 +186,9 @@ func (c *Client) CloseIdleConnections() {
 	if c.mediaProxyTr != nil {
 		c.mediaProxyTr.CloseIdleConnections()
 	}
+	if c.mediaProxyIPTr != nil {
+		c.mediaProxyIPTr.CloseIdleConnections()
+	}
 	if comp := c.comp.Load(); comp != nil && comp.httpClient != nil {
 		comp.httpClient.CloseIdleConnections()
 	}
@@ -254,6 +258,10 @@ func New(cfg Config) *Client {
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			return verifyAllowingExpiry(cs.PeerCertificates, cs.ServerName, nil)
 		},
+	}
+	c.mediaProxyIPTr = netproxy.NewTransport(c.mediaProxyFor)
+	c.mediaProxyIPTr.TLSClientConfig = &tls.Config{
+		CipherSuites: tvboxCipherSuites(),
 	}
 	c.directTr = netproxy.NewTransport(nil)
 	c.directTr.DialTLSContext = tolerantDialTLS(nil)
@@ -357,7 +365,7 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	host := req.URL.Host
 	if m.proxyFirst || m.c.prefersProxy(host) {
-		resp, err := m.c.mediaProxyTr.RoundTrip(req)
+		resp, err := m.c.roundTripMediaProxy(req)
 		if err == nil && (resp == nil || resp.StatusCode < 400) {
 			return resp, err
 		}
@@ -380,14 +388,17 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		// live streams (ContentLength < 0) cannot hot-switch via Range: bytes=N-.
 		if err == nil && resp != nil && req.Method == http.MethodGet &&
 			(resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) &&
+			!resp.Uncompressed &&
 			resp.ContentLength >= slowDirectMinBodyBytes &&
 			resp.Body != nil {
-			resp.Body = newSlowSwitchReader(m.c, req, resp)
+			if r := newSlowSwitchReader(m.c, req, resp); r != nil {
+				resp.Body = r
+			}
 		}
 		return resp, err
 	}
 	req2 := req.Clone(req.Context())
-	resp2, err2 := m.c.mediaProxyTr.RoundTrip(req2)
+	resp2, err2 := m.c.roundTripMediaProxy(req2)
 	if err2 == nil && resp2 != nil && resp2.StatusCode >= 200 && resp2.StatusCode < 400 {
 		httpbody.DrainAndClose(resp)
 		m.c.markProxyHost(host)
@@ -429,7 +440,24 @@ type slowSwitchReader struct {
 }
 
 func newSlowSwitchReader(c *Client, req *http.Request, resp *http.Response) *slowSwitchReader {
-	start, end := parseRequestByteRange(req.Header.Get("Range"))
+	var start, end int64
+	switch resp.StatusCode {
+	case http.StatusOK:
+		start = 0
+		if resp.ContentLength > 0 {
+			end = resp.ContentLength - 1
+		} else {
+			end = -1
+		}
+	case http.StatusPartialContent:
+		var ok bool
+		start, end, ok = parseResponseContentRange(resp.Header.Get("Content-Range"))
+		if !ok {
+			return nil
+		}
+	default:
+		return nil
+	}
 	r := &slowSwitchReader{
 		c:         c,
 		req:       req,
@@ -441,6 +469,28 @@ func newSlowSwitchReader(c *Client, req *http.Request, resp *http.Response) *slo
 	}
 	r.stallTimer = time.AfterFunc(slowDirectStallTimeout, r.onStall)
 	return r
+}
+
+func parseResponseContentRange(hdr string) (int64, int64, bool) {
+	hdr = strings.TrimSpace(hdr)
+	if !strings.HasPrefix(strings.ToLower(hdr), "bytes ") {
+		return 0, -1, false
+	}
+	rest := strings.TrimSpace(hdr[len("bytes "):])
+	rng, _, ok := strings.Cut(rest, "/")
+	if !ok {
+		return 0, -1, false
+	}
+	startStr, endStr, ok := strings.Cut(strings.TrimSpace(rng), "-")
+	if !ok {
+		return 0, -1, false
+	}
+	start, err1 := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
+	end, err2 := strconv.ParseInt(strings.TrimSpace(endStr), 10, 64)
+	if err1 != nil || err2 != nil || start < 0 || end < start {
+		return 0, -1, false
+	}
+	return start, end, true
 }
 
 func (r *slowSwitchReader) onStall() {
@@ -556,7 +606,7 @@ func (r *slowSwitchReader) trySwitchToProxy(offset int64) bool {
 	} else {
 		req2.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
-	resp2, err := r.c.mediaProxyTr.RoundTrip(req2)
+	resp2, err := r.c.roundTripMediaProxy(req2)
 	if err != nil || resp2 == nil {
 		r.mu.Lock()
 		r.settled = true
@@ -764,12 +814,20 @@ func (c *Client) send(ctx context.Context, method, target string, body []byte, c
 }
 
 // sendNoDowngrade keeps remote library credentials (including OpenList's login
-// body) on the configured scheme, even when a source on the host prefers HTTP.
+// body) on the configured scheme and origin, even when a source on the host prefers HTTP.
 func (c *Client) sendNoDowngrade(ctx context.Context, method, target string, body []byte, ctype string, headers map[string]string, defUA string, limit int64) ([]byte, string, error) {
 	api := *c.api
 	api.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
 			return errors.New("tvbox: refusing to redirect an HTTPS request to an insecure URL")
+		}
+		if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			if len(body) > 0 || req.Method == http.MethodPost || req.Method == http.MethodPut || req.Method == http.MethodPatch {
+				return errors.New("tvbox: refusing cross-host redirect for credentialed request")
+			}
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
 		}
 		if c.api.CheckRedirect != nil {
 			return c.api.CheckRedirect(req, via)
@@ -780,6 +838,18 @@ func (c *Client) sendNoDowngrade(ctx context.Context, method, target string, bod
 		return nil
 	}
 	return roundTrip(ctx, &api, method, target, body, ctype, headers, defUA, limit)
+}
+
+// roundTripMediaProxy routes IP-literal HTTPS requests through mediaProxyIPTr
+// (standard Go x509 IP-SAN verification) because RFC 6066 omits IP literals
+// from TLS SNI (cs.ServerName == "").
+func (c *Client) roundTripMediaProxy(req *http.Request) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "https") {
+		if _, err := netip.ParseAddr(req.URL.Hostname()); err == nil {
+			return c.mediaProxyIPTr.RoundTrip(req)
+		}
+	}
+	return c.mediaProxyTr.RoundTrip(req)
 }
 
 func (c *Client) prefersHTTP(host string) bool {
@@ -1796,6 +1866,22 @@ func isHTMLPayload(data []byte) bool {
 }
 
 func (c *Client) FetchImage(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
+	return c.FetchImageWith(ctx, rawURL, headers, func(ctx context.Context, target string, hdrs map[string]string) ([]byte, error) {
+		data, _, err := c.do(ctx, http.MethodGet, target, nil, hdrs, DefaultUserAgent, maxImageBytes)
+		return data, err
+	})
+}
+
+// FetchImageWith performs TVBox image URL normalization, inline @Header=
+// parsing, companion loopback relay resolution, and Douban mirror fallback,
+// delegating each HTTP GET to doFn so callers (such as core's /api/v1/image)
+// can enforce SSRF redirect and IP-pinning transport policies.
+func (c *Client) FetchImageWith(
+	ctx context.Context,
+	rawURL string,
+	headers map[string]string,
+	doFn func(ctx context.Context, target string, hdrs map[string]string) ([]byte, error),
+) ([]byte, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if strings.HasPrefix(rawURL, "data:") {
 		if idx := strings.Index(rawURL, ";base64,"); idx > 0 {
@@ -1821,7 +1907,13 @@ func (c *Client) FetchImage(ctx context.Context, rawURL string, headers map[stri
 	if isDouban && !hasHeader(headers, "Referer") {
 		headers = mergeHeaders(headers, map[string]string{"Referer": doubanReferer})
 	}
-	data, _, err := c.do(ctx, http.MethodGet, rawURL, nil, headers, DefaultUserAgent, maxImageBytes)
+	target := rawURL
+	if parseErr == nil && c != nil {
+		if relayed := c.companion().relayURL(parsed); relayed != nil {
+			target = relayed.String()
+		}
+	}
+	data, err := doFn(ctx, target, headers)
 	if err == nil && !isHTMLPayload(data) {
 		return data, nil
 	}
@@ -1838,7 +1930,7 @@ func (c *Client) FetchImage(ctx context.Context, rawURL string, headers map[stri
 			}
 			alt := *parsed
 			alt.Host = mirror
-			altData, _, altErr := c.do(ctx, http.MethodGet, alt.String(), nil, headers, DefaultUserAgent, maxImageBytes)
+			altData, altErr := doFn(ctx, alt.String(), headers)
 			if altErr == nil && !isHTMLPayload(altData) {
 				return altData, nil
 			}

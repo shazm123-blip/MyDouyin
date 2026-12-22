@@ -52,7 +52,13 @@ var imageClient = &http.Client{Timeout: 20 * time.Second, Transport: netproxy.Ne
 
 // directImageClient fetches domestic covers directly without routing through
 // an overseas or system proxy. It dials only the public addresses it checked.
-var directImageClient = &http.Client{Timeout: 20 * time.Second, Transport: publicImageTransport(), CheckRedirect: checkImageRedirect}
+var directImageClient = &http.Client{Timeout: 20 * time.Second, Transport: checkedImageTransport(false), CheckRedirect: checkImageRedirect}
+
+// lanImageClient and proxiedLANImageClient serve TVBox covers that may live on
+// LAN/loopback engines while still rejecting metadata, link-local, unspecified
+// and non-http(s) targets on every redirect hop and dial.
+var lanImageClient = &http.Client{Timeout: 20 * time.Second, Transport: checkedImageTransport(true), CheckRedirect: checkLANImageRedirect}
+var proxiedLANImageClient = &http.Client{Timeout: 20 * time.Second, Transport: netproxy.NewTransport(imageProxy.Proxy), CheckRedirect: checkLANImageRedirect}
 
 const maxImageRedirects = 5
 
@@ -196,9 +202,16 @@ func checkImageRedirect(req *http.Request, via []*http.Request) error {
 	return checkImageURL(req.Context(), req.URL, false)
 }
 
-// publicImageTransport dials only the addresses its own lookup checked, so a
-// name that rebinds after the route's check still cannot reach a private one.
-func publicImageTransport() *http.Transport {
+func checkLANImageRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxImageRedirects {
+		return errBadRequest("图片地址跳转次数过多")
+	}
+	return checkImageURL(req.Context(), req.URL, true)
+}
+
+// checkedImageTransport dials only the addresses its own lookup checked, so a
+// name that rebinds after the route's check still cannot reach a blocked one.
+func checkedImageTransport(lan bool) *http.Transport {
 	tr := netproxy.NewTransport(nil)
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -206,7 +219,7 @@ func publicImageTransport() *http.Transport {
 		if err != nil {
 			return nil, err
 		}
-		addrs, err := imageHostAddrs(ctx, host, false)
+		addrs, err := imageHostAddrs(ctx, host, lan)
 		if err != nil {
 			return nil, err
 		}
@@ -226,6 +239,8 @@ func publicImageTransport() *http.Transport {
 func closeIdleImageConnections() {
 	imageClient.CloseIdleConnections()
 	directImageClient.CloseIdleConnections()
+	lanImageClient.CloseIdleConnections()
+	proxiedLANImageClient.CloseIdleConnections()
 }
 
 // modeNeedsProxy reports whether m requires the overseas proxy for image
@@ -421,10 +436,12 @@ func (c *Core) fetchMediaCover(parent context.Context, a adapter, m Mode, id, ra
 				}
 			}
 			if err == nil && ctx.Err() == nil {
+				c.profileMu.RLock()
 				f.rememberBookCover(id, raw, fresh)
 				if candidate != "" && candidate != raw && candidate != fresh {
 					f.rememberBookCover(id, candidate, fresh)
 				}
+				c.profileMu.RUnlock()
 			}
 		}
 	}
@@ -436,7 +453,8 @@ func (c *Core) fetchImage(ctx context.Context, a adapter, m Mode, raw string) ([
 	if err != nil {
 		return nil, "", errBadRequest("图片地址无效")
 	}
-	if err := checkImageURL(ctx, u, m == ModeTVBox); err != nil {
+	allowLAN := m == ModeTVBox && a != nil
+	if err := checkImageURL(ctx, u, allowLAN); err != nil {
 		return nil, "", err
 	}
 	if a != nil {
@@ -448,19 +466,52 @@ func (c *Core) fetchImage(ctx context.Context, a adapter, m Mode, raw string) ([
 			return checkedImage(data, ct)
 		}
 	}
-	client := directImageClient
-	if c.modeNeedsProxy(m) {
-		syncImageProxy(c.env.settings.Get().ProxyURL)
-		client = imageClient
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	headers := map[string]string{}
 	ref := imageReferer[m]
 	if pm, ok := c.pluginManifest(m); ok {
 		ref = strings.TrimSpace(pm.Network.ImageReferer)
 	}
 	if ref != "" {
-		req.Header.Set("Referer", ref)
+		headers["Referer"] = ref
+	}
+	var proxyURL string
+	if c.env != nil && c.env.settings != nil {
+		proxyURL = c.env.settings.Get().ProxyURL
+	}
+	return fetchCheckedImage(ctx, raw, headers, allowLAN, c.modeNeedsProxy(m), proxyURL)
+}
+
+func fetchCheckedImage(ctx context.Context, raw string, headers map[string]string, lan, useProxy bool, proxyURL string) ([]byte, string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, "", errBadRequest("图片地址无效")
+	}
+	if err := checkImageURL(ctx, u, lan); err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, "", errBadRequest("图片地址无效")
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	for k, v := range headers {
+		if strings.TrimSpace(k) != "" && v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	client := directImageClient
+	if lan {
+		client = lanImageClient
+	}
+	if useProxy {
+		syncImageProxy(proxyURL)
+		if pu, _ := imageProxy.Proxy(req); pu != nil {
+			if lan {
+				client = proxiedLANImageClient
+			} else {
+				client = imageClient
+			}
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

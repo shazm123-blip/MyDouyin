@@ -63,6 +63,13 @@ object CoverImages {
         runCatching { activeHttpClient.get()?.connectionPool?.evictAll() }
     }
 
+    fun shutdown() {
+        val old = activeHttpClient.getAndSet(null) ?: return
+        runCatching { old.dispatcher.cancelAll() }
+        runCatching { old.connectionPool.evictAll() }
+        runCatching { old.dispatcher.executorService.shutdown() }
+    }
+
     private fun probePlatformHeif(): Boolean {
         if (Build.VERSION.SDK_INT < 28) return false
         val supported = runCatching {
@@ -125,7 +132,12 @@ object CoverImages {
                 }
             }
             .build()
-        activeHttpClient.set(http)
+        val previous = activeHttpClient.getAndSet(http)
+        if (previous != null && previous !== http) {
+            runCatching { previous.dispatcher.cancelAll() }
+            runCatching { previous.connectionPool.evictAll() }
+            runCatching { previous.dispatcher.executorService.shutdown() }
+        }
         return ImageLoader.Builder(context)
             .bitmapFactoryExifOrientationStrategy(ExifOrientationStrategy.IGNORE)
             .apply {

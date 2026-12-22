@@ -27,6 +27,9 @@ public struct MediaDetailView: View {
     @State private var selectedDownloadIndices: Set<Int> = []
     @State private var isBatchDownloadMode = false
     @State private var isLoading = true
+    @State private var isRefreshingDetail = false
+    @State private var detailTask: Task<Void, Never>?
+    @State private var detailRequestTicket = UUID()
     @State private var showAlbumRuleSheet = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -66,7 +69,7 @@ public struct MediaDetailView: View {
                     AsyncLoadStateView(.loading("正在加载详情…"), topPadding: 40)
                 } else if let loadError {
                     AsyncLoadStateView(.error(title: "详情加载失败", message: loadError, retryTitle: "重试"), topPadding: 20) {
-                        Task { await loadDetail(forceRefresh: true) }
+                        scheduleDetailLoad(forceRefresh: true)
                     }
                 } else if let det = detail {
                     // Tab switcher
@@ -113,13 +116,19 @@ public struct MediaDetailView: View {
             }
         }
         .onChange(of: store.historyRevision) { _, _ in
-            guard detail != nil, !isLoading,
+            guard detail != nil, !isLoading, !isRefreshingDetail,
                   store.cachedDetail(source: card.source, id: card.id) == nil else { return }
-            Task { await loadDetail(forceRefresh: true, keepExistingContent: true) }
+            scheduleDetailLoad(forceRefresh: true, keepExistingContent: true)
         }
-        .onDisappear { stopComments() }
+        .onDisappear {
+            stopComments()
+            detailTask?.cancel()
+            detailTask = nil
+        }
         .task(id: card.stableKey) {
             stopComments()
+            detailTask?.cancel()
+            detailTask = nil
             commentCursor = ""
             comments = []
             commentFailed = false
@@ -694,14 +703,24 @@ public struct MediaDetailView: View {
         }
         let resumePos = episodes.firstIndex(where: { $0.index == resolved.resumeEpisodeIndex }) ?? 0
         episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
-            forPosition: resumePos, totalCount: episodes.count
+            forPosition: resumePos,
+            totalCount: episodes.count,
+            groupSize: mode == .fanqie ? 100 : VideoPlaybackEngine.defaultEpisodeGroupSize
         )
         if !preserveSelection && selectedTab == .comments {
             loadInitialCommentsIfNeeded()
         }
     }
 
+    private func scheduleDetailLoad(forceRefresh: Bool = false, keepExistingContent: Bool = false) {
+        detailTask?.cancel()
+        detailTask = Task { await loadDetail(forceRefresh: forceRefresh, keepExistingContent: keepExistingContent) }
+    }
+
     private func loadDetail(forceRefresh: Bool = false, keepExistingContent: Bool = false) async {
+        let ticket = UUID()
+        detailRequestTicket = ticket
+        let expectedCardKey = card.stableKey
         if !keepExistingContent { loadError = nil }
         if !forceRefresh, let cached = store.cachedDetail(source: card.source, id: card.id) {
             applyDetail(cached)
@@ -709,16 +728,29 @@ public struct MediaDetailView: View {
             return
         }
         guard let client = store.client else { return }
-        if !keepExistingContent { isLoading = true }
-        defer { isLoading = false }
+        if keepExistingContent {
+            isRefreshingDetail = true
+        } else {
+            isLoading = true
+        }
+        defer {
+            if detailRequestTicket == ticket {
+                isLoading = false
+                isRefreshingDetail = false
+            }
+        }
         await store.runCatalogRequest(prefetch: false) {
             do {
                 var det = try await client.detail(card: card)
+                guard !Task.isCancelled, detailRequestTicket == ticket,
+                      store.client === client, card.stableKey == expectedCardKey else { return }
                 if det.card.cover.isEmpty { det.card.cover = card.cover }
                 store.cacheDetail(det, for: card)
                 applyDetail(det, preserveSelection: keepExistingContent)
             } catch {
-                if !Task.isCancelled && !keepExistingContent { loadError = error.localizedDescription }
+                guard !Task.isCancelled, detailRequestTicket == ticket,
+                      card.stableKey == expectedCardKey else { return }
+                if !keepExistingContent { loadError = error.localizedDescription }
             }
         }
     }

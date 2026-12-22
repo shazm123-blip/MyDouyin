@@ -65,17 +65,19 @@ type Client struct {
 	passportURL string
 	webURL      string
 
-	mu        sync.RWMutex
-	pgcConds  map[int][]PGCFilterGroup
-	buvid3    string
-	buvid4    string
-	session   Session
-	activeMID string
-	accounts  []SavedAccount
-	wbiKey    string
-	wbiAt     time.Time
-	buvidMu   sync.Mutex
-	wbiMu     sync.Mutex
+	mu         sync.RWMutex
+	pgcConds   map[int][]PGCFilterGroup
+	buvid3     string
+	buvid4     string
+	session    Session
+	sessionGen uint64
+	activeMID  string
+	accounts   []SavedAccount
+	wbiKey     string
+	wbiAt      time.Time
+	buvidMu    sync.Mutex
+	wbiMu      sync.Mutex
+	refreshMu  sync.Mutex
 
 	appAuthMu  sync.Mutex // one Web-to-App token exchange at a time
 	appAuthMID string     // account of the last exchange attempt

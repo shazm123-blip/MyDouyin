@@ -151,6 +151,7 @@ data class ModesResponse(val modes: List<ModeInfo> = emptyList())
 @Serializable
 enum class Aspect(val ratio: Float) {
     @SerialName("16:9") LANDSCAPE(16f / 9f),
+    @SerialName("1:1") SQUARE(1f),
     @SerialName("2:3") POSTER(2f / 3f),
     @SerialName("3:4") PORTRAIT(3f / 4f),
     @SerialName("9:16") VERTICAL(9f / 16f),

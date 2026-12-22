@@ -232,6 +232,7 @@ func (s *Server) Forget(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.state.Devices, id)
+	delete(s.grants, id)
 	s.closeStreamsLocked(id)
 	return s.saveLocked()
 }
@@ -391,6 +392,9 @@ func (s *Server) verify(r *http.Request) (Device, []byte, error) {
 	if !hmac.Equal([]byte(want), []byte(a.mac)) {
 		return Device{}, nil, errUnpaired
 	}
+	if len(a.nonce) == 0 || len(a.nonce) > 64 {
+		return Device{}, nil, errors.New("无效的请求随机数")
+	}
 	now := time.Now()
 	for n, at := range s.nonces {
 		if now.Sub(at) > 2*signSkew {
@@ -399,6 +403,19 @@ func (s *Server) verify(r *http.Request) (Device, []byte, error) {
 	}
 	if _, seen := s.nonces[a.nonce]; seen {
 		return Device{}, nil, errors.New("重复的请求")
+	}
+	const maxCompanionNonces = 4096
+	if len(s.nonces) >= maxCompanionNonces {
+		var oldestKey string
+		var oldestAt time.Time
+		for n, at := range s.nonces {
+			if oldestKey == "" || at.Before(oldestAt) {
+				oldestKey, oldestAt = n, at
+			}
+		}
+		if oldestKey != "" {
+			delete(s.nonces, oldestKey)
+		}
 	}
 	s.nonces[a.nonce] = now
 	return d, body, nil

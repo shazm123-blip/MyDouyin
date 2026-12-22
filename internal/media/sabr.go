@@ -477,6 +477,7 @@ type sabrPlan struct {
 	// fetchMu serializes upstream SABR POST requests so concurrent video/audio
 	// segment requests from AVPlayer / Media Foundation share one SABR batch.
 	fetchMu          sync.Mutex
+	initialHost      string
 	sabrURL          string
 	lastSolvedN      string
 	ustreamerCfg     []byte
@@ -626,6 +627,7 @@ func newSABRPlan(ctx, life context.Context, client *http.Client, src *SABRSource
 		src:            *src,
 		video:          vState,
 		audio:          aState,
+		initialHost:    strings.ToLower(u.Hostname()),
 		sabrURL:        src.StreamingURL,
 		lastSolvedN:    u.Query().Get("n"),
 		ustreamerCfg:   append([]byte(nil), src.UstreamerConfig...),
@@ -987,9 +989,11 @@ func (p *sabrPlan) applyRedirectLocked(ctx context.Context, redirectURL string) 
 	if redirectURL == "" {
 		return
 	}
-	u, err := url.Parse(redirectURL)
-	if err != nil {
-		p.sabrURL = redirectURL
+	u, err := url.Parse(strings.TrimSpace(redirectURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return
+	}
+	if g := dialGuardFrom(ctx); g != nil && g.blockPrivate && isPrivateOrLocalHost(u.Hostname()) {
 		return
 	}
 	if origN := u.Query().Get("n"); origN != "" && origN != p.lastSolvedN && p.src.OnSolveN != nil {
@@ -1002,7 +1006,7 @@ func (p *sabrPlan) applyRedirectLocked(ctx context.Context, redirectURL string) 
 			return
 		}
 	}
-	p.sabrURL = redirectURL
+	p.sabrURL = u.String()
 }
 
 // executeSABRRequestLocked sends one SABR POST (automatically following redirects,
@@ -1089,7 +1093,14 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 		if err != nil {
 			return nil, err
 		}
+		sameHost := p.initialHost == "" || strings.EqualFold(u.Hostname(), p.initialHost)
 		for k, v := range p.headers {
+			if !sameHost {
+				switch strings.ToLower(strings.TrimSpace(k)) {
+				case "authorization", "cookie", "proxy-authorization":
+					continue
+				}
+			}
 			req.Header.Set(k, v)
 		}
 		req.Header.Set("Content-Type", "application/x-protobuf")

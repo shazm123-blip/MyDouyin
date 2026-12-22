@@ -586,6 +586,7 @@ public struct NativeSettingsView: View {
                         clearingBooks = true
                         defer { clearingBooks = false }
                         store.cancelFanqiePrefetch()
+                        store.cancelFanqieBookCache()
                         await OfflineBookCache.shared.clearAll()
                         await store.refreshOfflineBooks()
                         store.showToast("已清空番茄离线缓存")

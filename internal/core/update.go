@@ -330,7 +330,11 @@ func (c *Core) startDownload(r *http.Request) (any, error) {
 	if sum == "" || !strings.HasPrefix(body.Asset, "mydouyin-tv-") {
 		return nil, errBadRequest("先检查更新")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	parentCtx := c.stopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
 	u.gen++
 	gen := u.gen
 	u.cancel = cancel
@@ -338,7 +342,7 @@ func (c *Core) startDownload(r *http.Request) (any, error) {
 	go func() {
 		defer cancel()
 		dir := filepath.Join(c.updateDir(), strconv.Itoa(gen))
-		path, err := downloadAPK(ctx, c.updateDir(), dir, body.Asset, sum, func(done, total int64) {
+		path, err := downloadAPK(ctx, c.updateDir(), dir, gen, body.Asset, sum, func(done, total int64) {
 			u.mu.Lock()
 			if u.gen == gen {
 				u.dl.Done, u.dl.Total = done, total
@@ -376,10 +380,17 @@ func (c *Core) cancelDownload(*http.Request) (any, error) {
 }
 
 // downloadAPK fetches asset into dir as a .part file, checks its SHA-256 and
-// renames it, so dir never holds a cut-off APK. It first clears root, where
-// earlier updates left their APKs.
-func downloadAPK(ctx context.Context, root, dir, asset, sum string, progress func(done, total int64)) (string, error) {
-	_ = os.RemoveAll(root)
+// renames it, so dir never holds a cut-off APK. It prunes only older
+// generation directories (< gen) so a cancelled download can never wipe a
+// concurrent newer generation's directory.
+func downloadAPK(ctx context.Context, root, dir string, gen int, asset, sum string, progress func(done, total int64)) (string, error) {
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, e := range entries {
+			if n, convErr := strconv.Atoi(e.Name()); convErr == nil && n < gen {
+				_ = os.RemoveAll(filepath.Join(root, e.Name()))
+			}
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

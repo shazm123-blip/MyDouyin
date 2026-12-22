@@ -349,6 +349,7 @@ func (c *Client) removeAccountLocked(mid string) bool {
 	if c.activeMID == mid {
 		c.wbiKey = ""
 		c.wbiAt = time.Time{}
+		c.sessionGen++
 		if len(c.accounts) > 0 {
 			c.activeMID = c.accounts[0].MID
 			c.session = c.accounts[0].Session
@@ -394,6 +395,7 @@ func (c *Client) SwitchAccount(mid string) error {
 			c.accounts[i].UpdatedAt = c.now()
 			c.activeMID = c.accounts[i].MID
 			c.session = c.accounts[i].Session
+			c.sessionGen++
 			c.wbiKey = ""
 			c.wbiAt = time.Time{}
 			c.saveSessionLocked()

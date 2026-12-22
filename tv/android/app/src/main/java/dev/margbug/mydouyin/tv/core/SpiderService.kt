@@ -29,7 +29,8 @@ import kotlinx.serialization.json.put
 // Native plugins can abort ART. Only this private process loads their code.
 class SpiderService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val spider by lazy { LocalSpider(application) }
+    private val spiderLazy = lazy { LocalSpider(application) }
+    private val spider: LocalSpider get() = spiderLazy.value
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
@@ -52,7 +53,7 @@ class SpiderService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        spider.close()
+        if (spiderLazy.isInitialized()) spiderLazy.value.close()
         super.onDestroy()
     }
 }
@@ -100,7 +101,7 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
         closed = true
         active.toList().forEach(::abort)
         service.cancel()
-        if (bound) context.unbindService(this)
+        if (bound) runCatching { context.unbindService(this) }
         bound = false
     }
 

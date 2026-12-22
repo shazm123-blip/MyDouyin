@@ -123,6 +123,11 @@ type StreamOptions struct {
 	// the local Windows Media Foundation player.
 	mfRawMP2 bool
 
+	// RemuxVOD disables VOD passthrough on non-iOS Apple AVFoundation clients
+	// (macOS SwiftUI with ApplePlayback=true) so hev1->hvc1 renaming, HLS HEVC
+	// TS->fMP4 remuxing, and VOD FLV->HLS remuxing stay active.
+	RemuxVOD bool
+
 	// passthrough serves the source's bytes as they are, for a player that
 	// is not ours (an external player, a LAN renderer): no MKV or HEVC-TS
 	// remux and no hev1 rename, which only the built-in players need and
@@ -981,6 +986,28 @@ func fetchBudget(client *http.Client, req *http.Request, budget *vodFetchBudget)
 			redirectedHost string
 		)
 		reqClient, reqCtx := client, ctx
+		checkRedirectSecurity := func(next *http.Request, via []*http.Request) error {
+			if client.CheckRedirect != nil {
+				if err := client.CheckRedirect(next, via); err != nil {
+					return err
+				}
+			} else if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			prev := via[len(via)-1]
+			if g := dialGuardFrom(next.Context()); g != nil && g.blockPrivate {
+				if next.URL == nil || (next.URL.Scheme != "http" && next.URL.Scheme != "https") || isPrivateOrLocalHost(next.URL.Hostname()) {
+					return errors.New("media: blocked redirect to private or non-http target")
+				}
+			}
+			if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Hostname(), prev.URL.Hostname()) {
+				next.Header.Del("Authorization")
+				next.Header.Del("Cookie")
+				next.Header.Del("Proxy-Authorization")
+				next.Host = ""
+			}
+			return nil
+		}
 		if idempotent {
 			progress := func() {
 				hopMu.Lock()
@@ -995,27 +1022,11 @@ func fetchBudget(client *http.Client, req *http.Request, budget *vodFetchBudget)
 				WroteRequest:      func(httptrace.WroteRequestInfo) { progress() },
 			})
 			c := *client
-			origCheck := client.CheckRedirect
 			c.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-				if origCheck != nil {
-					if err := origCheck(next, via); err != nil {
-						return err
-					}
-				} else if len(via) >= 10 {
-					return errors.New("stopped after 10 redirects")
+				if err := checkRedirectSecurity(next, via); err != nil {
+					return err
 				}
 				prev := via[len(via)-1]
-				if g := dialGuardFrom(next.Context()); g != nil && g.blockPrivate {
-					if next.URL == nil || (next.URL.Scheme != "http" && next.URL.Scheme != "https") || isPrivateOrLocalHost(next.URL.Hostname()) {
-						return errors.New("media: blocked redirect to private or non-http target")
-					}
-				}
-				if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Hostname(), prev.URL.Hostname()) {
-					next.Header.Del("Authorization")
-					next.Header.Del("Cookie")
-					next.Header.Del("Proxy-Authorization")
-					next.Host = ""
-				}
 				if next.URL != nil && prev.URL != nil && !strings.EqualFold(next.URL.Host, prev.URL.Host) {
 					host := strings.ToLower(next.URL.Host)
 					hopMu.Lock()
@@ -1049,6 +1060,10 @@ func fetchBudget(client *http.Client, req *http.Request, budget *vodFetchBudget)
 				}
 				return nil
 			}
+			reqClient = &c
+		} else {
+			c := *client
+			c.CheckRedirect = checkRedirectSecurity
 			reqClient = &c
 		}
 
@@ -1920,15 +1935,15 @@ func ExposePlaylist(titles []string, start int, at time.Duration, open func(cont
 
 // coreVODPassthrough is true for core API clients whose player handles raw
 // hev1 MP4 and MKV directly (e.g. Android TV Media3). Apple AVFoundation on
-// iOS needs hev1->hvc1 renaming, so passthrough stays false there. Only
-// builds with an MKV probe can also remux Matroska to fMP4.
+// iOS (and macOS when StreamOptions.RemuxVOD is set) needs hev1->hvc1 renaming
+// and remuxing, so passthrough stays false there.
 var coreVODPassthrough = runtime.GOOS != "ios"
 
 // ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
-// Android TV Media3 and iOS AVFoundation. Non-iOS VOD streams delegate to
-// ExposeProxy passthrough, while iOS VOD keeps hev1->hvc1 rewriting
-// active (and still muxes split DASH/SABR into a single fMP4); live streams
-// keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
+// Android TV Media3 and iOS/macOS AVFoundation. Non-Apple VOD streams delegate
+// to ExposeProxy passthrough, while Apple AVFoundation VOD keeps hev1->hvc1
+// rewriting and remuxing active (and still muxes split DASH/SABR into one fMP4);
+// live streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
 func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
 	if runtime.GOOS == "ios" {
 		localProxy.mu.RLock()
@@ -1939,7 +1954,7 @@ func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod
 		}
 	}
 	if vod {
-		if coreVODPassthrough {
+		if coreVODPassthrough && !opts.RemuxVOD {
 			return ExposeProxy(ctx, source, opts, true)
 		}
 		opts.passthrough = false

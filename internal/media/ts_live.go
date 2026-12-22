@@ -179,6 +179,11 @@ func (d *tsReader) readPacket() error {
 			d.flushVideo()
 		}
 		if pusi || len(d.vPES) > 0 {
+			const maxVideoPESBytes = 16 << 20
+			if len(d.vPES)+len(payload) > maxVideoPESBytes {
+				d.vPES = d.vPES[:0]
+				return nil
+			}
 			d.vPES = append(d.vPES, payload...)
 		}
 	case pid == d.aPID && d.aPID != 0:
@@ -186,6 +191,11 @@ func (d *tsReader) readPacket() error {
 			d.flushAudio()
 		}
 		if pusi || len(d.aPES) > 0 {
+			const maxAudioPESBytes = 4 << 20
+			if len(d.aPES)+len(payload) > maxAudioPESBytes {
+				d.aPES = d.aPES[:0]
+				return nil
+			}
 			d.aPES = append(d.aPES, payload...)
 		}
 	}

@@ -470,11 +470,12 @@ func (a *amf0) value(depth int) any {
 		if n == nil {
 			return nil
 		}
-		count := int(binary.BigEndian.Uint32(n))
-		if count > len(a.b) { // each value takes a byte at least
+		rawCount := binary.BigEndian.Uint32(n)
+		if uint64(rawCount) > uint64(len(a.b)) { // each value takes a byte at least
 			a.err = true
 			return nil
 		}
+		count := int(rawCount)
 		out := make([]any, 0, count)
 		for range count {
 			out = append(out, a.value(depth+1))

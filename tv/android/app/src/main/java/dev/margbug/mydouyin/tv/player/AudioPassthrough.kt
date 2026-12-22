@@ -208,13 +208,15 @@ internal class TvAudioOutputProvider(
     @Volatile var passthroughAllowed = passthrough
         private set
 
-    // These tracks already have a PCM sink, even with an eARC soundbar attached.
-    // A held 2x key must not tear down the video decoder just to change their speed.
-    private fun decoded(mime: String?) =
-        mime == MimeTypes.AUDIO_RAW || mime == MimeTypes.AUDIO_AAC || mime == MimeTypes.AUDIO_OPUS
+    // Any known non-bitstream track (PCM, AAC, Opus, MP3, Vorbis, FLAC, ALAC)
+    // already outputs PCM, so a speed change / 2x boost never needs to tear
+    // down ExoPlayer. Unknown mime (null, before track selection) stays false.
+    private fun decoded(mime: String?) = mime != null && PassthroughPolicy.encodingForMime(mime) == null
 
-    fun updateForDecodedTrack(mime: String?, passthrough: Boolean) {
-        if (decoded(mime)) passthroughAllowed = passthrough
+    fun updateForDecodedTrack(mime: String?, passthrough: Boolean): Boolean {
+        if (!decoded(mime)) return false
+        passthroughAllowed = passthrough
+        return true
     }
 
     override fun getFormatSupport(config: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {

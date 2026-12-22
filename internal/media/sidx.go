@@ -906,7 +906,11 @@ func parseDashTraf(segData []byte, moof, traf mp4Box, mdat *mp4Box, meta *InitTr
 		}
 		ver := tp[0]
 		tFlags := uint32(tp[1])<<16 | uint32(tp[2])<<8 | uint32(tp[3])
-		count := int(binary.BigEndian.Uint32(tp[4:8]))
+		rawCount := binary.BigEndian.Uint32(tp[4:8])
+		if rawCount > maxCencSamples || uint64(len(out))+uint64(rawCount) > maxCencSamples {
+			return nil, errors.New("media: trun sample count exceeds limit")
+		}
+		count := int(rawCount)
 		tPos := 8
 
 		var dataPos uint64
@@ -942,6 +946,23 @@ func parseDashTraf(segData []byte, moof, traf mp4Box, mdat *mp4Box, meta *InitTr
 			firstFlags = binary.BigEndian.Uint32(tp[tPos : tPos+4])
 			hasFirstFlags = true
 			tPos += 4
+		}
+
+		var perSample uint64
+		if tFlags&0x000100 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000200 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000400 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000800 != 0 {
+			perSample += 4
+		}
+		if perSample > 0 && uint64(count)*perSample > uint64(len(tp)-tPos) {
+			return nil, errors.New("media: truncated trun entries")
 		}
 
 		for i := range count {

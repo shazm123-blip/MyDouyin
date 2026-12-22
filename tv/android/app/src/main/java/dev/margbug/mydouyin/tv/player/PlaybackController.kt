@@ -939,7 +939,14 @@ class PlaybackController(
     private fun applyPlaybackSpeedChange() {
         val s = session
         refreshAudioAndVideoBadges()
-        audioOutput?.updateForDecodedTrack(player?.audioFormat?.sampleMimeType, allowPassthrough)
+        val mime = player?.audioFormat?.sampleMimeType
+        val enc = PassthroughPolicy.encodingForMime(mime)
+        val decodedInPlace = audioOutput?.updateForDecodedTrack(mime, allowPassthrough) == true ||
+            (enc != null && !audioCapabilities.supportsEncoding(enc))
+        if (decodedInPlace) {
+            player?.setPlaybackSpeed(rate)
+            return
+        }
         if (s != null && !s.isLive && builtForPassthrough != null && builtForPassthrough != allowPassthrough) {
             rebuildPlayer(s, "speed_passthrough_fallback")
         } else {

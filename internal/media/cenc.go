@@ -1051,6 +1051,8 @@ func isCENCAuxBox(payload []byte) bool {
 	return string(payload[4:8]) == "cenc"
 }
 
+const maxCencSamples = 1 << 20
+
 func parseStsz(data []byte) ([]uint32, error) {
 	if len(data) < 12 {
 		return nil, errors.New("media: truncated stsz")
@@ -1060,8 +1062,11 @@ func parseStsz(data []byte) ([]uint32, error) {
 	if count == 0 {
 		return nil, nil
 	}
-	out := make([]uint32, count)
+	if count > maxCencSamples {
+		return nil, errors.New("media: stsz sample count exceeds limit")
+	}
 	if uniform != 0 {
+		out := make([]uint32, count)
 		for i := range out {
 			out[i] = uniform
 		}
@@ -1070,6 +1075,7 @@ func parseStsz(data []byte) ([]uint32, error) {
 	if uint64(len(data)) < 12+uint64(count)*4 {
 		return nil, errors.New("media: truncated stsz entries")
 	}
+	out := make([]uint32, count)
 	for i := uint32(0); i < count; i++ {
 		out[i] = binary.BigEndian.Uint32(data[12+i*4 : 16+i*4])
 	}
@@ -1171,8 +1177,18 @@ func parseSenc(data []byte, enc trackEncInfo) ([]sencEntry, error) {
 	flags := uint32(data[1])<<16 | uint32(data[2])<<8 | uint32(data[3])
 	useSubsamples := (flags & 0x000002) != 0
 	count := binary.BigEndian.Uint32(data[4:8])
+	if count > maxCencSamples {
+		return nil, errors.New("media: senc sample count exceeds limit")
+	}
 	ivSize := int(enc.perSampleIVSize)
 	pos := 8
+	minEntry := uint64(ivSize)
+	if useSubsamples {
+		minEntry += 2
+	}
+	if minEntry > 0 && uint64(count)*minEntry > uint64(len(data)-pos) {
+		return nil, errors.New("media: truncated senc entries")
+	}
 	entries := make([]sencEntry, count)
 	for i := uint32(0); i < count; i++ {
 		var e sencEntry
@@ -1224,6 +1240,9 @@ func parseSaiz(data []byte) (saizInfo, error) {
 	}
 	defSize := data[pos]
 	count := binary.BigEndian.Uint32(data[pos+1 : pos+5])
+	if count > maxCencSamples {
+		return saizInfo{}, errors.New("media: saiz sample count exceeds limit")
+	}
 	pos += 5
 	info := saizInfo{defaultSize: defSize, sampleCount: count}
 	if defSize == 0 {
@@ -1292,6 +1311,9 @@ func (p *cencPlan) readAuxSencEntries(
 ) ([]sencEntry, error) {
 	if saiz.sampleCount == 0 || len(saio.offsets) == 0 {
 		return nil, nil
+	}
+	if saiz.sampleCount > maxCencSamples {
+		return nil, errors.New("media: aux senc sample count exceeds limit")
 	}
 	n := int(saiz.sampleCount)
 	// Map each sample index to its exact file offset and aux byte length.
@@ -1853,7 +1875,29 @@ func (p *cencPlan) parseTrafLocked(ctx context.Context, moofBuf []byte, moofOffs
 			tp += 4
 		}
 		if tFlags&0x000004 != 0 { // first-sample-flags-present
+			if tp+4 > len(td) {
+				return prevTrafEnd, errors.New("media: truncated trun first_sample_flags")
+			}
 			tp += 4
+		}
+		if sCount > maxCencSamples || uint64(len(samples))+uint64(sCount) > maxCencSamples {
+			return prevTrafEnd, errors.New("media: trun sample count exceeds limit")
+		}
+		var perSample uint64
+		if tFlags&0x000100 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000200 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000400 != 0 {
+			perSample += 4
+		}
+		if tFlags&0x000800 != 0 {
+			perSample += 4
+		}
+		if perSample > 0 && uint64(sCount)*perSample > uint64(len(td)-tp) {
+			return prevTrafEnd, errors.New("media: truncated trun entries")
 		}
 		for range sCount {
 			if tFlags&0x000100 != 0 { // sample-duration

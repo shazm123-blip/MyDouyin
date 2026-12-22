@@ -17,11 +17,16 @@ import (
 // asks it for what only Android has (its WebView or local TVBox spider), each
 // request answered by the reply of the same id. One app connects at a time; a
 // new connection replaces the old.
+type bridgePending struct {
+	conn *websocket.Conn
+	ch   chan bridgeReply
+}
+
 type bridge struct {
 	disableWebView bool
 	mu             sync.Mutex
 	conn           *websocket.Conn
-	pending        map[string]chan bridgeReply
+	pending        map[string]bridgePending
 	seq            atomic.Int64
 }
 
@@ -52,7 +57,15 @@ func (b *bridge) serve(ctx context.Context, c *websocket.Conn) {
 	old := b.conn
 	b.conn = c
 	if b.pending == nil {
-		b.pending = map[string]chan bridgeReply{}
+		b.pending = map[string]bridgePending{}
+	}
+	if old != nil {
+		for id, p := range b.pending {
+			if p.conn == old {
+				p.ch <- bridgeReply{ID: id, Error: errNoBridge.Error()}
+				delete(b.pending, id)
+			}
+		}
 	}
 	b.mu.Unlock()
 	if old != nil {
@@ -62,8 +75,10 @@ func (b *bridge) serve(ctx context.Context, c *websocket.Conn) {
 		b.mu.Lock()
 		if b.conn == c {
 			b.conn = nil
-			for id, ch := range b.pending {
-				ch <- bridgeReply{ID: id, Error: errNoBridge.Error()}
+		}
+		for id, p := range b.pending {
+			if p.conn == c {
+				p.ch <- bridgeReply{ID: id, Error: errNoBridge.Error()}
 				delete(b.pending, id)
 			}
 		}
@@ -76,11 +91,13 @@ func (b *bridge) serve(ctx context.Context, c *websocket.Conn) {
 			return
 		}
 		b.mu.Lock()
-		ch := b.pending[r.ID]
-		delete(b.pending, r.ID)
+		p, ok := b.pending[r.ID]
+		if ok {
+			delete(b.pending, r.ID)
+		}
 		b.mu.Unlock()
-		if ch != nil {
-			ch <- r
+		if ok {
+			p.ch <- r
 		}
 	}
 }
@@ -101,7 +118,7 @@ func (b *bridge) Call(ctx context.Context, method string, params any) (json.RawM
 		b.mu.Unlock()
 		return nil, errNoBridge
 	}
-	b.pending[id] = ch
+	b.pending[id] = bridgePending{conn: c, ch: ch}
 	b.mu.Unlock()
 	drop := func() {
 		b.mu.Lock()

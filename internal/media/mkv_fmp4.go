@@ -786,10 +786,10 @@ func iterEBMLChildren(data []byte, fn func(id uint32, payload []byte)) {
 			return
 		}
 		payStart := pos + idLen + szLen
-		payEnd := payStart + int(size)
-		if payEnd < payStart || payEnd > len(data) {
+		if size > uint64(len(data)-payStart) {
 			return
 		}
+		payEnd := payStart + int(size)
 		fn(id, data[payStart:payEnd])
 		pos = payEnd
 	}
@@ -1308,7 +1308,7 @@ func scanMKVClustersAsCues(data []byte, startOff int64, timestampScale uint64) [
 			var clusterTime uint64
 			payStart := pos + hdrLen
 			payEnd := len(data)
-			if !unknown && payStart+int(size) < payEnd {
+			if !unknown && size < uint64(payEnd-payStart) {
 				payEnd = payStart + int(size)
 			}
 			// Read the Cluster's Timestamp child (usually the first child).
@@ -1323,10 +1323,10 @@ func scanMKVClustersAsCues(data []byte, startOff int64, timestampScale uint64) [
 					break
 				}
 				cPayStart := scan + cidLen + cszLen
-				cPayEnd := cPayStart + int(csize)
-				if cPayEnd > payEnd {
+				if csize > uint64(payEnd-cPayStart) {
 					break
 				}
+				cPayEnd := cPayStart + int(csize)
 				if cid == ebmlIDTimestamp {
 					clusterTime = ebmlUint(data[cPayStart:cPayEnd])
 					break
@@ -1339,7 +1339,7 @@ func scanMKVClustersAsCues(data []byte, startOff int64, timestampScale uint64) [
 				absOffset: int64(pos),
 			})
 		}
-		if unknown {
+		if unknown || size > uint64(len(data)-(pos+hdrLen)) {
 			break
 		}
 		next := pos + hdrLen + int(size)
@@ -1426,6 +1426,10 @@ func fetchMKVRange(ctx context.Context, client *http.Client, source string, hdrs
 		return nil, fmt.Errorf("media: upstream HTTP %d", resp.StatusCode)
 	}
 	want := end - start
+	const mkvHardMaxFetchBytes = 64 << 20
+	if want > mkvHardMaxFetchBytes {
+		return nil, fmt.Errorf("media: MKV range %d exceeds hard limit %d", want, mkvHardMaxFetchBytes)
+	}
 	if resp.StatusCode == http.StatusOK && start > 0 {
 		if _, err := io.CopyN(io.Discard, resp.Body, start); err != nil {
 			return nil, err
@@ -1524,8 +1528,11 @@ func walkMKVBlocks(data []byte, fn func(blk []byte, clusterTime uint64, isSimple
 			if unknown {
 				break
 			}
+			if size > uint64(len(data)-payStart) {
+				break
+			}
 			next := payStart + int(size)
-			if next <= pos || next > len(data) {
+			if next <= pos {
 				break
 			}
 			pos = next
@@ -1534,7 +1541,7 @@ func walkMKVBlocks(data []byte, fn func(blk []byte, clusterTime uint64, isSimple
 
 		// Parse Cluster children.
 		clusterEnd := len(data)
-		if !unknown && payStart+int(size) < clusterEnd {
+		if !unknown && size < uint64(clusterEnd-payStart) {
 			clusterEnd = payStart + int(size)
 		}
 		var clusterTime uint64
@@ -1553,10 +1560,10 @@ func walkMKVBlocks(data []byte, fn func(blk []byte, clusterTime uint64, isSimple
 				break
 			}
 			cPayStart := cpos + cidLen + cszLen
-			cPayEnd := cPayStart + int(csize)
-			if cPayEnd < cPayStart || cPayEnd > clusterEnd {
+			if csize > uint64(clusterEnd-cPayStart) {
 				break
 			}
+			cPayEnd := cPayStart + int(csize)
 			cp := data[cPayStart:cPayEnd]
 			switch cid {
 			case ebmlIDTimestamp:
@@ -1924,29 +1931,37 @@ func splitMKVLacedFrames(payload []byte, lacing byte) [][]byte {
 			return nil
 		}
 		pos += n
+		maxPayload := uint64(len(payload) - pos)
+		if first > maxPayload {
+			return nil
+		}
 		cur := int64(first)
 		sizes[0] = int(cur)
+		sum := uint64(cur)
 		for i := 1; i < numFrames-1; i++ {
 			delta, dn, ok := readEBMLSignedVINT(payload[pos:])
 			if !ok {
 				return nil
 			}
 			pos += dn
+			if delta > 0 && cur > int64(maxPayload)-delta {
+				return nil
+			}
 			cur += delta
-			if cur < 0 {
+			if cur < 0 || uint64(cur) > maxPayload {
 				return nil
 			}
 			sizes[i] = int(cur)
+			sum += uint64(cur)
+			if sum > maxPayload {
+				return nil
+			}
 		}
 		rem := len(payload) - pos
-		var sum int
-		for i := 0; i < numFrames-1; i++ {
-			sum += sizes[i]
-		}
-		if sum > rem {
+		if sum > uint64(rem) {
 			return nil
 		}
-		sizes[numFrames-1] = rem - sum
+		sizes[numFrames-1] = rem - int(sum)
 
 	default:
 		return nil
@@ -1954,7 +1969,7 @@ func splitMKVLacedFrames(payload []byte, lacing byte) [][]byte {
 
 	frames := make([][]byte, 0, numFrames)
 	for _, sz := range sizes {
-		if sz < 0 || pos+sz > len(payload) {
+		if sz < 0 || sz > len(payload)-pos {
 			return nil
 		}
 		frames = append(frames, payload[pos:pos+sz])
@@ -2400,6 +2415,9 @@ func configureDolbyAudio(a *mkvTrack, frame []byte) {
 				chanLoc |= uint64(h.acmod)
 			}
 		}
+	}
+	if samples == 0 {
+		return
 	}
 	dataRate := uint64(size) * 8 * uint64(first.sampleRate) / uint64(samples) / 1000
 

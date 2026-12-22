@@ -174,24 +174,28 @@ object WatchNextManager {
             }
             val safePoster = sanitizePosterUri(posterUri)
             val title = report.card.title.ifBlank { report.id }
+            val advanceToNext = report.finished && totalEps > 1 && report.episodeIndex < totalEps - 1
+            val targetEpisodeIndex = if (advanceToNext) report.episodeIndex + 1 else report.episodeIndex
+            val targetPositionSec = if (advanceToNext) 0 else report.positionSec
+            val targetEpisodeNumber = if (advanceToNext) report.episodeIndex + 2 else report.card.episode
+            val watchNextType = if (advanceToNext) WatchNextPrograms.WATCH_NEXT_TYPE_NEXT else WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE
             val desc = buildString {
                 append(report.source.fallbackLabel)
-                val ep = report.card.episode
-                if (ep > 0) append(" · 第 $ep 集")
+                if (targetEpisodeNumber > 0) append(" · 第 $targetEpisodeNumber 集")
                 val author = report.card.author
                 if (author.isNotBlank()) append(" · $author")
             }
             val values = ContentValues().apply {
                 put(WatchNextPrograms.COLUMN_TYPE, if (totalEps > 1) WatchNextPrograms.TYPE_TV_EPISODE else WatchNextPrograms.TYPE_MOVIE)
-                put(WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+                put(WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, watchNextType)
                 put(WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, System.currentTimeMillis())
                 put(WatchNextPrograms.COLUMN_TITLE, title)
                 put(WatchNextPrograms.COLUMN_SHORT_DESCRIPTION, desc)
                 put(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, contentId)
-                put(WatchNextPrograms.COLUMN_DURATION_MILLIS, report.durationSec * 1000L)
-                put(WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, report.positionSec * 1000L)
+                put(WatchNextPrograms.COLUMN_DURATION_MILLIS, if (advanceToNext) 0L else report.durationSec * 1000L)
+                put(WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, targetPositionSec * 1000L)
                 put(WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, WatchNextPrograms.ASPECT_RATIO_16_9)
-                put(WatchNextPrograms.COLUMN_INTENT_URI, buildDeepLink(report.source, report.id, report.episodeIndex, report.positionSec).toString())
+                put(WatchNextPrograms.COLUMN_INTENT_URI, buildDeepLink(report.source, report.id, targetEpisodeIndex, targetPositionSec).toString())
                 if (!safePoster.isNullOrBlank()) put(WatchNextPrograms.COLUMN_POSTER_ART_URI, safePoster)
             }
             if (existingId != null) {

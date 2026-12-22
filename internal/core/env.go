@@ -218,6 +218,9 @@ func (s *PlayScope) Stream(ctx context.Context, source string, opts media.Stream
 			opts.SABR = &sb
 		}
 	}
+	if s.e != nil && s.e.applePlayback {
+		opts.RemuxVOD = true
+	}
 	u, release, err := media.ExposeCoreProxy(ctx, source, opts, vod)
 	if err != nil {
 		return "", err

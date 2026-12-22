@@ -382,7 +382,13 @@ func (c *Client) Profile(ctx context.Context) (Account, bool, error) {
 		return Account{}, false, err
 	}
 	if !ok {
-		c.clearAuth()
+		c.mu.Lock()
+		if c.token == tok {
+			c.token = ""
+			c.account = Account{}
+			c.saveSessionLocked()
+		}
+		c.mu.Unlock()
 		return Account{}, false, nil
 	}
 	c.mu.Lock()

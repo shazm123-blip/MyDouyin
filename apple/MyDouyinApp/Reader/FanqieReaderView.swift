@@ -262,11 +262,14 @@ public struct FanqieReaderView: View {
                 let modeSwitched = old.pageTurnMode != new.pageTurnMode || old.columnMode != new.columnMode || old.paperTheme != new.paperTheme
                 resizeTask?.cancel()
                 if modeSwitched {
-                    repaginate(for: containerSize)
+                    let explicitAnchor: (paragraph: Int, progress: Double)? =
+                        (old.pageTurnMode == .verticalScroll && new.pageTurnMode != .verticalScroll)
+                        ? (position ?? 0, 0) : nil
+                    repaginate(for: containerSize, explicitAnchor: explicitAnchor)
                     if new.pageTurnMode == .verticalScroll {
                         scrollParagraph = position
                         if isAutoReading { toggleAutoRead() }
-                    } else if old.pageTurnMode == .verticalScroll {
+                    } else if old.pageTurnMode == .verticalScroll, !pages.isEmpty {
                         pagePosition.index = pageIndex(forParagraph: position ?? 0)
                     }
                 } else if !isDraggingTypographySlider {
@@ -1121,9 +1124,13 @@ public struct FanqieReaderView: View {
     }
 
     @discardableResult
-    private func repaginate(for size: CGSize, preserveAnchor: Bool = true) -> Task<Void, Never>? {
+    private func repaginate(
+        for size: CGSize,
+        preserveAnchor: Bool = true,
+        explicitAnchor: (paragraph: Int, progress: Double)? = nil
+    ) -> Task<Void, Never>? {
         guard let chapter, size.width >= 100, size.height >= 160 else { return nil }
-        let anchor = readingAnchor
+        let anchor = explicitAnchor ?? readingAnchor
         paginationRevision &+= 1
         paginationGeneration &+= 1
         let gen = paginationGeneration

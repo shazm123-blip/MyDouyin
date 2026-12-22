@@ -7,6 +7,7 @@ struct PlayerQualityChoices: View {
 
     let session: CorePlaySession
     var onSelect: (() -> Void)? = nil
+    var onSwitchStream: ((_ quality: String, _ audioTrack: String) async -> Void)? = nil
 
     var body: some View {
         ForEach(session.qualities) { q in
@@ -17,15 +18,19 @@ struct PlayerQualityChoices: View {
                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
                 let activeAudio = session.audioTracks.first(where: \.active)?.id ?? ""
                 Task {
-                    await store.playVideo(
-                        card: session.asCard,
-                        episodeIndex: session.currentEpisodeIndex,
-                        episodeId: activeEp?.id ?? "",
-                        routeId: activeRoute,
-                        quality: q.id,
-                        audioTrack: activeAudio,
-                        replacingSessionID: session.sessionId
-                    )
+                    if let onSwitchStream {
+                        await onSwitchStream(q.id, activeAudio)
+                    } else {
+                        await store.playVideo(
+                            card: session.asCard,
+                            episodeIndex: session.currentEpisodeIndex,
+                            episodeId: activeEp?.id ?? "",
+                            routeId: activeRoute,
+                            quality: q.id,
+                            audioTrack: activeAudio,
+                            replacingSessionID: session.sessionId
+                        )
+                    }
                 }
             } label: {
                 HStack {
@@ -45,6 +50,7 @@ struct PlayerOptionsSheet: View {
 
     let session: CorePlaySession
     let engine: VideoPlaybackEngine
+    var onSwitchStream: ((_ quality: String, _ audioTrack: String) async -> Void)? = nil
     let onDismiss: () -> Void
 
     var body: some View {
@@ -58,7 +64,7 @@ struct PlayerOptionsSheet: View {
 
                 if !session.qualities.isEmpty {
                     Section("画质") {
-                        PlayerQualityChoices(session: session, onSelect: onDismiss)
+                        PlayerQualityChoices(session: session, onSelect: onDismiss, onSwitchStream: onSwitchStream)
                     }
                 }
 
@@ -71,15 +77,19 @@ struct PlayerOptionsSheet: View {
                                 let activeRoute = session.routes.first(where: \.active)?.id ?? ""
                                 let activeQuality = session.qualities.first(where: \.active)?.id ?? ""
                                 Task {
-                                    await store.playVideo(
-                                        card: session.asCard,
-                                        episodeIndex: session.currentEpisodeIndex,
-                                        episodeId: activeEp?.id ?? "",
-                                        routeId: activeRoute,
-                                        quality: activeQuality,
-                                        audioTrack: track.id,
-                                        replacingSessionID: session.sessionId
-                                    )
+                                    if let onSwitchStream {
+                                        await onSwitchStream(activeQuality, track.id)
+                                    } else {
+                                        await store.playVideo(
+                                            card: session.asCard,
+                                            episodeIndex: session.currentEpisodeIndex,
+                                            episodeId: activeEp?.id ?? "",
+                                            routeId: activeRoute,
+                                            quality: activeQuality,
+                                            audioTrack: track.id,
+                                            replacingSessionID: session.sessionId
+                                        )
+                                    }
                                 }
                             } label: {
                                 HStack {

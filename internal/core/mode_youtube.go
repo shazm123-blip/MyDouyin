@@ -645,6 +645,23 @@ func (m *ytMode) Suggest(ctx context.Context, q string) ([]string, error) {
 }
 
 func (m *ytMode) Image(ctx context.Context, raw string) ([]byte, string, bool, error) {
+	if _, real := m.svc.(*yt.Client); real {
+		u := strings.TrimSpace(raw)
+		if strings.HasPrefix(u, "//") {
+			u = "https:" + u
+		}
+		var proxyURL string
+		if m.e != nil && m.e.settings != nil {
+			proxyURL = m.e.settings.Get().ProxyURL
+		}
+		b, ct, err := fetchCheckedImage(ctx, u, map[string]string{
+			"User-Agent": yt.DefaultUA,
+		}, false, true, proxyURL)
+		if err != nil {
+			return nil, "", false, err
+		}
+		return b, ct, true, nil
+	}
 	b, err := m.svc.Image(ctx, raw)
 	if err != nil {
 		return nil, "", false, m.err(err)

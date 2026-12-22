@@ -266,10 +266,15 @@ public final class AppStore {
     public private(set) var isAutoAdvancingVideo: Bool = false
     public private(set) var lastAutoAdvancedSessionID: String = ""
     @ObservationIgnored private var playbackRequestID = UUID()
+    @ObservationIgnored private var ttsAdvanceTask: Task<Void, Never>?
+    @ObservationIgnored private var ttsAdvanceGen: UInt64 = 0
     @ObservationIgnored private var progressWrites: [String: (ticket: UUID, write: Task<Void, Never>)] = [:]
 
     private func invalidatePlaybackRequests() {
         playbackRequestID = UUID()
+        ttsAdvanceGen &+= 1
+        ttsAdvanceTask?.cancel()
+        ttsAdvanceTask = nil
         audioEngine.cancelPendingLoad()
     }
     @ObservationIgnored private var automaticVideoQuality = false
@@ -296,7 +301,10 @@ public final class AppStore {
     public private(set) var memoryPurgeGeneration: UInt64 = 0
     /// Monotonic signal triggering mounted `AsyncCoverImage` views to reload once visible after a purge.
     public private(set) var coverReloadGeneration: UInt64 = 0
+    /// Monotonic signal triggering mounted browse views to reload once Settings closes after cache clear.
+    public private(set) var feedReloadGeneration: UInt64 = 0
     @ObservationIgnored private var coversPurged = false
+    @ObservationIgnored private var feedsClearedPendingReload = false
     @ObservationIgnored private var didEnterBackgroundSinceResume = false
     public var toastMessage: String?
 
@@ -306,9 +314,15 @@ public final class AppStore {
     }
 
     public func reloadCoverBitmapsIfPurged() {
-        guard coversPurged, !inBackground else { return }
-        coversPurged = false
-        coverReloadGeneration &+= 1
+        guard !inBackground else { return }
+        if coversPurged {
+            coversPurged = false
+            coverReloadGeneration &+= 1
+        }
+        if feedsClearedPendingReload {
+            feedsClearedPendingReload = false
+            feedReloadGeneration &+= 1
+        }
     }
 
     public func requestDestination(_ destination: AppDestination) {
@@ -317,8 +331,10 @@ public final class AppStore {
     }
 
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var eventTaskClientID: ObjectIdentifier?
     @ObservationIgnored private var backgroundTrimTask: Task<Void, Never>?
     @ObservationIgnored private var fanqiePrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var fanqieBookCacheTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var prefetchedFanqieChapters: Set<String> = []
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var pendingDeepLinkURL: URL?
@@ -364,9 +380,25 @@ public final class AppStore {
         self.preferenceDefaults = preferenceDefaults
         if let data = preferenceDefaults.data(forKey: Self.preferencesKey),
            let decoded = try? CoreJSON.decoder().decode(AppLocalPreferences.self, from: data) {
-            self.preferences = decoded
+            var loaded = decoded
+            if preferenceDefaults === UserDefaults.standard {
+                if !loaded.reader.openAITTS.apiKey.isEmpty {
+                    // Migrate legacy plaintext API key out of UserDefaults into Keychain.
+                    OpenAITTSKeychain.save(loaded.reader.openAITTS.apiKey)
+                    if let scrubbed = try? CoreJSON.encoder().encode(loaded) {
+                        preferenceDefaults.set(scrubbed, forKey: Self.preferencesKey)
+                    }
+                } else if let keychainKey = OpenAITTSKeychain.load() {
+                    loaded.reader.openAITTS.apiKey = keychainKey
+                }
+            }
+            self.preferences = loaded
         } else {
-            self.preferences = AppLocalPreferences()
+            var initial = AppLocalPreferences()
+            if preferenceDefaults === UserDefaults.standard, let keychainKey = OpenAITTSKeychain.load() {
+                initial.reader.openAITTS.apiKey = keychainKey
+            }
+            self.preferences = initial
         }
         wireEngineCallbacks()
         browsingNetwork.pathUpdateHandler = { [weak self] _ in
@@ -1254,8 +1286,8 @@ public final class AppStore {
         invalidatePlaybackRequests()
         fanqiePrefetchTask?.cancel()
         fanqiePrefetchTask = nil
-        eventTask?.cancel()
-        eventTask = nil
+        cancelFanqieBookCache()
+        stopEventStream()
         let audioWrite = enqueueAudioProgress(flush: true, closeSession: true)
         await reportVideoProgress(flush: true, closeSession: true)
         await audioWrite?.value
@@ -1312,8 +1344,7 @@ public final class AppStore {
             await self?.silentWebDAVUploadIfConfigured()
         }
         if !downloads.contains(where: { $0.phase == .active }) {
-            eventTask?.cancel()
-            eventTask = nil
+            stopEventStream()
         }
         if canTrimInBackground {
             var steps: [@MainActor () async -> Void] = [
@@ -1382,8 +1413,7 @@ public final class AppStore {
             runtimeState = state
             if client?.endpoint != endpoint {
                 endpointRebound = true
-                eventTask?.cancel()
-                eventTask = nil
+                stopEventStream()
                 if let rebuilt = try? CoreClient(endpoint: endpoint, embedded: true) {
                     replaceClient(rebuilt)
                 }
@@ -1412,7 +1442,7 @@ public final class AppStore {
             // Only restart for a dead local listener, never for a remote site failure.
             guard !Task.isCancelled, self.client === client,
                   let failure = error as? URLError, failure.code == .cannotConnectToHost else { return }
-            eventTask?.cancel()
+            stopEventStream()
             replaceClient(nil)
             runtimeState = .stopped
             await CoreRuntime.shared.stop()
@@ -1534,6 +1564,7 @@ public final class AppStore {
             FeedPositionStore(defaults: .standard).clear()
             preparedModes.removeAll()
             clearAllBrowseErrors()
+            feedsClearedPendingReload = true
             cacheClearedNonce &+= 1
         }
         // Keep launch warmup cooled down after an explicit wipe so closing
@@ -2228,8 +2259,15 @@ public final class AppStore {
             AudioSessionCoordinator.shared.activate(.idle)
             return
         }
+        let requestID = playbackRequestID
+        ttsAdvanceGen &+= 1
+        let gen = ttsAdvanceGen
+        let expectedCurrentID = current.itemId
         let bookID = current.bookId.isEmpty ? activeTTSBookID : current.bookId
         var loaded = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextItemID)
+        guard requestID == playbackRequestID, gen == ttsAdvanceGen, !Task.isCancelled,
+              activeVideoSession == nil, !audioEngine.isPlaying,
+              activeTTSChapter?.itemId == expectedCurrentID else { return }
         if loaded == nil, let client {
             // Go Core caches fetched Fanqie chapters under its bounded `bookCacheBytes` LRU;
             // avoid duplicating transient TTS reads into user-managed `OfflineBookCache`.
@@ -2237,6 +2275,9 @@ public final class AppStore {
                 loaded = fetched
             }
         }
+        guard requestID == playbackRequestID, gen == ttsAdvanceGen, !Task.isCancelled,
+              activeVideoSession == nil, !audioEngine.isPlaying,
+              activeTTSChapter?.itemId == expectedCurrentID else { return }
         guard let next = loaded else {
             AudioSessionCoordinator.shared.activate(.idle)
             showToast("下一章加载失败，已停止朗读")
@@ -2264,6 +2305,8 @@ public final class AppStore {
                 paragraph: 0
             ))
         }
+        guard requestID == playbackRequestID, gen == ttsAdvanceGen, !Task.isCancelled,
+              activeVideoSession == nil, !audioEngine.isPlaying else { return }
         ttsEngine.start(
             paragraphs: normalizedNext.paragraphs,
             fromParagraph: 0,
@@ -2278,6 +2321,13 @@ public final class AppStore {
         if prefetchCount > 0 {
             let bookCard = CoreMediaCard(source: "fanqie", id: activeTTSBookID, title: resolvedNextBookTitle)
             prefetchFanqieChapters(book: bookCard, currentChapter: normalizedNext, toc: [], count: prefetchCount)
+        }
+    }
+
+    private func triggerAdvanceFanqieTTSChapter() {
+        ttsAdvanceTask?.cancel()
+        ttsAdvanceTask = Task { @MainActor [weak self] in
+            await self?.advanceFanqieTTSChapter()
         }
     }
 
@@ -2762,7 +2812,7 @@ public final class AppStore {
     }
 
     private var allowsDownloadOnCurrentNetwork: Bool {
-        Self.allowsDownload(wifiOnly: preferences.wifiOnlyDownloads, isExpensive: browsingNetwork.currentPath.isExpensive)
+        Self.allowsDownload(wifiOnly: preferences.wifiOnlyDownloads, isExpensive: isCellularOrExpensiveNetwork)
     }
 
     public func retryBiliDownload(jobId: String) async {
@@ -2806,6 +2856,17 @@ public final class AppStore {
         }
     }
 
+    public func cancelFanqieBookCache(bookID: String? = nil) {
+        if let bookID {
+            fanqieBookCacheTasks.removeValue(forKey: bookID)?.cancel()
+        } else {
+            for task in fanqieBookCacheTasks.values {
+                task.cancel()
+            }
+            fanqieBookCacheTasks.removeAll()
+        }
+    }
+
     public func cacheFanqieChapters(book: CoreMediaCard, chapters: [CoreEpisode], startIndex: Int, count: Int?) async {
         guard let client else { return }
         guard allowsDownloadOnCurrentNetwork else {
@@ -2820,33 +2881,56 @@ public final class AppStore {
             slice = chapters[min(startIndex, chapters.count)...]
         }
         guard !slice.isEmpty else { return }
-        showToast("开始缓存 \(slice.count) 章到本地…")
-        var cachedCount = 0
-        var added = 0
-        var lastTitle = book.title
-        var lastTotal = chapters.count
-        for ep in slice {
-            if Task.isCancelled { break }
-            if await OfflineBookCache.shared.hasChapter(bookId: book.id, itemId: ep.id) {
-                cachedCount += 1
-                continue
+        cancelFanqieBookCache(bookID: book.id)
+        let batchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.showToast("开始缓存 \(slice.count) 章到本地…")
+            var cachedCount = 0
+            var added = 0
+            var stoppedForCellular = false
+            var lastTitle = book.title
+            var lastTotal = chapters.count
+            for ep in slice {
+                if Task.isCancelled { break }
+                if !self.allowsDownloadOnCurrentNetwork {
+                    stoppedForCellular = true
+                    break
+                }
+                if await OfflineBookCache.shared.hasChapter(bookId: book.id, itemId: ep.id) {
+                    cachedCount += 1
+                    continue
+                }
+                if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
+                    if Task.isCancelled { break }
+                    guard await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true) else { continue }
+                    if !ch.bookTitle.isEmpty { lastTitle = ch.bookTitle }
+                    lastTotal = max(lastTotal, ch.total)
+                    added += 1
+                    cachedCount += 1
+                }
             }
-            if let ch = try? await client.fanqieChapter(bookId: book.id, itemId: ep.id), !ch.paragraphs.isEmpty {
-                guard await OfflineBookCache.shared.saveChapter(ch, author: book.author, cover: book.cover, deferMeta: true) else { continue }
-                if !ch.bookTitle.isEmpty { lastTitle = ch.bookTitle }
-                lastTotal = max(lastTotal, ch.total)
-                added += 1
-                cachedCount += 1
+            if Task.isCancelled {
+                self.offlineBooks = await OfflineBookCache.shared.listBooks()
+                return
             }
+            var indexed = true
+            if cachedCount > 0 {
+                indexed = await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
+            }
+            self.offlineBooks = await OfflineBookCache.shared.listBooks()
+            guard !Task.isCancelled else { return }
+            if stoppedForCellular {
+                self.showToast("已切换至蜂窝网络，暂停缓存《\(book.title)》（本次新增 \(added) 章）")
+                return
+            }
+            guard indexed else { self.showToast("章节已保存，索引写入失败，请检查存储空间"); return }
+            self.showToast("《\(book.title)》新增 \(added) 章，已有 \(cachedCount - added) 章，失败 \(slice.count - cachedCount) 章")
         }
-        var indexed = true
-        if cachedCount > 0 {
-            indexed = await OfflineBookCache.shared.refreshMeta(bookId: book.id, title: lastTitle, author: book.author, cover: book.cover, totalChapters: lastTotal)
+        fanqieBookCacheTasks[book.id] = batchTask
+        await batchTask.value
+        if fanqieBookCacheTasks[book.id] == batchTask {
+            fanqieBookCacheTasks.removeValue(forKey: book.id)
         }
-        offlineBooks = await OfflineBookCache.shared.listBooks()
-        guard !Task.isCancelled else { return }
-        guard indexed else { showToast("章节已保存，索引写入失败，请检查存储空间"); return }
-        showToast("《\(book.title)》新增 \(added) 章，已有 \(cachedCount - added) 章，失败 \(slice.count - cachedCount) 章")
     }
 
     /// Resolves the next `count` chapter IDs after `currentChapter` using `toc` when available,
@@ -2894,7 +2978,7 @@ public final class AppStore {
         fanqiePrefetchTask = Task { [weak self] in
             if useTOC {
                 for itemID in plannedIDs {
-                    guard !Task.isCancelled, let self else { break }
+                    guard !Task.isCancelled, let self, self.allowsDownloadOnCurrentNetwork else { break }
                     let cacheKey = "\(bookID)::\(itemID)"
                     if self.prefetchedFanqieChapters.contains(cacheKey) {
                         continue
@@ -2918,7 +3002,7 @@ public final class AppStore {
                 var remaining = count
                 var visited: Set<String> = [currentChapter.itemId]
                 while remaining > 0, !nextID.isEmpty, !visited.contains(nextID), !Task.isCancelled {
-                    guard let self else { break }
+                    guard let self, self.allowsDownloadOnCurrentNetwork else { break }
                     visited.insert(nextID)
                     remaining -= 1
                     if let existing = await OfflineBookCache.shared.chapter(bookId: bookID, itemId: nextID),
@@ -3146,6 +3230,9 @@ public final class AppStore {
                 try? CoreJSON.encoder().encode(snapshot)
             }.value
             guard !Task.isCancelled, let self, let data = encoded else { return }
+            if self.preferenceDefaults === UserDefaults.standard {
+                OpenAITTSKeychain.save(snapshot.reader.openAITTS.apiKey)
+            }
             self.preferenceDefaults.set(data, forKey: key)
         }
     }
@@ -3153,6 +3240,9 @@ public final class AppStore {
     private func flushPreferences() {
         preferencesSaveTask?.cancel()
         preferencesSaveTask = nil
+        if preferenceDefaults === UserDefaults.standard {
+            OpenAITTSKeychain.save(preferences.reader.openAITTS.apiKey)
+        }
         if let data = try? CoreJSON.encoder().encode(preferences) {
             preferenceDefaults.set(data, forKey: Self.preferencesKey)
         }
@@ -3241,8 +3331,19 @@ public final class AppStore {
         }
     }
 
-    private func startEventStream(client: CoreClient) {
+    private func stopEventStream() {
         eventTask?.cancel()
+        eventTask = nil
+        eventTaskClientID = nil
+    }
+
+    private func startEventStream(client: CoreClient) {
+        let clientID = ObjectIdentifier(client)
+        if let existing = eventTask, !existing.isCancelled, eventTaskClientID == clientID {
+            return
+        }
+        stopEventStream()
+        eventTaskClientID = clientID
         eventTask = Task.detached(priority: .utility) { [weak self] in
             var backoffSec: UInt64 = 2
             while !Task.isCancelled {
@@ -3253,7 +3354,12 @@ public final class AppStore {
                 }
                 while !Task.isCancelled {
                     do {
-                        let message = try await ws.receive()
+                        let message = try await withTaskCancellationHandler {
+                            try await ws.receive()
+                        } onCancel: {
+                            ws.cancel(with: .goingAway, reason: nil)
+                        }
+                        guard !Task.isCancelled else { break }
                         backoffSec = 2
                         let data: Data?
                         switch message {
@@ -3264,6 +3370,7 @@ public final class AppStore {
                         guard let data, let parsed = Self.parseCoreEvent(data) else {
                             continue
                         }
+                        guard !Task.isCancelled else { break }
                         await self?.handleParsedCoreEvent(parsed)
                     } catch {
                         break
@@ -3382,10 +3489,7 @@ public final class AppStore {
         }
 
         ttsEngine.onChapterFinished = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                await self?.advanceFanqieTTSChapter()
-            }
+            self?.triggerAdvanceFanqieTTSChapter()
         }
 
         // Unified AudioSessionCoordinator & MPRemoteCommandCenter routing across Video / Ximalaya / TTS.
@@ -3399,10 +3503,12 @@ public final class AppStore {
             guard let self else { return }
             if self.activeVideoSession != nil {
                 self.videoEngine.play()
+            } else if self.audioEngine.isPlaying {
+                self.audioEngine.play()
+            } else if self.ttsEngine.isSpeaking {
+                if self.ttsEngine.isPaused { self.ttsEngine.resume() }
             } else if self.audioEngine.hasActiveSession {
                 self.audioEngine.play()
-            } else if self.ttsEngine.isSpeaking && self.ttsEngine.isPaused {
-                self.ttsEngine.resume()
             }
         }
 
@@ -3459,10 +3565,12 @@ public final class AppStore {
                 guard let self else { return }
                 if self.activeVideoSession != nil {
                     self.videoEngine.play()
+                } else if self.audioEngine.isPlaying {
+                    self.audioEngine.play()
+                } else if self.ttsEngine.isSpeaking {
+                    if self.ttsEngine.isPaused { self.ttsEngine.resume() }
                 } else if self.audioEngine.hasActiveSession {
                     self.audioEngine.play()
-                } else if self.ttsEngine.isSpeaking && self.ttsEngine.isPaused {
-                    self.ttsEngine.resume()
                 }
             }
             return .success
@@ -3485,10 +3593,12 @@ public final class AppStore {
                 guard let self else { return }
                 if self.activeVideoSession != nil {
                     self.videoEngine.togglePlayPause()
-                } else if self.audioEngine.hasActiveSession {
+                } else if self.audioEngine.isPlaying {
                     self.audioEngine.togglePlayPause()
                 } else if self.ttsEngine.isSpeaking {
                     self.ttsEngine.togglePause()
+                } else if self.audioEngine.hasActiveSession {
+                    self.audioEngine.togglePlayPause()
                 }
             }
             return .success
@@ -3526,7 +3636,7 @@ public final class AppStore {
                 switch controls.source {
                 case .video: self.videoEngine.onEpisodeFinished?()
                 case .audio: self.audioEngine.onNextTrackRequested?()
-                case .reading: await self.advanceFanqieTTSChapter()
+                case .reading: self.triggerAdvanceFanqieTTSChapter()
                 case .none: break
                 }
             }

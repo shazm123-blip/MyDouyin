@@ -143,6 +143,7 @@ public struct DownloadsView: View {
                 pendingDeleteBook = nil
                 Task {
                     store.cancelFanqiePrefetch()
+                    store.cancelFanqieBookCache(bookID: book.bookId)
                     await OfflineBookCache.shared.removeBook(bookId: book.bookId)
                     await store.refreshDownloads()
                     store.showToast("已删除离线书籍")

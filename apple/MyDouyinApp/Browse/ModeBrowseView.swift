@@ -41,6 +41,7 @@ public struct ModeBrowseView: View {
         var channel = ""
         var revision: UUID?
         var epoch: UUID?
+        var feedReload: UInt64 = 0
     }
 
     private var isCompactLayout: Bool {
@@ -209,11 +210,11 @@ public struct ModeBrowseView: View {
             }
         }
         .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init),
-                               channel: "category-warmup", revision: store.recommendationRevision[mode], epoch: store.accountEpoch)) {
+                               channel: "category-warmup", revision: store.recommendationRevision[mode], epoch: store.accountEpoch, feedReload: store.feedReloadGeneration)) {
             if mode == .hongguo { await store.prepareDramaCategories() }
         }
         .task(id: BrowseTaskID(mode: mode, client: store.client.map(ObjectIdentifier.init),
-                               revision: store.recommendationRevision[mode], epoch: store.accountEpoch)) {
+                               revision: store.recommendationRevision[mode], epoch: store.accountEpoch, feedReload: store.feedReloadGeneration)) {
             await store.ensureChannelsLoaded(for: mode)
             if isYouTubeSubscriptions && !selectedYouTubeChannelID.isEmpty {
                 await store.ensureFeedLoaded(mode: mode, channel: effectiveChannelID)

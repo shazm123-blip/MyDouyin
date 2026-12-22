@@ -82,7 +82,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/modes/{mode}/comments", c.postComment)
 	mode("POST /api/v1/modes/{mode}/comments/like", c.likeComment)
 	mode("GET /api/v1/modes/{mode}/emotes", c.emotes)
-	h("GET /api/v1/search", c.search)
+	mode("GET /api/v1/search", c.search)
 	mode("GET /api/v1/search/suggest", c.suggest)
 	h("DELETE /api/v1/search/recent", c.forgetSearch)
 	mode("POST /api/v1/play", c.play)
@@ -234,7 +234,13 @@ func (c *Core) ws(serve func(context.Context, *websocket.Conn)) http.HandlerFunc
 		if err != nil {
 			return
 		}
-		serve(r.Context(), conn)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		if c.stopCtx != nil {
+			stop := context.AfterFunc(c.stopCtx, cancel)
+			defer stop()
+		}
+		serve(ctx, conn)
 	}
 }
 
@@ -679,7 +685,7 @@ func (c *Core) search(r *http.Request) (any, error) {
 		c.env.hub.RecordSearch(text, c.searchSource(mode))
 	}
 	if singleMode && targets[0] == ModeTVBox && cursor == "" && q.Get("stream") == "1" {
-		if adapter, err := c.mode(targets[0]); err == nil {
+		if adapter, err := c.modeLocked(targets[0]); err == nil {
 			if progressive, ok := adapter.(progressiveSearcher); ok {
 				return streamSearch(progressive, targets[0], c.modeMetaOf(targets[0]).Label, text), nil
 			}
@@ -720,7 +726,7 @@ func (c *Core) searchSource(mode string) hub.Source {
 
 func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []SearchSection {
 	label := c.modeMetaOf(m).Label
-	a, err := c.mode(m)
+	a, err := c.modeLocked(m)
 	if err != nil {
 		return []SearchSection{{Source: m, Label: label, Items: []MediaCard{}, Error: err.Error()}}
 	}
@@ -772,7 +778,7 @@ func (c *Core) searchModeMulti(ctx context.Context, m Mode, q, cursor string) []
 
 func (c *Core) searchMode(ctx context.Context, m Mode, q, cursor string) SearchSection {
 	sec := SearchSection{Source: m, Label: c.modeMetaOf(m).Label}
-	a, err := c.mode(m)
+	a, err := c.modeLocked(m)
 	if err != nil {
 		sec.Error = err.Error()
 		return sec
@@ -1169,7 +1175,13 @@ func (c *Core) liveDanmaku(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ctx := conn.CloseRead(r.Context())
+	baseCtx, stopCancel := context.WithCancel(r.Context())
+	defer stopCancel()
+	if c.stopCtx != nil {
+		stop := context.AfterFunc(c.stopCtx, stopCancel)
+		defer stop()
+	}
+	ctx := conn.CloseRead(baseCtx)
 	err = a.LiveDanmaku(ctx, q.Get("roomId"), connected, func(it DanmakuItem) {
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_ = wsjson.Write(wctx, conn, it)
@@ -1185,6 +1197,12 @@ func (c *Core) liveDanmaku(w http.ResponseWriter, r *http.Request) {
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	if n <= 0 {
+		return ""
+	}
+	for n > 0 && (s[n]&0xc0) == 0x80 {
+		n--
 	}
 	return s[:n]
 }

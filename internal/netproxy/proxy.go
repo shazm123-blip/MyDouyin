@@ -51,12 +51,21 @@ func (r *Resolver) Set(raw string) error {
 	return nil
 }
 
-// Proxy returns the proxy URL for req.
+// Proxy returns the proxy URL for req. An explicit override set via Set()
+// always applies; ambient system and environment proxies always bypass
+// localhost/loopback and NO_PROXY rules.
 func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil {
+		return nil, nil
+	}
 	if r != nil {
 		if u := r.override.Load(); u != nil {
 			return u, nil
 		}
+	}
+	rules := currentEnvProxyCache().noProxyRules
+	if !useProxyForHost(req.URL, rules) {
+		return nil, nil
 	}
 	if u := System(req.URL.Scheme); u != nil {
 		return u, nil
@@ -173,11 +182,11 @@ func parseNoProxyRules(raw string) []noProxyRule {
 	return rules
 }
 
-func useProxyForHost(u *url.URL, rules []noProxyRule) bool {
-	host := strings.ToLower(u.Hostname())
-	if host == "" || host == "localhost" {
+func matchesNoProxyRules(u *url.URL, rules []noProxyRule) bool {
+	if u == nil || len(rules) == 0 {
 		return false
 	}
+	host := strings.ToLower(u.Hostname())
 	port := u.Port()
 	if port == "" {
 		switch strings.ToLower(u.Scheme) {
@@ -190,28 +199,36 @@ func useProxyForHost(u *url.URL, rules []noProxyRule) bool {
 	addr, isIP := netip.ParseAddr(host)
 	if isIP == nil {
 		addr = addr.Unmap()
-		if addr.IsLoopback() {
-			return false
-		}
 	}
 	for _, r := range rules {
 		if r.all {
-			return false
+			return true
 		}
 		if r.port != "" && r.port != port {
 			continue
 		}
 		if r.prefix.IsValid() && isIP == nil && r.prefix.Contains(addr) {
-			return false
+			return true
 		}
 		if r.ip.IsValid() && isIP == nil && r.ip == addr {
-			return false
+			return true
 		}
 		if r.domain != "" && (host == r.domain || strings.HasSuffix(host, "."+r.domain)) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+func useProxyForHost(u *url.URL, rules []noProxyRule) bool {
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" {
+		return false
+	}
+	if addr, isIP := netip.ParseAddr(host); isIP == nil && addr.Unmap().IsLoopback() {
+		return false
+	}
+	return !matchesNoProxyRules(u, rules)
 }
 
 type envProxyKey struct {
@@ -221,9 +238,10 @@ type envProxyKey struct {
 }
 
 type envProxyCache struct {
-	key envProxyKey
-	cfg ProxyConfig
-	fn  func(*url.URL) (*url.URL, error)
+	key          envProxyKey
+	cfg          ProxyConfig
+	noProxyRules []noProxyRule
+	fn           func(*url.URL) (*url.URL, error)
 }
 
 var cachedEnvProxy atomic.Pointer[envProxyCache]
@@ -244,9 +262,10 @@ func currentEnvProxyCache() *envProxyCache {
 		CGI:        os.Getenv("REQUEST_METHOD") != "",
 	}
 	next := &envProxyCache{
-		key: key,
-		cfg: cfg,
-		fn:  cfg.ProxyFunc(),
+		key:          key,
+		cfg:          cfg,
+		noProxyRules: parseNoProxyRules(key.noProxy),
+		fn:           cfg.ProxyFunc(),
 	}
 	cachedEnvProxy.Store(next)
 	return next

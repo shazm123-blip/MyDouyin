@@ -12,7 +12,9 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -402,7 +404,11 @@ func (d *downloads) run(ctx context.Context, j *dlJob) (dlResult, error) {
 	if s.StreamURL == "" {
 		return dlResult{}, ErrUpstream(errors.New("没有可下载的地址"))
 	}
-	dl := &dlRun{d: d, j: j, ctx: ctx, headers: s.Headers}
+	baseURL, err := url.Parse(s.StreamURL)
+	if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Hostname() == "" {
+		return dlResult{}, errBadRequest("下载地址无效")
+	}
+	dl := &dlRun{d: d, j: j, ctx: ctx, headers: s.Headers, baseURL: baseURL, allowLAN: r.Source == ModeTVBox}
 	resp, err := dl.get(s.StreamURL, 0, 0)
 	if err != nil {
 		return dlResult{}, err
@@ -421,19 +427,150 @@ func (d *downloads) run(ctx context.Context, j *dlJob) (dlResult, error) {
 
 // dlRun is one run of a job: its stream's headers and the bytes so far.
 type dlRun struct {
-	d       *downloads
-	j       *dlJob
-	ctx     context.Context
-	headers map[string]string
-	bytes   int64
-	totals  sync.Map // resource URL -> stable length across parallel ranges
+	d        *downloads
+	j        *dlJob
+	ctx      context.Context
+	headers  map[string]string
+	baseURL  *url.URL
+	allowLAN bool
+	bytes    int64
+	totals   sync.Map // resource URL -> stable length across parallel ranges
 }
 
-var downloadClient = func() *http.Client {
+var downloadTransport = func() *http.Transport {
 	tr := netproxy.NewTransport(func(r *http.Request) (*url.URL, error) { return netproxy.EnvProxy(r.URL) })
 	tr.ResponseHeaderTimeout = 60 * time.Second
-	return &http.Client{Transport: tr}
+	baseDial := (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		var addrs []netip.Addr
+		if a, parseErr := netip.ParseAddr(host); parseErr == nil {
+			addrs = []netip.Addr{a}
+		} else if addrs, err = resolveImageHost(ctx, host); err != nil {
+			return nil, err
+		}
+		if len(addrs) == 0 {
+			return nil, errBadRequest("下载地址指向禁止访问的网段，已拒绝")
+		}
+		for _, a := range addrs {
+			if !downloadAddrSafe(a) {
+				return nil, errBadRequest("下载地址指向禁止访问的网段，已拒绝")
+			}
+		}
+		var last error
+		for _, a := range addrs {
+			conn, err := baseDial(ctx, network, net.JoinHostPort(a.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			last = err
+		}
+		return nil, last
+	}
+	return tr
 }()
+
+var downloadClient = &http.Client{Transport: downloadTransport}
+
+// downloadAddrSafe unconditionally blocks unspecified, link-local, multicast,
+// and cloud metadata addresses even on LAN or loopback downloads.
+func downloadAddrSafe(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsValid() && !a.IsUnspecified() && !a.IsLinkLocalUnicast() &&
+		!a.IsLinkLocalMulticast() && !a.IsMulticast() &&
+		a != awsIPv6Metadata && a != cloudIPv4MetaAlt
+}
+
+func isDownloadSensitiveHeader(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "authorization", "cookie", "proxy-authorization", "x-auth-token":
+		return true
+	default:
+		return false
+	}
+}
+
+func canonicalHostPort(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(host, port)
+}
+
+func sameDownloadOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && canonicalHostPort(a) == canonicalHostPort(b)
+}
+
+func isLoopbackHostname(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.Unmap().IsLoopback()
+	}
+	return false
+}
+
+func checkDownloadURL(ctx context.Context, u, base *url.URL, allowLAN bool) error {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errBadRequest("下载地址无效")
+	}
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		resolved, err := resolveImageHost(ctx, u.Hostname())
+		if err != nil {
+			return err
+		}
+		addrs = resolved
+	}
+	if len(addrs) == 0 {
+		return errBadRequest("下载地址指向本机或内网，已拒绝")
+	}
+	sameLoopbackOrigin := base != nil && isLoopbackHostname(base.Hostname()) &&
+		canonicalHostPort(u) == canonicalHostPort(base)
+	baseIsLocalOrLAN := base != nil && (isLoopbackHostname(base.Hostname()) || func() bool {
+		a, err := netip.ParseAddr(base.Hostname())
+		if err != nil {
+			return false
+		}
+		a = a.Unmap()
+		return a.IsPrivate() || cgnatPrefix.Contains(a)
+	}())
+	for _, rawAddr := range addrs {
+		a := rawAddr.Unmap()
+		if !downloadAddrSafe(a) {
+			return errBadRequest("下载地址指向禁止访问的网段，已拒绝")
+		}
+		if a.IsLoopback() {
+			if !sameLoopbackOrigin {
+				return errBadRequest("下载地址指向本机其他端口，已拒绝")
+			}
+			continue
+		}
+		if (a.IsPrivate() || cgnatPrefix.Contains(a)) && !allowLAN && !baseIsLocalOrLAN {
+			return errBadRequest("下载地址指向内网地址，已拒绝")
+		}
+	}
+	return nil
+}
 
 // get fetches u, or its n bytes from off when n > 0.
 func (r *dlRun) get(u string, off, n int64) (*http.Response, error) {
@@ -444,18 +581,52 @@ func (r *dlRun) getContext(ctx context.Context, u string, off, n int64) (*http.R
 	if n < 0 || off < 0 || off > math.MaxInt64-n || n == 0 && off != 0 {
 		return nil, errors.New("无效的分片范围")
 	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return nil, errBadRequest("下载地址无效")
+	}
+	base := r.baseURL
+	if base == nil {
+		base = parsed
+	}
+	if err := checkDownloadURL(ctx, parsed, base, r.allowLAN); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
+	sendCreds := sameDownloadOrigin(parsed, base)
 	for k, v := range r.headers {
+		if !sendCreds && isDownloadSensitiveHeader(k) {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	if n > 0 {
 		req.Header.Set("Accept-Encoding", "identity")
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
 	}
-	resp, err := downloadClient.Do(req)
+	client := &http.Client{
+		Transport: downloadTransport,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errBadRequest("下载地址跳转次数过多")
+			}
+			if err := checkDownloadURL(next.Context(), next.URL, base, r.allowLAN); err != nil {
+				return err
+			}
+			if !sameDownloadOrigin(next.URL, via[0].URL) || !sameDownloadOrigin(next.URL, base) {
+				for k := range next.Header {
+					if isDownloadSensitiveHeader(k) {
+						next.Header.Del(k)
+					}
+				}
+			}
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -792,8 +963,8 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 	}
 	add := func(raw string, rng *hlsRef, ext string) (string, error) {
 		u, err := base.Parse(strings.TrimSpace(raw))
-		if err != nil {
-			return "", fmt.Errorf("播放列表地址无效：%w", err)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return "", errors.New("播放列表地址无效")
 		}
 		ref := hlsRef{url: u.String()}
 		if rng != nil {
@@ -851,7 +1022,10 @@ func parseMediaPlaylist(base *url.URL, text, prefix string) (mediaPlaylist, erro
 				break
 			}
 			pl.keyed = true
-			if u := attrs["URI"]; strings.HasPrefix(u, "http") || !strings.Contains(u, "://") {
+			if u := strings.TrimSpace(attrs["URI"]); u != "" {
+				if strings.HasPrefix(strings.ToLower(u), "data:") {
+					break
+				}
 				name, err := add(u, nil, ".key")
 				if err != nil {
 					return pl, err
@@ -940,9 +1114,9 @@ func parseMaster(base *url.URL, text string) (masterPlaylist, error) {
 	}
 	best := slices.MaxFunc(vs, func(a, b variant) int { return cmp.Compare(a.bw, b.bw) })
 	resolve := func(raw string) (string, error) {
-		u, err := base.Parse(raw)
-		if err != nil {
-			return "", fmt.Errorf("播放列表地址无效：%w", err)
+		u, err := base.Parse(strings.TrimSpace(raw))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return "", errors.New("播放列表地址无效")
 		}
 		return u.String(), nil
 	}

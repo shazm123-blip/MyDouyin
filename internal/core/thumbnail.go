@@ -191,8 +191,8 @@ func parseValidPNG(data []byte) (int, int, bool) {
 	var w, h int
 	firstChunk := true
 	for pos+12 <= len(data) {
-		chunkLen := int(binary.BigEndian.Uint32(data[pos : pos+4]))
-		if chunkLen < 0 || pos+12+chunkLen > len(data) {
+		chunkLen := uint64(binary.BigEndian.Uint32(data[pos : pos+4]))
+		if chunkLen > uint64(len(data)-pos-12) {
 			return 0, 0, false
 		}
 		chunkType := string(data[pos+4 : pos+8])
@@ -207,7 +207,7 @@ func parseValidPNG(data []byte) (int, int, bool) {
 				return 0, 0, false
 			}
 		}
-		pos += 12 + chunkLen
+		pos += 12 + int(chunkLen)
 		if chunkType == "IEND" {
 			return w, h, chunkLen == 0
 		}
