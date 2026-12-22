@@ -152,6 +152,11 @@ public struct MacShellView: View {
             .onChange(of: store.cacheClearedNonce) { _, _ in
                 searchCache.clear()
             }
+            .onChange(of: appearsActive) { _, active in
+                if active && !hasFullWindowOverlay {
+                    store.reloadCoverBitmapsIfPurged()
+                }
+            }
             .onChange(of: hasFullWindowOverlay) { _, active in
                 theaterPurgeTask?.cancel()
                 theaterPurgeTask = nil
@@ -317,6 +322,7 @@ public struct MacAuxiliaryPlayerWindow: View {
             let dur = Int(engine.durationSec)
             engine.teardown()
             if let client = store.client, let s = closingSession, !s.sessionId.isEmpty {
+                store.invalidateDetailCache(source: s.source, id: s.id)
                 let currentEp = s.episodes.first { $0.index == s.currentEpisodeIndex }
                 Task {
                     try? await client.reportProgress(CoreProgressReport(
@@ -333,6 +339,7 @@ public struct MacAuxiliaryPlayerWindow: View {
                         card: s.asCard
                     ))
                     try? await client.closePlay(sessionId: s.sessionId)
+                    await store.refreshHistory()
                 }
             }
         }
@@ -375,6 +382,35 @@ private struct AuxiliaryVideoSurface: View {
             .onTapGesture {
                 engine.togglePlayPause()
                 revealHUD()
+            }
+
+            LiveDanmakuLayer(
+                videoEngine: engine,
+                preferences: store.preferences.danmaku
+            )
+
+            if let cue = engine.activeSubtitle {
+                VStack(spacing: 4) {
+                    Spacer()
+                    VStack(spacing: 2) {
+                        Text(cue.primaryText)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                        if let secondary = cue.secondaryText, !secondary.isEmpty {
+                            Text(secondary)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.bottom, hudController.showHUD ? 104 : 28)
+                }
+                .padding(.horizontal, 28)
+                .allowsHitTesting(false)
             }
 
             PlayerStatusOverlay(
@@ -495,6 +531,14 @@ private struct AuxiliaryVideoSurface: View {
         .onChange(of: engine.isPlaying) { _, playing in
             if !playing {
                 Task { await reportAuxiliaryProgress(flush: true) }
+            }
+        }
+        .onChange(of: engine.subtitleErrorMessage, initial: true) { _, message in
+            if let message, !showOptionsSheet { store.showToast(message) }
+        }
+        .task(id: "\(session.sessionId)-\(store.preferences.danmaku.enabled)-\(engine.currentDanmakuSegment)") {
+            if let client = store.client {
+                await engine.loadDanmakuIfNeeded(client: client, enabled: store.preferences.danmaku.enabled)
             }
         }
         .task(id: "\(session.sessionId)-\(engine.isPlaying)") {

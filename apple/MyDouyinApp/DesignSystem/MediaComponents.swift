@@ -257,6 +257,10 @@ public struct AsyncCoverImage: View {
             }
             .task(id: taskKey) {
                 let cached = ImagePipeline.shared.memoryCover(rawURL: url, source: source, maxPixels: maxPixels)
+                if identity == loadedID, let existing = image, cached === existing {
+                    failedTaskKey = ""
+                    return
+                }
                 if identity != loadedID {
                     image = cached
                     loadedID = identity

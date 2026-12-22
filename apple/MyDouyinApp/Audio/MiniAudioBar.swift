@@ -266,7 +266,12 @@ public struct MenuBarAudioPopover: View {
                     Menu {
                         Picker("播放倍速", selection: Binding(
                             get: { store.audioEngine.playbackRate },
-                            set: { store.audioEngine.setRate($0) }
+                            set: { rate in
+                                store.audioEngine.setRate(rate)
+                                var rule = store.preferences.ximalayaAlbumRules[session.id] ?? AlbumAudioRule()
+                                rule.playbackRate = rate
+                                store.updateXimalayaAlbumRule(albumID: session.id, rule: rule)
+                            }
                         )) {
                             PlaybackSpeed.options(PlaybackSpeed.audio)
                         }

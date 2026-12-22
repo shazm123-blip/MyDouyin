@@ -261,12 +261,7 @@ public struct DownloadsView: View {
                 } else {
                     Button("重试") {
                         Task {
-                            do {
-                                try await store.client?.retryDownload(jobId: item.jobId)
-                                await store.refreshDownloads()
-                            } catch {
-                                store.showToast(error.localizedDescription)
-                            }
+                            await store.retryBiliDownload(jobId: item.jobId)
                         }
                     }
                     .buttonStyle(.bordered)

@@ -112,6 +112,11 @@ public struct MediaDetailView: View {
                 loadInitialCommentsIfNeeded()
             }
         }
+        .onChange(of: store.historyRevision) { _, _ in
+            guard detail != nil, !isLoading,
+                  store.cachedDetail(source: card.source, id: card.id) == nil else { return }
+            Task { await loadDetail(forceRefresh: true, keepExistingContent: true) }
+        }
         .onDisappear { stopComments() }
         .task(id: card.stableKey) {
             stopComments()
@@ -673,45 +678,47 @@ public struct MediaDetailView: View {
         }
     }
 
-    private func applyDetail(_ det: CoreDetail) {
+    private func applyDetail(_ det: CoreDetail, preserveSelection: Bool = false) {
         var resolved = det
         if resolved.card.cover.isEmpty { resolved.card.cover = card.cover }
         detail = resolved
-        selectedRouteID = resolved.resumeRouteId.isEmpty ? (resolved.routes.first?.id ?? "") : resolved.resumeRouteId
-        if wideVideo && episodes.count <= 1 {
-            if let collection = resolved.routes.first(where: { $0.episodes.count > 1 }) {
-                selectedRouteID = collection.id
-            } else {
-                selectedTab = .related
+        if !preserveSelection || selectedRouteID.isEmpty || !resolved.routes.contains(where: { $0.id == selectedRouteID }) {
+            selectedRouteID = resolved.resumeRouteId.isEmpty ? (resolved.routes.first?.id ?? "") : resolved.resumeRouteId
+            if wideVideo && episodes.count <= 1 {
+                if let collection = resolved.routes.first(where: { $0.episodes.count > 1 }) {
+                    selectedRouteID = collection.id
+                } else if !preserveSelection {
+                    selectedTab = .related
+                }
             }
         }
         let resumePos = episodes.firstIndex(where: { $0.index == resolved.resumeEpisodeIndex }) ?? 0
         episodeGroupIndex = VideoPlaybackEngine.episodeGroupIndex(
             forPosition: resumePos, totalCount: episodes.count
         )
-        if selectedTab == .comments {
+        if !preserveSelection && selectedTab == .comments {
             loadInitialCommentsIfNeeded()
         }
     }
 
-    private func loadDetail(forceRefresh: Bool = false) async {
-        loadError = nil
+    private func loadDetail(forceRefresh: Bool = false, keepExistingContent: Bool = false) async {
+        if !keepExistingContent { loadError = nil }
         if !forceRefresh, let cached = store.cachedDetail(source: card.source, id: card.id) {
             applyDetail(cached)
             isLoading = false
             return
         }
         guard let client = store.client else { return }
-        isLoading = true
+        if !keepExistingContent { isLoading = true }
         defer { isLoading = false }
         await store.runCatalogRequest(prefetch: false) {
             do {
                 var det = try await client.detail(card: card)
                 if det.card.cover.isEmpty { det.card.cover = card.cover }
                 store.cacheDetail(det, for: card)
-                applyDetail(det)
+                applyDetail(det, preserveSelection: keepExistingContent)
             } catch {
-                if !Task.isCancelled { loadError = error.localizedDescription }
+                if !Task.isCancelled && !keepExistingContent { loadError = error.localizedDescription }
             }
         }
     }

@@ -54,6 +54,7 @@ public final class AppStore {
 
     // Hub (0-network local state)
     public private(set) var history: [CoreMediaCard] = []
+    public private(set) var historyRevision: UInt64 = 0
     public private(set) var downloads: [CoreDownloadItem] = [] {
         didSet {
             let count = downloads.count { $0.phase == .active }
@@ -276,7 +277,8 @@ public final class AppStore {
     @ObservationIgnored private var preferencesSaveTask: Task<Void, Never>?
     public var activeReaderCard: CoreMediaCard? {
         didSet {
-            if oldValue != nil && activeReaderCard == nil {
+            if let old = oldValue, activeReaderCard == nil {
+                invalidateDetailCache(source: old.source, id: old.id)
                 reloadCoverBitmapsIfPurged()
                 idleGate.wake()
                 scheduleLaunchWarmup()
@@ -295,6 +297,7 @@ public final class AppStore {
     /// Monotonic signal triggering mounted `AsyncCoverImage` views to reload once visible after a purge.
     public private(set) var coverReloadGeneration: UInt64 = 0
     @ObservationIgnored private var coversPurged = false
+    @ObservationIgnored private var didEnterBackgroundSinceResume = false
     public var toastMessage: String?
 
     public func purgeCoverBitmaps() {
@@ -471,6 +474,12 @@ public final class AppStore {
         let entry = detailCache.remove(at: idx)
         detailCache.append(entry)
         return entry.detail
+    }
+
+    public func invalidateDetailCache(source: String, id: String) {
+        let key = detailCacheKey(source: source, id: id)
+        guard !key.isEmpty else { return }
+        detailCache.removeAll { $0.key == key }
     }
 
     func clearDetailCache() {
@@ -1285,6 +1294,7 @@ public final class AppStore {
 
     public func handleEnterBackground() {
         inBackground = true
+        didEnterBackgroundSinceResume = true
         backgroundTrimTask?.cancel()
         backgroundTrimTask = nil
         flushPreferences()
@@ -1381,7 +1391,9 @@ public final class AppStore {
         }
         await checkConnection()
         guard !inBackground else { return }
-        if endpointRebound || client?.endpoint != oldEndpoint {
+        let returningFromBackground = didEnterBackgroundSinceResume
+        didEnterBackgroundSinceResume = false
+        if endpointRebound || client?.endpoint != oldEndpoint || returningFromBackground {
             coversPurged = true
         }
         reloadCoverBitmapsIfPurged()
@@ -1414,6 +1426,7 @@ public final class AppStore {
         guard let client else { return }
         if let items = try? await client.history(limit: 40) {
             history = items
+            historyRevision &+= 1
         }
         offlineBooks = await OfflineBookCache.shared.listBooks()
     }
@@ -1502,10 +1515,12 @@ public final class AppStore {
         if scope == "all" || scope == "covers" {
             // Cancel in-flight cover requests before clearing Go disk pools so
             // they cannot immediately write stale thumbnails back on disk.
+            purgeCoverBitmaps()
             await catalogImages.clearDiskCache()
         }
         let usage = try await client.clearCache(scope: scope)
         if scope == "all" || scope == "covers" {
+            purgeCoverBitmaps()
             await catalogImages.clearDiskCache()
         }
         if scope == "all" || scope == "books" {
@@ -2508,7 +2523,13 @@ public final class AppStore {
         videoEngine.teardown()
         activeVideoSession = nil
         HandoffCoordinator.shared.clear()
-        Task { await flushAndCloseSession(old, pos: position, dur: duration, closeSession: true) }
+        if let old {
+            invalidateDetailCache(source: old.source, id: old.id)
+        }
+        Task {
+            await flushAndCloseSession(old, pos: position, dur: duration, closeSession: true)
+            await refreshHistory()
+        }
     }
 
     public func closeVideoPlayer() async {
@@ -2521,6 +2542,9 @@ public final class AppStore {
         videoEngine.teardown()
         activeVideoSession = nil
         HandoffCoordinator.shared.clear()
+        if let session {
+            invalidateDetailCache(source: session.source, id: session.id)
+        }
 
         await flushAndCloseSession(session, pos: pos, dur: dur, closeSession: true)
         await refreshHistory()
@@ -2580,7 +2604,8 @@ public final class AppStore {
 
     public func closeAudioPlayer() {
         invalidatePlaybackRequests()
-        guard audioEngine.session != nil else { return }
+        guard let session = audioEngine.session else { return }
+        invalidateDetailCache(source: session.source, id: session.id)
         let write = enqueueAudioProgress(flush: true, closeSession: true)
         audioEngine.stop()
         scheduleLaunchWarmup()
@@ -2732,8 +2757,26 @@ public final class AppStore {
         Self.defaultMaxVideoHeight(isCellular: isCellularOrExpensiveNetwork, requestedQuality: quality)
     }
 
+    public nonisolated static func allowsDownload(wifiOnly: Bool, isExpensive: Bool) -> Bool {
+        !wifiOnly || !isExpensive
+    }
+
     private var allowsDownloadOnCurrentNetwork: Bool {
-        !preferences.wifiOnlyDownloads || !browsingNetwork.currentPath.isExpensive
+        Self.allowsDownload(wifiOnly: preferences.wifiOnlyDownloads, isExpensive: browsingNetwork.currentPath.isExpensive)
+    }
+
+    public func retryBiliDownload(jobId: String) async {
+        guard let client else { return }
+        guard allowsDownloadOnCurrentNetwork else {
+            showToast("当前为蜂窝网络，已开启「仅 Wi-Fi 下载」")
+            return
+        }
+        do {
+            try await client.retryDownload(jobId: jobId)
+            await refreshDownloads()
+        } catch {
+            showToast(error.localizedDescription)
+        }
     }
 
     public func enqueueBiliDownload(card: CoreMediaCard, episode: CoreEpisode, quality: String = "") async {
@@ -2942,10 +2985,14 @@ public final class AppStore {
                 channelsByMode.removeAll()
                 preparedModes.removeAll()
                 clearAllBrowseErrors()
+                purgeCoverBitmaps()
                 await catalogImages.clearMemory()
                 lastSyncNotice = "已从云端拉取 \(res.logins) 份登录数据"
                 await refreshAuthAndSettings()
                 await refreshHistory()
+                if !inBackground && activeVideoSession == nil && activeReaderCard == nil {
+                    reloadCoverBitmapsIfPurged()
+                }
                 scheduleLaunchWarmup()
             }
             showToast(lastSyncNotice)
@@ -3267,9 +3314,13 @@ public final class AppStore {
                 preparedModes.removeAll()
                 clearAllBrowseErrors()
             }
+            purgeCoverBitmaps()
             await catalogImages.clearMemory()
             accountRevision = UUID()
             await refreshAuthAndSettings()
+            if !inBackground && activeVideoSession == nil && activeReaderCard == nil {
+                reloadCoverBitmapsIfPurged()
+            }
             scheduleLaunchWarmup()
         case .toast(let msg):
             showToast(msg)
@@ -3320,6 +3371,9 @@ public final class AppStore {
         }
 
         audioEngine.onPauseProgressFlush = { [weak self] in
+            if let session = self?.audioEngine.session {
+                self?.invalidateDetailCache(source: session.source, id: session.id)
+            }
             guard let write = self?.enqueueAudioProgress(flush: true, closeSession: false) else { return }
             Task { @MainActor [weak self] in
                 await write.value

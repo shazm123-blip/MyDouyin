@@ -279,6 +279,68 @@ struct AuditR7Wave2Tests {
         #expect(decoded.maxHeight == 1080)
     }
 
+    @Test @MainActor func youtubeShelfWindowSyncReplacesRefreshedShelfWithoutResettingSameSnapshot() throws {
+        let previewShelf = try CoreJSON.decoder().decode(
+            CoreShelf.self,
+            from: Data(#"{"id":"FEhistory","title":"历史记录","items":[{"source":"youtube","id":"vidA","title":"Old"}],"hasMore":true,"cursor":"FEhistory|c1"}"#.utf8)
+        )
+        let liveShelf = try CoreJSON.decoder().decode(
+            CoreShelf.self,
+            from: Data(#"{"id":"FEhistory","title":"历史记录","items":[{"source":"youtube","id":"vidB","title":"New"},{"source":"youtube","id":"vidA","title":"Old"}],"hasMore":true,"cursor":"FEhistory|c2"}"#.utf8)
+        )
+
+        let window = YouTubeShelfWindow(previewShelf)
+        #expect(window.items.map(\.id) == ["vidA"])
+        #expect(window.cursor == "FEhistory|c1")
+
+        // Identical source shelf is a no-op.
+        window.sync(with: previewShelf)
+        #expect(window.items.map(\.id) == ["vidA"])
+        #expect(window.cursor == "FEhistory|c1")
+
+        // Updated shelf (preview -> live or pull-to-refresh) replaces items and cursor cleanly.
+        window.sync(with: liveShelf)
+        #expect(window.items.map(\.id) == ["vidB", "vidA"])
+        #expect(window.shown == 2)
+        #expect(window.cursor == "FEhistory|c2")
+    }
+
+    @Test @MainActor func detailCacheInvalidationAndWifiOnlyDownloadPolicy() throws {
+        let suite = "AuditR7Wave2Tests.DetailAndWiFi.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+        let store = AppStore(preferenceDefaults: defaults)
+        let detailA = try CoreJSON.decoder().decode(
+            CoreDetail.self,
+            from: Data(#"{"card":{"source":"hongguo","id":"1001","title":"剧A"},"resumeEpisodeIndex":0}"#.utf8)
+        )
+        let detailB = try CoreJSON.decoder().decode(
+            CoreDetail.self,
+            from: Data(#"{"card":{"source":"fanqie","id":"2002","title":"书B"},"resumeEpisodeIndex":1}"#.utf8)
+        )
+        store.cacheDetail(detailA)
+        store.cacheDetail(detailB)
+        #expect(store.cachedDetail(source: "hongguo", id: "1001") != nil)
+        #expect(store.cachedDetail(source: "fanqie", id: "2002") != nil)
+
+        // Invalidating one item leaves other cached details intact.
+        store.invalidateDetailCache(source: "hongguo", id: "1001")
+        #expect(store.cachedDetail(source: "hongguo", id: "1001") == nil)
+        #expect(store.cachedDetail(source: "fanqie", id: "2002") != nil)
+
+        // Closing reader clears that book's cached detail so returning to detail fetches latest progress.
+        store.activeReaderCard = CoreMediaCard(source: "fanqie", id: "2002", title: "书B")
+        store.activeReaderCard = nil
+        #expect(store.cachedDetail(source: "fanqie", id: "2002") == nil)
+
+        // Wi-Fi-only download gate applies uniformly to new downloads and retries.
+        #expect(AppStore.allowsDownload(wifiOnly: true, isExpensive: false))
+        #expect(!AppStore.allowsDownload(wifiOnly: true, isExpensive: true))
+        #expect(AppStore.allowsDownload(wifiOnly: false, isExpensive: true))
+        #expect(AppStore.allowsDownload(wifiOnly: false, isExpensive: false))
+    }
+
     // MARK: - P2-2: LiveActivityBridge latest-wins coalescing
 
     @Test @MainActor func latestOpCoalescerDropsIntermediateBurstsAndRunsLatest() async {

@@ -57,6 +57,7 @@ public final class YouTubeShelfWindow {
     public private(set) var failed = false
     public let id: String
     public let window = YouTubeWindow()
+    private var sourceShelf: CoreShelf
     private var reveal = false
     private var task: Task<Void, Never>?
     private var taskID: UUID?
@@ -65,9 +66,22 @@ public final class YouTubeShelfWindow {
 
     public init(_ shelf: CoreShelf) {
         id = shelf.id
+        sourceShelf = shelf
         items = shelf.items
         shown = shelf.items.count
         cursor = shelf.hasMore ? shelf.cursor : ""
+    }
+
+    /// Replaces the shelf snapshot when the underlying feed refreshes or promotes
+    /// from a local preview to a live page, without disturbing local pagination.
+    public func sync(with shelf: CoreShelf) {
+        guard shelf != sourceShelf else { return }
+        stop()
+        sourceShelf = shelf
+        items = shelf.items
+        shown = shelf.items.count
+        cursor = shelf.hasMore ? shelf.cursor : ""
+        failed = false
     }
 
     public func stop() {

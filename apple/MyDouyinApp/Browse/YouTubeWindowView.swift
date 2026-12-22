@@ -23,20 +23,20 @@ struct YouTubeLibraryGrid: View {
     @Environment(AppStore.self) private var store
     @State private var visible = VisibilityBox()
     @State private var buffer: YouTubeShelfWindow
-    let title: String
+    let shelf: CoreShelf
     let onOpen: (CoreMediaCard) -> Void
     let onWindow: ((CoreMediaCard) -> Void)?
 
     init(shelf: CoreShelf, onOpen: @escaping (CoreMediaCard) -> Void, onWindow: ((CoreMediaCard) -> Void)?) {
         _buffer = State(initialValue: YouTubeShelfWindow(shelf))
-        title = shelf.title
+        self.shelf = shelf
         self.onOpen = onOpen
         self.onWindow = onWindow
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title3.weight(.semibold))
+            Text(shelf.title).font(.title3.weight(.semibold))
             LazyVGrid(columns: MediaCardView.gridColumns(for: .youtube), spacing: 20) {
                 ForEach(buffer.items.prefix(buffer.shown), id: \.stableKey) { card in
                     MediaCardView(card: card, onSelect: { onOpen(card) }, onPlayDirect: {
@@ -55,6 +55,10 @@ struct YouTubeLibraryGrid: View {
                         .frame(height: 1).id(buffer.shown)
                 }
             }
+        }
+        .onChange(of: shelf) { _, updated in
+            buffer.sync(with: updated)
+            buffer.update(store, visible: visible.ids)
         }
         .onChange(of: buffer.cursor) { _, _ in buffer.update(store, visible: visible.ids) }
         .onDisappear { buffer.stop() }
