@@ -57,6 +57,11 @@ struct MyDouyinAppleApp: App {
                     }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Button("刷新当前页面") {
+                    NotificationCenter.default.post(name: .macRefreshActiveView, object: nil)
+                }
+                .keyboardShortcut("r", modifiers: [.command])
             }
 
             AppNavigationCommands(store: store)
@@ -82,6 +87,7 @@ struct MyDouyinAppleApp: App {
                 .storeToastHost(bottomInset: 12)
                 .environment(store)
         }
+        .windowResizability(.contentSize)
 
         // Persistent macOS Menu Bar Extra for Ximalaya & Fanqie TTS audio controls
         MenuBarExtra(
@@ -164,7 +170,7 @@ private struct AppNavigationCommands: Commands {
 
             Divider()
 
-            Button("继续看与读听") {
+            Button("首页") {
                 store.requestDestination(.home)
             }
             .keyboardShortcut("1", modifiers: [.command])

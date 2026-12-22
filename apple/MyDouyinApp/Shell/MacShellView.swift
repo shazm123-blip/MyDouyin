@@ -59,7 +59,7 @@ public struct MacShellView: View {
             NavigationSplitView {
                 List(selection: Binding(get: { selection }, set: navigate)) {
                     Section {
-                        Label("继续看与读听", systemImage: "play.house.fill")
+                        Label("首页", systemImage: "house.fill")
                             .tag(AppDestination.home)
                         Label("全局搜索", systemImage: "magnifyingglass")
                             .tag(AppDestination.search)
@@ -67,18 +67,8 @@ public struct MacShellView: View {
 
                     Section("平台") {
                         ForEach(AppleMode.allCases) { mode in
-                            let isSelected = selection == .mode(mode)
-                            Label {
-                                Text(mode.displayName)
-                            } icon: {
-                                Image(systemName: mode.sfSymbol)
-                                    .foregroundStyle(
-                                        isSelected
-                                            ? (appearsActive ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
-                                            : mode.accentColor(for: scheme)
-                                    )
-                            }
-                            .tag(AppDestination.mode(mode))
+                            Label(mode.displayName, systemImage: mode.sfSymbol)
+                                .tag(AppDestination.mode(mode))
                         }
                     }
 
@@ -205,6 +195,19 @@ public struct MacShellView: View {
         .sheet(isPresented: Bindable(store).activeAudioExpanded) {
             XimalayaPlayerView {
                 store.activeAudioExpanded = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .macRefreshActiveView)) { _ in
+            guard !hasFullWindowOverlay else { return }
+            switch selection ?? .home {
+            case .home:
+                Task { await store.refreshHistory() }
+            case .mode(let mode):
+                store.enterMode(mode, reselect: true)
+            case .downloads:
+                Task { await store.refreshDownloads() }
+            case .search:
+                searchScrollTop &+= 1
             }
         }
     }
@@ -622,7 +625,8 @@ private struct AuxiliaryVideoSurface: View {
     private func canAutoHideHUD() -> Bool {
         VideoPlaybackEngine.canAutoHideHUD(
             playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
-            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil
+            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil,
+            fullKeyboardAccess: NSApp.isFullKeyboardAccessEnabled
         ) && !showOptionsSheet
     }
 
@@ -673,7 +677,7 @@ struct MacVolumeControl: View {
                     .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Circle())
             }
             .buttonStyle(.plain)
-            .help(engine.isMuted ? "取消静音（M）" : "静音（M）")
+            .help(engine.isMuted ? "取消静音（M / ⇧⌘M）" : "静音（M / ⇧⌘M）")
             .accessibilityLabel(engine.isMuted ? "取消静音" : "静音")
 
             Slider(
@@ -882,8 +886,8 @@ struct MacVolumeControl: View {
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             let ch = event.charactersIgnoringModifiers?.lowercased()
 
-            // ⌥⌘F toggles floating pin in windowed mode.
-            if mods == [.command, .option], ch == "f", !editing {
+            // ⌥⌘P toggles floating pin in windowed mode (avoids colliding with standard ⌥⌘F Jump to Search).
+            if mods == [.command, .option], ch == "p", !editing {
                 if !event.isARepeat { self.toggleFloating() }
                 return nil
             }

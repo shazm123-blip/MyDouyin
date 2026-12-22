@@ -201,8 +201,8 @@ public struct GlobalSearchView: View {
                 filterPill(
                     title: "全部平台",
                     active: selectedMode == nil,
-                    accent: .accentColor,
-                    activeInk: Color.accentPillForeground(for: scheme)
+                    accent: Color.brandAccent(for: scheme),
+                    activeInk: Color.brandOnAccent(for: scheme)
                 ) {
                     selectedMode = nil
                     if !query.isEmpty { triggerSearch() }

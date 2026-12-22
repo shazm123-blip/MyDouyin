@@ -12,11 +12,11 @@ public enum CoreClientError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .server(let status, let detail):
-            return detail.message.isEmpty ? "HTTP \(status)" : detail.message
+            return detail.message.isEmpty ? "服务请求失败（\(status)）" : detail.message
         case .invalidURL:
-            return "无效的内核地址"
+            return "服务地址无效"
         case .invalidResponse:
-            return "内核未返回有效 HTTP 响应"
+            return "服务响应异常，请稍后重试"
         }
     }
 }

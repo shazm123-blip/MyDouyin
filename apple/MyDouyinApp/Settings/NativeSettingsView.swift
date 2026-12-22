@@ -51,6 +51,7 @@ public struct NativeSettingsView: View {
     @State private var isRefreshingCache = false
     @State private var showClearBooksConfirm = false
     @State private var clearingBooks = false
+    @State private var openAIKeyDraft = ""
 
     public init() {}
 
@@ -213,6 +214,12 @@ public struct NativeSettingsView: View {
                 get: { store.preferences.biliSubtitlesEnabled },
                 set: { store.preferences.biliSubtitlesEnabled = $0 }
             ))
+            #if os(iOS)
+            Toggle("在灵动岛和锁屏显示实时活动", isOn: Binding(
+                get: { store.preferences.liveActivityEnabled },
+                set: { store.preferences.liveActivityEnabled = $0 }
+            ))
+            #endif
             #if os(macOS)
             Toggle("允许立体声视频使用空间音频", isOn: $spatializeStereo)
                 .help("下次播放时生效。关闭可以减少音频处理，不影响多声道空间音频。")
@@ -294,14 +301,37 @@ public struct NativeSettingsView: View {
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 #endif
-                SecureField("API Key", text: Binding(
-                    get: { store.preferences.reader.openAITTS.apiKey },
-                    set: { store.preferences.reader.openAITTS.apiKey = $0 }
-                ))
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
+                let hasSavedKey = !store.preferences.reader.openAITTS.apiKey.isEmpty
+                HStack(spacing: 8) {
+                    SecureField(hasSavedKey ? "API Key（已保存，输入新密钥将覆盖）" : "API Key", text: $openAIKeyDraft)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .onSubmit {
+                            let trimmed = openAIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            store.preferences.reader.openAITTS.apiKey = trimmed
+                            openAIKeyDraft = ""
+                            store.showToast("已更新语音服务 API Key")
+                        }
+                    if !openAIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("保存") {
+                            let trimmed = openAIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.preferences.reader.openAITTS.apiKey = trimmed
+                            openAIKeyDraft = ""
+                            store.showToast("已更新语音服务 API Key")
+                        }
+                        .buttonStyle(.bordered)
+                    } else if hasSavedKey {
+                        Button("清除", role: .destructive) {
+                            store.preferences.reader.openAITTS.apiKey = ""
+                            store.showToast("已清除语音服务 API Key")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
                 TextField("Model（如 tts-1 / kokoro）", text: Binding(
                     get: { store.preferences.reader.openAITTS.model },
                     set: { store.preferences.reader.openAITTS.model = $0 }
@@ -329,12 +359,7 @@ public struct NativeSettingsView: View {
                 let st = store.authStatus.modes[mode.rawValue]
                 #if os(iOS)
                 NavigationLink {
-                    AccountModeDetailView(
-                        mode: mode,
-                        onStartQR: { qrLoginMode = mode },
-                        onStartSMS: { smsLoginMode = mode },
-                        onImportCookie: { cookieImportMode = mode }
-                    )
+                    AccountModeDetailView(mode: mode)
                 } label: {
                     let rowLayout = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))

@@ -259,7 +259,11 @@ struct FanqieStoreView: View {
                     : AnyLayout(HStackLayout(spacing: 10))
                 barLayout {
                     Button { self.category = nil } label: {
-                        Label(category.label, systemImage: "chevron.left").font(.headline).lineLimit(1)
+                        Label(category.label, systemImage: "chevron.left")
+                            .font(.headline)
+                            .lineLimit(1)
+                            .frame(minHeight: PlatformMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     if !textSize.isAccessibilitySize { Spacer() }
                     WrappingActionLayout(horizontalSpacing: 10, verticalSpacing: 6) {
@@ -274,10 +278,15 @@ struct FanqieStoreView: View {
                             Button("清除筛选") { status = -1; words = -1 }
                         } label: {
                             Label(status == -1 && words == -1 ? "筛选" : "已筛选", systemImage: "line.3.horizontal.decrease.circle")
+                                .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
                         }
                         Picker("排序", selection: $order) {
                             Text("最热").tag(0); Text("最新").tag(1); Text("字数").tag(2)
-                        }.pickerStyle(.menu)
+                        }
+                        .pickerStyle(.menu)
+                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -317,8 +326,11 @@ struct FanqieStoreView: View {
                         }
                     }
                 } label: {
-                    HStack { Text(boardName).lineLimit(1); Image(systemName: "chevron.down").font(.caption) }
-                        .font(.headline).frame(minHeight: 44)
+                    HStack {
+                        Text(boardName).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                    .font(.headline).frame(minHeight: 44)
                 }
                 if !textSize.isAccessibilitySize { Spacer() }
                 if !board.isEmpty {

@@ -178,10 +178,12 @@ struct PlayerCatalogPanel: View {
                 } label: {
                     HStack {
                         Image(systemName: "book.closed.fill")
-                        Text("直跳原生番茄阅读器看原著")
+                            .accessibilityHidden(true)
+                        Text("阅读原著小说")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Image(systemName: "chevron.right")
+                            .accessibilityHidden(true)
                     }
                     .padding(12)
                     .frame(minHeight: 44)
@@ -210,11 +212,12 @@ struct PlayerCatalogPanel: View {
                             AsyncCoverImage(url: item.cover, source: item.source, mediaID: item.id, maxPixels: 180)
                                 .frame(width: 48, height: 64)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .opacity(unreleased ? 0.65 : 1.0)
                             VStack(alignment: .leading, spacing: 4) {
                                 if !item.badge.isEmpty {
                                     Text(item.badge)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(unreleased ? Color.theaterInkSecondary : accentMode.onAccentColor(for: .dark))
+                                        .foregroundStyle(unreleased ? Color.theaterInkPrimary : accentMode.onAccentColor(for: .dark))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(
@@ -239,7 +242,6 @@ struct PlayerCatalogPanel: View {
                         }
                         .padding(8)
                         .background(.white.opacity(unreleased ? 0.03 : 0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .opacity(unreleased ? 0.72 : 1.0)
                     }
                     .buttonStyle(.plain)
                 }

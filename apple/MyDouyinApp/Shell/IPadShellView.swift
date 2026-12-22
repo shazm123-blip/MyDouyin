@@ -231,7 +231,7 @@ public struct IPadShellView: View {
                     HubHomeView(
                         scrollToTopTrigger: homeScrollTop,
                         onSelectMode: { mode in
-                            if sizeClass == .compact && mode.isVideoMode {
+                            if mode.isVideoMode {
                                 navigate(.videoHub, video: mode)
                             } else {
                                 navigate(.mode(mode))
@@ -248,12 +248,10 @@ public struct IPadShellView: View {
                     }
                     .toolbar {
                         ToolbarItemGroup(placement: .topBarTrailing) {
-                            if sizeClass == .compact {
-                                Button {
-                                    showDownloadsSheet = true
-                                } label: {
-                                    Label("下载", systemImage: "arrow.down.circle")
-                                }
+                            Button {
+                                showDownloadsSheet = true
+                            } label: {
+                                Label("离线缓存", systemImage: "arrow.down.circle")
                             }
                             Button {
                                 showSettingsSheet = true

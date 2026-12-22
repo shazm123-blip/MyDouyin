@@ -66,29 +66,50 @@ public extension Color {
     /// Luminous cyan-azure drawn from the MyMedia glass icon rim (11.9:1 on pure black).
     static let badgeTechBlue = Color(hex: 0x38D4F5)
 
+    /// WCAG AA (>= 6.2:1) MyMedia brand cobalt-cyan pill fill independent of macOS user system accent.
+    static func brandAccent(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x38BDF8) : Color(hex: 0x005EC4)
+    }
+
+    static func brandOnAccent(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x061322) : Color.white
+    }
+
     /// The bundled opaque accent swatches reach at least 5.55:1 with this foreground.
     static func accentPillForeground(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0x121214) : Color.white
     }
 
     /// WCAG AA (>= 5.8:1) warm rating/score highlight safe on both white/grouped light cards and dark surfaces.
-    static func semanticScore(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
+    static func semanticScore(for scheme: ColorScheme, highContrast: Bool = false) -> Color {
+        if highContrast {
+            return scheme == .dark ? Color(hex: 0xFFD060) : Color(hex: 0x7A3400)
+        }
+        return scheme == .dark ? Color(hex: 0xF5B742) : Color(hex: 0x9A4D00)
     }
 
     /// WCAG AA (>= 6.3:1) semantic success ink for signed-in and completed status labels across Light & Dark modes.
-    static func semanticSuccess(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x30D158) : Color(hex: 0x166E2E)
+    static func semanticSuccess(for scheme: ColorScheme, highContrast: Bool = false) -> Color {
+        if highContrast {
+            return scheme == .dark ? Color(hex: 0x5CE67A) : Color(hex: 0x0E5220)
+        }
+        return scheme == .dark ? Color(hex: 0x30D158) : Color(hex: 0x166E2E)
     }
 
     /// WCAG AA (>= 6.5:1) semantic warning/timer ink safe on Light & Dark surfaces.
-    static func semanticWarning(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xFF9F0A) : Color(hex: 0x9E4600)
+    static func semanticWarning(for scheme: ColorScheme, highContrast: Bool = false) -> Color {
+        if highContrast {
+            return scheme == .dark ? Color(hex: 0xFFC44D) : Color(hex: 0x7A3400)
+        }
+        return scheme == .dark ? Color(hex: 0xFFB020) : Color(hex: 0x9E4600)
     }
 
     /// WCAG AA (>= 4.75:1 even on 16%-tinted #2C2C2E dark surfaces and >= 5.0:1 on Light #FFFFFF/#F2F2F7) semantic error ink.
-    static func semanticError(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0xFF918C) : Color(hex: 0xC41E15)
+    static func semanticError(for scheme: ColorScheme, highContrast: Bool = false) -> Color {
+        if highContrast {
+            return scheme == .dark ? Color(hex: 0xFFB3AE) : Color(hex: 0x9E0F09)
+        }
+        return scheme == .dark ? Color(hex: 0xFF8A80) : Color(hex: 0xC41E15)
     }
 }
 
@@ -205,4 +226,43 @@ public extension View {
     ) -> some View {
         modifier(AdaptiveChromeFillModifier(material: material, opaqueColor: opaque))
     }
+
+    /// High-contrast dark backing for floating overlays over arbitrary bright video frames (>= 7:1 even over white HDR).
+    func adaptiveVideoOverlayChrome<S: InsettableShape>(in shape: S) -> some View {
+        self
+            .background(Color.theaterChromeOpaque.opacity(0.84), in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
+            .environment(\.colorScheme, .dark)
+    }
+
+    #if os(macOS)
+    /// Adds pointer hover and press feedback for custom `.plain` desktop controls (`buttons.md › Desktop`).
+    func macHoverFeedback(cornerRadius: CGFloat = 10) -> some View {
+        modifier(MacHoverFeedbackModifier(cornerRadius: cornerRadius))
+    }
+    #endif
 }
+
+#if os(macOS)
+private struct MacHoverFeedbackModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
+
+public extension Notification.Name {
+    static let macToggleVideoFullscreen = Notification.Name("MyDouyin.macToggleVideoFullscreen")
+    static let macToggleVideoFloating = Notification.Name("MyDouyin.macToggleVideoFloating")
+    static let macRefreshActiveView = Notification.Name("MyDouyin.macRefreshActiveView")
+}
+#endif

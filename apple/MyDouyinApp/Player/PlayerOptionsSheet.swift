@@ -36,7 +36,7 @@ struct PlayerQualityChoices: View {
                 HStack {
                     Text(q.label)
                     Spacer()
-                    if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                    if q.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
                 }
             }
             .accessibilityAddTraits(q.active ? .isSelected : [])
@@ -95,7 +95,7 @@ struct PlayerOptionsSheet: View {
                                 HStack {
                                     Text(track.label)
                                     Spacer()
-                                    if track.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                    if track.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
                                 }
                             }
                             .accessibilityAddTraits(track.active ? .isSelected : [])
@@ -172,7 +172,7 @@ struct PlayerOptionsSheet: View {
                 HStack {
                     Text("关闭字幕")
                     Spacer()
-                    if engine.selectedSubtitleID.isEmpty { Image(systemName: "checkmark") }
+                    if engine.selectedSubtitleID.isEmpty { Image(systemName: "checkmark").accessibilityHidden(true) }
                 }
             }
             .accessibilityAddTraits(engine.selectedSubtitleID.isEmpty ? .isSelected : [])
@@ -188,7 +188,7 @@ struct PlayerOptionsSheet: View {
                             ProgressView().controlSize(.small).accessibilityLabel("正在加载字幕")
                         }
                         if engine.selectedSubtitleID == sub.id {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true)
                         }
                     }
                 }

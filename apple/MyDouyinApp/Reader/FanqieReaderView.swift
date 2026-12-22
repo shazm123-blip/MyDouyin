@@ -9,6 +9,7 @@ public struct FanqieReaderView: View {
 
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var phase
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     #if os(iOS)
@@ -201,6 +202,7 @@ public struct FanqieReaderView: View {
                         AccessibilityNotification.Announcement(turnTipText).post()
                     }
                     .task {
+                        if voiceOver { return }
                         do { try await Task.sleep(for: .seconds(4)) } catch { return }
                         showTip = false
                     }
@@ -329,9 +331,12 @@ public struct FanqieReaderView: View {
                 marks = loaded
             }
         }
-        .alert("书签操作失败", isPresented: Binding(get: { markError != nil }, set: { if !$0 { markError = nil } })) {
-            Button("知道了") { markError = nil }
-        } message: { Text(markError ?? "") }
+        .onChange(of: markError) { _, err in
+            if let err, !err.isEmpty {
+                store.showToast("书签操作失败：\(err)")
+                markError = nil
+            }
+        }
         .task(id: "\(chapter?.itemId ?? "")-\(pagePosition.index)-\(scrollParagraph ?? 0)") {
             guard chapter != nil else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -466,9 +471,27 @@ public struct FanqieReaderView: View {
     private func verticalScrollReader(chapter: CoreReadChapter) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
+                let speakingTitle = isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle
                 Text(chapter.title)
                     .font(readerFont(size: effectiveFontSize + 5, weight: .bold))
-                    .foregroundStyle(isTTSActiveForCurrentChapter && store.ttsEngine.isSpeakingTitle ? theme.ttsAccentColor : theme.textColor)
+                    .foregroundStyle(speakingTitle ? theme.ttsAccentColor : theme.textColor)
+                    .padding(.vertical, speakingTitle ? 6 : 0)
+                    .padding(.horizontal, speakingTitle ? 8 : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        speakingTitle ? theme.ttsAccentColor.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(alignment: .leading) {
+                        if speakingTitle {
+                            Capsule()
+                                .fill(theme.ttsAccentColor)
+                                .frame(width: 3)
+                                .padding(.vertical, 4)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityAddTraits(speakingTitle ? .isSelected : [])
                     .padding(.bottom, 8)
 
                 ForEach(chapter.paragraphs.indices, id: \.self) { idx in
@@ -479,6 +502,24 @@ public struct FanqieReaderView: View {
                             .font(readerFont(size: effectiveFontSize, weight: .regular))
                             .lineSpacing(effectiveFontSize * max(0.2, settings.lineSpacingMultiplier - 1.0))
                             .foregroundStyle(speakingThis ? theme.ttsAccentColor : theme.textColor)
+                            .padding(.vertical, speakingThis ? 6 : 0)
+                            .padding(.leading, speakingThis ? 10 : 0)
+                            .padding(.trailing, speakingThis ? 6 : 0)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                speakingThis ? theme.ttsAccentColor.opacity(0.14) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(alignment: .leading) {
+                                if speakingThis {
+                                    Capsule()
+                                        .fill(theme.ttsAccentColor)
+                                        .frame(width: 3)
+                                        .padding(.vertical, 4)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .accessibilityAddTraits(speakingThis ? .isSelected : [])
                         if settings.showParagraphCommentBadges {
                             Button {
                                 commentParagraph = idx
@@ -860,7 +901,7 @@ public struct FanqieReaderView: View {
                     )) {
                         ForEach(ReaderPageTurnMode.allCases) { m in Text(m.displayName).tag(m) }
                     }
-                    Picker("大屏分栏（iPad / Mac）", selection: Binding(
+                    Picker("宽屏分栏布局", selection: Binding(
                         get: { store.preferences.reader.columnMode },
                         set: { store.preferences.reader.columnMode = $0 }
                     )) {
@@ -1072,11 +1113,18 @@ public struct FanqieReaderView: View {
                             ? toc
                             : toc.filter { $0.title.localizedStandardContains(tocQuery) }
                         ForEach(visibleChapters, id: \.stableID) { ep in
+                            let isCurrentChapter = ep.id == chapter?.itemId
                             Button { goTo(ep.id) } label: {
-                                HStack {
+                                HStack(spacing: 8) {
+                                    if isCurrentChapter {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(Color.accentColor)
+                                            .accessibilityHidden(true)
+                                    }
                                     Text(ep.title)
-                                        .fontWeight(ep.id == chapter?.itemId ? .bold : .regular)
-                                        .foregroundStyle(ep.id == chapter?.itemId ? Color.accentColor : .primary)
+                                        .fontWeight(isCurrentChapter ? .bold : .regular)
+                                        .foregroundStyle(isCurrentChapter ? Color.accentColor : .primary)
                                     Spacer()
                                     if cachedChapterIDs.contains(ep.id) {
                                         Image(systemName: "arrow.down.circle.fill")
@@ -1085,7 +1133,9 @@ public struct FanqieReaderView: View {
                                             .accessibilityLabel("已缓存")
                                     }
                                 }
-                            }.id(ep.id)
+                            }
+                            .accessibilityAddTraits(isCurrentChapter ? .isSelected : [])
+                            .id(ep.id)
                         }
                     }
                 }
@@ -1096,7 +1146,7 @@ public struct FanqieReaderView: View {
             .searchable(text: $tocQuery, prompt: "搜索章节或本章正文")
             .navigationTitle("目录与书签")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("关闭") { showTOCSheet = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { showTOCSheet = false } }
             }
         }
         .onDisappear { tocQuery = "" }

@@ -336,6 +336,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
     public var biliSubtitlesEnabled: Bool = false
     public var hongguoLandscapeLayout: HongguoLandscapeLayout = .splitPane
     public var menuBarVisibility: MenuBarExtraVisibility = .whenPlaying
+    public var liveActivityEnabled: Bool = true
     public var warmCatalogsOnLaunch: Bool = true
     public var pauseCatalogsOnLowData: Bool = false
     public var wifiOnlyDownloads: Bool = true
@@ -354,6 +355,7 @@ public struct AppLocalPreferences: Codable, Sendable, Hashable {
         biliSubtitlesEnabled = try c.decodeIfPresent(Bool.self, forKey: .biliSubtitlesEnabled) ?? false
         hongguoLandscapeLayout = try c.decodeIfPresent(HongguoLandscapeLayout.self, forKey: .hongguoLandscapeLayout) ?? .splitPane
         menuBarVisibility = try c.decodeIfPresent(MenuBarExtraVisibility.self, forKey: .menuBarVisibility) ?? .whenPlaying
+        liveActivityEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveActivityEnabled) ?? true
         warmCatalogsOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .warmCatalogsOnLaunch) ?? true
         pauseCatalogsOnLowData = try c.decodeIfPresent(Bool.self, forKey: .pauseCatalogsOnLowData) ?? false
         wifiOnlyDownloads = try c.decodeIfPresent(Bool.self, forKey: .wifiOnlyDownloads) ?? true

@@ -64,10 +64,52 @@ struct PlaybackCommands: Commands {
                 guard !isTypingInMacTextInput else { return }
                 player.toggleMute()
             }
-            .keyboardShortcut("m", modifiers: [.option, .command])
+            .keyboardShortcut("m", modifiers: [.shift, .command])
             .disabled(!canMute)
+
+            Menu("倍速") {
+                ForEach(PlaybackSpeed.video, id: \.self) { rate in
+                    Button {
+                        guard let player = activePlayer, canMute else { return }
+                        player.setRate(rate)
+                    } label: {
+                        HStack {
+                            Text(PlaybackSpeed.label(rate))
+                            if let player = activePlayer, abs(player.playbackRate - rate) < 0.01 {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(!canMute)
+
             item(.danmaku, store.preferences.danmaku.enabled ? "关闭弹幕" : "开启弹幕")
             item(.sidebar, "切换选集与分季侧栏")
+
+            #if os(macOS)
+            Divider()
+            Button("进入 / 退出影院全屏") {
+                NotificationCenter.default.post(name: .macToggleVideoFullscreen, object: nil)
+            }
+            .disabled(!canMute)
+
+            Button("切换悬浮置顶小窗") {
+                NotificationCenter.default.post(name: .macToggleVideoFloating, object: nil)
+            }
+            .keyboardShortcut("p", modifiers: [.option, .command])
+            .disabled(!canMute)
+            #endif
+
+            Divider()
+            Button("关闭当前播放器") {
+                if store.activeVideoSession != nil {
+                    Task { await store.closeVideoPlayer() }
+                } else if store.activeReaderCard != nil {
+                    store.activeReaderCard = nil
+                }
+            }
+            .disabled(store.activeVideoSession == nil && store.activeReaderCard == nil)
         }
     }
 

@@ -57,7 +57,7 @@ struct MyDouyinLiveActivityWidget: Widget {
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(accentColor(context))
                         .frame(width: 34, height: 34)
-                        .background(accentColor(context).opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(accentColor(context).opacity(0.18), in: ContainerRelativeShape())
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
@@ -257,16 +257,24 @@ private struct MinimalLiveActivityView: View {
 private struct LockScreenLiveActivityView: View {
     let context: ActivityViewContext<MyDouyinActivityAttributes>
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
     var body: some View {
         let isDark = scheme == .dark
+        let isFullColor = renderingMode == .fullColor
         let tint = Color(activityHex: ActivityColorMath.accessibleHex(darkHex: context.state.accentHex, isDark: isDark))
         HStack(spacing: 12) {
             Image(systemName: context.statusSymbol)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(isFullColor ? tint : .primary)
                 .frame(width: 40, height: 40)
-                .background(tint.opacity(isDark ? 0.2 : 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(
+                    (isFullColor ? tint.opacity(isDark ? 0.2 : 0.14) : Color.primary.opacity(0.14)),
+                    in: ContainerRelativeShape()
+                )
+                .opacity(isLuminanceReduced ? 0.72 : 1.0)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -296,20 +304,35 @@ private struct LockScreenLiveActivityView: View {
                     } currentValueLabel: {
                         EmptyView()
                     }
-                    .tint(tint)
+                    .tint(isFullColor ? tint : .primary)
                 } else {
                     ProgressView(value: context.state.progress)
-                        .tint(tint)
+                        .tint(isFullColor ? tint : .primary)
                 }
             }
 
             if context.attributes.kind == .audio {
                 Button(intent: ToggleAudioPlaybackIntent()) {
+                    let buttonFill: Color = if !isFullColor || isLuminanceReduced {
+                        Color.primary.opacity(0.18)
+                    } else {
+                        tint
+                    }
+                    let buttonGlyph: Color = if !isFullColor || isLuminanceReduced {
+                        .primary
+                    } else {
+                        isDark ? Color(red: 0.07, green: 0.07, blue: 0.08) : .white
+                    }
                     Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(isDark ? Color(red: 0.07, green: 0.07, blue: 0.08) : .white)
+                        .foregroundStyle(buttonGlyph)
                         .frame(width: 34, height: 34)
-                        .background(tint, in: Circle())
+                        .background(buttonFill, in: Circle())
+                        .overlay {
+                            if !isFullColor || isLuminanceReduced {
+                                Circle().strokeBorder(Color.primary.opacity(0.45), lineWidth: 1)
+                            }
+                        }
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }

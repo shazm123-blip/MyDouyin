@@ -706,9 +706,10 @@ public final class VideoPlaybackEngine {
     }
 
     public nonisolated static func canAutoHideHUD(
-        playing: Bool, voiceOver: Bool, scrubbing: Bool, hovering: Bool, hasError: Bool
+        playing: Bool, voiceOver: Bool, scrubbing: Bool, hovering: Bool, hasError: Bool,
+        fullKeyboardAccess: Bool = false
     ) -> Bool {
-        playing && !voiceOver && !scrubbing && !hovering && !hasError
+        playing && !voiceOver && !scrubbing && !hovering && !hasError && !fullKeyboardAccess
     }
 
     /// Pauses caused by seamless episode auto-advance must not reveal the HUD/progress bar.

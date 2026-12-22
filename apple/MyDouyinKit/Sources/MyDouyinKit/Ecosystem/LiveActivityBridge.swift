@@ -43,6 +43,15 @@ final class LatestOpCoalescer<Op: Sendable> {
 public final class LiveActivityBridge {
     public static let shared = LiveActivityBridge()
 
+    public var isEnabled: Bool = true {
+        didSet {
+            if !isEnabled {
+                endAudio()
+                endDownload(completedTitle: nil)
+            }
+        }
+    }
+
     #if canImport(ActivityKit) && os(iOS)
     private enum AudioOp: Sendable {
         case update(id: String, state: MyDouyinActivityAttributes.ContentState, staleDate: Date?)
@@ -119,7 +128,7 @@ public final class LiveActivityBridge {
         force: Bool = false
     ) {
         #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard isEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let now = Date()
         if !force && now.timeIntervalSince(lastAudioUpdateAt) < 30.0 { return }
         lastAudioUpdateAt = now
@@ -174,7 +183,7 @@ public final class LiveActivityBridge {
         force: Bool = false
     ) {
         #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard isEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let now = Date()
         if !force &&
             now.timeIntervalSince(lastDownloadUpdateAt) < 4.0 &&

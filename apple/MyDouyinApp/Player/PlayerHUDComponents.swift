@@ -355,7 +355,7 @@ struct VideoTimelineRow: View {
                 Text("\(elapsed) / \(total)")
                     .foregroundStyle(Color.theaterInkPrimary)
                     .lineLimit(short ? 1 : 2)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.92)
                     .multilineTextAlignment(.center)
                 scrubber
             }
@@ -525,7 +525,7 @@ struct PlayerStatusOverlay<Actions: View>: View {
                 actions()
             }
             .padding(cardPadding)
-            .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .adaptiveVideoOverlayChrome(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else if isBuffering {
             ProgressView()
                 .controlSize(.large)
@@ -599,7 +599,7 @@ struct MacFloatingPinButton: View {
         .buttonStyle(.plain)
         .contentShape(Circle())
         .accessibilityLabel(screen.isFloating ? "取消窗口置顶" : "悬浮置顶小窗")
-        .help("悬浮置顶小窗 (⌥⌘F)")
+        .help("悬浮置顶小窗 (⌥⌘P)")
         .disabled(screen.expanded)
     }
 }

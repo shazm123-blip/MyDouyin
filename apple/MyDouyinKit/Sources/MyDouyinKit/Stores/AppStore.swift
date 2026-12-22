@@ -248,6 +248,9 @@ public final class AppStore {
     public var preferences: AppLocalPreferences {
         didSet {
             savePreferences()
+            if oldValue.liveActivityEnabled != preferences.liveActivityEnabled {
+                LiveActivityBridge.shared.isEnabled = preferences.liveActivityEnabled
+            }
             if oldValue.pauseCatalogsOnLowData != preferences.pauseCatalogsOnLowData {
                 updateCatalogNetwork(currentNetworkPolicy)
             }
@@ -400,6 +403,7 @@ public final class AppStore {
             }
             self.preferences = initial
         }
+        LiveActivityBridge.shared.isEnabled = preferences.liveActivityEnabled
         wireEngineCallbacks()
         browsingNetwork.pathUpdateHandler = { [weak self] _ in
             Task { @MainActor [weak self] in

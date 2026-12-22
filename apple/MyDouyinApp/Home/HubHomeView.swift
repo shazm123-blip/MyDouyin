@@ -83,7 +83,8 @@ public struct HubHomeView: View {
                                         .background(mode.accentColor(for: scheme).opacity(0.15), in: Circle())
                                     Text(mode.shortName)
                                         .font(.caption.weight(.medium))
-                                        .lineLimit(1).minimumScaleFactor(0.75)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.92)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .contentShape(Rectangle())
@@ -118,7 +119,10 @@ public struct HubHomeView: View {
                             Spacer()
                             Text("\(store.offlineBooks.count + store.downloads.count) 项")
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
                         .padding(.vertical, 16)
                         .contentShape(Rectangle())
@@ -330,7 +334,8 @@ public struct HubHomeView: View {
                     }
                 }
 
-                // 5 Native Apple Platforms Grid (collapses to 1 column at accessibility text sizes)
+                #if !os(macOS)
+                // 5 Native Apple Platforms Grid (omitted on macOS where the persistent sidebar already lists all 5 platforms)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("浏览平台")
                         .font(.title3.weight(.semibold))
@@ -343,6 +348,7 @@ public struct HubHomeView: View {
                         }
                     }
                 }
+                #endif
 
                 // Offline Quick Access (shown only when offline books or downloads exist)
                 if !store.offlineBooks.isEmpty || !store.downloads.isEmpty {

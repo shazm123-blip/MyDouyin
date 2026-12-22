@@ -1,6 +1,9 @@
 import AVFoundation
 import MyDouyinKit
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -167,9 +170,10 @@ public struct VideoPlayerView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             } else {
-                                HStack {
+                                HStack(spacing: 8) {
                                     Button("返回", action: onClose)
-                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                        .contentShape(Rectangle())
                                     #if os(macOS)
                                     Text("YouTube 官方播放器").foregroundStyle(.secondary)
                                     #endif
@@ -182,9 +186,25 @@ public struct VideoPlayerView: View {
                                                 isPortraitVideo: isPortraitVideo
                                             )
                                         }
-                                        .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                        .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                        .contentShape(Rectangle())
                                     }
-                                    #endif
+                                    Menu {
+                                        Button("切回原生画质", systemImage: "slider.horizontal.3") { showControlsSheet = true }
+                                        Button("在 YouTube 打开", systemImage: "arrow.up.right.square") {
+                                            let t = max(0, Int(engine.currentTimeSec))
+                                            if let url = URL(string: "https://www.youtube.com/watch?v=\(session.id)&t=\(t)") {
+                                                openURL(url)
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis.circle")
+                                            .font(.title3)
+                                            .frame(minWidth: PlatformMetrics.minTouchTarget, minHeight: PlatformMetrics.minTouchTarget)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .accessibilityLabel("更多播放器选项")
+                                    #else
                                     Button("切回原生画质") { showControlsSheet = true }
                                         .frame(minHeight: PlatformMetrics.minTouchTarget)
                                     Button("在 YouTube 打开") {
@@ -194,6 +214,7 @@ public struct VideoPlayerView: View {
                                         }
                                     }
                                     .frame(minHeight: PlatformMetrics.minTouchTarget)
+                                    #endif
                                 }
                             }
                         }.padding(.horizontal, 10)
@@ -285,6 +306,12 @@ public struct VideoPlayerView: View {
                         #else
                         hudController.toggle(voiceOver: voiceOver, reduceMotion: reduceMotion, canAutoHide: canAutoHideHUD)
                         #endif
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(hudController.showHUD ? "视频画面" : "显示播放控制")
+                    .accessibilityAddTraits(hudController.showHUD ? [] : .isButton)
+                    .accessibilityAction {
+                        revealHUDTemporarily()
                     }
                     #if os(iOS)
                     .gesture(iosTouchDragGesture(size: CGSize(width: videoPaneWidth, height: geo.size.height)))
@@ -439,6 +466,14 @@ public struct VideoPlayerView: View {
         .onChange(of: hudController.showHUD) { _, visible in
             engine.setHUDVisible(visible)
         }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: .macToggleVideoFullscreen)) { _ in
+            screen.toggle()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .macToggleVideoFloating)) { _ in
+            screen.toggleFloating()
+        }
+        #endif
         .sensoryFeedback(.selection, trigger: hapticSelectionTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: hapticImpactTrigger)
         .sheet(isPresented: $showControlsSheet) {
@@ -755,7 +790,7 @@ public struct VideoPlayerView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
+                .adaptiveVideoOverlayChrome(in: Capsule())
                 .padding(.top, 56)
             }
 
@@ -775,7 +810,7 @@ public struct VideoPlayerView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .adaptiveVideoOverlayChrome(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case .brightness:
                 meterPill(icon: "sun.max.fill", label: "亮度", value: gestureBrightnessValue)
             case .volume:
@@ -793,6 +828,7 @@ public struct VideoPlayerView: View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .foregroundStyle(.white)
+                .accessibilityHidden(true)
             Text(label)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
@@ -806,7 +842,7 @@ public struct VideoPlayerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .adaptiveChrome(.ultraThinMaterial, opaque: .theaterChromeOpaque, in: Capsule())
+        .adaptiveVideoOverlayChrome(in: Capsule())
     }
 
     // MARK: - HUD Overlay
@@ -1227,9 +1263,15 @@ public struct VideoPlayerView: View {
     // MARK: - HUD Auto-Hide & macOS Wiring
 
     private func canAutoHideHUD() -> Bool {
-        VideoPlaybackEngine.canAutoHideHUD(
+        #if os(macOS)
+        let fullKeyboard = NSApp.isFullKeyboardAccessEnabled
+        #else
+        let fullKeyboard = false
+        #endif
+        return VideoPlaybackEngine.canAutoHideHUD(
             playing: engine.isPlaying, voiceOver: voiceOver, scrubbing: isScrubbing,
-            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil
+            hovering: hudController.isHoveringHUD, hasError: engine.errorMessage != nil,
+            fullKeyboardAccess: fullKeyboard
         ) && !showControlsSheet && !showCatalogSheet
     }
 

@@ -475,6 +475,7 @@ public struct ModeBrowseView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField("筛选订阅频道", text: $youtubeChannelFilterText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)

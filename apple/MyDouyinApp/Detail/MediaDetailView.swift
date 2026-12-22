@@ -440,6 +440,7 @@ public struct MediaDetailView: View {
                             if isBatchDownloadMode {
                                 Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(isChecked ? Color.accentColor : .secondary)
+                                    .accessibilityHidden(true)
                             }
                             Text(ep.title.isEmpty ? "第 \(ep.index + 1) 集" : ep.title)
                                 .font(.subheadline.weight(isResume ? .semibold : .regular))
@@ -592,10 +593,10 @@ public struct MediaDetailView: View {
                             if c.isAuthor {
                                 Text("作者")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.accentPillForeground(for: scheme))
+                                    .foregroundStyle(Color.brandOnAccent(for: scheme))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Color.accentColor, in: Capsule())
+                                    .background(Color.brandAccent(for: scheme), in: Capsule())
                             }
                             Spacer()
                             Text(c.timeText)

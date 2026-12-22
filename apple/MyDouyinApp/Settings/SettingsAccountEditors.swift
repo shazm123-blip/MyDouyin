@@ -25,6 +25,7 @@ struct WebDAVConfigEditor: View {
         Group {
             TextField("WebDAV 地址（如 坚果云 / NAS）", text: $url)
                 .autocorrectionDisabled()
+                .textContentType(.URL)
                 #if os(iOS)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -36,11 +37,14 @@ struct WebDAVConfigEditor: View {
                 #endif
             TextField("账号", text: $user)
                 .autocorrectionDisabled()
+                .textContentType(.username)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
             SecureField(store.webdavView.passwordSet ? "密码（已保存，留空不变）" : "密码", text: $password)
+                .textContentType(.password)
             SecureField(store.webdavView.passphraseSet ? "加密口令（已保存，至少 8 位）" : "加密口令（至少 8 位）", text: $passphrase)
+                .textContentType(.password)
 
             let buttonLayout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
@@ -172,6 +176,7 @@ struct PureGoQRLoginSheet: View {
     @Environment(\.scenePhase) private var scenePhase
 
     let mode: AppleMode
+    var embeddedInNavigationStack: Bool = false
 
     @State private var qrStart: CoreQRStart?
     @State private var statusText = "正在获取登录二维码…"
@@ -185,58 +190,17 @@ struct PureGoQRLoginSheet: View {
     private static let maxQRValiditySeconds: Duration = .seconds(300)
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                if let qrCGImage {
-                    Image(qrCGImage, scale: 1.0, label: Text("\(mode.displayName) 登录二维码"))
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 200, height: 200)
-                        .padding(14)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else if !canRetry {
-                    ProgressView()
-                        .frame(width: 200, height: 200)
-                }
-
-                if let code = qrStart?.userCode, !code.isEmpty {
-                    VStack(spacing: 8) {
-                        Text("设备验证码：\(code)")
-                            .font(.title3.weight(.bold).monospaced())
-                            .textSelection(.enabled)
-                        HStack(spacing: 12) {
-                            Button("复制验证码") {
-                                Self.copyToClipboard(code)
-                                store.showToast("已复制验证码 \(code)")
-                            }
-                            .buttonStyle(.bordered)
-                            if let rawURL = qrStart?.verificationUrl, let url = URL(string: rawURL) {
-                                Link("打开验证页", destination: url)
-                                    .buttonStyle(.borderedProminent)
+        Group {
+            if embeddedInNavigationStack {
+                qrBody
+            } else {
+                NavigationStack {
+                    qrBody
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { dismiss() }
                             }
                         }
-                    }
-                }
-
-                Text(statusText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-
-                if canRetry {
-                    Button("重新获取二维码") {
-                        reloadNonce += 1
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(24)
-            .navigationTitle("\(mode.displayName) · 扫码登录")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
                 }
             }
         }
@@ -252,6 +216,60 @@ struct PureGoQRLoginSheet: View {
         .task(id: "\(reloadNonce)-\(qrStart?.sessionId ?? "")-\(isForeground)") {
             await pollQRWhileActive()
         }
+    }
+
+    private var qrBody: some View {
+        VStack(spacing: 18) {
+            if let qrCGImage {
+                Image(qrCGImage, scale: 1.0, label: Text("\(mode.displayName) 登录二维码"))
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 200, height: 200)
+                    .padding(14)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else if !canRetry {
+                ProgressView()
+                    .frame(width: 200, height: 200)
+            }
+
+            if let code = qrStart?.userCode, !code.isEmpty {
+                VStack(spacing: 8) {
+                    Text("设备验证码：\(code)")
+                        .font(.title3.weight(.bold).monospaced())
+                        .textSelection(.enabled)
+                    HStack(spacing: 12) {
+                        Button("复制验证码") {
+                            Self.copyToClipboard(code)
+                            store.showToast("已复制验证码 \(code)")
+                        }
+                        .buttonStyle(.bordered)
+                        if let rawURL = qrStart?.verificationUrl, let url = URL(string: rawURL) {
+                            Link("打开验证页", destination: url)
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+            }
+
+            Text(statusText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            if canRetry {
+                Button("重新获取二维码") {
+                    reloadNonce += 1
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .navigationTitle("\(mode.displayName) · 扫码登录")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     private func startQRSession() async {
@@ -371,46 +389,66 @@ struct CookieImportSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let mode: AppleMode
+    var embeddedInNavigationStack: Bool = false
     @State private var cookieText = ""
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴 \(mode.displayName) 的完整 Cookie 字符串（仅加密保存在本机私有目录）。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextEditor(text: $cookieText)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 140)
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.appHairline))
-            }
-            .padding(20)
-            .navigationTitle("导入 Cookie")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("导入") {
-                        Task {
-                            guard let client = store.client else { return }
-                            do {
-                                _ = try await client.importAuth(mode: mode, cookieHeader: cookieText.trimmingCharacters(in: .whitespacesAndNewlines))
-                                await store.refreshAuthAndSettings()
-                                store.showToast("Cookie 导入成功")
-                                dismiss()
-                            } catch {
-                                store.showToast(error.localizedDescription)
+        Group {
+            if embeddedInNavigationStack {
+                cookieBody
+            } else {
+                NavigationStack {
+                    cookieBody
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") { dismiss() }
                             }
                         }
-                    }
-                    .disabled(cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 280)
         #endif
+    }
+
+    private var cookieBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("粘贴 \(mode.displayName) 的完整 Cookie 字符串（仅加密保存在本机私有目录）。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextEditor(text: $cookieText)
+                .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .frame(minHeight: 140)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.appHairline))
+        }
+        .padding(20)
+        .navigationTitle("导入 Cookie")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("导入") {
+                    Task {
+                        guard let client = store.client else { return }
+                        do {
+                            _ = try await client.importAuth(mode: mode, cookieHeader: cookieText.trimmingCharacters(in: .whitespacesAndNewlines))
+                            await store.refreshAuthAndSettings()
+                            store.showToast("Cookie 导入成功")
+                            dismiss()
+                        } catch {
+                            store.showToast(error.localizedDescription)
+                        }
+                    }
+                }
+                .disabled(cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
     }
 }
 
@@ -420,9 +458,6 @@ struct AccountModeDetailView: View {
     @Environment(\.colorScheme) private var scheme
 
     let mode: AppleMode
-    let onStartQR: () -> Void
-    let onStartSMS: () -> Void
-    let onImportCookie: () -> Void
     @State private var confirmLogout = false
 
     private var status: CoreAuthState? {
@@ -465,23 +500,22 @@ struct AccountModeDetailView: View {
                     }
                 } else {
                     if mode != .fanqie {
-                        Button {
-                            onStartQR()
+                        NavigationLink {
+                            PureGoQRLoginSheet(mode: mode, embeddedInNavigationStack: true)
                         } label: {
                             Label("扫码登录", systemImage: "qrcode")
-                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                     }
                     if mode == .fanqie || (status?.canSms ?? false) {
-                        Button(action: onStartSMS) {
+                        NavigationLink {
+                            PureGoSMSLoginSheet(mode: mode, embeddedInNavigationStack: true)
+                        } label: {
                             Label("短信登录", systemImage: "message")
                         }
                     }
                     if mode == .fanqie || (status?.canImport ?? false) {
-                        Button {
-                            onImportCookie()
+                        NavigationLink {
+                            CookieImportSheet(mode: mode, embeddedInNavigationStack: true)
                         } label: {
                             Label("导入 Cookie", systemImage: "key.horizontal")
                         }
@@ -501,6 +535,7 @@ struct PureGoSMSLoginSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let mode: AppleMode
+    var embeddedInNavigationStack: Bool = false
     @State private var mobile = ""
     @State private var code = ""
     @State private var sending = false
@@ -513,67 +548,79 @@ struct PureGoSMSLoginSheet: View {
     @State private var cooldownTask: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("手机号") {
-                    HStack(spacing: 10) {
-                        TextField("11 位手机号（境外如 +886 0912345678）", text: $mobile)
-                            #if os(iOS)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
-                            #endif
-                        Button(sendButtonTitle) {
-                            Task { await sendCode() }
+        Group {
+            if embeddedInNavigationStack {
+                smsBody
+            } else {
+                NavigationStack {
+                    smsBody
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") { dismiss() }
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(sending || verifying || cooldown > 0 || mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-
-                Section("短信验证码") {
-                    TextField("4~8 位数字验证码", text: $code)
-                        #if os(iOS)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        #endif
-                }
-
-                Section {
-                    if let errorText, !errorText.isEmpty {
-                        Text(errorText)
-                            .font(.subheadline)
-                            .foregroundStyle(captchaRequired ? Color.semanticWarning(for: scheme) : Color.semanticError(for: scheme))
-                    } else {
-                        Text(statusText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    if captchaRequired {
-                        Text(mode == .hongguo ? "提示：触发安全滑块风控时，可改用「扫码登录」或在桌面端登录。" : "提示：触发安全滑块风控时，可先在桌面端登录或改用「导入 Cookie」。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .navigationTitle("短信登录 \(mode.displayName)")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(verifying ? "登录中…" : "验证并登录") {
-                        Task { await verifyCode() }
-                    }
-                    .disabled(sending || verifying || code.trimmingCharacters(in: .whitespacesAndNewlines).count < 4)
                 }
             }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 300)
         #endif
+    }
+
+    private var smsBody: some View {
+        Form {
+            Section("手机号") {
+                HStack(spacing: 10) {
+                    TextField("11 位手机号（境外如 +886 0912345678）", text: $mobile)
+                        #if os(iOS)
+                        .keyboardType(.phonePad)
+                        .textContentType(.telephoneNumber)
+                        #endif
+                    Button(sendButtonTitle) {
+                        Task { await sendCode() }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(sending || verifying || cooldown > 0 || mobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            Section("短信验证码") {
+                TextField("4~8 位数字验证码", text: $code)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                    #endif
+            }
+
+            Section {
+                if let errorText, !errorText.isEmpty {
+                    Text(errorText)
+                        .font(.subheadline)
+                        .foregroundStyle(captchaRequired ? Color.semanticWarning(for: scheme) : Color.semanticError(for: scheme))
+                } else {
+                    Text(statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if captchaRequired {
+                    Text(mode == .hongguo ? "提示：触发安全滑块风控时，可改用「扫码登录」或在桌面端登录。" : "提示：触发安全滑块风控时，可先在桌面端登录或改用「导入 Cookie」。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("短信登录 \(mode.displayName)")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(verifying ? "登录中…" : "验证并登录") {
+                    Task { await verifyCode() }
+                }
+                .disabled(sending || verifying || code.trimmingCharacters(in: .whitespacesAndNewlines).count < 4)
+            }
+        }
         .onDisappear {
             cooldownTask?.cancel()
             cooldownTask = nil

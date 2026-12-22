@@ -72,14 +72,26 @@ final class BookLayout {
         let height = max(120, floor(size.height - 20 - 20 - max(28, ceil(footerLineHeight))))
         pageContainerSize = CGSize(width: max(60, width), height: height)
         let points = settings.fontSize * scale
-        let base = UIFont.systemFont(ofSize: points)
+        let boldText = UIAccessibility.isBoldTextEnabled
+        let base = UIFont.systemFont(ofSize: points, weight: boldText ? .semibold : .regular)
         let font: UIFont
         switch settings.fontFamily {
-        case .systemSans: font = base
-        case .kaiti: font = UIFont(name: "STKaiti", size: points) ?? base
+        case .systemSans:
+            font = base
+        case .kaiti:
+            if let kaiti = UIFont(name: "STKaiti", size: points) {
+                if boldText, let boldDesc = kaiti.fontDescriptor.withSymbolicTraits(.traitBold) {
+                    font = UIFont(descriptor: boldDesc, size: points)
+                } else {
+                    font = kaiti
+                }
+            } else {
+                font = base
+            }
         case .serif, .rounded:
             let design: UIFontDescriptor.SystemDesign = settings.fontFamily == .serif ? .serif : .rounded
-            font = UIFont(descriptor: base.fontDescriptor.withDesign(design) ?? base.fontDescriptor, size: points)
+            let desc = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
+            font = UIFont(descriptor: desc, size: points)
         }
         let textColor = UIColor(theme.textColor)
         let titleStyle = NSMutableParagraphStyle()
@@ -87,7 +99,7 @@ final class BookLayout {
         titleStyle.paragraphSpacing = settings.paragraphSpacing + 8
         titleStyle.firstLineHeadIndent = 0
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: points + 4, weight: .semibold),
+            .font: UIFont.systemFont(ofSize: points + 4, weight: boldText ? .bold : .semibold),
             .paragraphStyle: titleStyle,
             .foregroundColor: textColor
         ]

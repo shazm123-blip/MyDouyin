@@ -328,7 +328,7 @@ public struct MenuBarAudioPopover: View {
                             store.ttsEngine.togglePause()
                         }
                         Spacer()
-                        Button("停止", role: .destructive) {
+                        Button("停止") {
                             store.ttsEngine.stop()
                         }
                     }
@@ -347,6 +347,7 @@ public struct MenuBarAudioPopover: View {
                 }
                 Spacer()
                 AirPlayRouteButton()
+                    .accessibilityLabel("隔空播放")
             }
         }
         .padding(16)
