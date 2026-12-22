@@ -43,6 +43,7 @@ func syncImageProxy(raw string) {
 	defer imageProxyMu.Unlock()
 	if raw != imageProxyLast && imageProxy.Set(raw) == nil {
 		imageProxyLast = raw
+		clearImageDNSCache()
 	}
 }
 
@@ -112,6 +113,12 @@ var imageDNSCache = struct {
 }{
 	entries: make(map[string]imageDNSEntry),
 	now:     time.Now,
+}
+
+func clearImageDNSCache() {
+	imageDNSCache.mu.Lock()
+	clear(imageDNSCache.entries)
+	imageDNSCache.mu.Unlock()
 }
 
 func putImageDNSCacheLocked(key string, stored []netip.Addr, now time.Time) {

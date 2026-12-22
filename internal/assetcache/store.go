@@ -1379,7 +1379,11 @@ func (s *Store) writeObject(
 		return false, expectedFlight != nil
 	}
 	if expectedFlight != nil {
-		speculative = expectedFlight.unused
+		if expectedFlight.promote != nil && expectedFlight.refresh == nil {
+			speculative = expectedFlight.unused || expectedFlight.visible == 0
+		} else {
+			speculative = expectedFlight.unused
+		}
 	}
 	prior := s.index[digest]
 	minimum := size + s.reserved + s.removing + s.stats.UnlinkFailedBytes
@@ -1499,7 +1503,11 @@ func (s *Store) writeObject(
 		return false, expectedFlight != nil
 	}
 	if expectedFlight != nil {
-		speculative = expectedFlight.unused
+		if expectedFlight.promote != nil && expectedFlight.refresh == nil {
+			speculative = expectedFlight.unused || expectedFlight.visible == 0
+		} else {
+			speculative = expectedFlight.unused
+		}
 	}
 	if hasDeps {
 		for _, dep := range deps {

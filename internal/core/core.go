@@ -710,6 +710,7 @@ func (c *Core) Trim(_ int) {
 	}
 	c.visitLoadedModes(adapter.Trim)
 	media.TrimCaches()
+	clearImageDNSCache()
 	closeSharedIdleConnections()
 	c.closeModeIdleConnections()
 	debug.FreeOSMemory()

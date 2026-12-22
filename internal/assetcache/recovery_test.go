@@ -301,3 +301,60 @@ func TestClearRemovesDirtyMarkerAndColdExpirySetsDirtyMarker(t *testing.T) {
 		t.Fatal("reopened store reported cold-deleted key as present")
 	}
 }
+
+func TestCancelledForegroundJoinRestoresSpeculativeUnusedBudget(t *testing.T) {
+	dir := t.TempDir()
+	pol := policy()
+	pol.Limit = 20 * 4096 // unused 15% cap = 3 * 4096
+	s := New(dir, pol)
+	defer s.Close()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	specDone := make(chan error, 1)
+	go func() {
+		_, err := s.Get(Speculative(t.Context()), key(1), func(ctx context.Context) ([]byte, bool, error) {
+			close(started)
+			<-release
+			return []byte("spec-payload"), true, nil
+		})
+		specDone <- err
+	}()
+	<-started
+
+	fgCtx, fgCancel := context.WithCancel(t.Context())
+	fgDone := make(chan error, 1)
+	go func() {
+		_, err := s.Get(fgCtx, key(1), func(ctx context.Context) ([]byte, bool, error) {
+			return []byte("fg-fallback"), true, nil
+		})
+		fgDone <- err
+	}()
+	// Wait until foreground joins the speculative flight, then cancel it before fetch completes.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		d, _ := parseKey(key(1))
+		f := s.pending[d]
+		joined := f != nil && f.visible == 1
+		s.mu.Unlock()
+		if joined {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("foreground did not join speculative flight")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	fgCancel()
+	if err := <-fgDone; err != context.Canceled {
+		t.Fatalf("fg err = %v, want context.Canceled", err)
+	}
+	close(release)
+	if err := <-specDone; err != nil {
+		t.Fatalf("spec err = %v", err)
+	}
+	if st := s.Stats(); st.Unused == 0 {
+		t.Fatalf("expected cancelled foreground join to preserve unused accounting, got %+v", st)
+	}
+}
