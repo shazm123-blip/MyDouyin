@@ -623,7 +623,7 @@ public struct ModeBrowseView: View {
     }
 
     private var compactYouTubeChannelStrip: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     subscriptionButton(nil, layout: .compact)
@@ -637,6 +637,7 @@ public struct ModeBrowseView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
+            .fixedSize(horizontal: false, vertical: true)
             Button {
                 showAllYouTubeChannelsSheet = true
             } label: {
