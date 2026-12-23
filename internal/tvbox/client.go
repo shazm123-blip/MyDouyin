@@ -48,17 +48,17 @@ const (
 
 // Client is the pure-Go TVBox protocol client.
 type Client struct {
-	cfg          Config
-	ua           string
+	cfg            Config
+	ua             string
 	tr             *http.Transport
 	directTr       *http.Transport
 	mediaProxyTr   *http.Transport
 	mediaProxyIPTr *http.Transport
-	api          *http.Client
-	media        *http.Client
-	liveMedia    *http.Client
-	proxy        atomic.Pointer[url.URL]
-	proxyMode    atomic.Int32
+	api            *http.Client
+	media          *http.Client
+	liveMedia      *http.Client
+	proxy          atomic.Pointer[url.URL]
+	proxyMode      atomic.Int32
 
 	// Discovery endpoints; tests point them at httptest servers.
 	doubanBase    string

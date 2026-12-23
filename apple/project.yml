@@ -52,7 +52,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.mac
         PRODUCT_NAME: MyMedia
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -71,7 +71,7 @@ targets:
       path: MyDouyinApp/App/Info-macOS.plist
       properties:
         CFBundleDisplayName: MyMedia
-        CFBundleShortVersionString: "1.0.0"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.entertainment
         # Custom HTTP media and local LAN/loopback services remain supported; default ATS protects public HTTPS.
@@ -108,7 +108,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.ios
         PRODUCT_NAME: MyMedia
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -165,7 +165,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.ios.liveactivity
         PRODUCT_NAME: MyDouyinLiveActivity
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO

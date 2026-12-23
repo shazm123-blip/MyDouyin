@@ -19,14 +19,14 @@ import (
 )
 
 const (
-	tsProbeMaxBytes         = 128 << 10
-	tsHEVCProbeMaxBytes     = 8 << 20
-	tsProbeTimeout          = 3 * time.Second
-	tsHEVCProbeTimeout      = 8 * time.Second
-	maxTSSegmentSize        = 64 << 20
-	maxTSSegmentSizeMobile  = 24 << 20
-	hevcTimescale           = 90000
-	aacFrameSamples         = 1024
+	tsProbeMaxBytes        = 128 << 10
+	tsHEVCProbeMaxBytes    = 8 << 20
+	tsProbeTimeout         = 3 * time.Second
+	tsHEVCProbeTimeout     = 8 * time.Second
+	maxTSSegmentSize       = 64 << 20
+	maxTSSegmentSizeMobile = 24 << 20
+	hevcTimescale          = 90000
+	aacFrameSamples        = 1024
 )
 
 // tsSegmentSizeLimit caps single-segment buffering below the desktop default on

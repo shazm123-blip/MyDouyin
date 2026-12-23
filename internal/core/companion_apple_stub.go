@@ -17,7 +17,7 @@ type companionState struct{}
 
 func newCompanionState(*Core) *companionState { return &companionState{} }
 
-func (s *companionState) setSuspended(bool) {}
+func (s *companionState) setSuspended(bool)     {}
 func (s *companionState) closeIdleConnections() {}
 
 func (s *companionState) close() {}

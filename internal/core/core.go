@@ -102,7 +102,7 @@ type Core struct {
 	stopCtx    context.Context
 	stopCancel context.CancelFunc
 	stopped    bool
-	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
+	sessions   []*PlayScope // newest last; the oldest beyond keepSessions are released
 
 	// Bounded coalescing progress reporter so slow upstream Report calls never
 	// hold profileMu.RLock() or outlive Core.Stop().

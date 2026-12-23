@@ -35,8 +35,8 @@ type companionState struct {
 	cancel    context.CancelFunc
 	probeHost func(context.Context, string, time.Duration) (companion.Peer, error)
 
-	mu       sync.Mutex
-	caps     []string
+	mu              sync.Mutex
+	caps            []string
 	syncTime        *time.Timer // a pending history sync
 	lastHistorySync time.Time
 

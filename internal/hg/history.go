@@ -264,7 +264,7 @@ type HistoryStore struct {
 	// hidden is when RemoveHistory took each series out of history, so the
 	// account's record of it from before stays out too (#348). Recording
 	// the series again lifts it.
-	hidden   map[string]time.Time
+	hidden      map[string]time.Time
 	now         func() time.Time
 	dirty       bool
 	saving      bool

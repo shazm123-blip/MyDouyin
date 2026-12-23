@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/xml"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -331,5 +332,79 @@ func TestNoUntimeoutDefaultHTTPClient(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/: %v", err)
+	}
+}
+
+// TestVersionSourcesMatch ensures Apple target versions and Info.plist entries
+// stay aligned with mobile-version.txt (which Android TV and release scripts read).
+func TestVersionSourcesMatch(t *testing.T) {
+	rawVer, err := os.ReadFile("mobile-version.txt")
+	if err != nil {
+		t.Fatalf("read mobile-version.txt: %v", err)
+	}
+	want := strings.TrimSpace(string(rawVer))
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(want) {
+		t.Fatalf("invalid version in mobile-version.txt: %q", want)
+	}
+
+	ymlPath := filepath.Join("apple", "project.yml")
+	ymlRaw, err := os.ReadFile(ymlPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ymlPath, err)
+	}
+	yml := string(ymlRaw)
+	mvMatches := regexp.MustCompile(`MARKETING_VERSION:\s*"([^"]+)"`).FindAllStringSubmatch(yml, -1)
+	if len(mvMatches) != 3 {
+		t.Fatalf("%s: expected 3 MARKETING_VERSION entries, got %d", ymlPath, len(mvMatches))
+	}
+	for _, m := range mvMatches {
+		if m[1] != want {
+			t.Errorf("%s: MARKETING_VERSION %q != mobile-version.txt %q", ymlPath, m[1], want)
+		}
+	}
+	shortMatches := regexp.MustCompile(`CFBundleShortVersionString:\s*"([^"]+)"`).FindAllStringSubmatch(yml, -1)
+	if len(shortMatches) != 3 {
+		t.Fatalf("%s: expected 3 CFBundleShortVersionString entries, got %d", ymlPath, len(shortMatches))
+	}
+	for _, m := range shortMatches {
+		if m[1] != "$(MARKETING_VERSION)" {
+			t.Errorf("%s: CFBundleShortVersionString %q must be \"$(MARKETING_VERSION)\"", ymlPath, m[1])
+		}
+	}
+
+	// Verify XcodeGen outputs only when present locally; they are gitignored and
+	// absent on clean CI checkouts.
+	pbxPath := filepath.Join("apple", "MyDouyinApple.xcodeproj", "project.pbxproj")
+	if pbxRaw, err := os.ReadFile(pbxPath); err == nil {
+		pbxMatches := regexp.MustCompile(`MARKETING_VERSION = ([^;]+);`).FindAllStringSubmatch(string(pbxRaw), -1)
+		if len(pbxMatches) != 6 {
+			t.Fatalf("%s: expected 6 MARKETING_VERSION entries, got %d", pbxPath, len(pbxMatches))
+		}
+		for _, m := range pbxMatches {
+			got := strings.Trim(strings.TrimSpace(m[1]), `"`)
+			if got != want {
+				t.Errorf("%s: MARKETING_VERSION %q != mobile-version.txt %q", pbxPath, got, want)
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read %s: %v", pbxPath, err)
+	}
+
+	wantShortPlist := regexp.MustCompile(`<key>CFBundleShortVersionString</key>\s*<string>\$\(MARKETING_VERSION\)</string>`)
+	for _, plist := range []string{
+		filepath.Join("apple", "MyDouyinApp", "App", "Info-macOS.plist"),
+		filepath.Join("apple", "MyDouyinApp", "App", "Info-iOS.plist"),
+		filepath.Join("apple", "MyDouyinLiveActivity", "Info.plist"),
+	} {
+		raw, err := os.ReadFile(plist)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("read %s: %v", plist, err)
+		}
+		if !wantShortPlist.Match(raw) {
+			t.Errorf("%s: CFBundleShortVersionString must reference $(MARKETING_VERSION)", plist)
+		}
 	}
 }
