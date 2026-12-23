@@ -5,19 +5,17 @@ go 1.27.3
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/beilunyang/openhongguo v0.4.1
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.17
 	github.com/gen2brain/h265 v0.2.7
-	golang.org/x/crypto/x509roots/fallback v0.0.0-20261202032733-168022f7de66
-	golang.org/x/net v0.59.0
-	golang.org/x/sys v0.48.0
-	golang.org/x/text v0.43.0
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261222204925-9fdfd382df7f
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 )
 
-// Temporary: upstream PR #25 (keep x-medusa on /novel/player/video_model/v1/,
-// required by Hongguo since 2026-11-23), PR #26 (search series cards keep
-// their series_cover), plus zeroing x-medusa device flags (playback rejects
-// bit 8 in 04 05 since 2026-12-02), and series search tabs leaving out the
-// discussion posts and readers interleaved in them (blank cards), on
-// margbug01/openhongguo's mydouyin branch. Remove once openhongguo releases
-// them.
+// Temporary: upstream v0.4.2 merged x-medusa retention on playback and
+// zeroed medusaDeviceFlags (PR #30), but still lacks PR #26 (search series
+// cards keep series_cover) and filtering discussion posts/readers out of
+// series search tabs (blank cards), carried on margbug01/openhongguo's
+// mydouyin branch. Remove once upstream releases them.
 replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0.4.2-0.20261203031615-37a904767800

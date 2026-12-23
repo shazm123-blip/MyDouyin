@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -343,9 +344,11 @@ func TestVersionSourcesMatch(t *testing.T) {
 		t.Fatalf("read mobile-version.txt: %v", err)
 	}
 	want := strings.TrimSpace(string(rawVer))
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(want) {
+	var major, minor, patch int
+	if _, err := fmt.Sscanf(want, "%d.%d.%d", &major, &minor, &patch); err != nil || !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(want) {
 		t.Fatalf("invalid version in mobile-version.txt: %q", want)
 	}
+	wantBuild := fmt.Sprintf("%d", major*10000+minor*100+patch)
 
 	ymlPath := filepath.Join("apple", "project.yml")
 	ymlRaw, err := os.ReadFile(ymlPath)
@@ -360,6 +363,15 @@ func TestVersionSourcesMatch(t *testing.T) {
 	for _, m := range mvMatches {
 		if m[1] != want {
 			t.Errorf("%s: MARKETING_VERSION %q != mobile-version.txt %q", ymlPath, m[1], want)
+		}
+	}
+	cpvMatches := regexp.MustCompile(`CURRENT_PROJECT_VERSION:\s*"([^"]+)"`).FindAllStringSubmatch(yml, -1)
+	if len(cpvMatches) != 3 {
+		t.Fatalf("%s: expected 3 CURRENT_PROJECT_VERSION entries, got %d", ymlPath, len(cpvMatches))
+	}
+	for _, m := range cpvMatches {
+		if m[1] != wantBuild {
+			t.Errorf("%s: CURRENT_PROJECT_VERSION %q != expected build number %q", ymlPath, m[1], wantBuild)
 		}
 	}
 	shortMatches := regexp.MustCompile(`CFBundleShortVersionString:\s*"([^"]+)"`).FindAllStringSubmatch(yml, -1)
@@ -384,6 +396,16 @@ func TestVersionSourcesMatch(t *testing.T) {
 			got := strings.Trim(strings.TrimSpace(m[1]), `"`)
 			if got != want {
 				t.Errorf("%s: MARKETING_VERSION %q != mobile-version.txt %q", pbxPath, got, want)
+			}
+		}
+		pbxCpvMatches := regexp.MustCompile(`CURRENT_PROJECT_VERSION = ([^;]+);`).FindAllStringSubmatch(string(pbxRaw), -1)
+		if len(pbxCpvMatches) != 6 {
+			t.Fatalf("%s: expected 6 CURRENT_PROJECT_VERSION entries, got %d", pbxPath, len(pbxCpvMatches))
+		}
+		for _, m := range pbxCpvMatches {
+			got := strings.Trim(strings.TrimSpace(m[1]), `"`)
+			if got != wantBuild {
+				t.Errorf("%s: CURRENT_PROJECT_VERSION %q != expected build number %q", pbxPath, got, wantBuild)
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {

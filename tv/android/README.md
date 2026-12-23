@@ -21,9 +21,8 @@ scripts/build-android-tv.sh --test debug
 # 本机侧载，使用本机 Android Debug 密钥签名，保留 Release 优化
 scripts/build-android-tv.sh --test --local-sign release
 
-# 发布，先在 tv/android/keystore.properties 配置发布密钥
-mkdir -p build.noindex/release
-scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/release"
+# 正式发布签名：先在 tv/android/keystore.properties 配置发布密钥，再执行
+scripts/build-android-tv.sh --test release
 ```
 
 构建脚本和直接运行 Gradle 都默认读取仓库根目录的 `mobile-version.txt`。临时指定版本可给脚本传 `--version X.Y.Z` 或给 Gradle 传 `-PtvVersion=X.Y.Z`。例如 `0.4.1` 对应 `versionName=0.4.1-tv` 和 `versionCode=401`。
@@ -55,11 +54,11 @@ Go 内核与 Kotlin 界面共享同一份源码。脚本并行编译两个目标
 3. 核对 `mobile-version.txt`，确保升级时 versionCode 递增。建议将环境变量 `TV_SIGNER_SHA256` 设为先前核对的证书 SHA-256，允许带冒号。未设置时只检查 APK 签名有效、三包同证书且不使用标准 Android Debug 证书，无法证明和历史版本同签。
 
    ```sh
-   scripts/release-mobile.sh --only android --no-upload --out "$PWD/build.noindex/release"
-   (cd build.noindex/release/android-tv && shasum -a 256 -c ../SHA256SUMS)
+   scripts/build-android-tv.sh --test release
+   (cd build.noindex/android-tv && shasum -a 256 mydouyin-tv-*.apk)
    ```
 
-4. 在对应架构的设备上用历史正式包验证覆盖安装、播放与弹幕。确认发布目标后再单独执行上传。移除 `--no-upload` 会写入远端。单平台发布会保留线上清单中另一平台的条目，并跳过旧包清理。离线演练默认只包含本次产物，可通过 `EXISTING_MOBILE_MANIFEST_FILE` 指定可信的已有清单。
+4. 在对应架构的设备上用历史正式包验证覆盖安装、播放与弹幕，确认签名与产物摘要无误后再执行发布上传。
 
 ## 电视本机 T3 插件信任清单
 

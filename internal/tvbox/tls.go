@@ -52,6 +52,10 @@ func tolerantDialTLS(roots *x509.CertPool) func(ctx context.Context, network, ad
 	}
 }
 
+// maxExpiredCertAge limits how far past NotAfter a lapsed CDN certificate may
+// still be accepted by tolerantDialTLS.
+const maxExpiredCertAge = 365 * 24 * time.Hour
+
 func verifyAllowingExpiry(certs []*x509.Certificate, host string, roots *x509.CertPool) error {
 	if len(certs) == 0 {
 		return errors.New("tvbox: server sent no certificate")
@@ -66,7 +70,8 @@ func verifyAllowingExpiry(certs []*x509.Certificate, host string, roots *x509.Ce
 	}
 	_, err := leaf.Verify(opts)
 	var invalid x509.CertificateInvalidError
-	if errors.As(err, &invalid) && invalid.Reason == x509.Expired && time.Now().After(leaf.NotAfter) {
+	now := time.Now()
+	if errors.As(err, &invalid) && invalid.Reason == x509.Expired && now.After(leaf.NotAfter) && now.Sub(leaf.NotAfter) <= maxExpiredCertAge {
 		opts.CurrentTime = leaf.NotAfter.Add(-time.Minute)
 		_, err = leaf.Verify(opts)
 	}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build libmydouyin_core.so, the Android TV app's Go core (cmd/tvcore), for
 # arm64-v8a and armeabi-v7a, check that each is an ELF shared library
-# exporting the three CoreBridge JNI functions, and copy them into
+# exporting the six CoreBridge JNI functions, and copy them into
 # tv/android/app/src/main/jniLibs/<abi>/.
 #
 # Default: build both ARM libraries. --abi is for isolated native diagnostics.
@@ -10,7 +10,7 @@
 #
 # Environment: GO (default: go on PATH, else ~/.local/bin/go), ANDROID_NDK_HOME
 # (default: the newest NDK under $ANDROID_HOME/ndk or
-# /opt/homebrew/share/android-commandlinetools/ndk), ANDROID_API (default 23).
+# /opt/homebrew/share/android-commandlinetools/ndk), ANDROID_API (default 28).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

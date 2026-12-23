@@ -2,7 +2,6 @@ package dev.margbug.mydouyin.tv.ui
 
 import android.app.Application
 import android.content.ComponentCallbacks2
-import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
@@ -22,7 +21,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@OptIn(UnstableApi::class)
 @Suppress("DEPRECATION")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])

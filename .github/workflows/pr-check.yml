@@ -3,6 +3,8 @@ name: PR Check
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -134,7 +136,7 @@ jobs:
           refs = re.findall(r"`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?`?", entry_text)
           if "入口" in sections and len(entry_text.strip()) >= 4:
               if not refs:
-                  errors.append("`## 入口` 必须包含至少一处 `file:line` 调用位置（例如 `internal/app/ui.go:120`）。")
+                  errors.append("`## 入口` 必须包含至少一处 `file:line` 调用位置（例如 `internal/core/server.go:120`）。")
               else:
                   valid_refs = 0
                   for rel_path, start_s, end_s in refs:

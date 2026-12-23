@@ -42,6 +42,8 @@ done
 
 die() { echo "$*" >&2; exit 2; }
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid version: $VERSION"
+IFS='.' read -r VER_MAJOR VER_MINOR VER_PATCH <<<"$VERSION"
+BUILD_NUMBER=$((10#$VER_MAJOR * 10000 + 10#$VER_MINOR * 100 + 10#$VER_PATCH))
 [[ $CONFIG == Release || $CONFIG == Debug ]] || die "Invalid configuration"
 [[ $SKIP_CORE == 0 || $REBUILD_CORE == 0 ]] || die "Conflicting core options"
 if [[ -n $RELEASE_DIR ]]; then
@@ -68,6 +70,7 @@ xcodebuild \
 	-destination "generic/platform=iOS" \
 	-derivedDataPath "$DERIVED" \
 	MARKETING_VERSION="$VERSION" \
+	CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
 	ARCHS=arm64 \
 	ONLY_ACTIVE_ARCH=NO \
 	CODE_SIGNING_ALLOWED=NO \
