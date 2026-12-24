@@ -738,3 +738,316 @@ func TestAppGuestCookieOmitsEmptyFieldsAndRecoversRejectedDevice(t *testing.T) {
 		t.Fatalf("unexpected recovery calls reg=%d reader=%d paras=%d", regCalls, readerCalls, len(ch.Paragraphs))
 	}
 }
+
+func TestAppDirectoryRetriesOnEmptyAndDeviceRejected(t *testing.T) {
+	f, _ := newFakeAppServer(t)
+	var regCalls, dirCalls int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/service/2/device_register/", func(w http.ResponseWriter, r *http.Request) {
+		regCalls++
+		f.register(w, r)
+	})
+	mux.HandleFunc("/reading/bookapi/directory/all_items/v", func(w http.ResponseWriter, r *http.Request) {
+		dirCalls++
+		switch dirCalls {
+		case 1:
+			// Empty response should trigger resetDevice + retry.
+			w.WriteHeader(http.StatusOK)
+			return
+		case 3:
+			// code=110 on a subsequent call should also trigger resetDevice + retry.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":110,"message":"ERROR"}`)
+			return
+		default:
+			f.directory(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := newAppClient(appClientOptions{
+		APIOrigin:      srv.URL,
+		RegisterOrigin: srv.URL,
+		HTTPClient:     srv.Client(),
+	})
+
+	dir, err := client.Directory(context.Background(), "999")
+	if err != nil || len(dir.Chapters) != 3 {
+		t.Fatalf("Directory after empty response: dir=%+v err=%v", dir, err)
+	}
+	if regCalls != 2 || dirCalls != 2 {
+		t.Fatalf("after empty recovery: reg=%d dir=%d, want 2/2", regCalls, dirCalls)
+	}
+
+	dir, err = client.Directory(context.Background(), "999")
+	if err != nil || len(dir.Chapters) != 3 {
+		t.Fatalf("Directory after code=110: dir=%+v err=%v", dir, err)
+	}
+	if regCalls != 3 || dirCalls != 4 {
+		t.Fatalf("after code=110 recovery: reg=%d dir=%d, want 3/4", regCalls, dirCalls)
+	}
+}
+
+func TestAppChapterKeyRecoveryAndVersionPreference(t *testing.T) {
+	f, _ := newFakeAppServer(t)
+	var mu sync.Mutex
+	var regCalls int
+	var keyVers []int64
+	var failKeyVer int64
+	var readerMode string
+	var readerCalls int
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/service/2/device_register/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		regCalls++
+		mu.Unlock()
+		f.register(w, r)
+	})
+	mux.HandleFunc("/reading/crypt/registerkey", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Keyver int64 `json:"keyver"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		mu.Lock()
+		keyVers = append(keyVers, payload.Keyver)
+		shouldFail := failKeyVer != 0 && payload.Keyver == failKeyVer
+		mu.Unlock()
+		if shouldFail {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":500,"message":"bad keyver"}`)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.registerKey(w, r)
+	})
+	mux.HandleFunc("/reading/reader/full/v", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		readerCalls++
+		mode := readerMode
+		callN := readerCalls
+		mu.Unlock()
+
+		novel := map[string]any{"book_id": "999", "item_id": "101", "title": "第101章"}
+		var content string
+		var keyVer int64
+		var cryptStatus int64
+		switch mode {
+		case "bad_cipher_once":
+			if callN == 1 {
+				content = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 48))
+			} else {
+				content = f.encryptChapter([]byte("<p>解密恢复成功</p>"))
+			}
+		case "invalid_no_crypt_once":
+			if callN == 1 {
+				content = "Invalid"
+			} else {
+				content = f.encryptChapter([]byte("<p>占位恢复成功</p>"))
+			}
+		case "prefer_version":
+			keyVer = 7
+			content = f.encryptChapter([]byte("<p>指定版本密钥成功</p>"))
+		case "fallback_version_zero":
+			keyVer = 9
+			content = f.encryptChapter([]byte("<p>回退版本零成功</p>"))
+		case "reset_device_after_key_fail":
+			mu.Lock()
+			regs := regCalls
+			mu.Unlock()
+			if regs < 2 {
+				content = "Invalid"
+			} else {
+				content = f.encryptChapter([]byte("<p>换机后恢复成功</p>"))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"title":           "测试章",
+				"content":         content,
+				"crypt_status":    cryptStatus,
+				"key_version":     keyVer,
+				"compress_status": 1,
+				"novel_data":      novel,
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := newAppClient(appClientOptions{
+		APIOrigin:      srv.URL,
+		RegisterOrigin: srv.URL,
+		HTTPClient:     srv.Client(),
+	})
+
+	// 1. Prefer non-zero key_version before falling back to 0.
+	mu.Lock()
+	readerMode = "prefer_version"
+	keyVers = nil
+	mu.Unlock()
+	ch, err := client.Chapter(context.Background(), "999", "101")
+	if err != nil || len(ch.Paragraphs) == 0 {
+		t.Fatalf("prefer_version: ch=%+v err=%v", ch, err)
+	}
+	if len(keyVers) != 1 || keyVers[0] != 7 {
+		t.Fatalf("keyVers = %v, want [7]", keyVers)
+	}
+
+	// 2. Fall back to keyver=0 when non-zero key_version fails.
+	mu.Lock()
+	readerMode = "fallback_version_zero"
+	failKeyVer = 9
+	keyVers = nil
+	mu.Unlock()
+	client.clearAnonContentKey()
+	ch, err = client.Chapter(context.Background(), "999", "101")
+	if err != nil || len(ch.Paragraphs) == 0 {
+		t.Fatalf("fallback_version_zero: ch=%+v err=%v", ch, err)
+	}
+	if len(keyVers) != 2 || keyVers[0] != 9 || keyVers[1] != 0 {
+		t.Fatalf("keyVers = %v, want [9 0]", keyVers)
+	}
+	mu.Lock()
+	failKeyVer = 0
+	mu.Unlock()
+
+	// 3. Stale key causing decrypt failure clears key and retries without resetting device.
+	mu.Lock()
+	readerMode = "bad_cipher_once"
+	readerCalls = 0
+	regBefore := regCalls
+	mu.Unlock()
+	ch, err = client.Chapter(context.Background(), "999", "101")
+	if err != nil || ch.Paragraphs[0] != "解密恢复成功" {
+		t.Fatalf("bad_cipher_once: ch=%+v err=%v", ch, err)
+	}
+	if regCalls != regBefore {
+		t.Fatalf("decrypt retry should not reset device: reg %d -> %d", regBefore, regCalls)
+	}
+
+	// 4. "Invalid" placeholder with crypt_status=0 clears key and retries.
+	mu.Lock()
+	readerMode = "invalid_no_crypt_once"
+	readerCalls = 0
+	regBefore = regCalls
+	mu.Unlock()
+	ch, err = client.Chapter(context.Background(), "999", "101")
+	if err != nil || ch.Paragraphs[0] != "占位恢复成功" {
+		t.Fatalf("invalid_no_crypt_once: ch=%+v err=%v", ch, err)
+	}
+	if regCalls != regBefore {
+		t.Fatalf("invalid placeholder retry should not reset device: reg %d -> %d", regBefore, regCalls)
+	}
+
+	// 5. Persistent key failure escalates once to resetDevice.
+	mu.Lock()
+	readerMode = "reset_device_after_key_fail"
+	readerCalls = 0
+	regBefore = regCalls
+	mu.Unlock()
+	ch, err = client.Chapter(context.Background(), "999", "101")
+	if err != nil || ch.Paragraphs[0] != "换机后恢复成功" {
+		t.Fatalf("reset_device_after_key_fail: ch=%+v err=%v", ch, err)
+	}
+	if regCalls != regBefore+1 {
+		t.Fatalf("persistent key failure should reset device once: reg %d -> %d", regBefore, regCalls)
+	}
+}
+
+func TestChapterBuiltinPreservesFallbackReason(t *testing.T) {
+	f, _ := newFakeAppServer(t)
+	var mu sync.Mutex
+	var appFail bool
+	var webLockSVIP bool
+	var webPaid bool
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/service/2/device_register/", f.register)
+	mux.HandleFunc("/reading/crypt/registerkey", f.registerKey)
+	mux.HandleFunc("/reading/reader/full/v", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		fail := appFail
+		mu.Unlock()
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		f.readerFull(w, r)
+	})
+	mux.HandleFunc("/reader/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		svip, paid := webLockSVIP, webPaid
+		mu.Unlock()
+		cd := map[string]any{
+			"bookId":  "999",
+			"itemId":  "101",
+			"title":   "测试章",
+			"content": "<p>试读内容</p>",
+		}
+		if svip {
+			cd["isChapterLock"] = true
+			cd["content"] = "<p>扫码下载APP免费读</p>"
+		}
+		if paid {
+			cd["isChapterLock"] = true
+			cd["needPay"] = 1
+		}
+		raw, _ := json.Marshal(map[string]any{"reader": map[string]any{"chapterData": cd}})
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<html><script>window.__INITIAL_STATE__=%s;</script></html>`, raw)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	svc := newAppTestService(t, srv)
+	ctx := context.Background()
+
+	// App failure + web SVIP lock => LockReasonAppUnavailable.
+	mu.Lock()
+	appFail, webLockSVIP, webPaid = true, true, false
+	mu.Unlock()
+	ch, err := svc.Chapter(ctx, BuiltinSourceID, "999", "101", true)
+	if err != nil || !ch.Locked || ch.LockReason != LockReasonAppUnavailable {
+		t.Fatalf("app fail + web svip = %+v err=%v, want %q", ch, err, LockReasonAppUnavailable)
+	}
+
+	// App failure + web paid => keep LockReasonPaid.
+	mu.Lock()
+	appFail, webLockSVIP, webPaid = true, false, true
+	mu.Unlock()
+	ch, err = svc.Chapter(ctx, BuiltinSourceID, "999", "101", true)
+	if err != nil || !ch.Locked || ch.LockReason != LockReasonPaid {
+		t.Fatalf("app fail + web paid = %+v err=%v, want %q", ch, err, LockReasonPaid)
+	}
+
+	// App paid + web SVIP => preserve LockReasonPaid.
+	f.mu.Lock()
+	f.paidBook = true
+	f.mu.Unlock()
+	mu.Lock()
+	appFail, webLockSVIP, webPaid = false, true, false
+	mu.Unlock()
+	ch, err = svc.Chapter(ctx, BuiltinSourceID, "999", "101", true)
+	if err != nil || !ch.Locked || ch.LockReason != LockReasonPaid {
+		t.Fatalf("app paid + web svip = %+v err=%v, want %q", ch, err, LockReasonPaid)
+	}
+}
+
+func TestClearAuthResetsAppDeviceProfile(t *testing.T) {
+	_, srv := newFakeAppServer(t)
+	svc := newAppTestService(t, srv)
+	profilePath := filepath.Join(filepath.Dir(svc.app.profilePath), "fanqie-app-device.json")
+	if err := os.WriteFile(profilePath, []byte(`{"cdid":"11111111-1111-4111-8111-111111111111","device_id":"1","install_id":"2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ClearAuth(); err != nil {
+		t.Fatalf("ClearAuth: %v", err)
+	}
+	if _, err := os.Stat(profilePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ClearAuth should remove anonymous device profile, stat err=%v", err)
+	}
+}

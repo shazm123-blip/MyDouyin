@@ -572,6 +572,15 @@ func (c *appClient) resetDevice() {
 	c.resetProfileLocked()
 }
 
+// clearAnonContentKey drops the cached anonymous content key so the next
+// reader call renegotiates it without discarding the device profile.
+func (c *appClient) clearAnonContentKey() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.contentKey = nil
+	c.keyTried = make(map[int64]bool)
+}
+
 // --- content key ---
 
 func normalizeRegisterKeyUserID(userID string) string {
@@ -669,9 +678,14 @@ func (c *appClient) ensureContentKeyWithAuth(ctx context.Context, userID string,
 		return key, nil
 	}
 
-	key, err := c.registerContentKeyWithAuth(ctx, uid, 0, userCookie)
-	if err != nil && version != 0 {
+	var err error
+	if version != 0 {
 		key, err = c.registerContentKeyWithAuth(ctx, uid, version, userCookie)
+		if err != nil {
+			key, err = c.registerContentKeyWithAuth(ctx, uid, 0, userCookie)
+		}
+	} else {
+		key, err = c.registerContentKeyWithAuth(ctx, uid, 0, userCookie)
 	}
 	if err != nil {
 		return nil, err

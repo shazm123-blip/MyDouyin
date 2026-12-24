@@ -241,6 +241,14 @@ public actor CoreRuntime {
         let appData = supportRoot
         #endif
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: appData.path)
+        // Exclude anonymous Fanqie device profile from iCloud/device-transfer backups
+        // so two phones do not clone the same device_id/install_id.
+        var fanqieDeviceURL = appData.appending(path: "fanqie/fanqie-app-device.json")
+        if fm.fileExists(atPath: fanqieDeviceURL.path) {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? fanqieDeviceURL.setResourceValues(values)
+        }
 
         let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appending(path: "MyDouyinCore", directoryHint: .isDirectory)

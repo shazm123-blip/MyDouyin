@@ -93,6 +93,12 @@ func appMarkupToParagraphs(markup string) ([]string, []int) {
 	return paragraphs, indices
 }
 
+var errChapterKeyFailed = errors.New("fq: chapter content key failed")
+
+func isChapterKeyFailure(err error) bool {
+	return errors.Is(err, errChapterKeyFailed)
+}
+
 // fetchChapterRaw performs one reader/full round trip including key
 // negotiation; it does not retry on throttling.
 func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) (*appChapterRaw, string, error) {
@@ -107,14 +113,15 @@ func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) 
 	}
 	// Key registration comes first, as in the real app: crypt_status=2 with an
 	// "Invalid" placeholder otherwise, and the retry then refetches.
-	if raw.CryptStatus == 2 {
+	if raw.CryptStatus == 2 || raw.Content == "Invalid" {
 		if _, err := c.ensureContentKey(ctx, raw.KeyVersion); err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("%w: %w", errChapterKeyFailed, err)
 		}
 		data, err = c.get(ctx, "/reading/reader/full/v", pairs)
 		if err != nil {
 			return nil, "", err
 		}
+		raw = appChapterRaw{}
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return nil, "", fmt.Errorf("fq: parse reader/full: %w", err)
 		}
@@ -123,27 +130,36 @@ func (c *appClient) fetchChapterRaw(ctx context.Context, bookID, itemID string) 
 		return nil, "", errEmptyResponse
 	}
 	if raw.Content == "Invalid" {
-		return nil, "", fmt.Errorf("fq: chapter content placeholder (crypt key negotiation failed)")
+		return nil, "", fmt.Errorf("%w: chapter content placeholder (crypt key negotiation failed)", errChapterKeyFailed)
 	}
 	key, err := c.ensureContentKey(ctx, raw.KeyVersion)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: %w", errChapterKeyFailed, err)
 	}
 	markup, err := decryptChapterContent(raw.Content, key, int(raw.CompressStatus))
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: %w", errChapterKeyFailed, err)
 	}
 	return &raw, string(markup), nil
 }
 
-// Chapter reads one chapter through the anonymous app channel, retrying once
-// with a fresh device when the server throttles into empty responses or rejects
-// a stale device/install registration.
+// Chapter reads one chapter through the anonymous app channel, retrying on
+// stale content keys before re-registering a fresh device when the server
+// throttles into empty responses or rejects a stale device/install registration.
 func (c *appClient) Chapter(ctx context.Context, bookID, itemID string) (*ChapterContent, error) {
 	raw, markup, err := c.fetchChapterRaw(ctx, bookID, itemID)
-	if errors.Is(err, errEmptyResponse) || isAppDeviceRejected(err) {
-		c.resetDevice()
-		raw, markup, err = c.fetchChapterRaw(ctx, bookID, itemID)
+	if err != nil && ctx.Err() == nil {
+		if errors.Is(err, errEmptyResponse) || isAppDeviceRejected(err) {
+			c.resetDevice()
+			raw, markup, err = c.fetchChapterRaw(ctx, bookID, itemID)
+		} else if isChapterKeyFailure(err) {
+			c.clearAnonContentKey()
+			raw, markup, err = c.fetchChapterRaw(ctx, bookID, itemID)
+			if err != nil && ctx.Err() == nil && (errors.Is(err, errEmptyResponse) || isAppDeviceRejected(err) || isChapterKeyFailure(err)) {
+				c.resetDevice()
+				raw, markup, err = c.fetchChapterRaw(ctx, bookID, itemID)
+			}
+		}
 	}
 	if err != nil {
 		return nil, err

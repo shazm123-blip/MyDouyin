@@ -110,7 +110,7 @@ func (b *appDirectoryBook) toSummary(fallbackBookID string) BookSummary {
 }
 
 func (c *appClient) fetchDirectoryRaw(ctx context.Context, bookID string) (*appDirectoryRaw, error) {
-	data, err := c.get(ctx, "/reading/bookapi/directory/all_items/v", [][2]string{
+	data, err := c.getWithDeviceRetry(ctx, "/reading/bookapi/directory/all_items/v", [][2]string{
 		{"book_id", bookID},
 		{"need_book_info", "1"},
 		{"tab_type", "0"},

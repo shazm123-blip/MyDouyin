@@ -41,8 +41,9 @@ const (
 	SourceCache = "cache"
 
 	// Chapter lock reasons.
-	LockReasonWebSVIP = "web_svip_required"
-	LockReasonPaid    = "paid"
+	LockReasonWebSVIP        = "web_svip_required"
+	LockReasonPaid           = "paid"
+	LockReasonAppUnavailable = "app_unavailable"
 
 	// Video content types matching ByteDance's VideoContentType.
 	VideoContentShortSeries     = 1

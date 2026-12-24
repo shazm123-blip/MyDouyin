@@ -200,6 +200,7 @@ func TestSSRBookDetailChapterLocksFontRotationAndRanks(t *testing.T) {
 	cfg := DefaultConfig(t.TempDir())
 	cfg.WebBaseURL = srv.URL
 	cfg.DisableOHG = true
+	cfg.DisableAppChannel = true
 	cfg.QPS = 100
 	cfg.Burst = 50
 	svc, err := NewService(cfg)
@@ -384,6 +385,7 @@ func TestTopBookListRanksObjectShapeAndCategoryV2(t *testing.T) {
 	cfg := DefaultConfig(t.TempDir())
 	cfg.WebBaseURL = srv.URL
 	cfg.DisableOHG = true
+	cfg.DisableAppChannel = true
 	cfg.QPS = 100
 	cfg.Burst = 50
 	svc, err := NewService(cfg)

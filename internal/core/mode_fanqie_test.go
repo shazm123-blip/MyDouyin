@@ -1197,3 +1197,125 @@ func TestFanqieSMSAuthEndpoints(t *testing.T) {
 		t.Fatalf("remote sms/verify: HTTP %d %+v", r2.StatusCode, rVerify)
 	}
 }
+
+func TestFanqieLockedNoticeDistinguishesReason(t *testing.T) {
+	const book, chPaid, chAppFail = "7200000000000000011", "7200000000000000111", "7200000000000000112"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/reader/directory/detail":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"chapterListWithVolume": [][]map[string]any{{
+					{"itemId": chPaid, "title": "付费章", "needPay": 1},
+					{"itemId": chAppFail, "title": "普通章", "needPay": 0},
+				}},
+			}})
+		case "/reader/" + chPaid:
+			raw, _ := json.Marshal(map[string]any{"reader": map[string]any{"chapterData": map[string]any{
+				"bookId": book, "itemId": chPaid, "title": "付费章", "isChapterLock": true, "needPay": 1, "content": "<p>试读</p>",
+			}}})
+			fmt.Fprintf(w, `<html><script>window.__INITIAL_STATE__=%s;</script></html>`, raw)
+		case "/reader/" + chAppFail:
+			raw, _ := json.Marshal(map[string]any{"reader": map[string]any{"chapterData": map[string]any{
+				"bookId": book, "itemId": chAppFail, "title": "普通章", "isChapterLock": true, "content": "<p>扫码下载APP免费读</p>",
+			}}})
+			fmt.Fprintf(w, `<html><script>window.__INITIAL_STATE__=%s;</script></html>`, raw)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := newFQService
+	newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.DisableOHG = true
+		cfg.QPS, cfg.Burst = 1000, 1000
+		cfg.WebBaseURL, cfg.SearchBaseURL, cfg.AppAPIOrigin, cfg.AppRegisterOrigin = srv.URL, srv.URL, srv.URL, srv.URL
+		cfg.HTTPClient = srv.Client()
+		return fq.NewService(cfg)
+	}
+	t.Cleanup(func() { newFQService = old })
+
+	c := startCore(t, Config{})
+
+	var paidCh ReadChapter
+	if st := call(t, c, "GET", "/api/v1/fanqie/chapter?book="+book+"&item="+chPaid, nil, &paidCh); st != http.StatusOK {
+		t.Fatalf("paid chapter status=%d", st)
+	}
+	if !paidCh.Locked || !strings.Contains(paidCh.Notice, "付费") {
+		t.Fatalf("paid notice = %+v", paidCh)
+	}
+
+	var failCh ReadChapter
+	if st := call(t, c, "GET", "/api/v1/fanqie/chapter?book="+book+"&item="+chAppFail, nil, &failCh); st != http.StatusOK {
+		t.Fatalf("app-fail chapter status=%d", st)
+	}
+	if !failCh.Locked || !strings.Contains(failCh.Notice, "拉取失败") || strings.Contains(failCh.Notice, "登录") {
+		t.Fatalf("app-fail notice must not tell user to log in: %+v", failCh)
+	}
+}
+
+func TestFanqieCatalogDirectorySkipsWebFallbackCache(t *testing.T) {
+	const book, ch1, ch2 = "7200000000000000021", "7200000000000000211", "7200000000000000212"
+	var appHealthy atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/service/2/device_register/":
+			_, _ = io.WriteString(w, `{"device_id_str":"987654321012345678","install_id_str":"876543210987654321"}`)
+		case "/reading/bookapi/directory/all_items/v":
+			if !appHealthy.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+				"item_data_list": []map[string]any{
+					{"item_id": ch1, "title": "第一章", "volume_name": "正文"},
+					{"item_id": ch2, "title": "第二章", "volume_name": "正文"},
+				},
+				"book_info": map[string]any{"book_id": book, "book_name": "测试书", "author": "作者"},
+			}})
+		case "/api/reader/directory/detail":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"chapterListWithVolume": [][]map[string]any{{
+					{"itemId": ch1, "title": "第一章", "needPay": 0},
+					{"itemId": ch2, "title": "第二章", "needPay": 0, "isChapterLock": true},
+				}},
+			}})
+		case "/page/" + book:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<html><script>window.__INITIAL_STATE__={"page":{"bookId":"`+book+`","bookName":"测试书","author":"作者"}};</script></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := newFQService
+	newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.DisableOHG = true
+		cfg.QPS, cfg.Burst = 1000, 1000
+		cfg.WebBaseURL, cfg.SearchBaseURL, cfg.AppAPIOrigin, cfg.AppRegisterOrigin = srv.URL, srv.URL, srv.URL, srv.URL
+		cfg.HTTPClient = srv.Client()
+		return fq.NewService(cfg)
+	}
+	t.Cleanup(func() { newFQService = old })
+
+	c := startCore(t, Config{})
+
+	// First call falls back to web directory with a locked chapter.
+	var det1 Detail
+	if st := call(t, c, "GET", "/api/v1/modes/fanqie/detail?id="+book, nil, &det1); st != http.StatusOK {
+		t.Fatalf("first detail status=%d", st)
+	}
+	if len(det1.Routes) == 0 || len(det1.Routes[0].Episodes) != 2 || !strings.Contains(det1.Routes[0].Episodes[1].Title, "🔒") {
+		t.Fatalf("expected locked web fallback chapter, got %+v", det1.Routes)
+	}
+
+	// Once app directory recovers, the next detail call must not serve the stale web cache.
+	appHealthy.Store(true)
+	var det2 Detail
+	if st := call(t, c, "GET", "/api/v1/modes/fanqie/detail?id="+book, nil, &det2); st != http.StatusOK {
+		t.Fatalf("second detail status=%d", st)
+	}
+	if len(det2.Routes) == 0 || len(det2.Routes[0].Episodes) != 2 || strings.Contains(det2.Routes[0].Episodes[1].Title, "🔒") {
+		t.Fatalf("expected unlocked app directory after recovery, got %+v", det2.Routes)
+	}
+}

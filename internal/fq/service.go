@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/privacy"
 	"douyin/internal/ttlcache"
 )
 
@@ -922,6 +924,8 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 			if s.app != nil {
 				if adir, aerr := s.app.Directory(workCtx, bookID); aerr == nil {
 					d = adir
+				} else {
+					log.Printf("fq: app directory fallback to web book=%s: %s", bookID, privacy.Redact(aerr.Error()))
 				}
 			}
 			if d == nil {
@@ -1030,9 +1034,18 @@ func (s *Service) chapterBuiltin(ctx context.Context, bookID, itemID string) (*C
 	}
 	webCh, webErr := s.web.Chapter(ctx, bookID, itemID)
 	if webErr == nil {
+		if appErr != nil {
+			log.Printf("fq: app chapter fallback to web book=%s item=%s: %s", bookID, itemID, privacy.Redact(appErr.Error()))
+			if webCh.Locked && webCh.LockReason == LockReasonWebSVIP {
+				webCh.LockReason = LockReasonAppUnavailable
+			}
+		} else if ch != nil && ch.Locked && ch.LockReason == LockReasonPaid && webCh.Locked && webCh.LockReason == LockReasonWebSVIP {
+			webCh.LockReason = LockReasonPaid
+		}
 		return webCh, nil
 	}
 	if appErr != nil {
+		log.Printf("fq: app and web chapter failed book=%s item=%s: app=%s web=%s", bookID, itemID, privacy.Redact(appErr.Error()), privacy.Redact(webErr.Error()))
 		return nil, errors.Join(appErr, webErr)
 	}
 	// app 读出但锁定、web 失败：把 app 的试读/锁定结果给上层展示。
@@ -1528,9 +1541,9 @@ func (s *Service) SetAuthCookieString(raw string) (AuthStatus, error) {
 func (s *Service) SetAuthCookies(cookies map[string]string) (AuthStatus, error) {
 	prevUID := strings.TrimSpace(s.auth.Status().UserID)
 	st, err := s.auth.SetCookies(cookies)
-	if err == nil && prevUID != "" && strings.TrimSpace(st.UserID) != prevUID {
-		// Switching accounts clears temporary chapter/directory caches so
-		// paid/VIP chapters unlocked by the previous account cannot leak.
+	if err == nil && strings.TrimSpace(st.UserID) != prevUID {
+		// Switching accounts (including guest -> signed-in) clears temporary
+		// chapter/directory caches so stale lock state or paid chapters cannot leak.
 		s.dirMem.clear()
 		if s.cache != nil {
 			_ = s.cache.Clear()
@@ -1553,6 +1566,9 @@ func (s *Service) ClearAuth() error {
 	}
 	err := s.auth.Clear()
 	_ = s.store.ClearCloudVideoFavorites()
+	if s.app != nil {
+		s.app.resetDevice()
+	}
 	s.dirMem.clear()
 	if s.cache != nil {
 		_ = s.cache.Clear()

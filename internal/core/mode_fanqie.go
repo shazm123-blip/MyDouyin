@@ -523,7 +523,7 @@ func (f *fanqieMode) book(ctx context.Context, id string) (fq.BookDetail, error)
 }
 
 func (f *fanqieMode) directory(ctx context.Context, id string) (fq.Directory, error) {
-	if d, ok := f.dirs.get(id); ok {
+	if d, ok := f.dirs.get(id); ok && d.SourceName != fq.SourceWeb {
 		return d, nil
 	}
 	d, err := f.svc.Directory(ctx, fq.BuiltinSourceID, id, false)
@@ -708,7 +708,14 @@ func (f *fanqieMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 	switch {
 	case ch.Locked || len(ch.Paragraphs) == 0:
 		out.Locked = true
-		out.Notice = "这一章需要在番茄小说 App 里购买或登录后才能读"
+		switch ch.LockReason {
+		case fq.LockReasonPaid:
+			out.Notice = "这一章是付费、短篇或出版章节，需要在番茄小说 App 里购买后阅读"
+		case fq.LockReasonAppUnavailable, fq.LockReasonWebSVIP:
+			out.Notice = "正文章节拉取失败，请检查网络后重试"
+		default:
+			out.Notice = "当前章节暂无法读取，请检查网络后重试"
+		}
 	default:
 		out.Paragraphs = ch.Paragraphs
 		if ch.FontUnmapped {
@@ -1284,9 +1291,11 @@ func (f *fanqieMode) detailContent(ctx context.Context, id string) (bookContent,
 func (f *fanqieMode) catalogDirectory(ctx context.Context, id string) (fq.Directory, error) {
 	return catalogContent(ctx, f.e, f, "fanqie-directory", id, 10*time.Minute,
 		func() (fq.Directory, error) { return f.directory(ctx, id) },
-		func(v fq.Directory) bool { return (v.BookID == "" || v.BookID == id) && len(v.Chapters) > 0 },
+		func(v fq.Directory) bool {
+			return (v.BookID == "" || v.BookID == id) && len(v.Chapters) > 0 && v.SourceName != fq.SourceWeb
+		},
 		func(v fq.Directory) fq.Directory {
-			d := fq.Directory{BookID: id, Chapters: make([]fq.ChapterMeta, len(v.Chapters))}
+			d := fq.Directory{BookID: id, SourceName: v.SourceName, Chapters: make([]fq.ChapterMeta, len(v.Chapters))}
 			for i, ch := range v.Chapters {
 				d.Chapters[i] = fq.ChapterMeta{ItemID: ch.ItemID, Title: ch.Title, Locked: ch.Locked}
 			}
