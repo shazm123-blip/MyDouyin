@@ -1,11 +1,22 @@
 # 番茄小说已登录但阅读仍提示登录/后续章节锁定 — 交接文档（2026-12-24）
 
 - **基线提交**：`main` @ `e3ce43d4`
-- **状态**：已完成代码排查，未修改业务代码；待回 Mac 环境修复、重建 `MyDouyinCore.xcframework` 并真机验证。
+- **结项提交**：`main` @ `ed48c30e`（2026-12-24）
+- **状态**：✅ 已解决并归档（已完成修复、`MyDouyinCore.xcframework` 重建、iPhone 18 / iPhone 14 原地覆盖安装及真机验证通过）。
 - **问题现象**：
   - 番茄小说账号显示登录正常；
   - 看书时仍提示「需要登录 / 购买或登录后才能读」，后续章节被锁定；
   - 同一代码与账号下两台手机表现不一致：**iPhone 14 正常，iPhone 18 异常**。
+
+> [!NOTE]
+> **结项说明（2026-12-24）**
+> 本文记录的根因与核心修复方案已全部合入 `ed48c30e`：
+> - **透传真实原因与脱敏日志**：新增 `LockReasonAppUnavailable`，`internal/fq/service.go`（`Directory` / `chapterBuiltin`）通过 `privacy.Redact` 输出脱敏回退日志，保留 `LockReasonPaid` 语义；`internal/core/mode_fanqie.go` 按 `LockReason` 区分付费章节与匿名通道失败提示，不再误导已登录用户重复登录。
+> - **加固 `appClient` 重试与密钥恢复**：`fetchDirectoryRaw` 改用 `getWithDeviceRetry`；`ensureContentKeyWithAuth` 在 `key_version != 0` 时优先注册对应版本再回退 `0`；新增 `clearAnonContentKey()`，`app_reader.go` 在 `"Invalid"`（含 `crypt_status != 2`）、密钥协商或解密失败时先清密钥重试一次，仍失败再升级 `resetDevice()`（最多 3 轮）。
+> - **缓存防污染与设备档案生命周期**：`f.directory` 读内存缓存时跳过 `SourceName == fq.SourceWeb`（保留 `f.dirs.put` 供 `SaveProgress` 读取标题/序号），`catalogDirectory` 保留 `SourceName` 并拒绝缓存 `SourceWeb`；`SetAuthCookies` 在匿名切登录时清理缓存；`ClearAuth` 调用 `s.app.resetDevice()`；`CoreRuntime.swift` 为已存在的 `fanqie/fanqie-app-device.json` 设置 `isExcludedFromBackup = true`。
+> - **测试隔离**：为 `internal/fq/web_limiter_test.go` 中两个离线假 `WebBaseURL` 测试补上 `DisableAppChannel = true`。
+> - **真机验证**：已重建 `apple/MyDouyinCore.xcframework`（3 切片 × 13 符号）并原地覆盖安装 `MyMedia 0.4.1 (401)` 到 **Sa’s iPhone 18** 与 **Sa’s iPhone**，用户确认问题已解决。
+> - 第五节提到的 Windows 缺少 `internal/netproxy/proxy_windows.go` 问题与本 Bug 无关，仍保持单独待办。
 
 ---
 
@@ -104,16 +115,17 @@
 
 ## 四、验证清单
 
-- [ ] 在 `internal/fq/app_client_test.go` 补充单测：
+- [x] 在 `internal/fq/app_client_test.go` 补充单测：
   - `appClient.Directory` 遇到空响应 / `code=110` 时自动 `resetDevice()` 并重试成功；
   - `appClient.Chapter` 遇到 `"Invalid"` / `decryptChapterContent` 失败 / 错误 `key_version` 时清除密钥或换机重试成功；
-  - `chapterBuiltin` 失败回退 web 时保留可区分的错误原因/状态。
-- [ ] 在 `internal/core/mode_fanqie_test.go` 补充单测：
-  - `LockReasonPaid` 与 `LockReasonWebSVIP` 返回不同提示文案（不再误导已登录用户）；
-  - `SourceWeb` 目录不污染 `catalogDirectory` 缓存。
-- [ ] 执行全量 Go 短测：`go test -short . ./internal/...`（在 macOS/Linux 上执行）。
-- [ ] 若改动 `internal/fq` 或 `internal/core`，在 Mac 上执行 `scripts/build-apple-core.sh` 重建 `MyDouyinCore.xcframework`，重新编译安装到 iPhone 18 与 iPhone 14 真机对比验证。
-- [ ] （如有）使用 `FQ_LIVE_TEST=1 go test -v -run TestLiveAppChannel ./internal/fq` 验证真实番茄匿名通道行为。
+  - `chapterBuiltin` 失败回退 web 时保留可区分的错误原因/状态；
+  - `ClearAuth` 重置匿名设备档案。
+- [x] 在 `internal/core/mode_fanqie_test.go` 补充单测：
+  - `LockReasonPaid` 与 `LockReasonAppUnavailable` 返回不同提示文案（不再误导已登录用户）；
+  - `SourceWeb` 目录不污染 `f.directory` 与 `catalogDirectory` 缓存。
+- [x] 执行全量 Go 短测：`go test -short . ./internal/...`、`go vet ./internal/fq ./internal/core`、`go test -race -short ./internal/fq` 及非 short `TestAppChannel*` 均通过。
+- [x] 在 Mac 上执行 `scripts/build-apple-core.sh --copy-to apple` 重建 `MyDouyinCore.xcframework`（3 切片 × 13 符号），重新构建签名版 `MyMedia 0.4.1 (401)` 并原地覆盖安装到 iPhone 18 与 iPhone 14 真机，用户确认验证通过。
+- [ ] （可选，未执行）使用 `FQ_LIVE_TEST=1 go test -v -run TestLiveAppChannel ./internal/fq` 验证真实番茄匿名通道行为。
 
 ---
 
