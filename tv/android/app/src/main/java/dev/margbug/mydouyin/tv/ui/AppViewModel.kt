@@ -400,7 +400,7 @@ internal suspend fun receivePrefetch(
 }
 
 internal fun prefetchKey(r: PlayRequest): String =
-    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}"
+    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}|${r.videoCodec}"
 
 internal const val LONG_SERIES_PREFETCH_WINDOW_MS = 60_000L
 
@@ -2996,6 +2996,21 @@ class AppViewModel internal constructor(
     private fun PlayRequest.withDecodableQuality(): PlayRequest =
         if (quality.isNotEmpty()) this else copy(quality = decodableQualityBySource[source].orEmpty())
 
+    // The core only offers an alternate at the same resolution and HDR tier. Pin it
+    // on a fresh session so a new player response cannot silently pick the failed track.
+    private fun tryYouTubeCodec(s: PlaySession, r: PlayRequest): Boolean {
+        if (s.source != Mode.YOUTUBE || s.isLive || r.videoCodec.isNotEmpty() || playback.switching) return false
+        val codec = s.alternateVideoCodec.takeIf { it == "av1" || it == "vp9" } ?: return false
+        val active = s.qualities.firstOrNull { it.active } ?: return false
+        val resumeSec = (playback.positionMs() / 1000).toInt().coerceAtLeast(0)
+        val playing = playback.playWhenReady
+        playback.diagnostics.record("youtube_codec_retry ${active.id} -> $codec @${resumeSec}s")
+        showToast("保持 ${active.label}，尝试 ${codec.uppercase()} 编码")
+        playback.prepareSwitch(playOrigin)
+        resolve(r.copy(quality = active.id, videoCodec = codec), resumeSec, playWhenReady = playing)
+        return true
+    }
+
     /**
      * Plays the title on at a lower resolution after its stream failed to decode twice (#763), or
      * once when it is beyond every decoder (#930). Later titles from the source start at that quality.
@@ -3003,12 +3018,13 @@ class AppViewModel internal constructor(
     internal fun onVodDecodeFailure(failedLines: Int? = null): Boolean {
         val s = playback.session ?: return false
         val r = playback.request ?: return false
+        if (tryYouTubeCodec(s, r)) return true
         val next = lowerResolutionQuality(s.qualities, failedLines) ?: return false
         decodableQualityBySource[s.source] = next.id
         val resumeSec = (playback.positionMs() / 1000).toInt()
         showToast("当前画质无法解码，已切换至${next.label}")
         playback.prepareSwitch(playOrigin)
-        resolve(r.copy(quality = next.id), resumeSec)
+        resolve(r.copy(quality = next.id, videoCodec = ""), resumeSec)
         return true
     }
 
@@ -3060,6 +3076,19 @@ class AppViewModel internal constructor(
                 clearAutoAdvance()
                 val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
                 playback.diagnostics.record("play_resolve $code")
+                // A refreshed response can lose the alternate, or its init/index
+                // can fail before Media3 sees a session. Keep the original position.
+                if (request.source == Mode.YOUTUBE && request.videoCodec.isNotEmpty() &&
+                    playback.switching && playback.request?.videoCodec == "" && playback.request?.id == request.id
+                ) {
+                    val next = playback.session?.let { lowerResolutionQuality(it.qualities) }
+                    if (next != null) {
+                        youtubeRecoveryAttempted = true
+                        showToast("备用编码不可用，已切换至 ${next.label}")
+                        resolve(request.copy(quality = next.id, videoCodec = ""), startAtSec, playWhenReady)
+                        return@launch
+                    }
+                }
                 playback.failSwitch(errorOf(e).message)
                 if (playback.reopenRequestAfterSuspend() != null) {
                     failedReopen = target
@@ -3121,8 +3150,13 @@ class AppViewModel internal constructor(
         // A fresh session ID must not restart recovery indefinitely. A rejected
         // resume range can fail before ExoPlayer renders its first frame.
         val youtube = s.source == Mode.YOUTUBE
+        if (!manualRetry && tryYouTubeCodec(s, r)) {
+            vodRecoveredSessionId = sessionKey
+            vodRecoveryAttempts++
+            return true
+        }
         if (youtube && youtubeRecoveryAttempted && !manualRetry) return false
-        val nextQuality = if (youtube && !manualRetry && r.quality.isEmpty()) {
+        val nextQuality = if (youtube && !manualRetry && (r.quality.isEmpty() || r.videoCodec.isNotEmpty())) {
             lowerResolutionQuality(s.qualities)?.takeIf { it.id !in vodTriedQualities }
         } else if (s.source == Mode.DONGPIAN && s.qualities.size > 1) {
             val activeQ = s.qualities.indexOfFirst { it.active || it.id == currentQualityId }
@@ -3134,7 +3168,7 @@ class AppViewModel internal constructor(
             nextQuality != null -> {
                 vodTriedQualities.add(nextQuality.id)
                 showToast("播放线路异常，已自动切换至 ${nextQuality.label}")
-                r.copy(quality = nextQuality.id)
+                r.copy(quality = nextQuality.id, videoCodec = "")
             }
             nextRoute != null -> {
                 vodTriedRoutes.add(nextRoute.id)
@@ -3223,15 +3257,15 @@ class AppViewModel internal constructor(
     }
 
     fun switchQuality(id: String) {
-        youtubeRecoveryAttempted = false
         val r = playback.request ?: return
+        if (r.source == Mode.YOUTUBE) resetVodRecovery()
         val isLive = playback.session?.isLive == true
         if (isLive) {
             livePreferredQualityBySource[r.source] = id
             resetLiveRecoveryState()
         }
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
-        resolve(r.copy(quality = id), resumeSec)
+        resolve(r.copy(quality = id, videoCodec = ""), resumeSec)
     }
 
     fun switchAudioQuality(id: String) {

@@ -728,6 +728,10 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			}
 		}
 	}
+	if req.VideoCodec != "" && len(m.e.androidVideoLimits) > 0 {
+		// A companion or manifest cannot guarantee the requested replacement.
+		return PlaySession{}, ErrUnsupported("无法获取备用编码的直连视频")
+	}
 	d := ws.Detail
 	m.noteComments(id, d.CommentsToken)
 	signed := m.svc.HasSession()
@@ -828,6 +832,10 @@ func (m *ytMode) playDirectSession(
 	m.noteComments(id, d.CommentsToken)
 	signed := m.svc.HasSession()
 	isLive := meta.IsLive || dws.IsLive
+	androidVOD := !isLive && len(m.e.androidVideoLimits) > 0 && !scope.muxed
+	if req.VideoCodec != "" && !androidVOD {
+		return PlaySession{}, ErrUnsupported("当前播放方式不支持切换视频编码")
+	}
 	s := PlaySession{
 		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
 		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.e.mediaCoverURL(ModeYouTube, d.ID, d.Cover, isLive),
@@ -885,12 +893,32 @@ func (m *ytMode) playDirectSession(
 		}
 	}
 	var choices []Quality
+	var switchedCodec bool
 	if !isLive && (m.e.applePlayback || len(m.e.androidVideoLimits) > 0) {
-		vf, choices = directVideo(directFormats, wantH, hdrPref, m.allowAV1, af != nil && (m.e.applePlayback || !scope.muxed), m.e.androidVideoLimits)
+		separateAudio := af != nil && (m.e.applePlayback || !scope.muxed)
+		vf, choices = directVideo(directFormats, wantH, hdrPref, m.allowAV1, separateAudio, m.e.androidVideoLimits)
+		if androidVOD {
+			var err error
+			preferred := vf
+			vf, s.AlternateVideoCodec, err = m.androidYouTubeCodec(ctx, headers["User-Agent"], directFormats,
+				vf, choices, req, separateAudio)
+			if err != nil {
+				return PlaySession{}, err
+			}
+			switchedCodec = vf != preferred || req.VideoCodec != ""
+		}
 	}
 	// Both Apple and Android TV use the direct VOD path without a signer.
 	if watcher, ok := m.svc.(yt.DirectWatcher); ok && vf != nil && !isLive {
 		opts.Client = yt.DirectMediaClient(opts.Client, watcher, id, vf, af)
+	}
+	// Both formats from one player response can be denied. If we switched
+	// codecs, probe with the actual client so it can keep a renewed address.
+	// Only reject a pinned recovery here; a first play can still try the head.
+	if switchedCodec && vf != nil {
+		if yt.DirectVideoDenied(ctx, opts.Client, vf.URL, headers["User-Agent"]) && req.VideoCodec != "" {
+			return PlaySession{}, ErrUnsupported("备用编码的视频分段不可读")
+		}
 	}
 	if !isLive && vf != nil && isWebMVideo(*vf) && af != nil {
 		opts.RangeChunk = 2 << 20
@@ -941,6 +969,9 @@ func (m *ytMode) playDirectSession(
 		u, err := scope.Stream(ctx, vf.URL, dashOpts, !isLive)
 		if err == nil {
 			s.StreamURL, s.StreamType = u, "hls"
+			if androidVOD {
+				s.VideoCodec = vf.Codecs
+			}
 			if vf.Width > 0 && vf.Height > 0 {
 				s.AspectRatio = float64(vf.Width) / float64(vf.Height)
 				s.IsVertical = vf.Height > vf.Width
@@ -957,7 +988,8 @@ func (m *ytMode) playDirectSession(
 			dashErr = err
 		}
 	}
-	if s.StreamURL == "" && dws.HLSManifestURL != "" {
+	if s.StreamURL == "" && dws.HLSManifestURL != "" && req.VideoCodec == "" {
+		s.AlternateVideoCodec = ""
 		u, err := scope.Stream(ctx, dws.HLSManifestURL, opts, !isLive)
 		if err != nil {
 			return PlaySession{}, m.err(err)
@@ -1397,6 +1429,59 @@ func (m *ytMode) Trim() {
 func (m *ytMode) CloseIdleConnections() { closeIdle(m.svc) }
 func (m *ytMode) Flush() error          { return flushState(m.svc) }
 func (m *ytMode) Close()                { closeCachedMode(m) }
+
+// androidYouTubeCodec keeps one menu item per quality. A recovery must match
+// the original slot exactly, even if the refreshed player response has changed.
+func (m *ytMode) androidYouTubeCodec(ctx context.Context, ua string, formats []yt.Format, video *yt.Format,
+	choices []Quality, req PlayRequest, audio bool) (*yt.Format, string, error) {
+	active := activeQuality(choices)
+	pin := req.VideoCodec
+	if pin != "" && (active != req.Quality || video == nil || video.Res() != 1440) {
+		return nil, "", ErrUnsupported("备用编码缺少原画质")
+	}
+	if video == nil || video.Res() != 1440 {
+		return video, "", nil
+	}
+
+	// AV1 already outranks VP9 in directVideo. If VP9 won, the current
+	// response has no compatible AV1 at this tier.
+	var alternate *yt.Format
+	var altQuality Quality
+	if strings.HasPrefix(video.Codecs, "av01") && audio {
+		var webm []yt.Format
+		for _, f := range formats {
+			if f.Res() == 1440 && isWebMVideo(f) {
+				webm = append(webm, f)
+			}
+		}
+		height, hdr := ytWantQuality(active, 0)
+		vp9, options := directVideo(webm, height, hdr, false, audio, m.e.androidVideoLimits)
+		for _, q := range options {
+			if q.Active && q.ID == active {
+				alternate, altQuality = vp9, q
+			}
+		}
+	}
+	other := ""
+	if alternate != nil {
+		other = "vp9"
+		if pin == "vp9" || (pin == "" && yt.DirectVideoDenied(ctx, m.svc.MediaClient(), video.URL, ua)) {
+			video, other = alternate, "av1"
+			for i := range choices {
+				if choices[i].Active {
+					choices[i] = altQuality
+				}
+			}
+		}
+	}
+	if pin != "" {
+		if !(pin == "vp9" && isWebMVideo(*video) || pin == "av1" && strings.HasPrefix(video.Codecs, "av01")) {
+			return nil, "", ErrUnsupported("当前设备或视频不支持备用编码")
+		}
+		other = "" // Do not cycle back to the failing codec.
+	}
+	return video, other, nil
+}
 
 // WebM has a cue index, not an MP4 sidx. Never feed it to the DASH remuxer.
 func isWebMVideo(f yt.Format) bool {

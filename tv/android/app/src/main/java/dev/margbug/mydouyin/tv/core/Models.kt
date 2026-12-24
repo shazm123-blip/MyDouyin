@@ -384,6 +384,8 @@ data class PlayRequest(
     val audioQuality: String = "",
     /** The language track of a dubbed YouTube video (an [PlaySession.audioTracks] id); "" is the original. */
     val audioTrack: String = "",
+    /** Only set for same-quality YouTube recovery, using [PlaySession.alternateVideoCodec]. */
+    val videoCodec: String = "",
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
@@ -481,6 +483,7 @@ data class PlaySession(
     val videoCodec: String = "",
     val diskCacheKey: String = "",
     val audioDiskCacheKey: String = "",
+    val alternateVideoCodec: String = "",
 ) {
     val streamKind: StreamType
         get() {

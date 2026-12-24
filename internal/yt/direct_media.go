@@ -2,8 +2,11 @@ package yt
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +71,50 @@ func isTrustedGoogleVideoURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" &&
 		strings.HasSuffix(strings.ToLower(u.Hostname()), ".googlevideo.com") &&
 		(u.Port() == "" || u.Port() == "443")
+}
+
+// DirectVideoDenied samples two later byte ranges before choosing between
+// Android renditions. Only an explicit rejection rules a track out. A slow
+// probe, missing length or redirect leaves the normal playback path in charge.
+func DirectVideoDenied(ctx context.Context, client *http.Client, raw, ua string) bool {
+	if client == nil || !isTrustedGoogleVideoURL(raw) {
+		return false
+	}
+	u, _ := url.Parse(raw)
+	size, err := strconv.ParseInt(u.Query().Get("clen"), 10, 64)
+	if err != nil || size < 64 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	probe := *client
+	probe.Jar = nil
+	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for _, start := range []int64{size / 2, size - 16} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+		if err != nil {
+			return false
+		}
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, start+15))
+		resp, err := probe.Do(req)
+		if err != nil {
+			return false
+		}
+		if resp.StatusCode == http.StatusPartialContent {
+			_, _ = io.CopyN(io.Discard, resp.Body, 16)
+		}
+		resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+			return true
+		case http.StatusPartialContent:
+			continue
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (t *directTransport) recordAliasLocked(alias, canonical, parent string) {

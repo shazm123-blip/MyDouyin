@@ -25,6 +25,41 @@ type renewalTransport func(*http.Request) (*http.Response, error)
 
 func (f renewalTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestDirectVideoDeniedOnlyRejectsExplicitRangeFailures(t *testing.T) {
+	const video = "https://v.googlevideo.com/file?clen=1000"
+	for _, tc := range []struct {
+		name, raw     string
+		status, calls int
+		want          bool
+	}{
+		{"midpoint denied", video, 403, 1, true},
+		{"gone", video, 410, 1, true},
+		{"partial", video, 206, 2, false},
+		{"transient", video, 503, 1, false},
+		{"redirect", video, 302, 1, false},
+		{"unknown length", "https://v.googlevideo.com/file", 403, 0, false},
+		{"foreign host", "https://v.googlevideo.com.example/file?clen=1000", 403, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := &http.Client{Transport: renewalTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				span := "bytes=500-515"
+				if calls == 2 {
+					span = "bytes=984-999"
+				}
+				if _, ok := r.Context().Deadline(); !ok || r.UserAgent() != "tv" || r.Header.Get("Range") != span {
+					t.Errorf("unexpected probe %v", r.Header)
+				}
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Location": {"https://elsewhere.example"}}, Body: http.NoBody}, nil
+			})}
+			if got := DirectVideoDenied(t.Context(), client, tc.raw, "tv"); got != tc.want || calls != tc.calls {
+				t.Fatalf("denied=%t calls=%d", got, calls)
+			}
+		})
+	}
+}
+
 func TestSignedRangeRenewal(t *testing.T) {
 	original := Format{Itag: 137, LastModified: 45, URL: "https://a.googlevideo.com/old", IndexRange: "0-123"}
 	const freshURL = "https://b.googlevideo.com/new"

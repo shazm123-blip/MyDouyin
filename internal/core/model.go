@@ -277,6 +277,8 @@ type PlayRequest struct {
 	EpisodeIndex int    `json:"episodeIndex"`
 	EpisodeID    string `json:"episodeId"`
 	Quality      string `json:"quality"`
+	// VideoCodec pins an Android YouTube recovery to a codec family at Quality.
+	VideoCodec   string `json:"videoCodec,omitempty"`
 	AudioQuality string `json:"audioQuality,omitempty"`
 	// AudioTrack is the language track to play (an AudioTracks ID); "" is
 	// the original one.
@@ -362,6 +364,7 @@ type PlaySession struct {
 	AudioDiskCacheKey   string            `json:"audioDiskCacheKey,omitempty"`
 	StreamType          string            `json:"streamType"` // hls dash progressive
 	VideoCodec          string            `json:"videoCodec,omitempty"`
+	AlternateVideoCodec string            `json:"alternateVideoCodec,omitempty"` // Same quality and HDR tier, for one recovery.
 	Headers             map[string]string `json:"headers"`
 	AudioURL            string            `json:"audioUrl"`
 	VolumeGain          float64           `json:"volumeGain,omitempty"`

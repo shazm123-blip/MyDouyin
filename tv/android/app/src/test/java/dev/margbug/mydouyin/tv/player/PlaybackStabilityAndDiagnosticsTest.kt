@@ -107,6 +107,7 @@ class PlaybackStabilityAndDiagnosticsTest {
     private val plays = CopyOnWriteArrayList<String>()
     private val closed = CopyOnWriteArrayList<String>()
     private val requestedQualities = CopyOnWriteArrayList<String>()
+    private val codecRequests = CopyOnWriteArrayList<PlayRequest>()
     private val uploadedDiagnostics = CopyOnWriteArrayList<DiagnosticsSnapshot>()
     private var mockRemoteWebUrl: String = ""
     @Volatile private var rejectPlay = false
@@ -135,6 +136,20 @@ class PlaybackStabilityAndDiagnosticsTest {
                 requestedQualities += req.quality
                 if (rejectPlay) return MockResponse().setResponseCode(503)
                 if (req.id == "B") releaseB.await(5, TimeUnit.SECONDS)
+                if (req.source == Mode.YOUTUBE && req.id.startsWith("2k-")) {
+                    codecRequests += req
+                    if (req.id == "2k-missing" && req.videoCodec.isNotEmpty()) return MockResponse().setResponseCode(503)
+                    val active = req.quality.ifEmpty { "1440" }
+                    val first = if (req.id == "2k-vp9") "vp9" else "av1"
+                    val codec = if (active == "1080") "avc1" else req.videoCodec.ifEmpty { first }
+                    val session = PlaySession(
+                        "sid-${req.id}-$codec", req.source, req.id, streamUrl = server.url("/video").toString(),
+                        videoCodec = codec,
+                        alternateVideoCodec = when (codec) { "vp9" -> "av1"; "av1" -> "vp9"; else -> "" },
+                        qualities = listOf("1440", "1080", "720").map { QualityOption(it, "${it}p", it == active) },
+                    )
+                    return MockResponse().setBody(CoreJson.encodeToString(session))
+                }
                 // Unnamed 智能 pick unless a definition is asked for.
                 val smartLadder = req.source == Mode.HONGGUO && req.id.startsWith("dy-")
                 val active = req.quality.ifEmpty { if (smartLadder) "智能" else "80" }
@@ -845,6 +860,59 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertTrue(vm.onVodStreamError(failure))
         waitFor { requestedQualities.size == 4 }
         assertEquals("80", requestedQualities.last())
+    }
+
+    @Test fun youtube1440SwitchesCodecOnceBeforeLoweringAndKeepsPositionAndAudio() {
+        val request = PlayRequest(Mode.YOUTUBE, "2k-av1", audioTrack = "ja.3", audioQuality = "aac")
+        val pb = vm.playback
+        vm.play(request, live = false)
+        waitFor { pb.session?.videoCodec == "av1" }
+        pb.onFirstFrameRendered()
+        pb.player!!.seekTo(61_000)
+        val failure = PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        pb.handlePlayerError(failure)
+        waitFor { pb.session?.videoCodec == "vp9" }
+        assertEquals(request.copy(quality = "1440", videoCodec = "vp9"), pb.request)
+        assertEquals(61_000L, pb.positionMs())
+        assertNull(pb.error)
+        assertTrue(pb.diagnostics.report(RuntimeEnvironment.getApplication()).contains("youtube_codec_retry 1440 -> vp9 @61s"))
+        pb.handlePlayerError(failure)
+        waitFor { pb.session?.videoCodec == "avc1" }
+        assertEquals(request.copy(quality = "1080"), pb.request)
+        assertEquals(61_000L, pb.positionMs())
+        assertFalse(vm.onVodStreamError(failure))
+        assertEquals(listOf("", "1440", "1080"), requestedQualities.toList())
+    }
+
+    @Test fun youtubeExplicit1440CanRecoverToAv1AndManualChoiceClearsPin() {
+        val pb = vm.playback
+        vm.play(PlayRequest(Mode.YOUTUBE, "2k-vp9", quality = "1440"), live = false)
+        waitFor { pb.session?.videoCodec == "vp9" }
+        pb.player!!.seekTo(63_000L)
+        pb.playWhenReady(false)
+        assertTrue(vm.onVodDecodeFailure(1440))
+        waitFor { pb.session?.videoCodec == "av1" }
+        assertEquals("1440", pb.request?.quality)
+        assertFalse(pb.playWhenReady)
+        assertEquals(63_000L, pb.positionMs())
+        vm.switchQuality("1440")
+        waitFor { pb.session?.videoCodec == "vp9" }
+        assertEquals(listOf("", "av1", ""), codecRequests.map { it.videoCodec })
+    }
+
+    @Test fun youtubeMissingAlternateFallsBackOnceAtOriginalPosition() {
+        val pb = vm.playback
+        vm.play(PlayRequest(Mode.YOUTUBE, "2k-missing", quality = "1440"), live = false)
+        waitFor { pb.session?.videoCodec == "av1" }
+        pb.player!!.seekTo(78_000L)
+        val failure = PlaybackException("EOF", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        pb.handlePlayerError(failure)
+        waitFor { pb.session?.videoCodec == "avc1" }
+        assertEquals(listOf("1440", "1440", "1080"), requestedQualities.toList())
+        assertEquals(listOf("", "vp9", ""), codecRequests.map { it.videoCodec })
+        assertEquals(78_000L, pb.positionMs())
+        assertNull(pb.error)
+        assertFalse(vm.onVodStreamError(failure))
     }
 
     @Test fun decoderFailureAfterRebuildStepsDownAndKeepsTheQualityForTheSource() {

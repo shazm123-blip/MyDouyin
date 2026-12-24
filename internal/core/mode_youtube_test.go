@@ -392,6 +392,80 @@ func TestAndroidDirectHDRRenditionsAndFallback(t *testing.T) {
 	}
 }
 
+type probeYT struct {
+	fakeYT
+	client *http.Client
+}
+
+func (f *probeYT) MediaClient() *http.Client { return f.client }
+
+func TestAndroidYouTube1440CodecRecovery(t *testing.T) {
+	av1 := yt.Format{Itag: 400, Width: 2560, Height: 1440, FPS: 30, IsVideo: true, Codecs: "av01.0.12M.08", MimeType: "video/mp4", URL: "https://v.googlevideo.com/av1?clen=1000"}
+	vp9 := yt.Format{Itag: 308, Width: 2560, Height: 1440, FPS: 60, IsVideo: true, Codecs: "vp9", MimeType: "video/webm", URL: "https://v.googlevideo.com/vp9?clen=1000"}
+	hd := yt.Format{Itag: 137, Width: 1920, Height: 1080, FPS: 30, IsVideo: true, Codecs: "avc1.640028", MimeType: "video/mp4", URL: "1080"}
+	av1HDR, vp9HDR := av1, vp9
+	av1HDR.IsHDR, av1HDR.Codecs = true, "av01.0.12M.10"
+	vp9HDR.IsHDR, vp9HDR.Codecs = true, "vp9.2"
+	both := []VideoDecodeLimit{
+		{Codec: "av1", Width: 2560, Height: 1440, FPS: 30, HDR: true},
+		{Codec: "vp9", Width: 2560, Height: 1440, FPS: 60, HDR: true},
+	}
+	formats := []yt.Format{vp9, av1, hd}
+	for _, tc := range []struct {
+		name, quality, pin string
+		formats            []yt.Format
+		limits             []VideoDecodeLimit
+		deny               string
+		want               int // zero expects an error
+		other              string
+	}{
+		{"auto", "", "", formats, both, "", 400, "vp9"},
+		{"AV1 tail rejected", "1440", "", formats, both, "/av1", 308, "av1"},
+		{"VP9 to AV1", "1440", "av1", formats, both, "", 400, ""},
+		{"AV1 to VP9", "1440", "vp9", formats, both, "", 308, ""},
+		{"VP9 only", "1440", "", formats, both[1:], "", 308, ""},
+		{"hardware missing", "1440", "vp9", formats, both[:1], "", 0, ""},
+		{"new response lost 1440", "1440", "av1", []yt.Format{hd}, both, "", 0, ""},
+		{"other HDR tier", "1440", "", []yt.Format{av1, vp9HDR}, both, "", 400, ""},
+		{"preserve HDR", "1440hdr", "vp9", []yt.Format{av1HDR, vp9HDR, vp9}, both, "", 308, ""},
+		{"refuse SDR replacement", "1440hdr", "vp9", []yt.Format{av1HDR, vp9}, both, "", 0, ""},
+		{"1080 unchanged", "1080", "", formats, both, "", 137, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.UserAgent() != "tv" || r.URL.Path == "/1080" {
+					t.Errorf("unexpected probe: %s %s", r.UserAgent(), r.URL.Path)
+				}
+				code := 206
+				if r.URL.Path == tc.deny && r.Header.Get("Range") == "bytes=984-999" {
+					code = 403
+				}
+				return &http.Response{StatusCode: code, Body: http.NoBody}, nil
+			})}
+			m := &ytMode{e: &env{androidVideoLimits: tc.limits}, svc: &probeYT{client: client}}
+			height, hdr := ytWantQuality(tc.quality, 0)
+			v, choices := directVideo(tc.formats, height, hdr, false, true, tc.limits)
+			req := PlayRequest{Quality: tc.quality, VideoCodec: tc.pin}
+			got, other, err := m.androidYouTubeCodec(t.Context(), "tv", tc.formats, v, choices, req, true)
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatalf("accepted wrong fallback: %+v", got)
+				}
+				return
+			}
+			if err != nil || got == nil || got.Itag != tc.want || other != tc.other {
+				t.Fatalf("got %+v, alternate=%q, err=%v", got, other, err)
+			}
+			if tc.quality != "" && activeQuality(choices) != tc.quality {
+				t.Fatalf("changed tier: %+v", choices)
+			}
+			if tc.want == 308 && (!strings.Contains(choices[0].Label, "60 fps") || got.IsHDR != (tc.quality == "1440hdr")) {
+				t.Fatalf("wrong VP9 label or dynamic range: %+v %+v", choices, got)
+			}
+		})
+	}
+}
+
 func TestAndroidYouTubeWebMWithSeparateAudio(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/video" {

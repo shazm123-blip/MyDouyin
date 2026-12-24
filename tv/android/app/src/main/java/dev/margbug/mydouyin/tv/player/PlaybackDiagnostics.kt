@@ -49,6 +49,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         val quality = s.qualities.firstOrNull { it.active }?.label ?: "自动"
         summary = "mode=${s.source.id}\n" +
             "streamType=${s.streamType.ifBlank { s.streamKind.name }}  quality=${safeText(quality)}  isLive=${s.isLive}"
+        if (s.videoCodec.isNotBlank()) summary += "\nvideoCodec=${safeText(s.videoCodec)}"
         // Keep the decoder names: Media3 reuses a codec for the next item without reporting it again.
         // A new player starts them over in [attach].
         resolution = "—"
